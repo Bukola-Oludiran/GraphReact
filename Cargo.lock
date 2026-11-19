@@ -1778,6 +1778,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphreact-kernel"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "graphreact-grx-parser",
+ "graphreact-persistence",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "graphreact-linalg"
 version = "0.1.0"
 dependencies = [
