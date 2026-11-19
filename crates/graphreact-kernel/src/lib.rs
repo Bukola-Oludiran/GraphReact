@@ -29,10 +29,10 @@ pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
     read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,
-    DEFAULT_HOP_LIMIT, DOOR, EFFECT, INGRESS,
+    DEFAULT_STEP_CAP, DOOR, EFFECT, INGRESS,
 };
 pub use model::{
-    DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RetiredMeter, VersionEntry,
+    DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RetiredMeter, RunSteps, VersionEntry,
     GENESIS_VERSION,
 };
 pub use structure::{

@@ -26,7 +26,7 @@ use graphreact_persistence::{
 use crate::activation::correlation_for;
 use crate::authority::{authorize, Refusal};
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError};
-use crate::kernel::{unix_time_ms, Inner, KernelError, Shared, DEFAULT_HOP_LIMIT, DOOR};
+use crate::kernel::{unix_time_ms, Inner, KernelError, Shared, DOOR};
 use crate::model::{PendingRequest, GENESIS_VERSION};
 use crate::structure::{ValidationError, ValidationWarning};
 
@@ -122,6 +122,8 @@ pub enum ChangeError {
     RequesterGone(String),
     #[error("the request could not be read: {0}")]
     Unreadable(String),
+    #[error("the run that asked for this change was stopped at its cap")]
+    RunStopped,
     #[error(transparent)]
     Kernel(#[from] KernelError),
 }
@@ -160,6 +162,7 @@ fn refusal_kind(error: &ChangeError) -> RefusalKind {
             .map_or(RefusalKind::NoAuthority, |refusal| refusal.kind),
         ChangeError::Timeout { .. } => RefusalKind::DoorTimeout,
         ChangeError::RequesterGone(_) => RefusalKind::RequesterGone,
+        ChangeError::RunStopped => RefusalKind::RunStopped,
         ChangeError::StaleBase { .. }
         | ChangeError::NotRevertible(_)
         | ChangeError::Unreadable(_)
@@ -183,7 +186,7 @@ fn outcome_message(
         to: pending.node_id.clone(),
         message_type: message_type.to_owned(),
         payload,
-        ttl: DEFAULT_HOP_LIMIT,
+        ttl: 0,
         created_at_ms: unix_time_ms(),
         direct: false,
     }
@@ -237,23 +240,21 @@ impl ChangeDoor {
             Err(error) => (refusal_kind(&error), error.to_string()),
         };
         let mut inner = self.shared.inner.lock();
-        // Tell the node, if it is still there to be told.
-        let outcome = inner
-            .model
-            .structure()
-            .nodes
-            .contains_key(&pending.node_id)
-            .then(|| {
-                outcome_message(
-                    pending,
-                    &pending.request.refused_type,
-                    serde_json::json!({
-                        "request": pending.request.id.as_str(),
-                        "kind": kind,
-                        "detail": detail,
-                    }),
-                )
-            });
+        // Tell the node, if it is still there to be told and its run is
+        // still going. A stopped run is sent nothing further.
+        let can_be_told = inner.model.structure().nodes.contains_key(&pending.node_id)
+            && !inner.model.is_stopped(&pending.run_id);
+        let outcome = can_be_told.then(|| {
+            outcome_message(
+                pending,
+                &pending.request.refused_type,
+                serde_json::json!({
+                    "request": pending.request.id.as_str(),
+                    "kind": kind,
+                    "detail": detail,
+                }),
+            )
+        });
         // If this fails the kernel has stopped and recorded why.
         let _ = self.shared.commit(
             &mut inner,
@@ -309,6 +310,9 @@ impl ChangeDoor {
         if let Some(pending) = asked_by {
             if !inner.model.structure().nodes.contains_key(&pending.node_id) {
                 return Err(ChangeError::RequesterGone(pending.node_id.clone()));
+            }
+            if inner.model.is_stopped(&pending.run_id) {
+                return Err(ChangeError::RunStopped);
             }
         }
 
@@ -398,6 +402,10 @@ impl ChangeDoor {
         grounds: Vec<EdgeGround>,
         asked_by: Option<&PendingRequest>,
     ) -> Result<ChangeReceipt, ChangeError> {
+        // The run that asked may have been stopped while the door waited.
+        if asked_by.is_some_and(|pending| inner.model.is_stopped(&pending.run_id)) {
+            return Err(ChangeError::RunStopped);
+        }
         // Mail waiting for a node that is going away is dead-lettered by
         // id, inside the change record. Nothing can add to these mailboxes
         // now: every node with an edge to a removed node is held too.

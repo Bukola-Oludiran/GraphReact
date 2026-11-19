@@ -27,19 +27,31 @@ use parking_lot::{Condvar, Mutex};
 use crate::activation::{correlation_for, ActivationCtx, ActivationOutput, Incoming, NodeBehavior};
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
-use crate::model::{Applied, DeadLetter, Model, ModelError, NodeMeter, RetiredMeter, VersionEntry};
+use crate::model::{
+    Applied, DeadLetter, Model, ModelError, NodeMeter, RetiredMeter, RunSteps, VersionEntry,
+};
 use crate::structure::{Contract, NodeSpec, Structure, StructureError};
 
-/// How many hops a message from outside may cause before emits are blocked.
-pub const DEFAULT_HOP_LIMIT: u32 = 64;
+/// How many steps one outside message may cause, unless the host says
+/// otherwise for the kernel or for that message. A step is a committed
+/// activation or an effect dispatch.
+///
+/// The value is a proposal. It is meant to be well clear of honest work
+/// and well short of ruin. The largest run sketched in the design, three
+/// hundred tasks that each take an activation to start, a model call, an
+/// activation to handle the answer and one more to be judged, comes to
+/// about 1,500 steps. Ten thousand leaves that several times over. At the
+/// other end, a loop that does nothing but send to itself reaches the cap
+/// in ten thousand log writes, which is seconds to a couple of minutes,
+/// and a run in which half the steps are model calls stops at five
+/// thousand calls: costly, but bounded.
+pub const DEFAULT_STEP_CAP: u64 = 10_000;
 /// Sender of a message that entered from outside.
 pub const INGRESS: &str = "__ingress__";
 /// Sender of an effect's result.
 pub const EFFECT: &str = "__effect__";
 /// Sender of the message that tells a node what became of its change request.
 pub const DOOR: &str = "__door__";
-/// The cap recorded for a run until the per-run cap is enforced.
-const UNCAPPED: u64 = u64::MAX;
 
 pub(crate) fn unix_time_ms() -> u64 {
     std::time::SystemTime::now()
@@ -138,6 +150,9 @@ pub struct KernelConfig {
     /// How long the change door waits for a touched node's current
     /// activation, unless a submission says otherwise.
     pub door_wait_timeout: Duration,
+    /// How many steps one outside message may cause, unless the message
+    /// is sent with a cap of its own. See [`DEFAULT_STEP_CAP`].
+    pub default_step_cap: u64,
 }
 
 impl KernelConfig {
@@ -146,7 +161,14 @@ impl KernelConfig {
             root: root.into(),
             workers: 4,
             door_wait_timeout: Duration::from_secs(30),
+            default_step_cap: DEFAULT_STEP_CAP,
         }
+    }
+
+    #[must_use]
+    pub fn with_default_step_cap(mut self, cap: u64) -> Self {
+        self.default_step_cap = cap;
+        self
     }
 
     #[must_use]
@@ -245,7 +267,7 @@ impl Inner {
 
     fn idle(&self) -> bool {
         self.running.is_empty()
-            && self.model.pending_effects().is_empty()
+            && self.model.awaited_effects() == 0
             && self.model.pending_requests().is_empty()
             && !self
                 .model
@@ -283,6 +305,7 @@ pub(crate) struct Shared {
     /// Serialises structural changes.
     pub door: Mutex<()>,
     pub door_wait_timeout: Duration,
+    default_step_cap: u64,
     effects: tokio::runtime::Handle,
 }
 
@@ -323,11 +346,74 @@ impl Shared {
         }
     }
 
-    fn start_activation(&self, inner: &mut Inner) -> Option<Job> {
-        let node_id = inner.next_ready()?;
+    /// Stop a run that has reached its cap, with one record. Its waiting
+    /// mail is dead-lettered in that record, by id, including the input of
+    /// any activation in progress, whose work is then discarded. Effects
+    /// in flight are asked to stop, where their adapter can.
+    fn stop_run(self: &Arc<Self>, inner: &mut Inner, run: &RunId) -> Result<(), KernelError> {
+        if inner.model.is_stopped(run) {
+            return Ok(());
+        }
+        let Some(progress) = inner.model.run_steps(run) else {
+            return Ok(());
+        };
+        let in_flight = inner.model.effects_in_flight(run);
+        let dead_lettered = inner.model.mail_of_run(run);
+        self.commit(
+            inner,
+            RuntimeRecordV1::RunStopped {
+                run_id: run.clone(),
+                cap: progress.cap,
+                steps: progress.steps,
+                dead_lettered,
+                stopped_at_ms: unix_time_ms(),
+            },
+        )?;
+        for intent in in_flight {
+            if let Some(adapter) = self.adapters.get(&intent.adapter) {
+                // Best effort. An effect that completes anyway is still
+                // recorded, and its result dead-lettered.
+                self.effects.spawn(async move {
+                    let _ = adapter.cancel(&intent.id).await;
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn start_activation(self: &Arc<Self>, inner: &mut Inner) -> Option<Job> {
+        let (node_id, input) = loop {
+            let node_id = inner.next_ready()?;
+            let Some(input) = inner
+                .model
+                .mailbox(&node_id)
+                .and_then(|mail| mail.front())
+                .cloned()
+            else {
+                continue;
+            };
+            // Mail of a run that has been stopped is never handled.
+            if inner.model.is_stopped(&input.run_id) {
+                if self.dead_letter_if_undeliverable(inner, &input).is_err() {
+                    return None;
+                }
+                inner.make_ready(&node_id);
+                continue;
+            }
+            // A run takes no step past its cap, and this activation would
+            // be one. Stopping the run dead-letters this message with the
+            // rest of its mail.
+            if inner.model.at_cap(&input.run_id) {
+                if self.stop_run(inner, &input.run_id).is_err() {
+                    return None;
+                }
+                inner.make_ready(&node_id);
+                continue;
+            }
+            break (node_id, input);
+        };
         let structure = Arc::clone(inner.model.structure());
         let node = structure.nodes.get(&node_id)?.clone();
-        let input = inner.model.mailbox(&node_id)?.front()?.clone();
         let state = inner.model.node_state(&node_id);
         let behavior = self
             .components
@@ -383,6 +469,28 @@ impl Shared {
     fn finish_activation(self: &Arc<Self>, job: Job, outcome: Result<ActivationOutput, String>) {
         let mut inner = self.inner.lock();
         let run_id = job.input.run_id.clone();
+        // A stopped run commits nothing further. If the run was stopped
+        // while this activation ran, its input has already been
+        // dead-lettered and the work is discarded. If activations running
+        // at the same moment have taken the run's last steps, committing
+        // this one would go past the cap: the run is stopped instead.
+        let input_still_waiting = inner
+            .model
+            .mailbox(&job.node.id)
+            .and_then(|mail| mail.front())
+            .is_some_and(|front| front.id == job.input.id);
+        let mut discard = !input_still_waiting;
+        if !discard && outcome.is_ok() && inner.model.at_cap(&run_id) {
+            // If this fails the kernel has stopped and recorded why.
+            let _ = self.stop_run(&mut inner, &run_id);
+            discard = true;
+        }
+        if discard {
+            inner.running.remove(&job.node.id);
+            inner.make_ready(&job.node.id);
+            self.changed.notify_all();
+            return;
+        }
         let record = match outcome {
             Ok(output) => {
                 let emitted = i64::try_from(output.emitted.len()).unwrap_or(i64::MAX);
@@ -454,6 +562,15 @@ impl Shared {
         self.effects.spawn(async move {
             let recorded = tokio::task::block_in_place(|| {
                 let mut inner = shared.inner.lock();
+                // A dispatch is a step. A stopped run takes none, and a
+                // run at its cap is stopped rather than take this one.
+                if inner.model.is_stopped(&intent.run_id) {
+                    return false;
+                }
+                if inner.model.at_cap(&intent.run_id) {
+                    let _ = shared.stop_run(&mut inner, &intent.run_id);
+                    return false;
+                }
                 shared
                     .commit(
                         &mut inner,
@@ -508,7 +625,7 @@ impl Shared {
             to: intent.node_id.clone(),
             message_type,
             payload,
-            ttl: DEFAULT_HOP_LIMIT,
+            ttl: 0,
             created_at_ms: unix_time_ms(),
             direct: false,
         };
@@ -539,6 +656,10 @@ impl Shared {
     ) -> Result<bool, KernelError> {
         let orphaned_in = inner.model.orphaned_in(&message.id);
         let (cause, reason) = match inner.model.structure().nodes.get(&message.to) {
+            _ if inner.model.is_stopped(&message.run_id) => (
+                DeadLetterCause::RunStopped,
+                "its run was stopped at its cap".to_owned(),
+            ),
             // A new node may have taken the id since. The result is not
             // for it.
             _ if orphaned_in.is_some() => (
@@ -718,6 +839,7 @@ impl Kernel {
             changed: Condvar::new(),
             door: Mutex::new(()),
             door_wait_timeout: config.door_wait_timeout,
+            default_step_cap: config.default_step_cap,
             effects: runtime.handle().clone(),
         });
         shared.resume()?;
@@ -745,12 +867,25 @@ impl Kernel {
     }
 
     /// Send a message in from outside. This starts a run, which ends when
-    /// nothing it caused is left undelivered or unfinished.
+    /// nothing it caused is left undelivered or unfinished, or when it is
+    /// stopped at the kernel's default cap on steps.
     pub fn send(
         &self,
         target: &str,
         message_type: &str,
         payload: serde_json::Value,
+    ) -> Result<RunId, SendError> {
+        self.send_with_cap(target, message_type, payload, self.shared.default_step_cap)
+    }
+
+    /// Send a message in from outside with a cap of its own on the steps
+    /// its run may take, in place of the kernel's default.
+    pub fn send_with_cap(
+        &self,
+        target: &str,
+        message_type: &str,
+        payload: serde_json::Value,
+        step_cap: u64,
     ) -> Result<RunId, SendError> {
         let mut inner = self.shared.inner.lock();
         inner.check_alive()?;
@@ -776,16 +911,15 @@ impl Kernel {
             to: target.to_owned(),
             message_type: message_type.to_owned(),
             payload,
-            ttl: DEFAULT_HOP_LIMIT,
+            ttl: 0,
             created_at_ms: unix_time_ms(),
             direct: false,
         };
+        // The cap goes into the log with the message that starts the run,
+        // so recovery knows it.
         self.shared.commit(
             &mut inner,
-            RuntimeRecordV1::RunStarted {
-                message,
-                step_cap: UNCAPPED,
-            },
+            RuntimeRecordV1::RunStarted { message, step_cap },
         )?;
         Ok(run_id)
     }
@@ -859,6 +993,12 @@ impl Kernel {
     #[must_use]
     pub fn retired_meters(&self) -> Vec<RetiredMeter> {
         self.shared.inner.lock().model.retired_meters().to_vec()
+    }
+
+    /// How far a run has got against its cap on steps.
+    #[must_use]
+    pub fn run_steps(&self, run: &RunId) -> Option<RunSteps> {
+        self.shared.inner.lock().model.run_steps(run)
     }
 
     /// Number of messages waiting for a node.
@@ -985,7 +1125,13 @@ impl Shared {
         // may not have happened.
         let pending: Vec<_> = inner.model.pending_effects().values().cloned().collect();
         for effect in pending {
-            if effect.dispatched && effect.intent.replay_policy == ReplayPolicy::NonReplayable {
+            // An effect left in flight by a stopped run is not called
+            // again, whatever its replay rule. Whether it happened is not
+            // known.
+            let run_stopped = inner.model.is_stopped(&effect.intent.run_id);
+            if run_stopped
+                || (effect.dispatched && effect.intent.replay_policy == ReplayPolicy::NonReplayable)
+            {
                 self.commit(
                     &mut inner,
                     RuntimeRecordV1::EffectCompleted {

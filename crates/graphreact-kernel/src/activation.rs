@@ -174,7 +174,6 @@ impl<'a> ActivationCtx<'a> {
         to: String,
         message_type: &str,
         payload: serde_json::Value,
-        ttl: u32,
     ) -> DurableMessage {
         DurableMessage {
             id: MessageId::new(),
@@ -185,16 +184,11 @@ impl<'a> ActivationCtx<'a> {
             to,
             message_type: message_type.to_owned(),
             payload,
-            ttl,
+            // Unused. The per-run cap on steps bounds a run, not a count
+            // of hops; the field stays because other crates share the type.
+            ttl: 0,
             created_at_ms: crate::kernel::unix_time_ms(),
             direct: false,
-        }
-    }
-
-    fn remaining_hops(&mut self, to: Option<&str>, message_type: &str) -> Result<u32, EmitDenied> {
-        match self.input.ttl.checked_sub(1) {
-            Some(ttl) => Ok(ttl),
-            None => Err(self.block(to, message_type, EmitDenied::HopLimit)),
         }
     }
 
@@ -207,14 +201,13 @@ impl<'a> ActivationCtx<'a> {
         message_type: &str,
         payload: serde_json::Value,
     ) -> Result<usize, EmitDenied> {
-        let ttl = self.remaining_hops(None, message_type)?;
         let recipients = match self.structure.recipients(&self.node.id, message_type) {
             Ok(recipients) => recipients,
             Err(denied) => return Err(self.block(None, message_type, denied)),
         };
         let count = recipients.len();
         for to in recipients {
-            let message = self.outgoing(to, message_type, payload.clone(), ttl);
+            let message = self.outgoing(to, message_type, payload.clone());
             self.output.emitted.push(message);
         }
         Ok(count)
@@ -228,14 +221,13 @@ impl<'a> ActivationCtx<'a> {
         message_type: &str,
         payload: serde_json::Value,
     ) -> Result<(), EmitDenied> {
-        let ttl = self.remaining_hops(Some(target), message_type)?;
         if let Err(denied) = self
             .structure
             .check_emit_to(&self.node.id, target, message_type)
         {
             return Err(self.block(Some(target), message_type, denied));
         }
-        let message = self.outgoing(target.to_owned(), message_type, payload, ttl);
+        let message = self.outgoing(target.to_owned(), message_type, payload);
         self.output.emitted.push(message);
         Ok(())
     }

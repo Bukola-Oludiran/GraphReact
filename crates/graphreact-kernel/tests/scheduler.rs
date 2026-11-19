@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use graphreact_kernel::{
     ActivationCtx, Components, Contract, EdgeSpec, EffectRequest, EmitDenied, HandlerError,
-    Incoming, Kernel, KernelConfig, SendError, Structure, DEFAULT_HOP_LIMIT, INGRESS,
+    Incoming, Kernel, KernelConfig, SendError, Structure, INGRESS,
 };
 use graphreact_persistence::{EffectAdapterRegistry, RunStatus, RuntimeRecordV1};
 use serde_json::{json, Value};
@@ -479,47 +479,6 @@ fn mail_from_outside_is_refused_unless_the_node_opts_in() {
         "a refused message leaves no record"
     );
     assert_eq!(counter(&kernel, "shipper", "shipped"), 0);
-}
-
-#[test]
-fn a_message_loop_stops_at_the_hop_limit() {
-    let bounce = |ctx: Ctx<'_, '_>, _: &Incoming| -> Result<(), HandlerError> {
-        bump(ctx, "hits");
-        // Past the hop limit the emit is blocked; the handler carries on.
-        let _ = ctx.emit("ball", Value::Null);
-        Ok(())
-    };
-    let components = Components::new()
-        .with(
-            "Ping",
-            Contract::new()
-                .accepts_external(["ball"])
-                .requires(["ball"])
-                .emits(["ball"]),
-            bounce,
-        )
-        .with(
-            "Pong",
-            Contract::new().requires(["ball"]).emits(["ball"]),
-            bounce,
-        );
-    let structure = Structure::new()
-        .with_node(components.node("ping", "Ping").unwrap())
-        .with_node(components.node("pong", "Pong").unwrap())
-        .with_edge(EdgeSpec::new("ping", "pong", "rally").carrying(["ball"]))
-        .with_edge(EdgeSpec::new("pong", "ping", "rally").carrying(["ball"]));
-    let (_dir, kernel) = start(components, structure);
-
-    let run = kernel.send("ping", "ball", Value::Null).unwrap();
-    assert!(kernel.wait_idle(PATIENCE));
-    let hits = counter(&kernel, "ping", "hits") + counter(&kernel, "pong", "hits");
-    assert_eq!(hits, u64::from(DEFAULT_HOP_LIMIT) + 1);
-    assert_eq!(kernel.run_status(&run), Some(RunStatus::Succeeded));
-    let log = kernel.log().unwrap();
-    let Some(RuntimeRecordV1::ActivationCommitted(last)) = log.last() else {
-        panic!("the last record should be an activation");
-    };
-    assert_eq!(last.blocked_emits[0].reason, "hop limit reached");
 }
 
 #[test]

@@ -95,6 +95,30 @@ struct RunState {
     effects: u64,
     /// The worst thing that has happened in the run so far.
     worst: RunStatus,
+    /// Steps taken: activations committed and effects dispatched.
+    steps: u64,
+    /// The most steps the run may take.
+    cap: u64,
+}
+
+impl RunState {
+    const fn fresh() -> Self {
+        Self {
+            messages: 0,
+            effects: 0,
+            worst: RunStatus::Succeeded,
+            steps: 0,
+            cap: u64::MAX,
+        }
+    }
+}
+
+/// How far a run has got against its cap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunSteps {
+    /// Activations committed plus effects dispatched, repeats included.
+    pub steps: u64,
+    pub cap: u64,
 }
 
 /// What applying one record made runnable.
@@ -157,6 +181,11 @@ pub struct Model {
     effects: BTreeMap<EffectId, PendingEffect>,
     runs: HashMap<RunId, RunState>,
     ended_runs: HashMap<RunId, RunStatus>,
+    /// What each ended run had taken of its cap when it ended.
+    ended_steps: HashMap<RunId, RunSteps>,
+    /// Where counts for a run that has already ended go. A stopped run can
+    /// still see an effect complete; that must not bring the run back.
+    ended_sink: RunState,
     dead_letters: Vec<DeadLetter>,
     /// Results of effects whose node was removed before they finished,
     /// with the version that removed it. Such a result is never delivered,
@@ -210,6 +239,8 @@ impl Model {
             effects: BTreeMap::new(),
             runs: HashMap::new(),
             ended_runs: HashMap::new(),
+            ended_steps: HashMap::new(),
+            ended_sink: RunState::fresh(),
             dead_letters: Vec::new(),
         }
     }
@@ -362,11 +393,10 @@ impl Model {
         effects_delta: i64,
         taint: Option<RunStatus>,
     ) -> RunStatus {
-        let state = self.runs.get(run).copied().unwrap_or(RunState {
-            messages: 0,
-            effects: 0,
-            worst: RunStatus::Succeeded,
-        });
+        if let Some(ended) = self.ended_runs.get(run) {
+            return *ended;
+        }
+        let state = self.runs.get(run).copied().unwrap_or(RunState::fresh());
         let messages = state.messages.saturating_add_signed(messages_delta);
         let effects = state.effects.saturating_add_signed(effects_delta);
         let worst = taint.map_or(state.worst, |taint| worse(state.worst, taint));
@@ -379,23 +409,117 @@ impl Model {
         }
     }
 
-    fn run_mut(&mut self, run: &RunId) -> &mut RunState {
-        self.runs.entry(run.clone()).or_insert(RunState {
-            messages: 0,
-            effects: 0,
-            worst: RunStatus::Succeeded,
+    /// How far a run has got against its cap, whether it is still going
+    /// or has ended.
+    #[must_use]
+    pub fn run_steps(&self, run: &RunId) -> Option<RunSteps> {
+        self.ended_steps.get(run).copied().or_else(|| {
+            self.runs.get(run).map(|state| RunSteps {
+                steps: state.steps,
+                cap: state.cap,
+            })
         })
     }
 
+    /// Whether a live run has taken every step it may. Its next step
+    /// would be one too many.
+    #[must_use]
+    pub fn at_cap(&self, run: &RunId) -> bool {
+        self.runs
+            .get(run)
+            .is_some_and(|state| state.steps >= state.cap)
+    }
+
+    /// Whether a run was stopped at its cap.
+    #[must_use]
+    pub fn is_stopped(&self, run: &RunId) -> bool {
+        self.ended_runs.get(run) == Some(&RunStatus::StoppedAtCap)
+    }
+
+    /// Every message of a run that is waiting in a mailbox, including the
+    /// input of any activation in progress.
+    #[must_use]
+    pub fn mail_of_run(&self, run: &RunId) -> Vec<MessageId> {
+        self.mailboxes
+            .values()
+            .flatten()
+            .filter(|message| message.run_id == *run)
+            .map(|message| message.id.clone())
+            .collect()
+    }
+
+    /// A run's effects that have been dispatched and have not completed.
+    #[must_use]
+    pub fn effects_in_flight(&self, run: &RunId) -> Vec<EffectIntent> {
+        self.effects
+            .values()
+            .filter(|pending| pending.dispatched && pending.intent.run_id == *run)
+            .map(|pending| pending.intent.clone())
+            .collect()
+    }
+
+    /// Effects that some run is still waiting on. An effect left in flight
+    /// by a stopped run is not among them: nothing waits for it.
+    #[must_use]
+    pub fn awaited_effects(&self) -> usize {
+        self.effects
+            .values()
+            .filter(|pending| !self.is_stopped(&pending.intent.run_id))
+            .count()
+    }
+
+    fn run_mut(&mut self, run: &RunId) -> &mut RunState {
+        if self.ended_runs.contains_key(run) {
+            self.ended_sink = RunState::fresh();
+            return &mut self.ended_sink;
+        }
+        self.runs.entry(run.clone()).or_insert(RunState::fresh())
+    }
+
     /// A run ends at the record that leaves it with no undelivered message
-    /// and no unfinished effect.
+    /// and no unfinished effect. It also ends when it is stopped.
     fn settle(&mut self, run: &RunId) {
         if let Some(state) = self.runs.get(run) {
             if state.messages == 0 && state.effects == 0 {
                 self.ended_runs.insert(run.clone(), state.worst);
+                self.ended_steps.insert(
+                    run.clone(),
+                    RunSteps {
+                        steps: state.steps,
+                        cap: state.cap,
+                    },
+                );
                 self.runs.remove(run);
             }
         }
+    }
+
+    /// A run has reached its cap. Its waiting mail is dead-lettered, by
+    /// id; effects it had not yet dispatched never run; and the run ends.
+    fn stop_run(
+        &mut self,
+        run: &RunId,
+        cap: u64,
+        steps: u64,
+        dead_lettered: &[MessageId],
+    ) -> Result<(), ModelError> {
+        let reason = format!("run stopped at its cap of {cap} steps");
+        for id in dead_lettered {
+            let message = self.take_message(id)?;
+            self.dead_letters.push(DeadLetter {
+                message_id: message.id,
+                run_id: message.run_id,
+                node_id: message.to,
+                reason: reason.clone(),
+            });
+        }
+        self.effects
+            .retain(|_, pending| pending.dispatched || pending.intent.run_id != *run);
+        self.runs.remove(run);
+        self.ended_runs.insert(run.clone(), RunStatus::StoppedAtCap);
+        self.ended_steps
+            .insert(run.clone(), RunSteps { steps, cap });
+        Ok(())
     }
 
     fn deliver(&mut self, message: &DurableMessage, applied: &mut Applied) {
@@ -450,13 +574,24 @@ impl Model {
     pub fn apply(&mut self, record: &RuntimeRecordV1) -> Result<Applied, ModelError> {
         let mut applied = Applied::default();
         match record {
-            // Outside mail starts a run. Mail the kernel itself originates
-            // arrives as a plain enqueue.
-            RuntimeRecordV1::RunStarted { message, .. }
-            | RuntimeRecordV1::MessageEnqueued(message) => self.deliver(message, &mut applied),
+            // Outside mail starts a run, and says how many steps it may take.
+            RuntimeRecordV1::RunStarted { message, step_cap } => {
+                self.run_mut(&message.run_id).cap = *step_cap;
+                self.deliver(message, &mut applied);
+            }
+            RuntimeRecordV1::MessageEnqueued(message) => self.deliver(message, &mut applied),
+            RuntimeRecordV1::RunStopped {
+                run_id,
+                cap,
+                steps,
+                dead_lettered,
+                ..
+            } => self.stop_run(run_id, *cap, *steps, dead_lettered)?,
             RuntimeRecordV1::ActivationCommitted(commit) => {
                 let input = self.take_message(&commit.input_message_id)?;
                 self.meters.entry(input.to.clone()).or_default().activations += 1;
+                // A committed activation is one step of its run.
+                self.run_mut(&commit.run_id).steps += 1;
                 for write in &commit.state_writes {
                     self.state
                         .entry(write.node_id.clone())
@@ -501,6 +636,14 @@ impl Model {
                     .dispatched = true;
                 if let Some(meter) = self.meter_for_effect(effect_id) {
                     meter.effect_dispatches += 1;
+                }
+                // So is each dispatch of an effect, a repeat included.
+                if let Some(run) = self
+                    .effects
+                    .get(effect_id)
+                    .map(|pending| pending.intent.run_id.clone())
+                {
+                    self.run_mut(&run).steps += 1;
                 }
             }
             RuntimeRecordV1::EffectCompleted {

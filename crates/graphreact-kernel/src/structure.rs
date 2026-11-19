@@ -273,8 +273,6 @@ pub enum EmitDenied {
     NotAccepted { to: String, message_type: String },
     #[error("no edge from `{from}` carries `{message_type}`")]
     NoRecipient { from: String, message_type: String },
-    #[error("hop limit reached")]
-    HopLimit,
 }
 
 #[derive(Debug, thiserror::Error)]
