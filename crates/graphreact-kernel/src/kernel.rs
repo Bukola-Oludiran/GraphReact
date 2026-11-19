@@ -1,0 +1,942 @@
+//! The running kernel: a mailbox per node, a pool of workers, and one log.
+//!
+//! A node runs only as an activation: a worker takes the message at the
+//! front of the node's mailbox, calls the node's handler outside any lock,
+//! and commits the result as one record. A node has at most one activation
+//! at a time; different nodes run at the same time on different workers.
+//!
+//! One lock guards the model and the scheduling flags. Appending a record
+//! and applying it happen under that lock, so the order of records in the
+//! log is the order in which they took effect.
+
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use graphreact_persistence::{
+    ActivationCommit, AttemptId, DeploymentDigest, DeploymentId, DurableMessage, DurableStateWrite,
+    EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome, LocalConfig,
+    LocalPersistence, MessageId, PersistenceEngine, PersistenceError, ReplayPolicy, RunId,
+    RunStatus, RuntimeRecordV1,
+};
+use parking_lot::{Condvar, Mutex};
+
+use crate::activation::{correlation_for, ActivationCtx, ActivationOutput, Incoming, NodeBehavior};
+use crate::changeset::PlanError;
+use crate::door::ChangeDoor;
+use crate::model::{Applied, DeadLetter, Model, ModelError, VersionEntry};
+use crate::structure::{Contract, NodeSpec, Structure, StructureError};
+
+/// How many hops a message from outside may cause before emits are blocked.
+pub const DEFAULT_HOP_LIMIT: u32 = 64;
+/// Sender of a message that entered from outside.
+pub const INGRESS: &str = "__ingress__";
+/// Sender of an effect's result.
+pub const EFFECT: &str = "__effect__";
+
+pub(crate) fn unix_time_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
+/// A registered component: the contract its nodes have and the code they run.
+#[derive(Clone)]
+pub struct Component {
+    pub contract: Contract,
+    pub behavior: Arc<dyn NodeBehavior>,
+}
+
+/// The components a kernel can run, by name.
+#[derive(Clone, Default)]
+pub struct Components {
+    map: BTreeMap<String, Component>,
+}
+
+impl Components {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with(
+        mut self,
+        name: impl Into<String>,
+        contract: Contract,
+        behavior: impl NodeBehavior,
+    ) -> Self {
+        self.map.insert(
+            name.into(),
+            Component {
+                contract,
+                behavior: Arc::new(behavior),
+            },
+        );
+        self
+    }
+
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Component> {
+        self.map.get(name)
+    }
+
+    /// Contracts by component name, for [`Structure::from_ir`].
+    #[must_use]
+    pub fn catalog(&self) -> BTreeMap<String, Contract> {
+        self.map
+            .iter()
+            .map(|(name, component)| (name.clone(), component.contract.clone()))
+            .collect()
+    }
+
+    /// A node of the named component, with the component's contract.
+    #[must_use]
+    pub fn node(&self, id: impl Into<String>, component: &str) -> Option<NodeSpec> {
+        self.get(component).map(|registered| NodeSpec {
+            id: id.into(),
+            component: component.to_owned(),
+            contract: registered.contract.clone(),
+            props: serde_json::json!({}),
+        })
+    }
+
+    /// Why this node cannot run here, if it cannot.
+    pub(crate) fn check(&self, node: &NodeSpec) -> Option<PlanError> {
+        match self.get(&node.component) {
+            None => Some(PlanError::UnknownComponent {
+                node: node.id.clone(),
+                component: node.component.clone(),
+            }),
+            Some(registered) if registered.contract != node.contract => {
+                Some(PlanError::ContractMismatch {
+                    node: node.id.clone(),
+                    component: node.component.clone(),
+                })
+            }
+            Some(_) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct KernelConfig {
+    /// Directory that holds the log and the bundles.
+    pub root: PathBuf,
+    /// Number of worker threads that run activations.
+    pub workers: usize,
+    /// How long the change door waits for a touched node's current
+    /// activation, unless a submission says otherwise.
+    pub door_wait_timeout: Duration,
+}
+
+impl KernelConfig {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            workers: 4,
+            door_wait_timeout: Duration::from_secs(30),
+        }
+    }
+
+    #[must_use]
+    pub fn with_workers(mut self, workers: usize) -> Self {
+        self.workers = workers.max(1);
+        self
+    }
+
+    #[must_use]
+    pub fn with_door_wait_timeout(mut self, timeout: Duration) -> Self {
+        self.door_wait_timeout = timeout;
+        self
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum KernelError {
+    #[error(transparent)]
+    Persistence(#[from] PersistenceError),
+    #[error(transparent)]
+    Structure(#[from] StructureError),
+    #[error(transparent)]
+    Model(#[from] ModelError),
+    #[error("structure cannot run: {}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    InvalidStructure(Vec<PlanError>),
+    #[error("{0} already holds a store; recover it instead of creating a new one")]
+    AlreadyExists(PathBuf),
+    #[error("the store has a snapshot, which this kernel does not read yet")]
+    SnapshotUnsupported,
+    #[error("the store has no first bundle")]
+    MissingGenesis,
+    #[error(
+        "the bundle for version {version} is missing from the store or does not match the log"
+    )]
+    LineageBroken { version: u64 },
+    #[error("the kernel stopped after a failure: {0}")]
+    Faulted(String),
+    #[error("the kernel is shutting down")]
+    ShuttingDown,
+    #[error("could not start the effect runtime: {0}")]
+    Runtime(std::io::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    #[error("no node `{0}`")]
+    UnknownNode(String),
+    #[error("node `{node}` does not accept `{message_type}` from outside")]
+    NotAcceptedFromOutside { node: String, message_type: String },
+    #[error(transparent)]
+    Kernel(#[from] KernelError),
+}
+
+pub(crate) struct Inner {
+    pub model: Model,
+    /// Nodes with an activation in progress.
+    pub running: HashSet<String>,
+    /// Nodes whose mailboxes the change door is holding.
+    pub held: HashSet<String>,
+    ready: VecDeque<String>,
+    queued: HashSet<String>,
+    pub shutdown: bool,
+    pub fault: Option<String>,
+}
+
+impl Inner {
+    fn runnable(&self, node: &str) -> bool {
+        !self.running.contains(node)
+            && !self.held.contains(node)
+            && self.model.structure().nodes.contains_key(node)
+            && self
+                .model
+                .mailbox(node)
+                .is_some_and(|mail| !mail.is_empty())
+    }
+
+    /// Put a node on the run queue if it has mail and nothing stops it.
+    pub fn make_ready(&mut self, node: &str) {
+        if !self.queued.contains(node) && self.runnable(node) {
+            self.queued.insert(node.to_owned());
+            self.ready.push_back(node.to_owned());
+        }
+    }
+
+    fn next_ready(&mut self) -> Option<String> {
+        while let Some(node) = self.ready.pop_front() {
+            self.queued.remove(&node);
+            // The entry may be stale: the node may have been held, removed
+            // or emptied since it was queued.
+            if self.runnable(&node) {
+                return Some(node);
+            }
+        }
+        None
+    }
+
+    fn idle(&self) -> bool {
+        self.running.is_empty()
+            && self.model.pending_effects().is_empty()
+            && !self
+                .model
+                .nodes_with_mail()
+                .any(|node| self.model.structure().nodes.contains_key(node))
+    }
+
+    pub fn check_alive(&self) -> Result<(), KernelError> {
+        if let Some(fault) = &self.fault {
+            return Err(KernelError::Faulted(fault.clone()));
+        }
+        if self.shutdown {
+            return Err(KernelError::ShuttingDown);
+        }
+        Ok(())
+    }
+}
+
+struct Job {
+    node: NodeSpec,
+    structure: Arc<Structure>,
+    input: DurableMessage,
+    state: BTreeMap<String, serde_json::Value>,
+    behavior: Option<Arc<dyn NodeBehavior>>,
+}
+
+pub(crate) struct Shared {
+    pub engine: Arc<LocalPersistence>,
+    pub fencing: u64,
+    pub components: Components,
+    adapters: EffectAdapterRegistry,
+    pub inner: Mutex<Inner>,
+    /// Signalled whenever the model or the scheduling flags change.
+    pub changed: Condvar,
+    /// Serialises structural changes.
+    pub door: Mutex<()>,
+    pub door_wait_timeout: Duration,
+    effects: tokio::runtime::Handle,
+}
+
+impl Shared {
+    /// Append one record and apply it. The caller holds the lock, so the
+    /// log order is the order records take effect.
+    pub fn commit(
+        &self,
+        inner: &mut Inner,
+        record: RuntimeRecordV1,
+    ) -> Result<Applied, KernelError> {
+        inner.check_alive()?;
+        let committed = futures::executor::block_on(
+            self.engine
+                .commit(self.fencing, std::slice::from_ref(&record)),
+        );
+        let applied = match committed {
+            Ok(_) => inner.model.apply(&record).map_err(KernelError::from),
+            Err(error) => Err(KernelError::from(error)),
+        };
+        match applied {
+            Ok(applied) => {
+                for node in &applied.delivered_to {
+                    inner.make_ready(node);
+                }
+                self.changed.notify_all();
+                Ok(applied)
+            }
+            Err(error) => {
+                // The log and the model can no longer be trusted to agree.
+                // Stop rather than continue on a guess.
+                tracing::error!(%error, "kernel stopping: a record could not be committed");
+                inner.fault = Some(error.to_string());
+                inner.shutdown = true;
+                self.changed.notify_all();
+                Err(error)
+            }
+        }
+    }
+
+    fn start_activation(&self, inner: &mut Inner) -> Option<Job> {
+        let node_id = inner.next_ready()?;
+        let structure = Arc::clone(inner.model.structure());
+        let node = structure.nodes.get(&node_id)?.clone();
+        let input = inner.model.mailbox(&node_id)?.front()?.clone();
+        let state = inner.model.node_state(&node_id);
+        let behavior = self
+            .components
+            .get(&node.component)
+            .map(|component| Arc::clone(&component.behavior));
+        inner.running.insert(node_id);
+        Some(Job {
+            node,
+            structure,
+            input,
+            state,
+            behavior,
+        })
+    }
+
+    fn run_handler(&self, job: &Job) -> Result<ActivationOutput, String> {
+        let Some(behavior) = &job.behavior else {
+            return Err(format!(
+                "component `{}` is not registered",
+                job.node.component
+            ));
+        };
+        let incoming = Incoming {
+            id: job.input.id.clone(),
+            run_id: job.input.run_id.clone(),
+            from: job.input.from.clone(),
+            message_type: job.input.message_type.clone(),
+            payload: job.input.payload.clone(),
+        };
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let mut ctx = ActivationCtx::new(
+                &job.node,
+                &job.structure,
+                &self.adapters,
+                &job.input,
+                job.state.clone(),
+            );
+            behavior
+                .handle(&mut ctx, &incoming)
+                .map(|()| ctx.finish())
+                .map_err(|error| error.to_string())
+        }));
+        match result {
+            Ok(outcome) => outcome,
+            Err(panic) => Err(panic
+                .downcast_ref::<&'static str>()
+                .map(|text| (*text).to_owned())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "handler panicked".to_owned())),
+        }
+    }
+
+    fn finish_activation(self: &Arc<Self>, job: Job, outcome: Result<ActivationOutput, String>) {
+        let mut inner = self.inner.lock();
+        let run_id = job.input.run_id.clone();
+        let record = match outcome {
+            Ok(output) => {
+                let emitted = i64::try_from(output.emitted.len()).unwrap_or(i64::MAX);
+                let effects = i64::try_from(output.effects.len()).unwrap_or(i64::MAX);
+                RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+                    resulting_status: inner
+                        .model
+                        .status_after(&run_id, emitted - 1, effects, None),
+                    run_id,
+                    attempt_id: job.input.attempt_id.clone(),
+                    input_message_id: job.input.id.clone(),
+                    state_writes: output
+                        .state_writes
+                        .into_iter()
+                        .map(|(key, value)| DurableStateWrite {
+                            node_id: job.node.id.clone(),
+                            key,
+                            value,
+                        })
+                        .collect(),
+                    emitted_messages: output.emitted,
+                    timers_scheduled: Vec::new(),
+                    timers_cancelled: Vec::new(),
+                    effect_intents: output.effects,
+                    artifacts: Vec::new(),
+                    blocked_emits: output.blocked,
+                })
+            }
+            // A failed handler commits nothing it did. Its input is
+            // dead-lettered so the failure is visible and the node moves on.
+            Err(reason) => RuntimeRecordV1::MessageDeadLettered {
+                resulting_status: inner
+                    .model
+                    .status_after(&run_id, -1, 0, Some(RunStatus::Failed)),
+                message_id: job.input.id.clone(),
+                run_id,
+                node_id: job.node.id.clone(),
+                reason: format!("handler failed: {reason}"),
+                dead_lettered_at_ms: unix_time_ms(),
+            },
+        };
+        let committed = self.commit(&mut inner, record);
+        inner.running.remove(&job.node.id);
+        inner.make_ready(&job.node.id);
+        self.changed.notify_all();
+        drop(inner);
+        if let Ok(applied) = committed {
+            for intent in applied.new_effects {
+                self.spawn_effect(intent, false);
+            }
+        }
+    }
+
+    /// Run one effect off the worker pool. Many run at once; a slow adapter
+    /// delays only its own result.
+    fn spawn_effect(self: &Arc<Self>, intent: EffectIntent, already_dispatched: bool) {
+        let shared = Arc::clone(self);
+        self.effects.spawn(async move {
+            if !already_dispatched {
+                // The dispatch record must be durable before the adapter is
+                // called, so that a crash in between is known to be ambiguous.
+                let recorded = tokio::task::block_in_place(|| {
+                    let mut inner = shared.inner.lock();
+                    shared
+                        .commit(
+                            &mut inner,
+                            RuntimeRecordV1::EffectDispatched {
+                                effect_id: intent.id.clone(),
+                                dispatched_at_ms: unix_time_ms(),
+                            },
+                        )
+                        .is_ok()
+                });
+                if !recorded {
+                    return;
+                }
+            }
+            let result = match shared.adapters.get(&intent.adapter) {
+                Some(adapter) => {
+                    adapter
+                        .execute(&intent.id, &intent.operation, &intent.input)
+                        .await
+                }
+                None => Err(EffectAdapterError::NotRegistered(intent.adapter.clone())),
+            };
+            tokio::task::block_in_place(|| shared.complete_effect(&intent, result));
+        });
+    }
+
+    fn complete_effect(
+        &self,
+        intent: &EffectIntent,
+        result: Result<serde_json::Value, EffectAdapterError>,
+    ) {
+        let (outcome, message_type, payload) = match result {
+            Ok(value) => (
+                EffectOutcome::Succeeded(value.clone()),
+                intent.result_type.clone(),
+                value,
+            ),
+            Err(error) => (
+                EffectOutcome::Failed {
+                    code: "adapter_error".into(),
+                    message: error.to_string(),
+                },
+                intent.error_type.clone(),
+                serde_json::json!({ "error": error.to_string() }),
+            ),
+        };
+        // The result travels on a system route: no edge, but the node must
+        // still accept the type.
+        let message = DurableMessage {
+            id: MessageId::new(),
+            run_id: intent.run_id.clone(),
+            attempt_id: intent.attempt_id.clone(),
+            correlation_id: correlation_for(&intent.run_id),
+            from: EFFECT.to_owned(),
+            to: intent.node_id.clone(),
+            message_type,
+            payload,
+            ttl: DEFAULT_HOP_LIMIT,
+            created_at_ms: unix_time_ms(),
+            direct: false,
+        };
+        let mut inner = self.inner.lock();
+        let completed = self.commit(
+            &mut inner,
+            RuntimeRecordV1::EffectCompleted {
+                effect_id: intent.id.clone(),
+                outcome,
+                result_message: Some(message.clone()),
+                completed_at_ms: unix_time_ms(),
+            },
+        );
+        if completed.is_ok() {
+            // Ignoring the error is right: commit has already stopped the
+            // kernel and recorded why.
+            let _ = self.dead_letter_if_undeliverable(&mut inner, &message);
+        }
+    }
+
+    /// Dead-letter a message whose target is gone or no longer accepts it.
+    fn dead_letter_if_undeliverable(
+        &self,
+        inner: &mut Inner,
+        message: &DurableMessage,
+    ) -> Result<bool, KernelError> {
+        let reason = match inner.model.structure().nodes.get(&message.to) {
+            None => format!("node `{}` no longer exists", message.to),
+            Some(node) if !node.contract.accepts.contains(&message.message_type) => format!(
+                "node `{}` does not accept `{}`",
+                message.to, message.message_type
+            ),
+            Some(_) => return Ok(false),
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::MessageDeadLettered {
+                resulting_status: inner.model.status_after(
+                    &message.run_id,
+                    -1,
+                    0,
+                    Some(RunStatus::Failed),
+                ),
+                message_id: message.id.clone(),
+                run_id: message.run_id.clone(),
+                node_id: message.to.clone(),
+                reason,
+                dead_lettered_at_ms: unix_time_ms(),
+            },
+        )?;
+        Ok(true)
+    }
+}
+
+fn worker_loop(shared: &Arc<Shared>) {
+    loop {
+        let job = {
+            let mut inner = shared.inner.lock();
+            loop {
+                if inner.shutdown {
+                    return;
+                }
+                if let Some(job) = shared.start_activation(&mut inner) {
+                    break job;
+                }
+                shared.changed.wait(&mut inner);
+            }
+        };
+        // The handler runs with no lock held. However long it takes, only
+        // this node's mail waits.
+        let outcome = shared.run_handler(&job);
+        shared.finish_activation(job, outcome);
+    }
+}
+
+pub struct Kernel {
+    shared: Arc<Shared>,
+    workers: Vec<JoinHandle<()>>,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Kernel {
+    /// Start a new store at `config.root` with `genesis` as version 1.
+    pub fn create(
+        config: &KernelConfig,
+        components: Components,
+        adapters: EffectAdapterRegistry,
+        genesis: Structure,
+    ) -> Result<Self, KernelError> {
+        let bundles = config.root.join("bundles");
+        if bundles
+            .read_dir()
+            .is_ok_and(|mut entries| entries.next().is_some())
+        {
+            return Err(KernelError::AlreadyExists(config.root.clone()));
+        }
+        check_runnable(&genesis, &components)?;
+        let deployment_id = DeploymentId::new();
+        let bundle = genesis.to_bundle(deployment_id.clone());
+        let engine =
+            LocalPersistence::open(LocalConfig::new(&config.root, deployment_id, bundle.digest))?;
+        futures::executor::block_on(engine.put_bundle(&bundle))?;
+        Self::start(
+            config,
+            engine,
+            1,
+            components,
+            adapters,
+            Model::genesis(genesis),
+        )
+    }
+
+    /// Reopen the store at `config.root` and rebuild everything from its log.
+    pub fn recover(
+        config: &KernelConfig,
+        components: Components,
+        adapters: EffectAdapterRegistry,
+    ) -> Result<Self, KernelError> {
+        let store = LocalConfig::discover(&config.root)?;
+        let fencing = store.fencing_token;
+        let engine = LocalPersistence::open(store)?;
+        if futures::executor::block_on(engine.read_snapshot())?.is_some() {
+            return Err(KernelError::SnapshotUnsupported);
+        }
+        let genesis = futures::executor::block_on(engine.read_bundle())?
+            .ok_or(KernelError::MissingGenesis)?;
+        let mut model = Model::genesis(Structure::from_bundle(&genesis)?);
+        for record in futures::executor::block_on(engine.replay(0))? {
+            model.apply(&record)?;
+        }
+        // The lineage must hold the structure the log arrived at.
+        let stored = futures::executor::block_on(engine.read_bundle_by_digest(model.digest()))?
+            .map(|bundle| Structure::from_bundle(&bundle))
+            .transpose()?;
+        if stored.as_ref() != Some(&**model.structure()) {
+            return Err(KernelError::LineageBroken {
+                version: model.version(),
+            });
+        }
+        check_runnable(model.structure(), &components)?;
+        Self::start(config, engine, fencing, components, adapters, model)
+    }
+
+    fn start(
+        config: &KernelConfig,
+        engine: LocalPersistence,
+        fencing: u64,
+        components: Components,
+        adapters: EffectAdapterRegistry,
+        model: Model,
+    ) -> Result<Self, KernelError> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("grx-kernel-effects")
+            .enable_all()
+            .build()
+            .map_err(KernelError::Runtime)?;
+        let shared = Arc::new(Shared {
+            engine: Arc::new(engine),
+            fencing,
+            components,
+            adapters,
+            inner: Mutex::new(Inner {
+                model,
+                running: HashSet::new(),
+                held: HashSet::new(),
+                ready: VecDeque::new(),
+                queued: HashSet::new(),
+                shutdown: false,
+                fault: None,
+            }),
+            changed: Condvar::new(),
+            door: Mutex::new(()),
+            door_wait_timeout: config.door_wait_timeout,
+            effects: runtime.handle().clone(),
+        });
+        shared.resume()?;
+        let workers = (0..config.workers.max(1))
+            .map(|index| {
+                let shared = Arc::clone(&shared);
+                std::thread::Builder::new()
+                    .name(format!("grx-kernel-worker-{index}"))
+                    .spawn(move || worker_loop(&shared))
+                    .map_err(KernelError::Runtime)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Self {
+            shared,
+            workers,
+            runtime: Some(runtime),
+        })
+    }
+
+    /// Send a message in from outside. This starts a run, which ends when
+    /// nothing it caused is left undelivered or unfinished.
+    pub fn send(
+        &self,
+        target: &str,
+        message_type: &str,
+        payload: serde_json::Value,
+    ) -> Result<RunId, SendError> {
+        let mut inner = self.shared.inner.lock();
+        inner.check_alive()?;
+        let node = inner
+            .model
+            .structure()
+            .nodes
+            .get(target)
+            .ok_or_else(|| SendError::UnknownNode(target.to_owned()))?;
+        if !node.contract.accepts_external.contains(message_type) {
+            return Err(SendError::NotAcceptedFromOutside {
+                node: target.to_owned(),
+                message_type: message_type.to_owned(),
+            });
+        }
+        let run_id = RunId::new();
+        let message = DurableMessage {
+            id: MessageId::new(),
+            run_id: run_id.clone(),
+            attempt_id: AttemptId::new(),
+            correlation_id: correlation_for(&run_id),
+            from: INGRESS.to_owned(),
+            to: target.to_owned(),
+            message_type: message_type.to_owned(),
+            payload,
+            ttl: DEFAULT_HOP_LIMIT,
+            created_at_ms: unix_time_ms(),
+            direct: false,
+        };
+        self.shared
+            .commit(&mut inner, RuntimeRecordV1::MessageEnqueued(message))?;
+        Ok(run_id)
+    }
+
+    /// The one way to change the structure.
+    #[must_use]
+    pub fn door(&self) -> ChangeDoor {
+        ChangeDoor::new(Arc::clone(&self.shared))
+    }
+
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        self.shared.inner.lock().model.version()
+    }
+
+    #[must_use]
+    pub fn digest(&self) -> DeploymentDigest {
+        self.shared.inner.lock().model.digest()
+    }
+
+    #[must_use]
+    pub fn structure(&self) -> Arc<Structure> {
+        Arc::clone(self.shared.inner.lock().model.structure())
+    }
+
+    #[must_use]
+    pub fn history(&self) -> Vec<VersionEntry> {
+        self.shared.inner.lock().model.history().to_vec()
+    }
+
+    #[must_use]
+    pub fn state(&self, node: &str, key: &str) -> Option<serde_json::Value> {
+        self.shared.inner.lock().model.node_state(node).remove(key)
+    }
+
+    #[must_use]
+    pub fn run_status(&self, run: &RunId) -> Option<RunStatus> {
+        self.shared.inner.lock().model.run_status(run)
+    }
+
+    #[must_use]
+    pub fn dead_letters(&self) -> Vec<DeadLetter> {
+        self.shared.inner.lock().model.dead_letters().to_vec()
+    }
+
+    /// Number of messages waiting for a node.
+    #[must_use]
+    pub fn mailbox_len(&self, node: &str) -> usize {
+        self.shared
+            .inner
+            .lock()
+            .model
+            .mailbox(node)
+            .map_or(0, VecDeque::len)
+    }
+
+    /// Whether a node has an activation in progress right now.
+    #[must_use]
+    pub fn is_running(&self, node: &str) -> bool {
+        self.shared.inner.lock().running.contains(node)
+    }
+
+    /// Why the kernel stopped, if it stopped on a failure.
+    #[must_use]
+    pub fn fault(&self) -> Option<String> {
+        self.shared.inner.lock().fault.clone()
+    }
+
+    /// Every record in the log, in order.
+    pub fn log(&self) -> Result<Vec<RuntimeRecordV1>, KernelError> {
+        Ok(futures::executor::block_on(self.shared.engine.replay(0))?)
+    }
+
+    /// Block until `condition` holds for the model, or the timeout passes.
+    /// Returns whether it held.
+    pub fn wait_until(&self, timeout: Duration, mut condition: impl FnMut(&Model) -> bool) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut inner = self.shared.inner.lock();
+        loop {
+            if condition(&inner.model) {
+                return true;
+            }
+            if inner.shutdown
+                || self
+                    .shared
+                    .changed
+                    .wait_until(&mut inner, deadline)
+                    .timed_out()
+            {
+                return condition(&inner.model);
+            }
+        }
+    }
+
+    /// Block until no node has mail, no activation is running and no effect
+    /// is unfinished, or the timeout passes. Returns whether it got there.
+    pub fn wait_idle(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        let mut inner = self.shared.inner.lock();
+        loop {
+            if inner.idle() {
+                return true;
+            }
+            if inner.shutdown
+                || self
+                    .shared
+                    .changed
+                    .wait_until(&mut inner, deadline)
+                    .timed_out()
+            {
+                return inner.idle();
+            }
+        }
+    }
+
+    /// Stop the workers after their current activation and release the store.
+    pub fn shutdown(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        {
+            let mut inner = self.shared.inner.lock();
+            inner.shutdown = true;
+            self.shared.changed.notify_all();
+        }
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
+        }
+        if let Some(runtime) = self.runtime.take() {
+            // Effects still in flight are abandoned. Their intents are in
+            // the log, so recovery picks them up.
+            runtime.shutdown_background();
+        }
+    }
+}
+
+impl Drop for Kernel {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Shared {
+    /// Bring a freshly built model to a runnable state: settle anything a
+    /// crash left half done, then queue every node that has mail.
+    fn resume(self: &Arc<Self>) -> Result<(), KernelError> {
+        let mut inner = self.inner.lock();
+
+        // Mail for a node that no longer exists: an effect result that was
+        // recorded just before a crash, with its dead letter not yet written.
+        let stranded: Vec<DurableMessage> = inner
+            .model
+            .nodes_with_mail()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+            .iter()
+            .filter_map(|node| inner.model.mailbox(node))
+            .flatten()
+            .cloned()
+            .collect();
+        for message in &stranded {
+            self.dead_letter_if_undeliverable(&mut inner, message)?;
+        }
+
+        // Effects with no completion record. One that was dispatched may or
+        // may not have happened.
+        let pending: Vec<_> = inner.model.pending_effects().values().cloned().collect();
+        for effect in pending {
+            if effect.dispatched && effect.intent.replay_policy == ReplayPolicy::NonReplayable {
+                self.commit(
+                    &mut inner,
+                    RuntimeRecordV1::EffectCompleted {
+                        effect_id: effect.intent.id.clone(),
+                        outcome: EffectOutcome::Indeterminate,
+                        result_message: None,
+                        completed_at_ms: unix_time_ms(),
+                    },
+                )?;
+            } else {
+                // Idempotent: call again with the same effect id.
+                self.spawn_effect(effect.intent, effect.dispatched);
+            }
+        }
+
+        let waiting: Vec<String> = inner.model.nodes_with_mail().map(str::to_owned).collect();
+        for node in waiting {
+            inner.make_ready(&node);
+        }
+        Ok(())
+    }
+}
+
+/// A structure can run when it is valid and every node's component is
+/// registered with the contract the node declares.
+fn check_runnable(structure: &Structure, components: &Components) -> Result<(), KernelError> {
+    let mut errors: Vec<PlanError> = structure
+        .validate()
+        .into_iter()
+        .map(PlanError::Invalid)
+        .collect();
+    errors.extend(
+        structure
+            .nodes
+            .values()
+            .filter_map(|node| components.check(node)),
+    );
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(KernelError::InvalidStructure(errors))
+    }
+}

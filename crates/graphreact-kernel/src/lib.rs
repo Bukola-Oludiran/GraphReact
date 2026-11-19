@@ -3,11 +3,31 @@
 //! One append-only log is the source of truth for both the work and the
 //! structure. See `docs/kernel/` for the design and the decisions behind
 //! this slice.
+//!
+//! - [`structure`]: nodes, contracts and directed, typed edges.
+//! - [`changeset`]: structural operations, plans and inverses.
+//! - [`model`]: everything the kernel knows, as a fold over the log.
+//! - [`activation`]: what a node's handler sees.
+//! - [`kernel`]: mailboxes, workers, effects and recovery.
+//! - [`door`]: the one way the structure changes.
 
+pub mod activation;
 pub mod changeset;
+pub mod door;
+pub mod kernel;
+pub mod model;
 pub mod structure;
 
+pub use activation::{
+    ActivationCtx, EffectRequest, EffectRequestError, HandlerError, Incoming, NodeBehavior,
+};
 pub use changeset::{apply_ops, plan, Changeset, Op, Plan, PlanError};
+pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
+pub use kernel::{
+    Component, Components, Kernel, KernelConfig, KernelError, SendError, DEFAULT_HOP_LIMIT, EFFECT,
+    INGRESS,
+};
+pub use model::{DeadLetter, Model, ModelError, VersionEntry, GENESIS_VERSION};
 pub use structure::{
     Contract, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError, ValidationError,
 };
