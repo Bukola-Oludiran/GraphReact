@@ -12,7 +12,9 @@ use graphreact_kernel::{
     HandlerError, Incoming, Kernel, KernelConfig, PlanError, Structure, Submission,
     ValidationError, ValidationWarning,
 };
-use graphreact_persistence::{RunStatus, RuntimeRecordV1, StructureChange};
+use graphreact_persistence::{
+    ConsentGround, Party, RefusalKind, RunStatus, RuntimeRecordV1, StructureChange,
+};
 use serde_json::{json, Value};
 use support::{
     bump, counter, insert_reviewer, registry, shipped, shop, shop_floor, Gate, RecordingAdapter,
@@ -159,6 +161,14 @@ fn a_reviewer_is_added_while_the_builder_is_mid_activation_and_others_keep_worki
     assert_eq!(recorded[0].digest_before, first_digest);
     assert_eq!(recorded[0].digest_after, receipt.digest);
     assert_eq!(recorded[0].reverts, None);
+    // It says who asked, and on what ground each end of each new edge
+    // was allowed. The host asked, so every end is by authority.
+    assert_eq!(recorded[0].requested_by, Party::Host);
+    assert_eq!(recorded[0].edge_grounds.len(), 4);
+    assert!(recorded[0]
+        .edge_grounds
+        .iter()
+        .all(|ground| ground.ground == ConsentGround::Authority));
 }
 
 #[test]
@@ -608,4 +618,56 @@ fn a_change_that_leaves_an_emit_without_a_recipient_commits_with_a_warning_and_t
         "no edge from `talker` carries `note`"
     );
     assert!(kernel.dead_letters().is_empty());
+}
+
+#[test]
+fn a_new_node_the_host_asks_for_cannot_be_charged_to_another_funder() {
+    let gate = Gate::default();
+    gate.open();
+    let components = shop(gate.clone(), gate);
+    let mut structure = shop_floor(&components);
+    structure.nodes.get_mut("builder").unwrap().budget = 3;
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components.clone(),
+        registry(Arc::new(RecordingAdapter::default())),
+        structure,
+    )
+    .unwrap();
+
+    // The structure would be valid: the builder could pay. But a new node
+    // is funded by whoever asks for it, and the host is asking.
+    let spare = components
+        .node("spare", "Ticker")
+        .unwrap()
+        .funded_by("builder");
+    let outcome = kernel.door().submit(Submission::new(
+        Changeset::new().add_node(spare.clone()),
+        "test",
+        "spend the builder's budget",
+    ));
+    let Err(ChangeError::Refused(refusals)) = outcome else {
+        panic!("expected a refusal, got {outcome:?}");
+    };
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].kind, RefusalKind::NoAuthority);
+    assert_eq!(kernel.version(), 1);
+    assert!(
+        kernel.log().unwrap().is_empty(),
+        "nothing is written for the host"
+    );
+
+    // Funded by the host, it goes through.
+    let mut hosted = spare;
+    hosted.funder = None;
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().add_node(hosted),
+            "test",
+            "the host pays",
+        ))
+        .unwrap();
+    assert_eq!(receipt.version, 2);
 }

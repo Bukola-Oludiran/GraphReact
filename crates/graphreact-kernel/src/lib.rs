@@ -6,12 +6,14 @@
 //!
 //! - [`structure`]: nodes, contracts and directed, typed edges.
 //! - [`changeset`]: structural operations, plans and inverses.
+//! - [`authority`]: who may make a change: authority from funding, or consent.
 //! - [`model`]: everything the kernel knows, as a fold over the log.
 //! - [`activation`]: what a node's handler sees.
 //! - [`kernel`]: mailboxes, workers, effects and recovery.
 //! - [`door`]: the one way the structure changes.
 
 pub mod activation;
+pub mod authority;
 pub mod changeset;
 pub mod door;
 pub mod kernel;
@@ -21,6 +23,7 @@ pub mod structure;
 pub use activation::{
     ActivationCtx, EffectRequest, EffectRequestError, HandlerError, Incoming, NodeBehavior,
 };
+pub use authority::{authorize, Refusal};
 pub use changeset::{apply_ops, plan, Changeset, Op, Plan, PlanError};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{

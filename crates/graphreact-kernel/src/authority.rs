@@ -1,0 +1,471 @@
+//! Who may make a change.
+//!
+//! Authority comes from funding: a node has it over itself and over
+//! everything it funded, and the host has it over everything. Where the
+//! requester has no authority over one end of a new edge, that end's
+//! contract has to consent, per message type.
+//!
+//! [`authorize`] is a pure function of the base structure, the plan and
+//! who is asking. The door calls it for every submission.
+
+use graphreact_persistence::{ConsentGround, EdgeEnd, EdgeGround, Party, RefusalKind};
+
+use crate::changeset::{Op, Plan};
+use crate::structure::{Consent, EdgeSpec, NodeSpec, Structure};
+
+/// Why a change is not allowed, however valid it is.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{detail}")]
+pub struct Refusal {
+    pub kind: RefusalKind,
+    pub detail: String,
+}
+
+impl Refusal {
+    fn new(kind: RefusalKind, detail: String) -> Self {
+        Self { kind, detail }
+    }
+}
+
+/// Whether one end of `edge` consents to it, by the rules in its contract.
+///
+/// `end` is the node being asked and `other` the node at the other end.
+/// Every type the edge carries has to be consented to.
+fn consent(
+    edge: &EdgeSpec,
+    which: EdgeEnd,
+    end: &NodeSpec,
+    other: &NodeSpec,
+) -> Result<(), Vec<Refusal>> {
+    let (declared, doing) = match which {
+        EdgeEnd::Source => (&end.contract.consent_to_emit, "emitting"),
+        EdgeEnd::Target => (&end.contract.consent_to_accept, "accepting"),
+    };
+    let mut refusals = Vec::new();
+    for message_type in &edge.carries {
+        match declared.get(message_type).unwrap_or(&Consent::Refuse) {
+            Consent::Accept { component: None } => {}
+            Consent::Accept {
+                component: Some(component),
+            } if *component == other.component => {}
+            Consent::Accept {
+                component: Some(component),
+            } => refusals.push(Refusal::new(
+                RefusalKind::ConsentRefused,
+                format!(
+                    "`{}` consents to {doing} `{message_type}` only with component `{component}`; `{}` is a `{}`",
+                    end.id, other.id, other.component
+                ),
+            )),
+            Consent::AskMe => refusals.push(Refusal::new(
+                RefusalKind::NeedsHandshake,
+                format!(
+                    "`{}` asks to be consulted before {doing} `{message_type}`, and the handshake that would ask it is not built",
+                    end.id
+                ),
+            )),
+            Consent::Refuse => refusals.push(Refusal::new(
+                RefusalKind::ConsentRefused,
+                format!(
+                    "`{}` does not consent to {doing} `{message_type}` on an edge with `{}`",
+                    end.id, other.id
+                ),
+            )),
+        }
+    }
+    if refusals.is_empty() {
+        Ok(())
+    } else {
+        Err(refusals)
+    }
+}
+
+/// Check that `requester` may make the planned change.
+///
+/// `restoring` is true for a revert, where a node being added back keeps
+/// the funder recorded for it.
+///
+/// On success, returns why each end of each added edge was allowed.
+pub fn authorize(
+    base: &Structure,
+    planned: &Plan,
+    requester: &Party,
+    restoring: bool,
+) -> Result<Vec<EdgeGround>, Vec<Refusal>> {
+    let mut grounds = Vec::new();
+    let mut refusals = Vec::new();
+    let no_authority = |detail: String| Refusal::new(RefusalKind::NoAuthority, detail);
+
+    for op in &planned.ops {
+        match op {
+            Op::AddNode { node } => {
+                // A new node is funded by whoever asks for it.
+                let expected = match requester {
+                    Party::Host => None,
+                    Party::Node(id) => Some(id.as_str()),
+                };
+                if !restoring && node.funder.as_deref() != expected {
+                    refusals.push(no_authority(format!(
+                        "a new node is funded by whoever asks for it: `{}` names {} as its funder, and {requester} is asking",
+                        node.id,
+                        node.funder
+                            .as_ref()
+                            .map_or_else(|| "the host".to_owned(), |id| format!("`{id}`")),
+                    )));
+                }
+            }
+            Op::RemoveNode { id } => {
+                if !base.has_authority(requester, id) {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over `{id}` and cannot remove it"
+                    )));
+                }
+            }
+            Op::RemoveEdge { edge } => {
+                // Authority over either end is enough. Each end has it
+                // over itself.
+                if !base.has_authority(requester, &edge.source)
+                    && !base.has_authority(requester, &edge.target)
+                {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over either end of the edge {} -> {} ({})",
+                        edge.source, edge.target, edge.kind
+                    )));
+                }
+            }
+            Op::AddEdge { edge } => {
+                // Each end needs the requester's authority over it, or its
+                // own consent. A node added by this change is looked up in
+                // the target, where its funder is known.
+                let ends = [
+                    (EdgeEnd::Source, &edge.source, &edge.target),
+                    (EdgeEnd::Target, &edge.target, &edge.source),
+                ];
+                for (which, end_id, other_id) in ends {
+                    let ground = if planned.target.has_authority(requester, end_id) {
+                        ConsentGround::Authority
+                    } else {
+                        let (Some(end), Some(other)) = (
+                            planned.target.nodes.get(end_id),
+                            planned.target.nodes.get(other_id),
+                        ) else {
+                            // The plan already reports the missing node.
+                            continue;
+                        };
+                        match consent(edge, which, end, other) {
+                            Ok(()) => ConsentGround::Rule,
+                            Err(refused) => {
+                                refusals.extend(refused);
+                                continue;
+                            }
+                        }
+                    };
+                    grounds.push(EdgeGround {
+                        source: edge.source.clone(),
+                        target: edge.target.clone(),
+                        kind: edge.kind.clone(),
+                        end: which,
+                        ground,
+                    });
+                }
+            }
+        }
+    }
+    if refusals.is_empty() {
+        Ok(grounds)
+    } else {
+        Err(refusals)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::changeset::{plan, Changeset};
+    use crate::structure::fixtures::*;
+    use crate::structure::Contract;
+
+    fn node_party(id: &str) -> Party {
+        Party::Node(id.to_owned())
+    }
+
+    /// The shipper, with a given answer to an edge that brings drafts in.
+    fn shipper_consenting(consent: Consent) -> NodeSpec {
+        let mut shipper = shipper();
+        shipper.contract = shipper.contract.consent_to_accept("draft", consent);
+        shipper
+    }
+
+    fn shop(shipper: NodeSpec) -> Structure {
+        Structure::new()
+            .with_node(builder().with_budget(5))
+            .with_node(shipper)
+            .with_edge(drafts("builder", "shipper", "handoff"))
+    }
+
+    /// The builder puts a reviewer it funds between itself and the shipper.
+    fn insert_reviewer() -> Changeset {
+        Changeset::new()
+            .add_node(reviewer().funded_by("builder"))
+            .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+            .add_edge(drafts("builder", "reviewer", "review"))
+            .add_edge(drafts("reviewer", "shipper", "handoff"))
+    }
+
+    fn check(
+        base: &Structure,
+        changeset: &Changeset,
+        requester: &Party,
+    ) -> Result<Vec<EdgeGround>, Vec<Refusal>> {
+        let planned = plan(base, 1, changeset);
+        assert_eq!(planned.errors, Vec::new(), "the change itself is valid");
+        authorize(base, &planned, requester, false)
+    }
+
+    fn kinds(result: Result<Vec<EdgeGround>, Vec<Refusal>>) -> Vec<RefusalKind> {
+        result
+            .unwrap_err()
+            .into_iter()
+            .map(|refusal| refusal.kind)
+            .collect()
+    }
+
+    #[test]
+    fn the_host_may_do_anything_and_every_end_is_by_authority() {
+        let base = shop(shipper());
+        let host_version = Changeset::new()
+            .add_node(reviewer())
+            .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+            .add_edge(drafts("builder", "reviewer", "review"))
+            .add_edge(drafts("reviewer", "shipper", "handoff"));
+        let grounds = check(&base, &host_version, &Party::Host).unwrap();
+        assert_eq!(grounds.len(), 4, "two ends for each of two edges");
+        assert!(grounds
+            .iter()
+            .all(|ground| ground.ground == ConsentGround::Authority));
+    }
+
+    #[test]
+    fn a_builder_inserts_a_reviewer_when_the_shipper_accepts_drafts_by_rule() {
+        let base = shop(shipper_consenting(Consent::Accept { component: None }));
+        let grounds = check(&base, &insert_reviewer(), &node_party("builder")).unwrap();
+        let ground_of = |source: &str, end: EdgeEnd| {
+            grounds
+                .iter()
+                .find(|ground| ground.source == source && ground.end == end)
+                .map(|ground| ground.ground.clone())
+        };
+        // Its own end, and both ends of the reviewer it funds: authority.
+        assert_eq!(
+            ground_of("builder", EdgeEnd::Source),
+            Some(ConsentGround::Authority)
+        );
+        assert_eq!(
+            ground_of("builder", EdgeEnd::Target),
+            Some(ConsentGround::Authority)
+        );
+        assert_eq!(
+            ground_of("reviewer", EdgeEnd::Source),
+            Some(ConsentGround::Authority)
+        );
+        // The shipper's end: its rule.
+        assert_eq!(
+            ground_of("reviewer", EdgeEnd::Target),
+            Some(ConsentGround::Rule)
+        );
+    }
+
+    #[test]
+    fn a_rule_that_names_a_component_admits_only_that_component() {
+        let only_reviewers = shipper_consenting(Consent::Accept {
+            component: Some("Reviewer".into()),
+        });
+        // The reviewer may be wired to it.
+        let base = shop(only_reviewers.clone());
+        assert!(check(&base, &insert_reviewer(), &node_party("builder")).is_ok());
+
+        // A builder may not wire itself to it directly.
+        let apart = Structure::new()
+            .with_node(builder())
+            .with_node(node("feeder", "Feeder", Contract::new().emits(["draft"])))
+            .with_node(only_reviewers)
+            .with_edge(drafts("feeder", "shipper", "handoff"));
+        let direct = Changeset::new().add_edge(drafts("builder", "shipper", "direct"));
+        let refused = check(&apart, &direct, &node_party("builder")).unwrap_err();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].kind, RefusalKind::ConsentRefused);
+        assert_eq!(
+            refused[0].detail,
+            "`shipper` consents to accepting `draft` only with component `Reviewer`; `builder` is a `Builder`"
+        );
+    }
+
+    #[test]
+    fn silence_refuses_and_ask_me_cannot_be_satisfied_yet() {
+        let silent = shop(shipper());
+        assert_eq!(
+            kinds(check(&silent, &insert_reviewer(), &node_party("builder"))),
+            vec![RefusalKind::ConsentRefused]
+        );
+
+        let asking = shop(shipper_consenting(Consent::AskMe));
+        let refused = check(&asking, &insert_reviewer(), &node_party("builder")).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::NeedsHandshake);
+        assert!(
+            refused[0]
+                .detail
+                .contains("handshake that would ask it is not built"),
+            "{}",
+            refused[0].detail
+        );
+
+        let explicit = shop(shipper_consenting(Consent::Refuse));
+        assert_eq!(
+            kinds(check(&explicit, &insert_reviewer(), &node_party("builder"))),
+            vec![RefusalKind::ConsentRefused]
+        );
+    }
+
+    #[test]
+    fn every_type_an_edge_carries_needs_consent() {
+        let mut shipper = shipper_consenting(Consent::Accept { component: None });
+        shipper.contract.accepts.insert("memo".into());
+        let mut builder = builder();
+        builder.contract.emits.insert("memo".into());
+        let apart = Structure::new()
+            .with_node(builder)
+            .with_node(node("feeder", "Feeder", Contract::new().emits(["draft"])))
+            .with_node(shipper)
+            .with_edge(drafts("feeder", "shipper", "handoff"));
+        let drafts_only = Changeset::new().add_edge(drafts("builder", "shipper", "direct"));
+        assert!(check(&apart, &drafts_only, &node_party("builder")).is_ok());
+        // The shipper accepts memos, but has not consented to an edge for them.
+        let both = Changeset::new()
+            .add_edge(EdgeSpec::new("builder", "shipper", "direct").carrying(["draft", "memo"]));
+        let refused = check(&apart, &both, &node_party("builder")).unwrap_err();
+        assert_eq!(refused.len(), 1);
+        assert!(
+            refused[0].detail.contains("`memo`"),
+            "{}",
+            refused[0].detail
+        );
+    }
+
+    #[test]
+    fn consent_is_asked_of_a_source_too_and_of_both_ends_when_a_stranger_asks() {
+        // A listener that wants the builder's drafts asks for the edge.
+        let listener = node("listener", "Listener", Contract::new().accepts(["draft"]));
+        let closed = Structure::new()
+            .with_node(builder())
+            .with_node(shipper())
+            .with_node(listener.clone())
+            .with_edge(drafts("builder", "shipper", "handoff"));
+        let pull = Changeset::new().add_edge(drafts("builder", "listener", "tap"));
+        let refused = check(&closed, &pull, &node_party("listener")).unwrap_err();
+        assert_eq!(
+            refused[0].detail,
+            "`builder` does not consent to emitting `draft` on an edge with `listener`"
+        );
+
+        let mut open_builder = builder();
+        open_builder.contract = open_builder
+            .contract
+            .consent_to_emit("draft", Consent::Accept { component: None });
+        let open = Structure::new()
+            .with_node(open_builder)
+            .with_node(shipper())
+            .with_node(listener)
+            .with_edge(drafts("builder", "shipper", "handoff"));
+        let grounds = check(&open, &pull, &node_party("listener")).unwrap();
+        assert_eq!(grounds[0].end, EdgeEnd::Source);
+        assert_eq!(grounds[0].ground, ConsentGround::Rule);
+        assert_eq!(grounds[1].ground, ConsentGround::Authority);
+
+        // The shipper has authority over neither end. The builder consents
+        // to emitting; the listener has not consented to accepting.
+        let refused = check(&open, &pull, &node_party("shipper")).unwrap_err();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(
+            refused[0].detail,
+            "`listener` does not consent to accepting `draft` on an edge with `builder`"
+        );
+    }
+
+    #[test]
+    fn removing_an_edge_needs_authority_over_either_end() {
+        let base = shop(shipper()).with_node(node("stranger", "Stranger", Contract::new()));
+        let cut = Changeset::new()
+            .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+            // Keep the shipper fed, so the change stays valid.
+            .add_node(node("feeder", "Feeder", Contract::new().emits(["draft"])))
+            .add_edge(drafts("feeder", "shipper", "handoff"));
+        let planned = plan(&base, 1, &cut);
+        assert_eq!(planned.errors, Vec::new());
+        let removal_refused = |requester: &Party| {
+            authorize(&base, &planned, requester, false)
+                .err()
+                .unwrap_or_default()
+                .iter()
+                .any(|refusal| refusal.detail.contains("no authority over either end"))
+        };
+        assert!(!removal_refused(&Party::Host));
+        assert!(!removal_refused(&node_party("builder")), "the source end");
+        assert!(!removal_refused(&node_party("shipper")), "the target end");
+        assert!(removal_refused(&node_party("stranger")));
+    }
+
+    #[test]
+    fn removing_a_node_needs_authority_over_it() {
+        let plain = |id: &str| node(id, "Plain", Contract::new());
+        let base = Structure::new()
+            .with_node(plain("top").with_budget(4))
+            .with_node(plain("mid").funded_by("top").with_budget(1))
+            .with_node(plain("leaf").funded_by("mid"))
+            .with_node(plain("stranger"));
+        let remove_leaf = plan(&base, 1, &Changeset::new().remove_node("leaf"));
+        assert_eq!(remove_leaf.errors, Vec::new());
+        for allowed in [
+            Party::Host,
+            node_party("leaf"),
+            node_party("mid"),
+            node_party("top"),
+        ] {
+            assert!(
+                authorize(&base, &remove_leaf, &allowed, false).is_ok(),
+                "{allowed} may remove leaf"
+            );
+        }
+        assert_eq!(
+            kinds(authorize(
+                &base,
+                &remove_leaf,
+                &node_party("stranger"),
+                false
+            )),
+            vec![RefusalKind::NoAuthority]
+        );
+    }
+
+    #[test]
+    fn a_new_node_is_funded_by_whoever_asks_and_a_restored_one_by_its_recorded_funder() {
+        let base = shop(shipper());
+        let spare = |funder: Option<&str>| {
+            let mut spare = node("spare", "Spare", Contract::new());
+            spare.funder = funder.map(str::to_owned);
+            Changeset::new().add_node(spare)
+        };
+        // A node asks: it must be the funder.
+        assert!(check(&base, &spare(Some("builder")), &node_party("builder")).is_ok());
+        assert_eq!(
+            kinds(check(&base, &spare(None), &node_party("builder"))),
+            vec![RefusalKind::NoAuthority]
+        );
+        // The host asks: the host is the funder.
+        assert!(check(&base, &spare(None), &Party::Host).is_ok());
+        let refused = check(&base, &spare(Some("builder")), &Party::Host).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+        // Unless the node is being restored by a revert.
+        let planned = plan(&base, 1, &spare(Some("builder")));
+        assert!(authorize(&base, &planned, &Party::Host, true).is_ok());
+    }
+}

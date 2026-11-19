@@ -1,17 +1,15 @@
 //! The change door: the one way the structure changes.
 //!
-//! Every caller submits the same thing through the same call,
-//! [`ChangeDoor::submit`]. The host uses it today. A node's change will go
-//! through the same call when nodes are allowed to change structure;
-//! nothing here knows or cares who is calling. [`ChangeDoor::revert`] is a
-//! convenience that builds a submission from a stored inverse and goes
-//! through `submit`.
+//! Every change is the same thing, a [`Submission`], through the same
+//! call, [`ChangeDoor::submit`]. [`ChangeDoor::revert`] is a convenience
+//! that builds a submission from a stored inverse and goes through
+//! `submit`.
 //!
-//! A node's request must not be submitted from inside its handler. A change
-//! that touches the asking node would wait on the very activation that is
-//! making it, and time out. The request is to be an output of the
-//! activation, submitted by the kernel once that activation has committed.
-//! That is decided but not built: nodes cannot ask for changes yet.
+//! A submission carries who is asking. That is set by the kernel, never by
+//! the caller: a submission made through this public handle is the host's,
+//! and the host has authority over everything. Nodes never hold a handle.
+//! A node's request is an output of its activation, and the kernel submits
+//! it here on the node's behalf once that activation has committed.
 //!
 //! A change pauses only the nodes it touches. The door holds their
 //! mailboxes, waits for the activation each is in to finish, appends one
@@ -21,9 +19,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    DeploymentDigest, MessageId, Party, PersistenceEngine, RuntimeRecordV1, StructureChange,
+    DeploymentDigest, EdgeGround, MessageId, Party, PersistenceEngine, RuntimeRecordV1,
+    StructureChange,
 };
 
+use crate::authority::{authorize, Refusal};
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError};
 use crate::kernel::{unix_time_ms, Inner, KernelError, Shared};
 use crate::model::GENESIS_VERSION;
@@ -33,7 +33,7 @@ use crate::structure::ValidationWarning;
 #[derive(Debug, Clone)]
 pub struct Submission {
     pub changeset: Changeset,
-    /// Who is asking. Free text in this slice.
+    /// A free-text label for who is asking. It decides nothing.
     pub author: String,
     pub reason: String,
     /// If set, the change is refused unless this is the current version.
@@ -41,8 +41,12 @@ pub struct Submission {
     /// How long to wait for touched nodes to finish their current
     /// activation. Defaults to the kernel's setting.
     pub wait_timeout: Option<Duration>,
-    /// The version this change takes back, if it is a revert.
-    pub reverts: Option<u64>,
+    /// The version this change takes back, if it is a revert. Set only
+    /// by [`ChangeDoor::revert`].
+    pub(crate) reverts: Option<u64>,
+    /// Who is asking. Set by the kernel; a submission built by a caller
+    /// is the host's.
+    pub(crate) requester: Party,
 }
 
 impl Submission {
@@ -54,7 +58,20 @@ impl Submission {
             base_version: None,
             wait_timeout: None,
             reverts: None,
+            requester: Party::Host,
         }
+    }
+
+    /// Who is asking.
+    #[must_use]
+    pub fn requester(&self) -> &Party {
+        &self.requester
+    }
+
+    /// The version this submission takes back, if it is a revert.
+    #[must_use]
+    pub fn reverts(&self) -> Option<u64> {
+        self.reverts
     }
 
     #[must_use]
@@ -87,6 +104,8 @@ pub struct ChangeReceipt {
 pub enum ChangeError {
     #[error("change rejected: {}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     Rejected(Vec<PlanError>),
+    #[error("change not allowed: {}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
+    Refused(Vec<Refusal>),
     #[error(
         "change was planned against version {expected} but the structure is at version {current}"
     )]
@@ -147,6 +166,14 @@ impl ChangeDoor {
         if !planned.is_ok() {
             return Err(ChangeError::Rejected(planned.errors));
         }
+        // Valid is not enough: the requester needs authority, or consent.
+        let grounds = authorize(
+            inner.model.structure(),
+            &planned,
+            &submission.requester,
+            submission.reverts.is_some(),
+        )
+        .map_err(ChangeError::Refused)?;
 
         // Hold the mailboxes of the nodes this change touches. A held node
         // starts no new activation; the one it is in runs to its commit.
@@ -162,7 +189,7 @@ impl ChangeDoor {
         let timeout = submission
             .wait_timeout
             .unwrap_or(self.shared.door_wait_timeout);
-        let result = self.commit_held(&mut inner, &submission, &planned, &hold, timeout);
+        let result = self.commit_held(&mut inner, &submission, &planned, grounds, &hold, timeout);
         for node in &hold {
             inner.held.remove(node);
             inner.make_ready(node);
@@ -176,6 +203,7 @@ impl ChangeDoor {
         inner: &mut parking_lot::MutexGuard<'_, Inner>,
         submission: &Submission,
         planned: &Plan,
+        grounds: Vec<EdgeGround>,
         hold: &[String],
         timeout: Duration,
     ) -> Result<ChangeReceipt, ChangeError> {
@@ -236,10 +264,10 @@ impl ChangeDoor {
                 reverts: submission.reverts,
                 dead_lettered: dead_lettered.clone(),
                 committed_at_ms: unix_time_ms(),
-                requested_by: Party::Host,
+                requested_by: submission.requester.clone(),
                 cause: None,
                 charges: Vec::new(),
-                edge_grounds: Vec::new(),
+                edge_grounds: grounds,
                 outcome_message: None,
             }),
         )?;
