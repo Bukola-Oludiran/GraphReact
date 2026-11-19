@@ -82,6 +82,30 @@ Made on 19 November. Each one answers something the first draft left open or got
 
 Fork, gates, capacity, budgets, scoring, timers, artifacts, snapshots, supervision, node-submitted changes, policy rules, JS/Python/Go bodies, clustering.
 
+## What was built
+
+The slice is in `crates/graphreact-kernel`, on branch `kernel/slice-1`. It does not depend on `graphreact-core`.
+
+| Part | Where | Tests |
+| --- | --- | --- |
+| Structure model, validation, digest, build from `.grx` | `src/structure.rs` | unit tests in the file |
+| Changesets, plan, inverse, diff of two structures | `src/changeset.rs` | unit tests in the file |
+| Everything the kernel knows, as a fold over the log | `src/model.rs` | unit tests in the file |
+| What a handler sees: state, emit, effect | `src/activation.rs` | `tests/scheduler.rs` |
+| Mailboxes, worker pool, effects, recovery | `src/kernel.rs` | `tests/scheduler.rs`, `tests/recovery.rs` |
+| The change door and the regional pause | `src/door.rs` | `tests/door.rs` |
+| The acceptance test, with a real process kill | | `tests/acceptance.rs` |
+
+A node's contract has four lists: `accepts`, `emits`, `accepts_external`, and `requires`, the accepted types that must have a source. A change is rejected if an edge could carry nothing, if an emitted type would have no legal recipient, or if a required type would have no source.
+
+Known limits of the slice, beyond what is listed as left out:
+
+- One lock guards the model and the scheduling flags, and every record is synced to disk under it. Handlers and adapters run outside it, so a slow node or a slow effect delays nobody else, but total throughput is bounded by the disk sync.
+- Structure is flat: no parent and child nodes.
+- `ClusterPersistence` does not keep a lineage. It still accepts only the first bundle.
+- The fuzz targets under `fuzz/` were not rebuilt against the changed records.
+- Nothing in the CLI, observer or `graphreact-dist` uses the kernel yet.
+
 ## Kick-off prompt
 
 ```

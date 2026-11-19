@@ -17,7 +17,9 @@ use crate::{
     RuntimeRecordV1, RuntimeSnapshotV1, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES,
 };
 
-const CLUSTER_BLOCK_VERSION: u16 = 1;
+/// Version 2 follows [`crate::FORMAT_VERSION`] 2: `ActivationCommit` gained
+/// a field, so blocks written before it are refused instead of misread.
+const CLUSTER_BLOCK_VERSION: u16 = 2;
 
 #[derive(Clone)]
 pub struct ClusterConfig {
