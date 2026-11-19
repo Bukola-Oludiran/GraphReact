@@ -4,6 +4,7 @@
 //! does not depend on `graphreact-core`. Core integrates through the stable
 //! types and [`PersistenceEngine`] trait exported here.
 
+mod adapter;
 mod cluster;
 mod codec;
 mod engine;
@@ -12,6 +13,7 @@ mod ids;
 mod local;
 mod records;
 
+pub use adapter::{AdapterFuture, DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry};
 pub use cluster::{ClusterConfig, ClusterPersistence};
 pub use codec::{decode_runtime_record, decode_runtime_snapshot};
 pub use engine::{BoxFuture, CommitReceipt, LeaseGrant, PersistenceEngine, PersistenceStatus};

@@ -1,54 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use graphreact_core::Scheduler;
+pub use graphreact_persistence::{
+    AdapterFuture, DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry,
+};
 use graphreact_persistence::{
     CorrelationId, DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId,
     PersistenceEngine, ReplayPolicy, RunStatus, RuntimeRecordV1,
 };
 
 use crate::{DurableRuntimeError, DurableRuntimeObserver};
-
-pub type AdapterFuture<'a, T> =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, EffectAdapterError>> + Send + 'a>>;
-
-#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
-pub enum EffectAdapterError {
-    #[error("effect adapter `{0}` is not registered")]
-    NotRegistered(String),
-    #[error("effect operation `{operation}` failed: {message}")]
-    Operation { operation: String, message: String },
-    #[error("effect adapter registry lock is poisoned")]
-    RegistryPoisoned,
-}
-
-/// Host implementation for externally observable durable effects.
-///
-/// `effect_id` is the stable idempotency key and must be reused for every
-/// retry of one committed intent. Implementations declaring `NonReplayable`
-/// are never automatically called again after ambiguous dispatch.
-pub trait DurableEffectAdapter: std::fmt::Debug + Send + Sync {
-    fn replay_policy(&self) -> ReplayPolicy;
-
-    fn execute<'a>(
-        &'a self,
-        effect_id: &'a EffectId,
-        operation: &'a str,
-        input: &'a serde_json::Value,
-    ) -> AdapterFuture<'a, serde_json::Value>;
-
-    /// Best-effort cooperative cancellation. It cannot roll back an external
-    /// side effect that already completed.
-    fn cancel<'a>(&'a self, _effect_id: &'a EffectId) -> AdapterFuture<'a, ()> {
-        Box::pin(async { Ok(()) })
-    }
-}
-
-#[derive(Debug, Default)]
-pub struct EffectAdapterRegistry {
-    adapters: BTreeMap<String, Arc<dyn DurableEffectAdapter>>,
-}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EffectDispatchSummary {
@@ -222,26 +185,6 @@ fn unix_time_ms() -> u64 {
         .unwrap_or_default()
 }
 
-impl EffectAdapterRegistry {
-    pub fn register(
-        &mut self,
-        name: impl Into<String>,
-        adapter: Arc<dyn DurableEffectAdapter>,
-    ) -> Option<Arc<dyn DurableEffectAdapter>> {
-        self.adapters.insert(name.into(), adapter)
-    }
-
-    #[must_use]
-    pub fn get(&self, name: &str) -> Option<Arc<dyn DurableEffectAdapter>> {
-        self.adapters.get(name).cloned()
-    }
-
-    pub fn require(&self, name: &str) -> Result<Arc<dyn DurableEffectAdapter>, EffectAdapterError> {
-        self.get(name)
-            .ok_or_else(|| EffectAdapterError::NotRegistered(name.to_owned()))
-    }
-}
-
 /// Deterministic adapter used by crash-boundary and exactly-once tests. The
 /// first call for an `EffectId` records one external side effect; all retries
 /// return the stored result without recording it again.
@@ -303,6 +246,7 @@ mod tests {
         ActivationCommit, AttemptId, DeploymentDigest, DeploymentId, LocalConfig, LocalPersistence,
         RunId,
     };
+    use std::sync::Arc;
 
     fn test_store() -> (tempfile::TempDir, LocalPersistence) {
         let directory = tempfile::tempdir().unwrap();
