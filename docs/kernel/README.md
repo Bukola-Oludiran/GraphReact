@@ -83,6 +83,89 @@ Made on 19 November. Each one answers something the first draft left open or got
 
 Fork, gates, capacity, budgets, scoring, timers, artifacts, snapshots, supervision, node-submitted changes, policy rules, JS/Python/Go bodies, clustering.
 
+## Decided, not built
+
+Made on 19 November, after the slice. Nothing in this section is in the code, and none of it is to be built until Bukola says so.
+
+### Budgets
+
+Three things, and only these three.
+
+1. **Structure budget, enforced.** A count of nodes a holder may create. The host funds the root. A node that requests a new node funds it from its own balance. Unspent budget returns to the funder when a node is removed. The kernel charges at commit and records the charge in the log. A balance is derived from the log, never kept beside it. A request the node cannot pay for is refused, and the refusal is recorded.
+2. **Meter, recorded and never enforced.** Activations and effect calls per node, plus tokens where an adapter reports them.
+3. **Per-run cap on work, enforced.** Each outside message may cause at most N activations or effect calls. Past that the kernel stops the run and records why. N is one flat number; it is not divided among the work a run fans out into. It replaces the hop limit.
+
+There are no token budgets, no rates and no per-node caps on work.
+
+This narrows target.md. Requirement R14 and the Budgets part describe limits on tokens, time and context, per node and per group. Spend is now metered but not capped, and the only enforced limits are on node count and on work per run.
+
+Until the per-run cap is built, the kernel keeps its hop limit of 64 (`DEFAULT_HOP_LIMIT`).
+
+What the structure budget leaves open:
+
+- **The root and the first structure.** The slice's structure is flat and version 1 has no change record. With funding, every node has a funder. Whether "the root" is one node or every node of the first structure, and what each starts with.
+- **What a unit is.** Whether the count is of nodes alive at once, so that removing a node gives its unit back, or of nodes ever created. The decision returns a removed node's unspent budget; it does not say whether the unit the node itself cost comes back.
+- **How much a new node gets.** A new node needs a balance of its own if it is to create nodes. Whether the request names the amount, and whether budget can move later: a top-up from the funder, or the host adding to the root.
+- **Removal.** Who may remove a node, and what happens to the nodes it funded: removed with it, or handed to its funder. Where returned budget goes if the funder has itself been removed.
+- **Where the funder relation lives.** Edge authority depends on who funds whom, so validation needs it. If it is part of the structure it is part of the digest, and a revert returns to an earlier digest only if the funders match too. Balances stay out of the structure either way.
+- **Reverts.** A revert is an ordinary submission. Who pays when a revert adds back a removed node, and whether a revert restores balances.
+- **The payer's identity.** The author of a change is free text today. A charge needs an identity the kernel can vouch for; for a node's request that is the node whose activation asked. Whether the host has a balance or is unlimited.
+- **Records.** The charge has to sit inside the `StructureChanged` record, because a commit of several records is not atomic. A refused request needs a record kind of its own, since a rejected change writes nothing today. Whether other refusals of a node's request, such as failing validation, are recorded the same way. Either one is a further log format version.
+
+What the meter leaves open. Activations and effect dispatches are already in the log, so that part is a view and needs no new record; only tokens need new data.
+
+- **Tokens.** `DurableEffectAdapter::execute` returns a JSON value and `EffectCompleted` has no usage field, so an adapter has nowhere to report them. The trait and the record both change, and what is reported has to be chosen: input and output separately, or one number.
+- **What counts as a call.** An effect interrupted by a crash is called twice but has one dispatch record.
+- **Failed activations.** A handler that fails leaves a dead-letter record, not an activation commit. Whether it counts.
+- **A reused id.** Whether a node id that is removed and added again continues its meter or starts a new one.
+
+What the per-run cap leaves open:
+
+- **One count or two.** "N activations or effect calls" can mean N of the two together or N of each.
+- **Where N is set.** One number for the kernel, or chosen per outside message when it is sent.
+- **What stopping does.** To mail of the run still waiting; to activations of the run in progress on other nodes; to effects in flight, whose adapters may not be able to cancel. Which status the run ends in: `Failed`, or the `Cancelled` the record types already have. The stop has to be one record.
+- **What the cap does not bound.** A run waiting on an effect that never returns does no work, so it never reaches the cap. Work that leaves and comes back in from outside, such as an adapter that sends a message into the kernel, starts a new run with a fresh N. The cap bounds a run, not the system.
+- **The hop limit's field.** `ttl` is part of `DurableMessage`, which other crates share, so the field stays and the kernel stops using it. A message loop today ends quietly as a succeeded run with one blocked emit; under the cap it ends as a stopped run.
+
+### Edges
+
+There is no edge budget. An edge is legal in either of two ways.
+
+1. **Consent.** One node proposes it and the node at the other end accepts.
+2. **Authority.** A node that funds both ends, directly or further up, adds it.
+
+Either way the edge goes through `ChangeDoor::submit` and must pass validation.
+
+Consent is a handshake. The proposal is an output of the proposer's activation. It reaches the other node as a message. The acceptance is an output of that node's activation. The door commits when it has both.
+
+This is meant to mirror edge acceptance in `graphreact-core`, and it differs from it. In core the names are misleading: `use_accept_edge` is called by the node that wants the edge, and `use_edge_accept_handler` installs a predicate on the node at the other end. The comparison was read from those two hooks, `drain_pending_mutations` and `add_node_at_runtime`, and then checked: the six CLI tests for them pass (silence means yes, a predicate can veto, an edge is created between nodes that declare no message types), and a throwaway test confirmed the spawn row, where a child is connected to a node whose predicate refuses the same request made directly.
+
+| | `graphreact-core` | This decision |
+| --- | --- | --- |
+| Silence | Means yes. A node that installed no predicate gets the edge, and its code is never asked. | Means no. There is no edge until the other node's code accepts. |
+| How the other node decides | A predicate of the source id and a message type, called by the scheduler on the spot. | An ordinary activation. It can read its state and take its time; the proposal waits behind its other mail. |
+| Asking without doing | The same predicate answers "would you accept?" for the CLI's Tier 3 graph queries, with nothing changed. | Nothing to ask. The only way to find out is to propose. |
+| What an edge is | Undirected, with no kind. The predicate is passed an empty message type. | Directed, with a kind. The proposal has to name both. |
+| Validation | None. An edge is added between two nodes that could exchange nothing. | The edge must be able to carry something, and the structure must still validate. |
+| Authority | None stated. But a node that spawns or composes a child can connect it to any existing node, and that node's predicate is not consulted. | Only over nodes it funds. Connecting a new child to a node it does not fund needs that node's consent. |
+| Refusal | Silent. Nothing is recorded and the asker is not told. | Open; see below. |
+| Record | None. The graph changes in memory. | The proposal and the acceptance in their activations' commits; the edge as a `StructureChanged` version. |
+| When it applies | Between rounds, when the whole scheduler is idle. | Through the door: the two ends are held, nothing else, with a timeout. |
+| Asking twice | A silent no-op. | Rejected by validation as an existing edge. |
+| How long the policy lasts | In memory. The predicate is re-installed each time the body renders and is gone after a restart until it renders again. | Each acceptance is a fact in the log. |
+| Removing an edge | A node cannot. | Not stated; see below. |
+
+What the decision leaves open:
+
+- **The proposal's route.** There is no edge yet, so the proposal travels on a system route, as mail from outside and effect results do. Whether a node must opt in to receiving proposals in its contract. Without that, any node can make any other run an activation by proposing to it.
+- **Refusal and outcome.** Whether a node can decline, or only stay silent. How the proposer learns the result, including the case where both agreed and the door then rejected the change because the structure had moved on.
+- **Timing.** How long a proposal stands. Whether the acceptance must come from the activation that handles the proposal or may come from a later one, for example after an effect. Whether either side can withdraw before the door commits.
+- **A node and itself.** "Funds both ends" does not say whether a node counts as funding itself. That decides whether a funder can connect itself to a node it funds without asking.
+- **The host.** It funds the root, so rule 2 appears to give it authority over every edge, which is how the door behaves today. To confirm.
+- **Removal.** Who may remove an edge: either end of one made by consent, the authority for one made by authority, or something else. Whose consent a revert of an edge change needs.
+- **"Would you accept?"** Whether the dry-run question the old predicate answered is still wanted, and by what means.
+- **Pairing and recovery.** The acceptance has to name the proposal it answers. If both are in the log and the change is not, recovery has to submit it. This is the same gap as for any node change request.
+
 ## What was built
 
 The slice is in `crates/graphreact-kernel`, on branch `kernel/slice-1`. It does not depend on `graphreact-core`.
@@ -158,8 +241,8 @@ Two items in that prompt were changed on review: the adapter trait and registry 
 Still open after the slice decisions:
 
 - Supervision: where a new node sits in the supervision tree, and what removing a supervisor does. The slice has no supervision.
-- Author of a change: the slice takes free text. Whether it becomes the identity behind the bearer token is open.
-- Policy for nodes that submit changesets: what stops runaway growth, and what needs approval.
+- Author of a change: the slice takes free text. Whether it becomes the identity behind the bearer token is open. The structure budget needs a payer the kernel can vouch for, which free text is not.
+- Policy for nodes that submit changesets. Growth is now bounded by the structure budget, and a new edge needs consent or authority; both are under "Decided, not built", with what they leave open. Still open beyond those: who may remove a node or an edge, and policy rules such as "nothing ships without passing a review".
 - Two details of node-submitted changes, now that they are to be activation outputs: where the request is recorded, so that a crash between the activation's commit and the submission does not lose it; and how the node learns whether its change was committed or rejected.
 - Log growth: snapshots and trimming, without losing old fork points. The slice replays from the start of the log.
 - What a run is once work is split and joined (the task id in target.md).
