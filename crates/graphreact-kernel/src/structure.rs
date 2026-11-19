@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphreact_grx_parser::ir::EdgeKind;
 use graphreact_grx_parser::GrxIr;
 use graphreact_persistence::{
-    canonical_json_bytes, DeploymentBundle, DeploymentDigest, DeploymentId,
+    canonical_json_bytes, DeploymentBundle, DeploymentDigest, DeploymentId, Party,
 };
 use serde::{Deserialize, Serialize};
 
@@ -238,6 +238,12 @@ pub enum ValidationError {
     RequiredInputWithoutSource { node: String, message_type: String },
     #[error("node `{node}` requires `{message_type}` without accepting it")]
     RequiredButNotAccepted { node: String, message_type: String },
+    #[error("node `{node}` names funder `{funder}`, which does not exist")]
+    UnknownFunder { node: String, funder: String },
+    #[error("node `{node}` funds itself, directly or through the nodes it funds")]
+    FunderCycle { node: String },
+    #[error("node `{node}` cannot pay for the nodes it funds: it is short by {short_by}")]
+    CannotPay { node: String, short_by: u64 },
 }
 
 /// Something a structure allows that is probably not wanted. A warning
@@ -434,6 +440,76 @@ impl Structure {
             .map_err(|error| StructureError::NotAStructure(error.to_string()))
     }
 
+    /// What a node costs its funder: one unit for being alive, plus the
+    /// budget it starts with.
+    #[must_use]
+    pub fn cost(node: &NodeSpec) -> u64 {
+        node.budget.saturating_add(1)
+    }
+
+    /// The nodes `funder` paid for directly.
+    pub fn funded_by<'a>(&'a self, funder: &'a str) -> impl Iterator<Item = &'a NodeSpec> + 'a {
+        self.nodes
+            .values()
+            .filter(move |node| node.funder.as_deref() == Some(funder))
+    }
+
+    /// Every node `id` funded, directly or further down, deepest first, so
+    /// that each comes before the node that funded it.
+    #[must_use]
+    pub fn funded_below(&self, id: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut frontier = vec![id.to_owned()];
+        // The bound stops a walk round a funder cycle, which validation
+        // reports separately.
+        while let Some(current) = frontier.pop() {
+            for node in self.funded_by(&current) {
+                if node.id != id && !found.contains(&node.id) {
+                    found.push(node.id.clone());
+                    frontier.push(node.id.clone());
+                }
+            }
+        }
+        found.reverse();
+        found
+    }
+
+    /// Whether `party` has authority over `node`. The host has it over
+    /// everything. A node has it over itself and over everything it
+    /// funded, directly or further down.
+    #[must_use]
+    pub fn has_authority(&self, party: &Party, node: &str) -> bool {
+        let Party::Node(holder) = party else {
+            return true;
+        };
+        let mut current = Some(node);
+        for _ in 0..=self.nodes.len() {
+            match current {
+                Some(id) if id == holder => return true,
+                Some(id) => {
+                    current = self.nodes.get(id).and_then(|node| node.funder.as_deref());
+                }
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// What `id` has left of its budget: its starting budget less what it
+    /// has paid for the nodes it funds. Negative means it cannot pay.
+    ///
+    /// Every budget movement keeps this true, so the balances kept from
+    /// the log and this figure always agree.
+    #[must_use]
+    pub fn balance(&self, id: &str) -> Option<i128> {
+        let node = self.nodes.get(id)?;
+        let spent: i128 = self
+            .funded_by(id)
+            .map(|funded| i128::from(Self::cost(funded)))
+            .sum();
+        Some(i128::from(node.budget) - spent)
+    }
+
     /// The edge with this source, target and kind, whatever it carries.
     /// There is at most one.
     #[must_use]
@@ -603,7 +679,45 @@ impl Structure {
                 }
             }
         }
+        self.validate_funding(&mut errors);
         errors
+    }
+
+    fn validate_funding(&self, errors: &mut Vec<ValidationError>) {
+        for node in self.nodes.values() {
+            if let Some(funder) = &node.funder {
+                if !self.nodes.contains_key(funder) {
+                    errors.push(ValidationError::UnknownFunder {
+                        node: node.id.clone(),
+                        funder: funder.clone(),
+                    });
+                }
+            }
+            // Walk up from the node. Coming back to it means a cycle.
+            let mut current = node.funder.as_deref();
+            for _ in 0..self.nodes.len() {
+                match current {
+                    Some(id) if id == node.id => {
+                        errors.push(ValidationError::FunderCycle {
+                            node: node.id.clone(),
+                        });
+                        break;
+                    }
+                    Some(id) => {
+                        current = self.nodes.get(id).and_then(|up| up.funder.as_deref());
+                    }
+                    None => break,
+                }
+            }
+            if let Some(balance) = self.balance(&node.id) {
+                if balance < 0 {
+                    errors.push(ValidationError::CannotPay {
+                        node: node.id.clone(),
+                        short_by: u64::try_from(-balance).unwrap_or(u64::MAX),
+                    });
+                }
+            }
+        }
     }
 
     /// Things this structure allows that are probably not wanted. They do
@@ -968,5 +1082,105 @@ mod tests {
             structure.edges,
             BTreeSet::from([EdgeSpec::new("builder", "shipper", "explicit").carrying(["memo"])])
         );
+    }
+
+    /// top (budget 10) funds mid (budget 3) and side (budget 2); mid funds leaf.
+    fn funded_tree(top_budget: u64) -> Structure {
+        let plain = |id: &str| node(id, "Plain", Contract::new());
+        Structure::new()
+            .with_node(plain("top").with_budget(top_budget))
+            .with_node(plain("mid").funded_by("top").with_budget(3))
+            .with_node(plain("side").funded_by("top").with_budget(2))
+            .with_node(plain("leaf").funded_by("mid"))
+            .with_node(plain("outsider").with_budget(1))
+    }
+
+    #[test]
+    fn a_node_has_authority_over_itself_and_what_it_funded_and_the_host_over_everything() {
+        let tree = funded_tree(10);
+        let node = |id: &str| Party::Node(id.to_owned());
+        for id in ["top", "mid", "side", "leaf", "outsider"] {
+            assert!(tree.has_authority(&Party::Host, id));
+            assert!(tree.has_authority(&node(id), id), "{id} over itself");
+        }
+        // Directly, and further down.
+        assert!(tree.has_authority(&node("top"), "mid"));
+        assert!(tree.has_authority(&node("top"), "leaf"));
+        assert!(tree.has_authority(&node("mid"), "leaf"));
+        // Not upwards, not sideways, not over a stranger.
+        assert!(!tree.has_authority(&node("mid"), "top"));
+        assert!(!tree.has_authority(&node("leaf"), "mid"));
+        assert!(!tree.has_authority(&node("side"), "leaf"));
+        assert!(!tree.has_authority(&node("top"), "outsider"));
+        assert!(!tree.has_authority(&node("outsider"), "top"));
+        // A node that does not exist is under nobody but the host.
+        assert!(!tree.has_authority(&node("top"), "ghost"));
+
+        // Deepest first: a funded node always comes before its funder.
+        assert_eq!(tree.funded_below("top"), vec!["leaf", "side", "mid"]);
+        assert_eq!(tree.funded_below("mid"), vec!["leaf"]);
+        assert!(tree.funded_below("leaf").is_empty());
+    }
+
+    #[test]
+    fn a_balance_is_the_starting_budget_less_what_the_node_paid_for() {
+        let tree = funded_tree(10);
+        assert_eq!(tree.validate(), Vec::new());
+        // top paid 1 + 3 for mid and 1 + 2 for side.
+        assert_eq!(tree.balance("top"), Some(3));
+        // mid paid 1 + 0 for leaf.
+        assert_eq!(tree.balance("mid"), Some(2));
+        assert_eq!(tree.balance("side"), Some(2));
+        assert_eq!(tree.balance("leaf"), Some(0));
+        assert_eq!(tree.balance("outsider"), Some(1));
+        assert_eq!(tree.balance("ghost"), None);
+    }
+
+    #[test]
+    fn a_structure_a_funder_cannot_pay_for_is_refused() {
+        // top needs 7 for the two nodes it funds.
+        assert_eq!(funded_tree(7).validate(), Vec::new());
+        assert_eq!(
+            funded_tree(6).validate(),
+            vec![ValidationError::CannotPay {
+                node: "top".into(),
+                short_by: 1
+            }]
+        );
+        assert_eq!(
+            funded_tree(0).validate(),
+            vec![ValidationError::CannotPay {
+                node: "top".into(),
+                short_by: 7
+            }]
+        );
+    }
+
+    #[test]
+    fn a_funder_must_exist_and_funding_cannot_go_in_a_circle() {
+        let plain = |id: &str| node(id, "Plain", Contract::new());
+        let orphan = Structure::new().with_node(plain("a").funded_by("ghost"));
+        assert_eq!(
+            orphan.validate(),
+            vec![ValidationError::UnknownFunder {
+                node: "a".into(),
+                funder: "ghost".into()
+            }]
+        );
+
+        let circle = Structure::new()
+            .with_node(plain("a").funded_by("b").with_budget(5))
+            .with_node(plain("b").funded_by("a").with_budget(5));
+        let errors = circle.validate();
+        assert!(errors.contains(&ValidationError::FunderCycle { node: "a".into() }));
+        assert!(errors.contains(&ValidationError::FunderCycle { node: "b".into() }));
+        // Walking a circle still ends.
+        assert_eq!(circle.funded_below("a"), vec!["b"]);
+        assert!(!circle.has_authority(&Party::Node("ghost".into()), "a"));
+
+        let selfish = Structure::new().with_node(plain("a").funded_by("a").with_budget(5));
+        assert!(selfish
+            .validate()
+            .contains(&ValidationError::FunderCycle { node: "a".into() }));
     }
 }

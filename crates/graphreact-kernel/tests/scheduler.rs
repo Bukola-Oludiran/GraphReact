@@ -551,6 +551,35 @@ fn a_structure_that_cannot_run_is_refused_at_creation() {
     )
     .is_err());
 
+    // A first structure in which a funder cannot pay for what it funds.
+    let mut unaffordable = relay(&components);
+    unaffordable.nodes.get_mut("shipper").unwrap().funder = Some("builder".into());
+    let refused = Kernel::create(
+        &config,
+        components.clone(),
+        EffectAdapterRegistry::default(),
+        unaffordable.clone(),
+    );
+    let Err(error) = refused else {
+        panic!("an unaffordable first structure should be refused");
+    };
+    assert!(
+        error.to_string().contains("cannot pay"),
+        "unexpected error: {error}"
+    );
+    // The same structure with one unit of budget for the builder is fine.
+    unaffordable.nodes.get_mut("builder").unwrap().budget = 1;
+    let funded_dir = tempfile::tempdir().unwrap();
+    let funded = Kernel::create(
+        &KernelConfig::new(funded_dir.path()),
+        components.clone(),
+        EffectAdapterRegistry::default(),
+        unaffordable,
+    )
+    .unwrap();
+    assert_eq!(funded.structure().balance("builder"), Some(0));
+    funded.shutdown();
+
     // A second kernel may not be created over an existing store.
     let structure = relay(&components);
     let kernel = Kernel::create(
