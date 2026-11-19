@@ -1,10 +1,17 @@
 //! The change door: the one way the structure changes.
 //!
 //! Every caller submits the same thing through the same call,
-//! [`ChangeDoor::submit`]. The host uses it today. A node will use the same
-//! call when nodes are allowed to change structure; nothing here knows or
-//! cares who is calling. [`ChangeDoor::revert`] is a convenience that
-//! builds a submission from a stored inverse and goes through `submit`.
+//! [`ChangeDoor::submit`]. The host uses it today. A node's change will go
+//! through the same call when nodes are allowed to change structure;
+//! nothing here knows or cares who is calling. [`ChangeDoor::revert`] is a
+//! convenience that builds a submission from a stored inverse and goes
+//! through `submit`.
+//!
+//! A node's request must not be submitted from inside its handler. A change
+//! that touches the asking node would wait on the very activation that is
+//! making it, and time out. The request is to be an output of the
+//! activation, submitted by the kernel once that activation has committed.
+//! That is decided but not built: nodes cannot ask for changes yet.
 //!
 //! A change pauses only the nodes it touches. The door holds their
 //! mailboxes, waits for the activation each is in to finish, appends one

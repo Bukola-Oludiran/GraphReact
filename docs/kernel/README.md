@@ -58,7 +58,8 @@ Made on 19 November. Each one answers something the first draft left open or got
 
 **The change door**
 
-- One call, `ChangeDoor::submit`, for every caller. The host uses it now; a node will use the same call later. `revert` builds the stored inverse and goes through `submit`.
+- One call, `ChangeDoor::submit`, for every caller. The host uses it now; a node's change will go through the same call later. `revert` builds the stored inverse and goes through `submit`.
+- A node will not call the door from inside its handler. A change that touches the node itself would wait on the very activation that is asking for it, until the timeout. A node will list its change request as an output of its activation, and the kernel will submit it through the same call once that activation has committed. Decided 19 November; not built in the slice.
 - The door holds the mailboxes of the nodes a change touches, waits for their current activation to finish, appends one `StructureChanged` record, and releases them. The wait has a timeout; on timeout nothing is written and the holds are released.
 - A structure version is a number plus a digest. The first structure is version 1 and has no change record; its digest is the store's identity.
 - Operations in the slice: add node, remove node, add edge, remove edge. Changing props, code or edge attributes is left out.
@@ -158,6 +159,7 @@ Still open after the slice decisions:
 
 - Supervision: where a new node sits in the supervision tree, and what removing a supervisor does. The slice has no supervision.
 - Author of a change: the slice takes free text. Whether it becomes the identity behind the bearer token is open.
-- Policy for nodes that submit changesets: what stops runaway growth, and what needs approval. A node that submits a change touching itself from inside its own activation would wait on itself until the timeout, so node-submitted changes probably need to be an activation output applied after the commit.
+- Policy for nodes that submit changesets: what stops runaway growth, and what needs approval.
+- Two details of node-submitted changes, now that they are to be activation outputs: where the request is recorded, so that a crash between the activation's commit and the submission does not lose it; and how the node learns whether its change was committed or rejected.
 - Log growth: snapshots and trimming, without losing old fork points. The slice replays from the start of the log.
 - What a run is once work is split and joined (the task id in target.md).
