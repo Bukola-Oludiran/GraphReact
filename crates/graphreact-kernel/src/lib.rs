@@ -24,7 +24,7 @@ pub use activation::{
     ActivationCtx, EffectRequest, EffectRequestError, HandlerError, Incoming, NodeBehavior,
 };
 pub use authority::{authorize, Refusal};
-pub use changeset::{apply_ops, plan, Changeset, Op, Plan, PlanError};
+pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
     Component, Components, Kernel, KernelConfig, KernelError, SendError, DEFAULT_HOP_LIMIT, EFFECT,

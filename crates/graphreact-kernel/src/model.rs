@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use graphreact_persistence::{
-    DeploymentDigest, DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId, RunId,
-    RunStatus, RuntimeRecordV1, StructureChange,
+    DeploymentDigest, DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId, Party,
+    RunId, RunStatus, RuntimeRecordV1, StructureChange,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError};
@@ -81,6 +81,10 @@ pub enum ModelError {
     UnreadableChange { version: u64, detail: String },
     #[error("structure change for version {version} does not apply: {source}")]
     DoesNotApply { version: u64, source: PlanError },
+    #[error(
+        "the budget entries recorded for version {version} do not account for the balance of `{node}`"
+    )]
+    BalanceMismatch { version: u64, node: String },
 }
 
 fn severity(status: RunStatus) -> u8 {
@@ -111,13 +115,28 @@ pub struct Model {
     runs: HashMap<RunId, RunState>,
     ended_runs: HashMap<RunId, RunStatus>,
     dead_letters: Vec<DeadLetter>,
+    /// What each node has left of its structure budget. Kept from the
+    /// budget entries in the log, and checked against the structure at
+    /// every change.
+    balances: BTreeMap<String, u64>,
 }
 
 impl Model {
     #[must_use]
     pub fn genesis(structure: Structure) -> Self {
         let digest = structure.digest();
+        // The first structure has no change record. Its balances are what
+        // each node's starting budget leaves after the nodes it funds.
+        let balances = structure
+            .nodes
+            .keys()
+            .map(|id| {
+                let left = structure.balance(id).unwrap_or_default().max(0);
+                (id.clone(), u64::try_from(left).unwrap_or(u64::MAX))
+            })
+            .collect();
         Self {
+            balances,
             structure: Arc::new(structure),
             history: vec![VersionEntry {
                 version: GENESIS_VERSION,
@@ -187,6 +206,18 @@ impl Model {
     #[must_use]
     pub fn dead_letters(&self) -> &[DeadLetter] {
         &self.dead_letters
+    }
+
+    /// What a node has left of its structure budget.
+    #[must_use]
+    pub fn balance(&self, node: &str) -> Option<u64> {
+        self.balances.get(node).copied()
+    }
+
+    /// Every node's balance.
+    #[must_use]
+    pub fn balances(&self) -> &BTreeMap<String, u64> {
+        &self.balances
     }
 
     /// A run's status, or `None` if no record mentions it.
@@ -391,12 +422,15 @@ impl Model {
             return Err(ModelError::DigestMismatch { version });
         }
 
+        let balances = self.balances_after(change, &ops, &next)?;
+
         // A removed node's state goes with it. Re-adding the id starts empty.
         for op in &ops {
-            if let Op::RemoveNode { id } = op {
+            if let Op::RemoveNode { id, .. } = op {
                 self.state.remove(id);
             }
         }
+        self.balances = balances;
         let reason = format!("node removed in version {version}");
         for id in &change.dead_lettered {
             self.dead_letter(id, &reason)?;
@@ -411,6 +445,71 @@ impl Model {
             inverse: Changeset { ops: inverse },
         });
         Ok(())
+    }
+
+    /// Work out every balance after a change from the entries recorded
+    /// with it, and check the result against the new structure.
+    ///
+    /// Each operation that moves budget recorded its entries in order: one
+    /// for a node added or removed, two for a change of funder.
+    fn balances_after(
+        &self,
+        change: &StructureChange,
+        ops: &[Op],
+        next: &Structure,
+    ) -> Result<BTreeMap<String, u64>, ModelError> {
+        let version = change.version;
+        let mismatch = |node: &str| ModelError::BalanceMismatch {
+            version,
+            node: node.to_owned(),
+        };
+        let mut balances: BTreeMap<String, i128> = self
+            .balances
+            .iter()
+            .map(|(id, balance)| (id.clone(), i128::from(*balance)))
+            .collect();
+        let mut entries = change.charges.iter();
+        for op in ops {
+            let (count, about) = match op {
+                Op::AddNode { node } => {
+                    balances.insert(node.id.clone(), i128::from(node.budget));
+                    (1, node.id.as_str())
+                }
+                Op::RemoveNode { id, .. } => {
+                    balances.remove(id);
+                    (1, id.as_str())
+                }
+                Op::ChangeFunder { id, .. } => (2, id.as_str()),
+                Op::AddEdge { .. } | Op::RemoveEdge { .. } => continue,
+            };
+            for _ in 0..count {
+                let entry = entries.next().ok_or_else(|| mismatch(about))?;
+                if entry.node != about {
+                    return Err(mismatch(about));
+                }
+                // The host has no balance: it is unlimited.
+                if let Party::Node(account) = &entry.account {
+                    if let Some(balance) = balances.get_mut(account) {
+                        *balance += i128::from(entry.delta);
+                    }
+                }
+            }
+        }
+        if let Some(extra) = entries.next() {
+            return Err(mismatch(&extra.node));
+        }
+        // The entries must leave every node with exactly what its starting
+        // budget and the nodes it funds say it has.
+        let mut checked = BTreeMap::new();
+        for id in next.nodes.keys() {
+            let recorded = balances.get(id).copied();
+            if recorded.is_none() || recorded != next.balance(id) {
+                return Err(mismatch(id));
+            }
+            let balance = u64::try_from(recorded.unwrap_or_default()).map_err(|_| mismatch(id))?;
+            checked.insert(id.clone(), balance);
+        }
+        Ok(checked)
     }
 }
 
@@ -594,9 +693,9 @@ mod tests {
             reverts: None,
             dead_lettered: Vec::new(),
             committed_at_ms: 0,
-            requested_by: graphreact_persistence::Party::Host,
+            requested_by: Party::Host,
             cause: None,
-            charges: Vec::new(),
+            charges: planned.charges.clone(),
             edge_grounds: Vec::new(),
             outcome_message: None,
         }
@@ -696,5 +795,86 @@ mod tests {
             Err(ModelError::WrongBase { version: 2 })
         ));
         assert_eq!(model.version(), 1, "a refused record changes nothing");
+    }
+
+    #[test]
+    fn balances_follow_the_entries_in_the_log_and_always_match_the_structure() {
+        let base = funded_tree(10);
+        let mut model = Model::genesis(base.clone());
+        assert_eq!(model.balance("top"), Some(3));
+        assert_eq!(model.balance("mid"), Some(2));
+
+        let matches_structure = |model: &Model| {
+            for id in model.structure().nodes.keys() {
+                assert_eq!(
+                    model.balance(id).map(i128::from),
+                    model.structure().balance(id),
+                    "balance of {id}"
+                );
+            }
+            assert_eq!(model.balances().len(), model.structure().nodes.len());
+        };
+
+        // A hand-over removal, then its revert.
+        let hand_over = change_record(&model, &Changeset::new().remove_node_handing_over("mid"));
+        model
+            .apply(&RuntimeRecordV1::structure_changed(hand_over))
+            .unwrap();
+        assert_eq!(model.balance("top"), Some(6));
+        assert_eq!(model.balance("mid"), None, "a removed node has no balance");
+        matches_structure(&model);
+
+        let inverse = model.history()[1].inverse.clone();
+        let back = change_record(&model, &inverse);
+        model
+            .apply(&RuntimeRecordV1::structure_changed(back))
+            .unwrap();
+        assert_eq!(*model.structure().as_ref(), base);
+        for id in ["top", "mid", "side", "leaf", "outsider"] {
+            assert_eq!(
+                model.balance(id).map(i128::from),
+                base.balance(id),
+                "balance of {id} is exactly as it started"
+            );
+        }
+
+        // A cascade, a new node, and a move.
+        for changeset in [
+            Changeset::new().remove_node("mid"),
+            Changeset::new().add_node(plain("extra").funded_by("top").with_budget(2)),
+            Changeset::new().change_funder("extra", None),
+        ] {
+            let record = change_record(&model, &changeset);
+            model
+                .apply(&RuntimeRecordV1::structure_changed(record))
+                .unwrap();
+            matches_structure(&model);
+        }
+    }
+
+    #[test]
+    fn a_change_record_whose_entries_do_not_add_up_is_refused() {
+        let model = Model::genesis(funded_tree(10));
+        let good = change_record(
+            &model,
+            &Changeset::new().add_node(plain("extra").funded_by("top").with_budget(2)),
+        );
+
+        let mut undercharged = good.clone();
+        undercharged.charges[0].delta = -1;
+        let mut missing = good.clone();
+        missing.charges.clear();
+        let mut padded = good.clone();
+        padded.charges.push(padded.charges[0].clone());
+        let mut misdirected = good;
+        misdirected.charges[0].account = Party::Node("side".into());
+        for tampered in [undercharged, missing, padded, misdirected] {
+            let mut model = Model::genesis(funded_tree(10));
+            assert!(matches!(
+                model.apply(&RuntimeRecordV1::structure_changed(tampered)),
+                Err(ModelError::BalanceMismatch { version: 2, .. })
+            ));
+            assert_eq!(model.version(), 1);
+        }
     }
 }

@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    DeploymentDigest, EdgeGround, MessageId, Party, PersistenceEngine, RuntimeRecordV1,
-    StructureChange,
+    BudgetEntry, BudgetEntryKind, DeploymentDigest, EdgeGround, MessageId, Party,
+    PersistenceEngine, RuntimeRecordV1, StructureChange,
 };
 
 use crate::authority::{authorize, Refusal};
@@ -119,6 +119,22 @@ pub enum ChangeError {
     NotRevertible(u64),
     #[error(transparent)]
     Kernel(#[from] KernelError),
+}
+
+/// The plan's budget entries, as they go into the change record. A node
+/// brought back by a revert is recorded as restored, not as new.
+fn charges_for(planned: &Plan, restoring: bool) -> Vec<BudgetEntry> {
+    planned
+        .charges
+        .iter()
+        .cloned()
+        .map(|mut entry| {
+            if restoring && entry.kind == BudgetEntryKind::NodeCreated {
+                entry.kind = BudgetEntryKind::NodeRestored;
+            }
+            entry
+        })
+        .collect()
 }
 
 /// A handle on the change door. Cheap to clone and safe to share.
@@ -266,7 +282,7 @@ impl ChangeDoor {
                 committed_at_ms: unix_time_ms(),
                 requested_by: submission.requester.clone(),
                 cause: None,
-                charges: Vec::new(),
+                charges: charges_for(planned, submission.reverts.is_some()),
                 edge_grounds: grounds,
                 outcome_message: None,
             }),

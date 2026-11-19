@@ -114,10 +114,21 @@ pub fn authorize(
                     )));
                 }
             }
-            Op::RemoveNode { id } => {
+            Op::RemoveNode { id, .. } => {
                 if !base.has_authority(requester, id) {
                     refusals.push(no_authority(format!(
                         "{requester} has no authority over `{id}` and cannot remove it"
+                    )));
+                }
+            }
+            Op::ChangeFunder { id, .. } => {
+                // The host may move any node. A node's request moves one
+                // only as part of a hand-over, where the plan works out the
+                // move itself and authority over the removed funder covers
+                // the nodes it funded.
+                if *requester != Party::Host && !planned.cascaded.contains(op) {
+                    refusals.push(no_authority(format!(
+                        "only the host changes a node's funder directly; {requester} asked to move `{id}`"
                     )));
                 }
             }
@@ -416,7 +427,6 @@ mod tests {
 
     #[test]
     fn removing_a_node_needs_authority_over_it() {
-        let plain = |id: &str| node(id, "Plain", Contract::new());
         let base = Structure::new()
             .with_node(plain("top").with_budget(4))
             .with_node(plain("mid").funded_by("top").with_budget(1))
@@ -467,5 +477,36 @@ mod tests {
         // Unless the node is being restored by a revert.
         let planned = plan(&base, 1, &spare(Some("builder")));
         assert!(authorize(&base, &planned, &Party::Host, true).is_ok());
+    }
+
+    #[test]
+    fn a_node_hands_over_what_it_removes_but_does_not_move_nodes_directly() {
+        let base = funded_tree(10);
+        // top removes mid and takes over leaf: the move follows from the removal.
+        let hand_over = plan(&base, 1, &Changeset::new().remove_node_handing_over("mid"));
+        assert_eq!(hand_over.errors, Vec::new());
+        assert!(authorize(&base, &hand_over, &node_party("top"), false).is_ok());
+        // mid may remove itself the same way.
+        assert!(authorize(&base, &hand_over, &node_party("mid"), false).is_ok());
+        // A cascade is covered by authority over the node at the top of it.
+        let cascade = plan(&base, 1, &Changeset::new().remove_node("mid"));
+        assert!(authorize(&base, &cascade, &node_party("top"), false).is_ok());
+        assert_eq!(
+            kinds(authorize(&base, &cascade, &node_party("side"), false)),
+            vec![RefusalKind::NoAuthority, RefusalKind::NoAuthority],
+            "no authority over mid, nor over leaf"
+        );
+
+        // Asked for directly, a move is the host's alone, even over a node
+        // the requester funds.
+        let direct = plan(
+            &base,
+            1,
+            &Changeset::new().change_funder("leaf", Some("top")),
+        );
+        assert_eq!(direct.errors, Vec::new());
+        let refused = authorize(&base, &direct, &node_party("top"), false).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+        assert!(authorize(&base, &direct, &Party::Host, false).is_ok());
     }
 }

@@ -792,6 +792,18 @@ impl Kernel {
         self.shared.inner.lock().model.dead_letters().to_vec()
     }
 
+    /// What a node has left of its structure budget, from the log.
+    #[must_use]
+    pub fn balance(&self, node: &str) -> Option<u64> {
+        self.shared.inner.lock().model.balance(node)
+    }
+
+    /// Every node's balance.
+    #[must_use]
+    pub fn balances(&self) -> BTreeMap<String, u64> {
+        self.shared.inner.lock().model.balances().clone()
+    }
+
     /// Number of messages waiting for a node.
     #[must_use]
     pub fn mailbox_len(&self, node: &str) -> usize {

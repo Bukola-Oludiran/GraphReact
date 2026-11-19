@@ -4,13 +4,28 @@
 //! change door calls [`plan`] before committing; recovery calls
 //! [`apply_ops`] on the operations stored in the log. Both go through the
 //! same code, so a rebuilt version cannot differ from the one that was live.
+//!
+//! A plan also works out what the change costs. A node is paid for by its
+//! funder, one unit plus the node's starting budget, and that comes back
+//! when the node is removed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use graphreact_persistence::DeploymentDigest;
+use graphreact_persistence::{BudgetEntry, BudgetEntryKind, DeploymentDigest, Party};
 use serde::{Deserialize, Serialize};
 
 use crate::structure::{EdgeSpec, NodeSpec, Structure, ValidationError, ValidationWarning};
+
+/// What happens to the nodes a removed node funded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Funded {
+    /// They are removed too, and so on down. The default.
+    #[default]
+    Cascade,
+    /// They are handed to the removed node's funder, with their budgets.
+    HandOver,
+}
 
 /// One structural operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +36,8 @@ pub enum Op {
     },
     RemoveNode {
         id: String,
+        #[serde(default)]
+        funded: Funded,
     },
     AddEdge {
         edge: EdgeSpec,
@@ -30,19 +47,13 @@ pub enum Op {
     RemoveEdge {
         edge: EdgeSpec,
     },
-}
-
-impl Op {
-    /// Position in the fixed apply order: remove edges, remove nodes, add
-    /// nodes, add edges.
-    fn rank(&self) -> u8 {
-        match self {
-            Self::RemoveEdge { .. } => 0,
-            Self::RemoveNode { .. } => 1,
-            Self::AddNode { .. } => 2,
-            Self::AddEdge { .. } => 3,
-        }
-    }
+    /// Move a node to a new funder, or to the host with `None`. The node
+    /// keeps its mail and its state. The new funder pays the old one what
+    /// the node cost.
+    ChangeFunder {
+        id: String,
+        funder: Option<String>,
+    },
 }
 
 /// A set of operations submitted as one change. Order does not matter;
@@ -64,9 +75,23 @@ impl Changeset {
         self
     }
 
+    /// Remove a node and, by cascade, every node it funded.
     #[must_use]
     pub fn remove_node(mut self, id: impl Into<String>) -> Self {
-        self.ops.push(Op::RemoveNode { id: id.into() });
+        self.ops.push(Op::RemoveNode {
+            id: id.into(),
+            funded: Funded::Cascade,
+        });
+        self
+    }
+
+    /// Remove a node and hand the nodes it funded to its own funder.
+    #[must_use]
+    pub fn remove_node_handing_over(mut self, id: impl Into<String>) -> Self {
+        self.ops.push(Op::RemoveNode {
+            id: id.into(),
+            funded: Funded::HandOver,
+        });
         self
     }
 
@@ -82,8 +107,21 @@ impl Changeset {
         self
     }
 
-    /// The changeset that turns `from` into `to`. A node that differs
-    /// between the two is removed and added again.
+    /// Move a node to a new funder, or to the host with `None`.
+    #[must_use]
+    pub fn change_funder(mut self, id: impl Into<String>, funder: Option<&str>) -> Self {
+        self.ops.push(Op::ChangeFunder {
+            id: id.into(),
+            funder: funder.map(str::to_owned),
+        });
+        self
+    }
+
+    /// The changeset that turns `from` into `to`.
+    ///
+    /// A node whose funder alone differs is moved. A node that differs in
+    /// any other way is removed and added again, which loses its mail and
+    /// state; the nodes it funds are handed over and then moved back.
     #[must_use]
     pub fn between(from: &Structure, to: &Structure) -> Self {
         let mut changeset = Self::new();
@@ -91,16 +129,41 @@ impl Changeset {
         for (id, node) in &from.nodes {
             match to.nodes.get(id) {
                 Some(same) if same == node => {}
+                Some(moved) if only_funder_differs(node, moved) => {
+                    changeset.ops.push(Op::ChangeFunder {
+                        id: id.clone(),
+                        funder: moved.funder.clone(),
+                    });
+                }
                 Some(_) => {
                     replaced.insert(id.as_str());
-                    changeset.ops.push(Op::RemoveNode { id: id.clone() });
+                    changeset.ops.push(Op::RemoveNode {
+                        id: id.clone(),
+                        funded: Funded::HandOver,
+                    });
                 }
-                None => changeset.ops.push(Op::RemoveNode { id: id.clone() }),
+                None => changeset.ops.push(Op::RemoveNode {
+                    id: id.clone(),
+                    funded: Funded::HandOver,
+                }),
             }
         }
         for (id, node) in &to.nodes {
             if !from.nodes.contains_key(id) || replaced.contains(id.as_str()) {
                 changeset.ops.push(Op::AddNode { node: node.clone() });
+            }
+        }
+        // A replaced node's funded nodes were handed over when it was
+        // removed. Give back the ones that are still its own.
+        for (id, node) in &to.nodes {
+            let Some(funder) = node.funder.as_deref() else {
+                continue;
+            };
+            if replaced.contains(funder) && from.nodes.get(id) == Some(node) {
+                changeset.ops.push(Op::ChangeFunder {
+                    id: id.clone(),
+                    funder: Some(funder.to_owned()),
+                });
             }
         }
         let touches_replaced = |edge: &EdgeSpec| {
@@ -122,6 +185,14 @@ impl Changeset {
     }
 }
 
+fn only_funder_differs(a: &NodeSpec, b: &NodeSpec) -> bool {
+    a.funder != b.funder
+        && a.component == b.component
+        && a.contract == b.contract
+        && a.props == b.props
+        && a.budget == b.budget
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
     #[error("the changeset changes nothing")]
@@ -134,6 +205,10 @@ pub enum PlanError {
     EdgeExists(EdgeSpec),
     #[error("edge {} -> {} ({}) does not exist", .0.source, .0.target, .0.kind)]
     EdgeNotFound(EdgeSpec),
+    #[error("node `{node}` still funds `{funded}` and cannot be removed before it")]
+    StillFunds { node: String, funded: String },
+    #[error("node `{0}` already has that funder")]
+    FunderUnchanged(String),
     #[error("node `{node}` uses component `{component}`, which is not registered")]
     UnknownComponent { node: String, component: String },
     #[error("node `{node}` declares a contract that differs from component `{component}`")]
@@ -152,14 +227,17 @@ pub struct Plan {
     /// Every operation, cascades included, in the order they apply.
     pub ops: Vec<Op>,
     /// Operations the changeset did not list but that follow from it:
-    /// removing a node removes its edges.
+    /// removing a node removes its edges and, by cascade, the nodes it
+    /// funded, or hands those nodes to its funder.
     pub cascaded: Vec<Op>,
     /// The changeset that undoes this one, captured from the base.
     pub inverse: Changeset,
     /// Nodes whose mailboxes must be held while this change commits.
     pub touched: BTreeSet<String>,
-    /// Nodes this change removes.
+    /// Nodes this change removes, cascades included.
     pub removed_nodes: BTreeSet<String>,
+    /// Who pays what for this change, and what is returned to whom.
+    pub charges: Vec<BudgetEntry>,
     pub target: Structure,
     pub errors: Vec<PlanError>,
     /// Things the change would newly allow that are probably not wanted,
@@ -175,6 +253,30 @@ impl Plan {
     }
 }
 
+/// What applying one operation did, beyond changing the structure.
+struct Done {
+    /// The operation that undoes it, captured before it was applied.
+    inverse: Op,
+    charges: Vec<BudgetEntry>,
+}
+
+fn account(funder: Option<&String>) -> Party {
+    funder.map_or(Party::Host, |id| Party::Node(id.clone()))
+}
+
+fn entry(funder: Option<&String>, delta: i64, node: &str, kind: BudgetEntryKind) -> BudgetEntry {
+    BudgetEntry {
+        account: account(funder),
+        delta,
+        node: node.to_owned(),
+        kind,
+    }
+}
+
+fn cost(node: &NodeSpec) -> i64 {
+    i64::try_from(Structure::cost(node)).unwrap_or(i64::MAX)
+}
+
 /// Apply operations that are already in apply order. Stops at the first
 /// operation that does not fit.
 pub fn apply_ops(base: &Structure, ops: &[Op]) -> Result<Structure, PlanError> {
@@ -185,7 +287,7 @@ pub fn apply_ops(base: &Structure, ops: &[Op]) -> Result<Structure, PlanError> {
     Ok(structure)
 }
 
-fn apply_one(structure: &mut Structure, op: &Op) -> Result<(), PlanError> {
+fn apply_one(structure: &mut Structure, op: &Op) -> Result<Done, PlanError> {
     match op {
         Op::RemoveEdge { edge } => {
             let Some(found) = structure
@@ -195,17 +297,86 @@ fn apply_one(structure: &mut Structure, op: &Op) -> Result<(), PlanError> {
                 return Err(PlanError::EdgeNotFound(edge.clone()));
             };
             structure.edges.remove(&found);
+            Ok(Done {
+                inverse: Op::AddEdge { edge: found },
+                charges: Vec::new(),
+            })
         }
-        Op::RemoveNode { id } => {
-            if structure.nodes.remove(id).is_none() {
+        Op::ChangeFunder { id, funder } => {
+            let Some(node) = structure.nodes.get(id).cloned() else {
                 return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            if node.funder == *funder {
+                return Err(PlanError::FunderUnchanged(id.clone()));
             }
+            if let Some(new) = funder {
+                if !structure.nodes.contains_key(new) {
+                    return Err(PlanError::NodeNotFound(new.clone()));
+                }
+            }
+            if let Some(moved) = structure.nodes.get_mut(id) {
+                moved.funder.clone_from(funder);
+            }
+            // The new funder pays the old one what the node cost.
+            let price = cost(&node);
+            Ok(Done {
+                inverse: Op::ChangeFunder {
+                    id: id.clone(),
+                    funder: node.funder.clone(),
+                },
+                charges: vec![
+                    entry(funder.as_ref(), -price, id, BudgetEntryKind::FunderChanged),
+                    entry(
+                        node.funder.as_ref(),
+                        price,
+                        id,
+                        BudgetEntryKind::FunderChanged,
+                    ),
+                ],
+            })
+        }
+        Op::RemoveNode { id, .. } => {
+            let Some(node) = structure.nodes.get(id).cloned() else {
+                return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            if let Some(funded) = structure.funded_by(id).next() {
+                return Err(PlanError::StillFunds {
+                    node: id.clone(),
+                    funded: funded.id.clone(),
+                });
+            }
+            structure.nodes.remove(id);
+            // It funds nothing now, so its unspent budget is all of its
+            // budget. Its unit and that budget go back to its funder.
+            let refund = cost(&node);
+            let funder = node.funder.clone();
+            Ok(Done {
+                inverse: Op::AddNode { node },
+                charges: vec![entry(
+                    funder.as_ref(),
+                    refund,
+                    id,
+                    BudgetEntryKind::NodeRemoved,
+                )],
+            })
         }
         Op::AddNode { node } => {
             if structure.nodes.contains_key(&node.id) {
                 return Err(PlanError::NodeExists(node.id.clone()));
             }
             structure.nodes.insert(node.id.clone(), node.clone());
+            Ok(Done {
+                inverse: Op::RemoveNode {
+                    id: node.id.clone(),
+                    funded: Funded::Cascade,
+                },
+                charges: vec![entry(
+                    node.funder.as_ref(),
+                    -cost(node),
+                    &node.id,
+                    BudgetEntryKind::NodeCreated,
+                )],
+            })
         }
         Op::AddEdge { edge } => {
             if structure
@@ -215,18 +386,22 @@ fn apply_one(structure: &mut Structure, op: &Op) -> Result<(), PlanError> {
                 return Err(PlanError::EdgeExists(edge.clone()));
             }
             structure.edges.insert(edge.clone());
+            Ok(Done {
+                inverse: Op::RemoveEdge { edge: edge.clone() },
+                charges: Vec::new(),
+            })
         }
     }
-    Ok(())
 }
 
-/// Check `changeset` against `base` and work out what committing it would do.
-#[must_use]
-pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan {
-    let mut errors = Vec::new();
+fn removes(ops: &[Op], node: &str) -> bool {
+    ops.iter()
+        .any(|op| matches!(op, Op::RemoveNode { id, .. } if id == node))
+}
 
-    // Deduplicate, then put into apply order. The sort is stable, so
-    // operations of one kind keep the order they were listed in.
+/// Work out everything a changeset implies. Returns every operation, and
+/// separately the ones the changeset did not list itself.
+fn expand(base: &Structure, changeset: &Changeset) -> (Vec<Op>, Vec<Op>) {
     let mut ops: Vec<Op> = Vec::new();
     for op in &changeset.ops {
         // A removal names an edge by source, target and kind. Record the
@@ -245,10 +420,64 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
         }
     }
 
-    // Removing a node removes every edge that touches it.
     let mut cascaded = Vec::new();
-    for op in &changeset.ops {
-        let Op::RemoveNode { id } = op else { continue };
+    let requested: Vec<(String, Funded)> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::RemoveNode { id, funded } => Some((id.clone(), *funded)),
+            _ => None,
+        })
+        .collect();
+    for (id, funded) in &requested {
+        match funded {
+            // The nodes it funded go too, and the nodes they funded.
+            Funded::Cascade => {
+                for below in base.funded_below(id) {
+                    if !removes(&ops, &below) {
+                        let op = Op::RemoveNode {
+                            id: below,
+                            funded: Funded::Cascade,
+                        };
+                        ops.push(op.clone());
+                        cascaded.push(op);
+                    }
+                }
+            }
+            // The nodes it funded go to its own funder, unless the
+            // changeset removes them or moves them elsewhere itself. A
+            // move back to this same node, re-added by the changeset,
+            // still needs the hand-over first.
+            Funded::HandOver => {
+                let heir = base.nodes.get(id).and_then(|node| node.funder.clone());
+                let handed: Vec<String> = base.funded_by(id).map(|node| node.id.clone()).collect();
+                for child in handed {
+                    let dealt_with = removes(&ops, &child)
+                        || ops.iter().any(|op| {
+                            matches!(op, Op::ChangeFunder { id: moved, funder }
+                                if *moved == child && funder.as_ref() != Some(id))
+                        });
+                    if !dealt_with {
+                        let op = Op::ChangeFunder {
+                            id: child,
+                            funder: heir.clone(),
+                        };
+                        ops.push(op.clone());
+                        cascaded.push(op);
+                    }
+                }
+            }
+        }
+    }
+
+    // Removing a node removes every edge that touches it.
+    let removed: Vec<String> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::RemoveNode { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    for id in &removed {
         for edge in &base.edges {
             if edge.source != *id && edge.target != *id {
                 continue;
@@ -260,31 +489,101 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
             }
         }
     }
-    ops.sort_by_key(Op::rank);
+    (ops, cascaded)
+}
+
+/// Put operations into the fixed apply order: remove edges; hand nodes
+/// away from a funder that is going; remove nodes, funded before funder;
+/// add nodes, funder before funded; move other nodes; add edges.
+fn order(base: &Structure, ops: &mut [Op]) {
+    let removed: BTreeSet<String> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::RemoveNode { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    let added: BTreeMap<String, Option<String>> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::AddNode { node } => Some((node.id.clone(), node.funder.clone())),
+            _ => None,
+        })
+        .collect();
+    // How far below the top a node sits in the base, by funder.
+    let depth_in_base = |id: &str| {
+        let mut depth = 0_usize;
+        let mut current = base.nodes.get(id).and_then(|node| node.funder.as_deref());
+        while let Some(funder) = current {
+            depth += 1;
+            if depth > base.nodes.len() {
+                break;
+            }
+            current = base
+                .nodes
+                .get(funder)
+                .and_then(|node| node.funder.as_deref());
+        }
+        depth
+    };
+    // How many of a new node's funders are themselves new.
+    let depth_among_added = |id: &str| {
+        let mut depth = 0_usize;
+        let mut current = added.get(id).and_then(Option::as_deref);
+        while let Some(funder) = current {
+            if !added.contains_key(funder) || depth > added.len() {
+                break;
+            }
+            depth += 1;
+            current = added.get(funder).and_then(Option::as_deref);
+        }
+        depth
+    };
+    // The sort is stable, so operations that rank equal keep the order
+    // they were listed in.
+    ops.sort_by_key(|op| match op {
+        Op::RemoveEdge { .. } => (0, 0),
+        Op::ChangeFunder { id, funder } => {
+            // A move away from a funder that is going has to happen before
+            // that funder is removed. A move to a node this change adds
+            // has to wait until it is there.
+            let old_funder_is_going = base
+                .nodes
+                .get(id)
+                .and_then(|node| node.funder.as_ref())
+                .is_some_and(|funder| removed.contains(funder));
+            let new_funder_is_coming = funder
+                .as_ref()
+                .is_some_and(|funder| added.contains_key(funder));
+            if old_funder_is_going && !new_funder_is_coming {
+                (1, 0)
+            } else {
+                (4, 0)
+            }
+        }
+        Op::RemoveNode { id, .. } => (2, usize::MAX - depth_in_base(id)),
+        Op::AddNode { node } => (3, depth_among_added(&node.id)),
+        Op::AddEdge { .. } => (5, 0),
+    });
+}
+
+/// Check `changeset` against `base` and work out what committing it would do.
+#[must_use]
+pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan {
+    let mut errors = Vec::new();
+    let (mut ops, cascaded) = expand(base, changeset);
+    order(base, &mut ops);
 
     let mut target = base.clone();
     let mut inverse_ops = Vec::new();
+    let mut charges = Vec::new();
     let mut touched = BTreeSet::new();
     let mut removed_nodes = BTreeSet::new();
     for op in &ops {
-        // Capture what the inverse needs before the operation destroys it.
-        let inverse = match op {
-            Op::RemoveEdge { edge } => Op::AddEdge { edge: edge.clone() },
-            Op::AddEdge { edge } => Op::RemoveEdge { edge: edge.clone() },
-            Op::AddNode { node } => Op::RemoveNode {
-                id: node.id.clone(),
-            },
-            Op::RemoveNode { id } => match target.nodes.get(id) {
-                Some(node) => Op::AddNode { node: node.clone() },
-                None => {
-                    errors.push(PlanError::NodeNotFound(id.clone()));
-                    continue;
-                }
-            },
-        };
         match apply_one(&mut target, op) {
-            Ok(()) => {
-                inverse_ops.push(inverse);
+            Ok(done) => {
+                inverse_ops.push(done.inverse);
+                charges.extend(done.charges);
                 match op {
                     Op::RemoveEdge { edge } | Op::AddEdge { edge } => {
                         touched.insert(edge.source.clone());
@@ -293,10 +592,13 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
                     Op::AddNode { node } => {
                         touched.insert(node.id.clone());
                     }
-                    Op::RemoveNode { id } => {
+                    Op::RemoveNode { id, .. } => {
                         touched.insert(id.clone());
                         removed_nodes.insert(id.clone());
                     }
+                    // Who funds a node does not affect its mail, so a
+                    // move holds nothing.
+                    Op::ChangeFunder { .. } => {}
                 }
             }
             Err(error) => errors.push(error),
@@ -308,6 +610,8 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
     if ops.is_empty() || (errors.is_empty() && target == *base) {
         errors.push(PlanError::Empty);
     }
+    // This is also where a funder that cannot pay is caught: the target
+    // would leave it with less than nothing.
     errors.extend(target.validate().into_iter().map(PlanError::Invalid));
     let already = base.warnings();
     let warnings = target
@@ -326,6 +630,7 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
         inverse: Changeset { ops: inverse_ops },
         touched,
         removed_nodes,
+        charges,
         target,
         errors,
         warnings,
@@ -347,6 +652,44 @@ mod tests {
             .add_edge(drafts("builder", "reviewer", "review"))
     }
 
+    fn names(ops: &[Op]) -> Vec<String> {
+        ops.iter()
+            .map(|op| match op {
+                Op::AddNode { node } => format!("add {}", node.id),
+                Op::RemoveNode { id, .. } => format!("remove {id}"),
+                Op::AddEdge { edge } => format!("connect {}>{}", edge.source, edge.target),
+                Op::RemoveEdge { edge } => format!("cut {}>{}", edge.source, edge.target),
+                Op::ChangeFunder { id, funder } => {
+                    format!("move {id} to {}", funder.as_deref().unwrap_or("host"))
+                }
+            })
+            .collect()
+    }
+
+    /// The sum of every entry on a node's account.
+    fn net(charges: &[BudgetEntry], node: &str) -> i64 {
+        charges
+            .iter()
+            .filter(|entry| entry.account == Party::Node(node.to_owned()))
+            .map(|entry| entry.delta)
+            .sum()
+    }
+
+    /// Every node's balance in the target equals its balance in the base,
+    /// or its starting budget if it is new, plus the plan's entries.
+    fn charges_account_for_every_balance(base: &Structure, planned: &Plan) {
+        for id in planned.target.nodes.keys() {
+            let before = base
+                .balance(id)
+                .unwrap_or_else(|| i128::from(planned.target.nodes[id].budget));
+            assert_eq!(
+                planned.target.balance(id),
+                Some(before + i128::from(net(&planned.charges, id))),
+                "balance of {id}"
+            );
+        }
+    }
+
     #[test]
     fn reviewer_changeset_plans_cleanly_whatever_order_it_is_listed_in() {
         let base = pipeline();
@@ -356,8 +699,13 @@ mod tests {
         assert_eq!(plan.base_version, 1);
         assert_eq!(plan.base_digest, base.digest());
         assert_eq!(
-            plan.ops.iter().map(Op::rank).collect::<Vec<_>>(),
-            vec![0, 2, 3, 3],
+            names(&plan.ops),
+            vec![
+                "cut builder>shipper",
+                "add reviewer",
+                "connect reviewer>shipper",
+                "connect builder>reviewer"
+            ],
             "remove edges, then add nodes, then add edges"
         );
         // The removal named the edge by source, target and kind; the plan
@@ -551,6 +899,251 @@ mod tests {
     }
 
     #[test]
+    fn a_new_node_costs_its_funder_a_unit_plus_its_budget() {
+        let base = funded_tree(10);
+        assert_eq!(base.balance("top"), Some(3));
+        let planned = plan(
+            &base,
+            1,
+            &Changeset::new().add_node(plain("extra").funded_by("top").with_budget(2)),
+        );
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(
+            planned.charges,
+            vec![BudgetEntry {
+                account: Party::Node("top".into()),
+                delta: -3,
+                node: "extra".into(),
+                kind: BudgetEntryKind::NodeCreated,
+            }]
+        );
+        assert_eq!(planned.target.balance("top"), Some(0));
+        assert_eq!(planned.target.balance("extra"), Some(2));
+        charges_account_for_every_balance(&base, &planned);
+
+        // One more unit than it has, and the change is refused.
+        let too_much = plan(
+            &base,
+            1,
+            &Changeset::new().add_node(plain("extra").funded_by("top").with_budget(3)),
+        );
+        assert_eq!(
+            too_much.errors,
+            vec![PlanError::Invalid(ValidationError::CannotPay {
+                node: "top".into(),
+                short_by: 1
+            })]
+        );
+
+        // The host is unlimited. Its payment is listed and counts for nothing.
+        let hosted = plan(
+            &base,
+            1,
+            &Changeset::new().add_node(plain("free").with_budget(1_000)),
+        );
+        assert_eq!(hosted.errors, Vec::new());
+        assert_eq!(hosted.charges[0].account, Party::Host);
+        assert_eq!(hosted.charges[0].delta, -1_001);
+    }
+
+    #[test]
+    fn removing_a_node_returns_its_unit_and_its_unspent_budget() {
+        let base = funded_tree(10);
+        // mid has spent 1 of its 3 on leaf. Removing leaf gives that back.
+        let planned = plan(&base, 1, &Changeset::new().remove_node("leaf"));
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(net(&planned.charges, "mid"), 1);
+        assert_eq!(planned.target.balance("mid"), Some(3));
+        assert_eq!(planned.target.balance("top"), Some(3), "top is untouched");
+        charges_account_for_every_balance(&base, &planned);
+    }
+
+    #[test]
+    fn removal_cascades_to_funded_nodes_deepest_first_and_everything_comes_back() {
+        let base = funded_tree(10);
+        let planned = plan(&base, 1, &Changeset::new().remove_node("mid"));
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(names(&planned.ops), vec!["remove leaf", "remove mid"]);
+        assert_eq!(names(&planned.cascaded), vec!["remove leaf"]);
+        assert_eq!(
+            planned.removed_nodes,
+            BTreeSet::from(["leaf".into(), "mid".into()])
+        );
+        // leaf's unit goes back to mid, and mid's unit and whole budget to top.
+        assert_eq!(net(&planned.charges, "mid"), 1);
+        assert_eq!(net(&planned.charges, "top"), 4);
+        assert_eq!(planned.target.balance("top"), Some(7));
+        charges_account_for_every_balance(&base, &planned);
+
+        // The revert puts both back, funder first, and charges for both.
+        let back = plan(&planned.target, 2, &planned.inverse);
+        assert_eq!(back.errors, Vec::new());
+        assert_eq!(names(&back.ops), vec!["add mid", "add leaf"]);
+        assert_eq!(back.target, base);
+        assert_eq!(net(&back.charges, "top"), -4);
+        assert_eq!(net(&back.charges, "mid"), -1);
+        charges_account_for_every_balance(&planned.target, &back);
+    }
+
+    #[test]
+    fn a_hand_over_gives_funded_nodes_to_the_funder_at_no_new_charge_and_reverts_exactly() {
+        let base = funded_tree(10);
+        let planned = plan(&base, 1, &Changeset::new().remove_node_handing_over("mid"));
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(names(&planned.ops), vec!["move leaf to top", "remove mid"]);
+        assert_eq!(names(&planned.cascaded), vec!["move leaf to top"]);
+        assert_eq!(planned.removed_nodes, BTreeSet::from(["mid".into()]));
+        assert_eq!(planned.target.nodes["leaf"].funder.as_deref(), Some("top"));
+        // top pays mid 1 for leaf, then gets mid's unit and whole budget
+        // back: 4. Net 3, which is what mid had left. No new charge.
+        assert_eq!(net(&planned.charges, "top"), 3);
+        assert_eq!(planned.target.balance("top"), Some(6));
+        assert_eq!(
+            planned.target.balance("leaf"),
+            Some(0),
+            "leaf keeps its budget"
+        );
+        charges_account_for_every_balance(&base, &planned);
+        // The move holds nothing: who funds a node does not affect its mail.
+        assert_eq!(planned.touched, BTreeSet::from(["mid".into()]));
+
+        // The revert restores mid at full charge and moves leaf back, for
+        // which mid pays top. Every balance is exactly as it started.
+        let back = plan(&planned.target, 2, &planned.inverse);
+        assert_eq!(back.errors, Vec::new());
+        assert_eq!(names(&back.ops), vec!["add mid", "move leaf to mid"]);
+        assert_eq!(back.target, base);
+        assert_eq!(back.target_digest, base.digest());
+        for id in ["top", "mid", "side", "leaf", "outsider"] {
+            assert_eq!(back.target.balance(id), base.balance(id), "balance of {id}");
+        }
+        charges_account_for_every_balance(&planned.target, &back);
+    }
+
+    #[test]
+    fn changing_a_funder_costs_the_new_one_and_repays_the_old_one() {
+        let base = funded_tree(10);
+        // side cost 3. The outsider has 1.
+        let poor = plan(
+            &base,
+            1,
+            &Changeset::new().change_funder("side", Some("outsider")),
+        );
+        assert_eq!(
+            poor.errors,
+            vec![PlanError::Invalid(ValidationError::CannotPay {
+                node: "outsider".into(),
+                short_by: 2
+            })]
+        );
+
+        let mut richer = base.clone();
+        richer.nodes.get_mut("outsider").unwrap().budget = 5;
+        let planned = plan(
+            &richer,
+            1,
+            &Changeset::new().change_funder("side", Some("outsider")),
+        );
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(net(&planned.charges, "outsider"), -3);
+        assert_eq!(net(&planned.charges, "top"), 3);
+        assert_eq!(planned.target.balance("outsider"), Some(2));
+        assert_eq!(planned.target.balance("top"), Some(6));
+        assert!(planned.touched.is_empty());
+        charges_account_for_every_balance(&richer, &planned);
+
+        // To the host, and back.
+        let to_host = plan(&base, 1, &Changeset::new().change_funder("side", None));
+        assert_eq!(to_host.errors, Vec::new());
+        assert_eq!(to_host.target.nodes["side"].funder, None);
+        assert_eq!(to_host.target.balance("top"), Some(6));
+        assert_eq!(plan(&to_host.target, 2, &to_host.inverse).target, base);
+
+        // Nothing to do, an unknown funder, and a circle.
+        assert_eq!(
+            plan(
+                &base,
+                1,
+                &Changeset::new().change_funder("side", Some("top"))
+            )
+            .errors,
+            vec![PlanError::FunderUnchanged("side".into())]
+        );
+        assert!(plan(
+            &base,
+            1,
+            &Changeset::new().change_funder("side", Some("ghost"))
+        )
+        .errors
+        .contains(&PlanError::NodeNotFound("ghost".into())));
+        let circle = plan(
+            &base,
+            1,
+            &Changeset::new().change_funder("top", Some("leaf")),
+        );
+        assert!(circle.errors.iter().any(|error| matches!(
+            error,
+            PlanError::Invalid(ValidationError::FunderCycle { .. })
+        )));
+    }
+
+    #[test]
+    fn new_nodes_are_added_funder_first_whatever_order_they_are_listed_in() {
+        let base = funded_tree(10);
+        let planned = plan(
+            &base,
+            1,
+            &Changeset::new()
+                .add_node(plain("grandchild").funded_by("child"))
+                .add_node(plain("child").funded_by("outsider").with_budget(0)),
+        );
+        // The outsider has 1: enough for the child, whose budget of 0
+        // cannot pay for a grandchild.
+        assert_eq!(names(&planned.ops), vec!["add child", "add grandchild"]);
+        assert_eq!(
+            planned.errors,
+            vec![PlanError::Invalid(ValidationError::CannotPay {
+                node: "child".into(),
+                short_by: 1
+            })]
+        );
+    }
+
+    #[test]
+    fn stored_operations_replay_strictly() {
+        let base = funded_tree(10);
+        let cascade = plan(&base, 1, &Changeset::new().remove_node("mid"));
+        assert_eq!(apply_ops(&base, &cascade.ops).unwrap(), cascade.target);
+        let hand_over = plan(&base, 1, &Changeset::new().remove_node_handing_over("mid"));
+        assert_eq!(apply_ops(&base, &hand_over.ops).unwrap(), hand_over.target);
+
+        // Replay does not expand anything. A removal on its own, with the
+        // funded node still there, does not apply.
+        let alone = [Op::RemoveNode {
+            id: "mid".into(),
+            funded: Funded::Cascade,
+        }];
+        assert_eq!(
+            apply_ops(&base, &alone),
+            Err(PlanError::StillFunds {
+                node: "mid".into(),
+                funded: "leaf".into()
+            })
+        );
+
+        // A removal that does not say what happens to funded nodes cascades.
+        let op: Op =
+            serde_json::from_value(serde_json::json!({"op": "remove_node", "id": "x"})).unwrap();
+        assert_eq!(
+            op,
+            Op::RemoveNode {
+                id: "x".into(),
+                funded: Funded::Cascade
+            }
+        );
+    }
+
+    #[test]
     fn between_two_structures_gives_the_changeset_that_joins_them() {
         let base = pipeline();
         let target = plan(&base, 1, &insert_reviewer()).target;
@@ -570,5 +1163,26 @@ mod tests {
         assert_eq!(planned.errors, Vec::new());
         assert_eq!(planned.target, target);
         assert_eq!(planned.removed_nodes, BTreeSet::from(["shipper".into()]));
+    }
+
+    #[test]
+    fn between_moves_a_node_whose_funder_alone_changed_and_keeps_a_replaced_funders_nodes() {
+        let base = funded_tree(10);
+        let mut moved = base.clone();
+        moved.nodes.get_mut("side").unwrap().funder = None;
+        let diff = Changeset::between(&base, &moved);
+        assert_eq!(names(&diff.ops), vec!["move side to host"]);
+        let planned = plan(&base, 1, &diff);
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(planned.target, moved);
+        assert!(planned.removed_nodes.is_empty(), "side keeps its mail");
+
+        // mid's props change, so mid is replaced. leaf is still its own.
+        let mut replaced = base.clone();
+        replaced.nodes.get_mut("mid").unwrap().props = serde_json::json!({"shift": "night"});
+        let planned = plan(&base, 1, &Changeset::between(&base, &replaced));
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(planned.target, replaced);
+        assert_eq!(planned.removed_nodes, BTreeSet::from(["mid".into()]));
     }
 }

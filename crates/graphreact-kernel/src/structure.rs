@@ -780,6 +780,22 @@ pub(crate) mod fixtures {
         EdgeSpec::new(source, target, kind).carrying(["draft"])
     }
 
+    /// A node with no message types at all.
+    pub fn plain(id: &str) -> NodeSpec {
+        node(id, "Plain", Contract::new())
+    }
+
+    /// top funds mid (budget 3) and side (budget 2); mid funds leaf. An
+    /// outsider with a budget of 1 stands apart.
+    pub fn funded_tree(top_budget: u64) -> Structure {
+        Structure::new()
+            .with_node(plain("top").with_budget(top_budget))
+            .with_node(plain("mid").funded_by("top").with_budget(3))
+            .with_node(plain("side").funded_by("top").with_budget(2))
+            .with_node(plain("leaf").funded_by("mid"))
+            .with_node(plain("outsider").with_budget(1))
+    }
+
     /// builder -> shipper
     pub fn pipeline() -> Structure {
         Structure::new()
@@ -1084,17 +1100,6 @@ mod tests {
         );
     }
 
-    /// top (budget 10) funds mid (budget 3) and side (budget 2); mid funds leaf.
-    fn funded_tree(top_budget: u64) -> Structure {
-        let plain = |id: &str| node(id, "Plain", Contract::new());
-        Structure::new()
-            .with_node(plain("top").with_budget(top_budget))
-            .with_node(plain("mid").funded_by("top").with_budget(3))
-            .with_node(plain("side").funded_by("top").with_budget(2))
-            .with_node(plain("leaf").funded_by("mid"))
-            .with_node(plain("outsider").with_budget(1))
-    }
-
     #[test]
     fn a_node_has_authority_over_itself_and_what_it_funded_and_the_host_over_everything() {
         let tree = funded_tree(10);
@@ -1158,7 +1163,6 @@ mod tests {
 
     #[test]
     fn a_funder_must_exist_and_funding_cannot_go_in_a_circle() {
-        let plain = |id: &str| node(id, "Plain", Contract::new());
         let orphan = Structure::new().with_node(plain("a").funded_by("ghost"));
         assert_eq!(
             orphan.validate(),
