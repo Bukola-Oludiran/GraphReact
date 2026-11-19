@@ -19,15 +19,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    BudgetEntry, BudgetEntryKind, DeploymentDigest, EdgeGround, MessageId, Party,
-    PersistenceEngine, RuntimeRecordV1, StructureChange,
+    BudgetEntry, BudgetEntryKind, ChangeCause, DeploymentDigest, DurableMessage, EdgeGround,
+    MessageId, Party, PersistenceEngine, RefusalKind, RuntimeRecordV1, StructureChange,
 };
 
+use crate::activation::correlation_for;
 use crate::authority::{authorize, Refusal};
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError};
-use crate::kernel::{unix_time_ms, Inner, KernelError, Shared};
-use crate::model::GENESIS_VERSION;
-use crate::structure::ValidationWarning;
+use crate::kernel::{unix_time_ms, Inner, KernelError, Shared, DEFAULT_HOP_LIMIT, DOOR};
+use crate::model::{PendingRequest, GENESIS_VERSION};
+use crate::structure::{ValidationError, ValidationWarning};
 
 /// A request to change the structure.
 #[derive(Debug, Clone)]
@@ -117,6 +118,10 @@ pub enum ChangeError {
     },
     #[error("version {0} cannot be reverted: it is the first structure or does not exist")]
     NotRevertible(u64),
+    #[error("node `{0}` asked for this change and no longer exists")]
+    RequesterGone(String),
+    #[error("the request could not be read: {0}")]
+    Unreadable(String),
     #[error(transparent)]
     Kernel(#[from] KernelError),
 }
@@ -135,6 +140,53 @@ fn charges_for(planned: &Plan, restoring: bool) -> Vec<BudgetEntry> {
             entry
         })
         .collect()
+}
+
+/// How a refused request is classified in its `ChangeRefused` record.
+fn refusal_kind(error: &ChangeError) -> RefusalKind {
+    match error {
+        ChangeError::Rejected(errors) => {
+            let cannot_pay = errors.iter().any(|error| {
+                matches!(error, PlanError::Invalid(ValidationError::CannotPay { .. }))
+            });
+            if cannot_pay {
+                RefusalKind::CannotPay
+            } else {
+                RefusalKind::Invalid
+            }
+        }
+        ChangeError::Refused(refusals) => refusals
+            .first()
+            .map_or(RefusalKind::NoAuthority, |refusal| refusal.kind),
+        ChangeError::Timeout { .. } => RefusalKind::DoorTimeout,
+        ChangeError::RequesterGone(_) => RefusalKind::RequesterGone,
+        ChangeError::StaleBase { .. }
+        | ChangeError::NotRevertible(_)
+        | ChangeError::Unreadable(_)
+        | ChangeError::Kernel(_) => RefusalKind::Invalid,
+    }
+}
+
+/// The message that tells a node what became of its request. It travels on
+/// a system route, like an effect's result, in the run that asked.
+fn outcome_message(
+    pending: &PendingRequest,
+    message_type: &str,
+    payload: serde_json::Value,
+) -> DurableMessage {
+    DurableMessage {
+        id: MessageId::new(),
+        run_id: pending.run_id.clone(),
+        attempt_id: pending.attempt_id.clone(),
+        correlation_id: correlation_for(&pending.run_id),
+        from: DOOR.to_owned(),
+        to: pending.node_id.clone(),
+        message_type: message_type.to_owned(),
+        payload,
+        ttl: DEFAULT_HOP_LIMIT,
+        created_at_ms: unix_time_ms(),
+        direct: false,
+    }
 }
 
 /// A handle on the change door. Cheap to clone and safe to share.
@@ -166,11 +218,99 @@ impl ChangeDoor {
     }
 
     /// Plan, validate and commit a change as one new version.
+    ///
+    /// A submission made here is the host's.
     pub fn submit(&self, submission: Submission) -> Result<ChangeReceipt, ChangeError> {
+        self.submit_inner(&submission, None)
+    }
+
+    /// Submit a node's request on its behalf, and record a refusal if it
+    /// is refused. Called by the kernel once the activation that asked has
+    /// committed; this is the same door and the same checks as the host's.
+    pub(crate) fn submit_for_node(&self, pending: &PendingRequest) {
+        let (kind, detail) = match self.try_for_node(pending) {
+            // Committed: the change record carries the cause and the
+            // outcome. Or the kernel has stopped and nothing more can be
+            // written: the request is still in the log and is taken up on
+            // recovery. Either way there is no refusal to record.
+            Ok(_) | Err(ChangeError::Kernel(_)) => return,
+            Err(error) => (refusal_kind(&error), error.to_string()),
+        };
+        let mut inner = self.shared.inner.lock();
+        // Tell the node, if it is still there to be told.
+        let outcome = inner
+            .model
+            .structure()
+            .nodes
+            .contains_key(&pending.node_id)
+            .then(|| {
+                outcome_message(
+                    pending,
+                    &pending.request.refused_type,
+                    serde_json::json!({
+                        "request": pending.request.id.as_str(),
+                        "kind": kind,
+                        "detail": detail,
+                    }),
+                )
+            });
+        // If this fails the kernel has stopped and recorded why.
+        let _ = self.shared.commit(
+            &mut inner,
+            RuntimeRecordV1::ChangeRefused {
+                request_id: pending.request.id.clone(),
+                node_id: pending.node_id.clone(),
+                run_id: pending.run_id.clone(),
+                input_message_id: pending.input_message_id.clone(),
+                kind,
+                detail,
+                outcome_message: outcome,
+                refused_at_ms: unix_time_ms(),
+            },
+        );
+    }
+
+    fn try_for_node(&self, pending: &PendingRequest) -> Result<ChangeReceipt, ChangeError> {
+        let ops: Vec<Op> = serde_json::from_value(pending.request.changeset.clone())
+            .map_err(|error| ChangeError::Unreadable(error.to_string()))?;
+        // The payer is set here, never by the request: a node a request
+        // adds is funded by the node that asked.
+        let ops = ops
+            .into_iter()
+            .map(|op| match op {
+                Op::AddNode { mut node } => {
+                    node.funder = Some(pending.node_id.clone());
+                    Op::AddNode { node }
+                }
+                other => other,
+            })
+            .collect();
+        let submission = Submission {
+            changeset: Changeset { ops },
+            author: format!("node {}", pending.node_id),
+            reason: pending.request.reason.clone(),
+            base_version: None,
+            wait_timeout: None,
+            reverts: None,
+            requester: Party::Node(pending.node_id.clone()),
+        };
+        self.submit_inner(&submission, Some(pending))
+    }
+
+    fn submit_inner(
+        &self,
+        submission: &Submission,
+        asked_by: Option<&PendingRequest>,
+    ) -> Result<ChangeReceipt, ChangeError> {
         // One change at a time, so a plan stays valid until it commits.
         let _one_at_a_time = self.shared.door.lock();
         let mut inner = self.shared.inner.lock();
         inner.check_alive()?;
+        if let Some(pending) = asked_by {
+            if !inner.model.structure().nodes.contains_key(&pending.node_id) {
+                return Err(ChangeError::RequesterGone(pending.node_id.clone()));
+            }
+        }
 
         let current = inner.model.version();
         if let Some(expected) = submission.base_version {
@@ -205,7 +345,9 @@ impl ChangeDoor {
         let timeout = submission
             .wait_timeout
             .unwrap_or(self.shared.door_wait_timeout);
-        let result = self.commit_held(&mut inner, &submission, &planned, grounds, &hold, timeout);
+        let result = self
+            .wait_for_held(&mut inner, &hold, timeout)
+            .and_then(|()| self.commit_change(&mut inner, submission, &planned, grounds, asked_by));
         for node in &hold {
             inner.held.remove(node);
             inner.make_ready(node);
@@ -214,15 +356,13 @@ impl ChangeDoor {
         result
     }
 
-    fn commit_held(
+    /// Wait for the held nodes to finish the activation each is in.
+    fn wait_for_held(
         &self,
         inner: &mut parking_lot::MutexGuard<'_, Inner>,
-        submission: &Submission,
-        planned: &Plan,
-        grounds: Vec<EdgeGround>,
         hold: &[String],
         timeout: Duration,
-    ) -> Result<ChangeReceipt, ChangeError> {
+    ) -> Result<(), ChangeError> {
         let started = Instant::now();
         let deadline = started + timeout;
         loop {
@@ -245,7 +385,19 @@ impl ChangeDoor {
             // for can commit and every other node keeps working.
             self.shared.changed.wait_until(inner, deadline);
         }
+        Ok(())
+    }
 
+    /// Append the one record that makes the change, with everything that
+    /// has to happen together with it.
+    fn commit_change(
+        &self,
+        inner: &mut parking_lot::MutexGuard<'_, Inner>,
+        submission: &Submission,
+        planned: &Plan,
+        grounds: Vec<EdgeGround>,
+        asked_by: Option<&PendingRequest>,
+    ) -> Result<ChangeReceipt, ChangeError> {
         // Mail waiting for a node that is going away is dead-lettered by
         // id, inside the change record. Nothing can add to these mailboxes
         // now: every node with an edge to a removed node is held too.
@@ -267,6 +419,21 @@ impl ChangeDoor {
 
         let version = planned.base_version + 1;
         let to_json = |ops: &[Op]| serde_json::to_value(ops).expect("operations are valid JSON");
+        // A node that asked is told, in the same record, unless the change
+        // removed it.
+        let outcome = asked_by
+            .filter(|pending| planned.target.nodes.contains_key(&pending.node_id))
+            .map(|pending| {
+                outcome_message(
+                    pending,
+                    &pending.request.committed_type,
+                    serde_json::json!({
+                        "request": pending.request.id.as_str(),
+                        "version": version,
+                        "digest": planned.target_digest.hex(),
+                    }),
+                )
+            });
         self.shared.commit(
             inner,
             RuntimeRecordV1::structure_changed(StructureChange {
@@ -281,10 +448,14 @@ impl ChangeDoor {
                 dead_lettered: dead_lettered.clone(),
                 committed_at_ms: unix_time_ms(),
                 requested_by: submission.requester.clone(),
-                cause: None,
+                cause: asked_by.map(|pending| ChangeCause {
+                    request_id: pending.request.id.clone(),
+                    run_id: pending.run_id.clone(),
+                    input_message_id: pending.input_message_id.clone(),
+                }),
                 charges: charges_for(planned, submission.reverts.is_some()),
                 edge_grounds: grounds,
-                outcome_message: None,
+                outcome_message: outcome,
             }),
         )?;
         Ok(ChangeReceipt {

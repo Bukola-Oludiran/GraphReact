@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use graphreact_persistence::{
-    DeploymentDigest, DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId, Party,
-    RunId, RunStatus, RuntimeRecordV1, StructureChange,
+    AttemptId, ChangeRequest, ChangeRequestId, DeploymentDigest, DurableMessage, EffectId,
+    EffectIntent, EffectOutcome, MessageId, Party, RunId, RunStatus, RuntimeRecordV1,
+    StructureChange,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError};
@@ -46,11 +47,24 @@ pub struct PendingEffect {
     pub dispatched: bool,
 }
 
+/// A change a node asked for that the door has not yet settled.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingRequest {
+    pub request: ChangeRequest,
+    /// The node that asked.
+    pub node_id: String,
+    pub run_id: RunId,
+    pub attempt_id: AttemptId,
+    /// The input message of the activation that asked.
+    pub input_message_id: MessageId,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RunState {
     /// Messages of this run sitting in mailboxes.
     messages: u64,
-    /// Effects of this run without a completion record.
+    /// Outside work of this run that is not finished: effects without a
+    /// completion record, and change requests the door has not settled.
     effects: u64,
     /// The worst thing that has happened in the run so far.
     worst: RunStatus,
@@ -71,6 +85,8 @@ pub enum ModelError {
     UnknownMessage(MessageId),
     #[error("record names effect {0}, which is not pending")]
     UnknownEffect(EffectId),
+    #[error("record settles change request {0}, which is not pending")]
+    UnknownRequest(ChangeRequestId),
     #[error("structure change is version {found} but the next version is {expected}")]
     VersionGap { expected: u64, found: u64 },
     #[error("structure change for version {version} does not start from the current digest")]
@@ -115,6 +131,9 @@ pub struct Model {
     runs: HashMap<RunId, RunState>,
     ended_runs: HashMap<RunId, RunStatus>,
     dead_letters: Vec<DeadLetter>,
+    /// Change requests from nodes, in the order they were committed, that
+    /// have neither become a version nor been refused.
+    requests: Vec<PendingRequest>,
     /// What each node has left of its structure budget. Kept from the
     /// budget entries in the log, and checked against the structure at
     /// every change.
@@ -137,6 +156,7 @@ impl Model {
             .collect();
         Self {
             balances,
+            requests: Vec::new(),
             structure: Arc::new(structure),
             history: vec![VersionEntry {
                 version: GENESIS_VERSION,
@@ -206,6 +226,13 @@ impl Model {
     #[must_use]
     pub fn dead_letters(&self) -> &[DeadLetter] {
         &self.dead_letters
+    }
+
+    /// Change requests from nodes that the door has not yet settled,
+    /// oldest first.
+    #[must_use]
+    pub fn pending_requests(&self) -> &[PendingRequest] {
+        &self.requests
     }
 
     /// What a node has left of its structure budget.
@@ -359,6 +386,19 @@ impl Model {
                     );
                     applied.new_effects.push(intent.clone());
                 }
+                // A change the node asked for is recorded here and settled
+                // later, by a change record or a refusal. Until then the
+                // run has unfinished business.
+                for request in &commit.change_requests {
+                    self.run_mut(&commit.run_id).effects += 1;
+                    self.requests.push(PendingRequest {
+                        request: request.clone(),
+                        node_id: input.to.clone(),
+                        run_id: commit.run_id.clone(),
+                        attempt_id: commit.attempt_id.clone(),
+                        input_message_id: commit.input_message_id.clone(),
+                    });
+                }
                 self.settle(&input.run_id);
             }
             RuntimeRecordV1::EffectDispatched { effect_id, .. } => {
@@ -391,10 +431,47 @@ impl Model {
             RuntimeRecordV1::MessageDeadLettered {
                 message_id, reason, ..
             } => self.dead_letter(message_id, reason)?,
-            RuntimeRecordV1::StructureChanged(change) => self.apply_change(change)?,
+            RuntimeRecordV1::StructureChanged(change) => {
+                self.apply_change(change)?;
+                if let Some(cause) = &change.cause {
+                    self.settle_request(
+                        &cause.request_id,
+                        change.outcome_message.as_ref(),
+                        &mut applied,
+                    )?;
+                }
+            }
+            RuntimeRecordV1::ChangeRefused {
+                request_id,
+                outcome_message,
+                ..
+            } => self.settle_request(request_id, outcome_message.as_ref(), &mut applied)?,
             _ => {}
         }
         Ok(applied)
+    }
+
+    /// A node's request has become a version or been refused. The message
+    /// that tells the node is delivered by virtue of the same record.
+    fn settle_request(
+        &mut self,
+        id: &ChangeRequestId,
+        outcome: Option<&DurableMessage>,
+        applied: &mut Applied,
+    ) -> Result<(), ModelError> {
+        let position = self
+            .requests
+            .iter()
+            .position(|pending| pending.request.id == *id)
+            .ok_or_else(|| ModelError::UnknownRequest(id.clone()))?;
+        let pending = self.requests.remove(position);
+        let run = self.run_mut(&pending.run_id);
+        run.effects = run.effects.saturating_sub(1);
+        if let Some(message) = outcome {
+            self.deliver(message, applied);
+        }
+        self.settle(&pending.run_id);
+        Ok(())
     }
 
     fn apply_change(&mut self, change: &StructureChange) -> Result<(), ModelError> {

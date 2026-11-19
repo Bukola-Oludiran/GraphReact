@@ -36,6 +36,8 @@ pub const DEFAULT_HOP_LIMIT: u32 = 64;
 pub const INGRESS: &str = "__ingress__";
 /// Sender of an effect's result.
 pub const EFFECT: &str = "__effect__";
+/// Sender of the message that tells a node what became of its change request.
+pub const DOOR: &str = "__door__";
 /// The cap recorded for a run until the per-run cap is enforced.
 const UNCAPPED: u64 = u64::MAX;
 
@@ -244,6 +246,7 @@ impl Inner {
     fn idle(&self) -> bool {
         self.running.is_empty()
             && self.model.pending_effects().is_empty()
+            && self.model.pending_requests().is_empty()
             && !self
                 .model
                 .nodes_with_mail()
@@ -383,7 +386,10 @@ impl Shared {
         let record = match outcome {
             Ok(output) => {
                 let emitted = i64::try_from(output.emitted.len()).unwrap_or(i64::MAX);
-                let effects = i64::try_from(output.effects.len()).unwrap_or(i64::MAX);
+                // A change request is unfinished business for the run,
+                // just as an effect is.
+                let effects = i64::try_from(output.effects.len() + output.change_requests.len())
+                    .unwrap_or(i64::MAX);
                 RuntimeRecordV1::ActivationCommitted(ActivationCommit {
                     resulting_status: inner
                         .model
@@ -406,7 +412,7 @@ impl Shared {
                     effect_intents: output.effects,
                     artifacts: Vec::new(),
                     blocked_emits: output.blocked,
-                    change_requests: Vec::new(),
+                    change_requests: output.change_requests,
                     edge_responses: Vec::new(),
                 })
             }
@@ -566,6 +572,38 @@ impl Shared {
     }
 }
 
+/// Submit nodes' change requests, one at a time, in the order they were
+/// committed. This is its own thread because the door may wait for the
+/// nodes a change touches, and no worker should stand idle while it does.
+fn request_loop(shared: &Arc<Shared>) {
+    loop {
+        let pending = {
+            let mut inner = shared.inner.lock();
+            loop {
+                if inner.shutdown {
+                    return;
+                }
+                if let Some(pending) = inner.model.pending_requests().first().cloned() {
+                    break pending;
+                }
+                shared.changed.wait(&mut inner);
+            }
+        };
+        ChangeDoor::new(Arc::clone(shared)).submit_for_node(&pending);
+        // The door settles a request by a change record or a refusal. If
+        // it is still pending, the kernel has stopped; do not spin on it.
+        let inner = shared.inner.lock();
+        let unsettled = inner
+            .model
+            .pending_requests()
+            .first()
+            .is_some_and(|first| first.request.id == pending.request.id);
+        if unsettled {
+            return;
+        }
+    }
+}
+
 fn worker_loop(shared: &Arc<Shared>) {
     loop {
         let job = {
@@ -689,7 +727,7 @@ impl Kernel {
             effects: runtime.handle().clone(),
         });
         shared.resume()?;
-        let workers = (0..config.workers.max(1))
+        let mut workers = (0..config.workers.max(1))
             .map(|index| {
                 let shared = Arc::clone(&shared);
                 std::thread::Builder::new()
@@ -698,6 +736,13 @@ impl Kernel {
                     .map_err(KernelError::Runtime)
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let requests = Arc::clone(&shared);
+        workers.push(
+            std::thread::Builder::new()
+                .name("grx-kernel-requests".to_owned())
+                .spawn(move || request_loop(&requests))
+                .map_err(KernelError::Runtime)?,
+        );
         Ok(Self {
             shared,
             workers,

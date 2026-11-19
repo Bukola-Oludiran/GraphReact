@@ -7,10 +7,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use graphreact_persistence::{
-    BlockedEmit, CorrelationId, DurableMessage, EffectAdapterRegistry, EffectId, EffectIntent,
-    MessageId, RunId,
+    BlockedEmit, ChangeRequest, ChangeRequestId, CorrelationId, DurableMessage,
+    EffectAdapterRegistry, EffectId, EffectIntent, MessageId, RunId,
 };
 
+use crate::changeset::Changeset;
 use crate::structure::{EmitDenied, NodeSpec, Structure};
 
 /// What a handler returns when it cannot handle a message.
@@ -69,6 +70,29 @@ pub enum EffectRequestError {
     ResultNotAccepted { node: String, message_type: String },
 }
 
+/// A structural change a node asks for. The handler does not wait: the
+/// request is recorded with the activation, the kernel submits it through
+/// the change door once the activation has committed, and the outcome
+/// arrives as a message of type `committed_type` or `refused_type`.
+///
+/// The node asks as itself. Any node the changeset adds is funded by the
+/// node that asked, whatever the changeset says.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChangeAsk {
+    pub changeset: Changeset,
+    pub reason: String,
+    pub committed_type: String,
+    pub refused_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ChangeAskError {
+    #[error(
+        "node `{node}` does not accept `{message_type}`, so the outcome could not be delivered"
+    )]
+    OutcomeNotAccepted { node: String, message_type: String },
+}
+
 /// Everything one activation produced, ready to be committed.
 #[derive(Debug, Default)]
 pub(crate) struct ActivationOutput {
@@ -76,6 +100,7 @@ pub(crate) struct ActivationOutput {
     pub emitted: Vec<DurableMessage>,
     pub effects: Vec<EffectIntent>,
     pub blocked: Vec<BlockedEmit>,
+    pub change_requests: Vec<ChangeRequest>,
 }
 
 pub struct ActivationCtx<'a> {
@@ -249,6 +274,29 @@ impl<'a> ActivationCtx<'a> {
             result_type: request.result_type,
             error_type: request.error_type,
             replay_policy: adapter.replay_policy(),
+        });
+        Ok(id)
+    }
+}
+
+impl ActivationCtx<'_> {
+    /// Ask for a structural change. See [`ChangeAsk`].
+    pub fn request_change(&mut self, ask: ChangeAsk) -> Result<ChangeRequestId, ChangeAskError> {
+        for message_type in [&ask.committed_type, &ask.refused_type] {
+            if !self.node.contract.accepts.contains(message_type) {
+                return Err(ChangeAskError::OutcomeNotAccepted {
+                    node: self.node.id.clone(),
+                    message_type: message_type.clone(),
+                });
+            }
+        }
+        let id = ChangeRequestId::new();
+        self.output.change_requests.push(ChangeRequest {
+            id: id.clone(),
+            changeset: serde_json::to_value(&ask.changeset.ops).expect("operations are valid JSON"),
+            reason: ask.reason,
+            committed_type: ask.committed_type,
+            refused_type: ask.refused_type,
         });
         Ok(id)
     }

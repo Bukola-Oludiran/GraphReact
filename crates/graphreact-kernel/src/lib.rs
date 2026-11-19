@@ -21,16 +21,17 @@ pub mod model;
 pub mod structure;
 
 pub use activation::{
-    ActivationCtx, EffectRequest, EffectRequestError, HandlerError, Incoming, NodeBehavior,
+    ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, HandlerError,
+    Incoming, NodeBehavior,
 };
 pub use authority::{authorize, Refusal};
 pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
-    Component, Components, Kernel, KernelConfig, KernelError, SendError, DEFAULT_HOP_LIMIT, EFFECT,
-    INGRESS,
+    Component, Components, Kernel, KernelConfig, KernelError, SendError, DEFAULT_HOP_LIMIT, DOOR,
+    EFFECT, INGRESS,
 };
-pub use model::{DeadLetter, Model, ModelError, VersionEntry, GENESIS_VERSION};
+pub use model::{DeadLetter, Model, ModelError, PendingRequest, VersionEntry, GENESIS_VERSION};
 pub use structure::{
     Consent, Contract, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError, ValidationError,
     ValidationWarning,
