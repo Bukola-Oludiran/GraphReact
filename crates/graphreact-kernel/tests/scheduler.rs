@@ -190,7 +190,7 @@ fn an_emitted_message_is_durable_by_the_activation_commit_alone() {
         3,
         "one outside message and two activations: {log:#?}"
     );
-    let RuntimeRecordV1::MessageEnqueued(brief) = &log[0] else {
+    let RuntimeRecordV1::RunStarted { message: brief, .. } = &log[0] else {
         panic!("first record should be the outside message");
     };
     assert_eq!(brief.from, INGRESS);

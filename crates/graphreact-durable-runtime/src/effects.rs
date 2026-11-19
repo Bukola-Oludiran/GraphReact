@@ -83,6 +83,7 @@ pub async fn dispatch_pending_effects_observed(
                             outcome: EffectOutcome::Indeterminate,
                             result_message: None,
                             completed_at_ms: now,
+                            counters: std::collections::BTreeMap::new(),
                         },
                         RuntimeRecordV1::RunStatusChanged {
                             run_id: intent.run_id,
@@ -162,6 +163,7 @@ pub async fn dispatch_pending_effects_observed(
                     outcome,
                     result_message: Some(result_message.clone()),
                     completed_at_ms: unix_time_ms(),
+                    counters: std::collections::BTreeMap::new(),
                 }],
             )
             .await?;
@@ -288,6 +290,8 @@ mod tests {
             artifacts: Vec::new(),
             resulting_status: RunStatus::WaitingEffect,
             blocked_emits: Vec::new(),
+            change_requests: Vec::new(),
+            edge_responses: Vec::new(),
         })
     }
 

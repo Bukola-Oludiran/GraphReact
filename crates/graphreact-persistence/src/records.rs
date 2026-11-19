@@ -2,13 +2,20 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 
+use std::collections::BTreeMap;
+
 use crate::{
-    ArtifactId, AttemptId, CorrelationId, DeploymentId, EffectId, MessageId, RunId, TimerId,
+    ArtifactId, AttemptId, ChangeRequestId, CorrelationId, DeploymentId, EffectId, MessageId,
+    RunId, TimerId,
 };
 
-/// Version 2 added `ActivationCommit::blocked_emits`, which changes the
-/// encoding of an existing record, so version 1 logs are refused on open.
-pub const FORMAT_VERSION: u16 = 2;
+/// Version 2 added `ActivationCommit::blocked_emits`. Version 3 added, in
+/// one step, everything budgets, metering, the per-run cap and node change
+/// requests need: fields on `ActivationCommit`, `StructureChange`,
+/// `EffectCompleted` and `MessageDeadLettered`, the records `ChangeRefused`,
+/// `RunStopped` and `RunStarted`, and `RunStatus::StoppedAtCap`. Existing
+/// records changed encoding each time, so older logs are refused on open.
+pub const FORMAT_VERSION: u16 = 3;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -167,6 +174,8 @@ pub enum RunStatus {
     Failed,
     Cancelled,
     Indeterminate,
+    /// The run reached its cap on steps and was stopped.
+    StoppedAtCap,
 }
 
 impl RunStatus {
@@ -174,8 +183,30 @@ impl RunStatus {
     pub const fn is_terminal(self) -> bool {
         matches!(
             self,
-            Self::Succeeded | Self::Failed | Self::Cancelled | Self::Indeterminate
+            Self::Succeeded
+                | Self::Failed
+                | Self::Cancelled
+                | Self::Indeterminate
+                | Self::StoppedAtCap
         )
+    }
+}
+
+/// The host, or one node. Used for who asked for a change and for whose
+/// budget an entry moves. Always set by the runtime, never by a request.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Party {
+    Host,
+    Node(String),
+}
+
+impl std::fmt::Display for Party {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Host => f.write_str("the host"),
+            Self::Node(id) => write!(f, "node `{id}`"),
+        }
     }
 }
 
@@ -269,6 +300,29 @@ pub struct BlockedEmit {
     pub reason: String,
 }
 
+/// A structural change a node asks for, as an output of its activation.
+/// The runtime submits it after the activation has committed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeRequest {
+    pub id: ChangeRequestId,
+    /// The operations asked for, as JSON, like `StructureChange::changeset`.
+    #[serde(with = "json_value")]
+    pub changeset: serde_json::Value,
+    pub reason: String,
+    /// Type of the message the node receives if the change is committed.
+    pub committed_type: String,
+    /// Type of the message the node receives if the change is refused.
+    pub refused_type: String,
+}
+
+/// A node's answer to an edge proposal. Reserved for the live handshake.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeResponse {
+    /// The proposal message being answered.
+    pub proposal: MessageId,
+    pub accept: bool,
+}
+
 /// One activation: one input message and everything it caused.
 ///
 /// The messages in `emitted_messages` are durable, and will be delivered,
@@ -286,6 +340,99 @@ pub struct ActivationCommit {
     pub artifacts: Vec<ArtifactMetadata>,
     pub resulting_status: RunStatus,
     pub blocked_emits: Vec<BlockedEmit>,
+    /// Structural changes the node asks for.
+    pub change_requests: Vec<ChangeRequest>,
+    /// Answers to edge proposals. Always empty until the handshake exists.
+    pub edge_responses: Vec<EdgeResponse>,
+}
+
+/// The node request that led to a structural change or a refusal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeCause {
+    pub request_id: ChangeRequestId,
+    pub run_id: RunId,
+    /// The input message of the activation that asked.
+    pub input_message_id: MessageId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetEntryKind {
+    /// A funder paid for a new node.
+    NodeCreated,
+    /// A funder paid for a node brought back by a revert.
+    NodeRestored,
+    /// A funder got back a removed node's unit and unspent budget.
+    NodeRemoved,
+    /// A node moved between funders: the new one paid the old one.
+    FunderChanged,
+}
+
+/// One movement of structure budget. A balance is the node's starting
+/// budget plus every entry on its account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BudgetEntry {
+    pub account: Party,
+    /// Negative for a payment, positive for a return.
+    pub delta: i64,
+    /// The node the entry is about.
+    pub node: String,
+    pub kind: BudgetEntryKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EdgeEnd {
+    Source,
+    Target,
+}
+
+/// Why one end of a new edge was allowed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentGround {
+    /// The requester has authority over this end.
+    Authority,
+    /// This end's contract accepts by rule.
+    Rule,
+    /// This end accepted a proposal. Reserved for the live handshake.
+    Acceptance(MessageId),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EdgeGround {
+    pub source: String,
+    pub target: String,
+    pub kind: String,
+    pub end: EdgeEnd,
+    pub ground: ConsentGround,
+}
+
+/// Why a node's change request was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RefusalKind {
+    NoAuthority,
+    ConsentRefused,
+    /// An end said "ask me", and the handshake is not built.
+    NeedsHandshake,
+    CannotPay,
+    Invalid,
+    DoorTimeout,
+    RunStopped,
+    /// The node that asked no longer exists.
+    RequesterGone,
+}
+
+/// Why a message will not be delivered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeadLetterCause {
+    /// The handler returned an error or panicked: a failed activation.
+    HandlerFailed,
+    TargetGone,
+    NotAccepted,
+    RunStopped,
 }
 
 /// One committed change to the structure: a new version.
@@ -312,6 +459,17 @@ pub struct StructureChange {
     /// bodies are already in the log; this lists them by id only.
     pub dead_lettered: Vec<MessageId>,
     pub committed_at_ms: u64,
+    /// Who asked. Set by the runtime.
+    pub requested_by: Party,
+    /// The node request behind this change, if a node asked.
+    pub cause: Option<ChangeCause>,
+    /// Who paid what, and what was returned to whom.
+    pub charges: Vec<BudgetEntry>,
+    /// For each end of each added edge, why it was allowed.
+    pub edge_grounds: Vec<EdgeGround>,
+    /// Tells the node that asked that its change was committed. Delivered
+    /// by virtue of this record, like an effect's result.
+    pub outcome_message: Option<DurableMessage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -342,6 +500,9 @@ pub enum RuntimeRecordV1 {
         /// makes it visible only after this record is durable.
         result_message: Option<DurableMessage>,
         completed_at_ms: u64,
+        /// Named counts the adapter reported, tokens for example. Stored,
+        /// not interpreted.
+        counters: BTreeMap<String, u64>,
     },
     TimerFired {
         timer_id: TimerId,
@@ -371,7 +532,7 @@ pub enum RuntimeRecordV1 {
     },
     /// A new structure version. Appended after the original variants so
     /// their encoding is unchanged.
-    StructureChanged(StructureChange),
+    StructureChanged(Box<StructureChange>),
     /// A message that will not be delivered: its handler failed, or its
     /// target no longer exists.
     MessageDeadLettered {
@@ -382,7 +543,44 @@ pub enum RuntimeRecordV1 {
         /// The run's status once this message is gone.
         resulting_status: RunStatus,
         dead_lettered_at_ms: u64,
+        cause: DeadLetterCause,
     },
+    /// A node's change request was refused. Never written for the host.
+    /// The request itself is in the `ActivationCommit` that carried it.
+    ChangeRefused {
+        request_id: ChangeRequestId,
+        node_id: String,
+        run_id: RunId,
+        input_message_id: MessageId,
+        kind: RefusalKind,
+        detail: String,
+        /// Tells the node that asked. Delivered by virtue of this record.
+        outcome_message: Option<DurableMessage>,
+        refused_at_ms: u64,
+    },
+    /// A run reached its cap on steps. Its waiting mail is dead-lettered
+    /// here, by id, including the input of any activation in progress.
+    RunStopped {
+        run_id: RunId,
+        cap: u64,
+        steps: u64,
+        dead_lettered: Vec<MessageId>,
+        stopped_at_ms: u64,
+    },
+    /// A message from outside, which starts a run, with the run's cap.
+    RunStarted {
+        message: DurableMessage,
+        step_cap: u64,
+    },
+}
+
+impl RuntimeRecordV1 {
+    /// A structural-change record. The change is boxed because it is far
+    /// larger than any other record.
+    #[must_use]
+    pub fn structure_changed(change: StructureChange) -> Self {
+        Self::StructureChanged(Box::new(change))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

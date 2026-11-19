@@ -14,7 +14,24 @@ use graphreact_persistence::{
 use serde::{Deserialize, Serialize};
 
 const BUNDLE_KIND: &str = "graphreact-kernel/structure";
-const BUNDLE_FORMAT_VERSION: u64 = 1;
+/// Format 2 added a node's funder and starting budget, the message types
+/// an edge carries, and consent in the contract. All are in the digest.
+const BUNDLE_FORMAT_VERSION: u64 = 2;
+
+/// A node's standing answer to an edge that would bring a type in or take
+/// a type out. Given per message type and per end, in the contract.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Consent {
+    /// No such edge without authority over this node. The default.
+    #[default]
+    Refuse,
+    /// Decide case by case, in a live handshake.
+    AskMe,
+    /// Accept by rule, with no messages. If a component is named, only
+    /// when the node at the other end is of that component.
+    Accept { component: Option<String> },
+}
 
 /// The message types a node deals in.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,6 +45,12 @@ pub struct Contract {
     /// Accepted types that must have a source: some incoming edge from a
     /// node that emits the type. Effect results are not listed here.
     pub requires: BTreeSet<String>,
+    /// Consent to an edge that brings a type in, per accepted type. A type
+    /// not listed is refused.
+    pub consent_to_accept: BTreeMap<String, Consent>,
+    /// Consent to an edge that takes a type out, per emitted type. A type
+    /// not listed is refused.
+    pub consent_to_emit: BTreeMap<String, Consent>,
 }
 
 impl Contract {
@@ -81,6 +104,20 @@ impl Contract {
         }
         self
     }
+
+    /// State this node's consent to an edge that brings `message_type` in.
+    #[must_use]
+    pub fn consent_to_accept(mut self, message_type: impl Into<String>, consent: Consent) -> Self {
+        self.consent_to_accept.insert(message_type.into(), consent);
+        self
+    }
+
+    /// State this node's consent to an edge that takes `message_type` out.
+    #[must_use]
+    pub fn consent_to_emit(mut self, message_type: impl Into<String>, consent: Consent) -> Self {
+        self.consent_to_emit.insert(message_type.into(), consent);
+        self
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,6 +127,25 @@ pub struct NodeSpec {
     pub component: String,
     pub contract: Contract,
     pub props: serde_json::Value,
+    /// The node that paid for this one, or `None` for the host.
+    pub funder: Option<String>,
+    /// The structure budget the node starts with: how many units it may
+    /// spend on nodes of its own.
+    pub budget: u64,
+}
+
+impl NodeSpec {
+    #[must_use]
+    pub fn funded_by(mut self, funder: impl Into<String>) -> Self {
+        self.funder = Some(funder.into());
+        self
+    }
+
+    #[must_use]
+    pub fn with_budget(mut self, budget: u64) -> Self {
+        self.budget = budget;
+        self
+    }
 }
 
 /// A directed edge. Messages travel from `source` to `target` only.
@@ -97,8 +153,11 @@ pub struct NodeSpec {
 pub struct EdgeSpec {
     pub source: String,
     pub target: String,
-    /// User-defined kind, such as `handoff` or `review`.
+    /// A label, such as `handoff` or `review`. It does not limit what the
+    /// edge carries.
     pub kind: String,
+    /// The message types that may travel on this edge.
+    pub carries: BTreeSet<String>,
 }
 
 impl EdgeSpec {
@@ -111,7 +170,19 @@ impl EdgeSpec {
             source: source.into(),
             target: target.into(),
             kind: kind.into(),
+            carries: BTreeSet::new(),
         }
+    }
+
+    /// List the message types this edge carries.
+    #[must_use]
+    pub fn carrying<I, S>(mut self, types: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.carries.extend(types.into_iter().map(Into::into));
+        self
     }
 }
 
@@ -216,6 +287,8 @@ impl Structure {
                     component: node.component.clone(),
                     contract: contract.clone(),
                     props: serde_json::Value::Object(node.attrs.clone()),
+                    funder: None,
+                    budget: 0,
                 },
             );
         }
@@ -273,6 +346,13 @@ impl Structure {
             return Err(StructureError::NotAStructure(
                 "manifest kind does not match".into(),
             ));
+        }
+        let format = bundle.manifest.get("format_version");
+        if format.and_then(serde_json::Value::as_u64) != Some(BUNDLE_FORMAT_VERSION) {
+            return Err(StructureError::NotAStructure(format!(
+                "bundle format {} is not supported; this kernel reads format {BUNDLE_FORMAT_VERSION}",
+                format.map_or_else(|| "(none)".to_owned(), ToString::to_string)
+            )));
         }
         if !bundle.verify_digest() {
             return Err(StructureError::NotAStructure(
@@ -430,6 +510,8 @@ pub(crate) mod fixtures {
             component: component.into(),
             contract,
             props: serde_json::json!({}),
+            funder: None,
+            budget: 0,
         }
     }
 
@@ -492,6 +574,41 @@ mod tests {
             Vec::new(),
         );
         assert!(Structure::from_bundle(&foreign).is_err());
+
+        // A bundle written in the first format is refused, not misread.
+        let old = DeploymentBundle::new(
+            DeploymentId::new(),
+            serde_json::json!({"kind": BUNDLE_KIND, "format_version": 1}),
+            bundle.payload.clone(),
+        );
+        let error = Structure::from_bundle(&old).unwrap_err().to_string();
+        assert!(error.contains("format 1 is not supported"), "{error}");
+    }
+
+    #[test]
+    fn funder_budget_carried_types_and_consent_are_all_in_the_digest() {
+        let base = pipeline();
+        let mut funded = base.clone();
+        funded.nodes.get_mut("shipper").unwrap().funder = Some("builder".into());
+        let mut budgeted = base.clone();
+        budgeted.nodes.get_mut("builder").unwrap().budget = 3;
+        let typed = Structure::new()
+            .with_node(builder())
+            .with_node(shipper())
+            .with_edge(EdgeSpec::new("builder", "shipper", "handoff").carrying(["draft"]));
+        let mut consenting = base.clone();
+        consenting.nodes.get_mut("shipper").unwrap().contract = shipper()
+            .contract
+            .consent_to_accept("draft", Consent::Accept { component: None });
+        let digests: BTreeSet<_> = [&base, &funded, &budgeted, &typed, &consenting]
+            .iter()
+            .map(|structure| structure.digest().0)
+            .collect();
+        assert_eq!(digests.len(), 5, "each field changes the digest");
+        for structure in [&funded, &budgeted, &typed, &consenting] {
+            let bundle = structure.to_bundle(DeploymentId::new());
+            assert_eq!(&Structure::from_bundle(&bundle).unwrap(), structure);
+        }
     }
 
     #[test]

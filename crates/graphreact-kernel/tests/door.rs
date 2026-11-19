@@ -53,7 +53,7 @@ fn changes(kernel: &Kernel) -> Vec<StructureChange> {
         .unwrap()
         .into_iter()
         .filter_map(|record| match record {
-            RuntimeRecordV1::StructureChanged(change) => Some(change),
+            RuntimeRecordV1::StructureChanged(change) => Some(*change),
             _ => None,
         })
         .collect()

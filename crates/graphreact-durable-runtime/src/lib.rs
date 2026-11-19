@@ -621,6 +621,8 @@ fn activation_records(
             RunStatus::Running
         },
         blocked_emits: Vec::new(),
+        change_requests: Vec::new(),
+        edge_responses: Vec::new(),
     }));
     Ok(records)
 }

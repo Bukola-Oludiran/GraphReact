@@ -17,10 +17,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    ActivationCommit, AttemptId, DeploymentDigest, DeploymentId, DurableMessage, DurableStateWrite,
-    EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome, LocalConfig,
-    LocalPersistence, MessageId, PersistenceEngine, PersistenceError, ReplayPolicy, RunId,
-    RunStatus, RuntimeRecordV1,
+    ActivationCommit, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId, DurableMessage,
+    DurableStateWrite, EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome,
+    LocalConfig, LocalPersistence, MessageId, PersistenceEngine, PersistenceError, ReplayPolicy,
+    RunId, RunStatus, RuntimeRecordV1,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -36,6 +36,8 @@ pub const DEFAULT_HOP_LIMIT: u32 = 64;
 pub const INGRESS: &str = "__ingress__";
 /// Sender of an effect's result.
 pub const EFFECT: &str = "__effect__";
+/// The cap recorded for a run until the per-run cap is enforced.
+const UNCAPPED: u64 = u64::MAX;
 
 pub(crate) fn unix_time_ms() -> u64 {
     std::time::SystemTime::now()
@@ -102,6 +104,8 @@ impl Components {
             component: component.to_owned(),
             contract: registered.contract.clone(),
             props: serde_json::json!({}),
+            funder: None,
+            budget: 0,
         })
     }
 
@@ -402,6 +406,8 @@ impl Shared {
                     effect_intents: output.effects,
                     artifacts: Vec::new(),
                     blocked_emits: output.blocked,
+                    change_requests: Vec::new(),
+                    edge_responses: Vec::new(),
                 })
             }
             // A failed handler commits nothing it did. Its input is
@@ -415,6 +421,7 @@ impl Shared {
                 node_id: job.node.id.clone(),
                 reason: format!("handler failed: {reason}"),
                 dead_lettered_at_ms: unix_time_ms(),
+                cause: DeadLetterCause::HandlerFailed,
             },
         };
         let committed = self.commit(&mut inner, record);
@@ -508,6 +515,7 @@ impl Shared {
                 outcome,
                 result_message: Some(message.clone()),
                 completed_at_ms: unix_time_ms(),
+                counters: BTreeMap::new(),
             },
         );
         if completed.is_ok() {
@@ -523,11 +531,17 @@ impl Shared {
         inner: &mut Inner,
         message: &DurableMessage,
     ) -> Result<bool, KernelError> {
-        let reason = match inner.model.structure().nodes.get(&message.to) {
-            None => format!("node `{}` no longer exists", message.to),
-            Some(node) if !node.contract.accepts.contains(&message.message_type) => format!(
-                "node `{}` does not accept `{}`",
-                message.to, message.message_type
+        let (cause, reason) = match inner.model.structure().nodes.get(&message.to) {
+            None => (
+                DeadLetterCause::TargetGone,
+                format!("node `{}` no longer exists", message.to),
+            ),
+            Some(node) if !node.contract.accepts.contains(&message.message_type) => (
+                DeadLetterCause::NotAccepted,
+                format!(
+                    "node `{}` does not accept `{}`",
+                    message.to, message.message_type
+                ),
             ),
             Some(_) => return Ok(false),
         };
@@ -545,6 +559,7 @@ impl Shared {
                 node_id: message.to.clone(),
                 reason,
                 dead_lettered_at_ms: unix_time_ms(),
+                cause,
             },
         )?;
         Ok(true)
@@ -726,8 +741,13 @@ impl Kernel {
             created_at_ms: unix_time_ms(),
             direct: false,
         };
-        self.shared
-            .commit(&mut inner, RuntimeRecordV1::MessageEnqueued(message))?;
+        self.shared.commit(
+            &mut inner,
+            RuntimeRecordV1::RunStarted {
+                message,
+                step_cap: UNCAPPED,
+            },
+        )?;
         Ok(run_id)
     }
 
@@ -904,6 +924,7 @@ impl Shared {
                         outcome: EffectOutcome::Indeterminate,
                         result_message: None,
                         completed_at_ms: unix_time_ms(),
+                        counters: BTreeMap::new(),
                     },
                 )?;
             } else {

@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    DeploymentDigest, MessageId, PersistenceEngine, RuntimeRecordV1, StructureChange,
+    DeploymentDigest, MessageId, Party, PersistenceEngine, RuntimeRecordV1, StructureChange,
 };
 
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError};
@@ -222,7 +222,7 @@ impl ChangeDoor {
         let to_json = |ops: &[Op]| serde_json::to_value(ops).expect("operations are valid JSON");
         self.shared.commit(
             inner,
-            RuntimeRecordV1::StructureChanged(StructureChange {
+            RuntimeRecordV1::structure_changed(StructureChange {
                 version,
                 digest_before: planned.base_digest,
                 digest_after: planned.target_digest,
@@ -233,6 +233,11 @@ impl ChangeDoor {
                 reverts: submission.reverts,
                 dead_lettered: dead_lettered.clone(),
                 committed_at_ms: unix_time_ms(),
+                requested_by: Party::Host,
+                cause: None,
+                charges: Vec::new(),
+                edge_grounds: Vec::new(),
+                outcome_message: None,
             }),
         )?;
         Ok(ChangeReceipt {

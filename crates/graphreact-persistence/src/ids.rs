@@ -47,6 +47,7 @@ durable_id!(EffectId);
 durable_id!(TimerId);
 durable_id!(ArtifactId);
 durable_id!(CorrelationId);
+durable_id!(ChangeRequestId);
 
 #[cfg(test)]
 mod tests {

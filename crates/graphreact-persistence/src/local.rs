@@ -973,11 +973,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn structure_change_and_dead_letter_records_round_trip() {
+    async fn format_3_records_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let store = LocalPersistence::open(test_config(dir.path())).unwrap();
         let records = vec![
-            RuntimeRecordV1::StructureChanged(crate::StructureChange {
+            RuntimeRecordV1::structure_changed(crate::StructureChange {
                 version: 2,
                 digest_before: DeploymentDigest::of(b"before"),
                 digest_after: DeploymentDigest::of(b"after"),
@@ -988,6 +988,26 @@ mod tests {
                 reverts: None,
                 dead_lettered: vec![crate::MessageId::new()],
                 committed_at_ms: 7,
+                requested_by: crate::Party::Node("builder".into()),
+                cause: Some(crate::ChangeCause {
+                    request_id: crate::ChangeRequestId::new(),
+                    run_id: crate::RunId::new(),
+                    input_message_id: crate::MessageId::new(),
+                }),
+                charges: vec![crate::BudgetEntry {
+                    account: crate::Party::Node("builder".into()),
+                    delta: -3,
+                    node: "reviewer".into(),
+                    kind: crate::BudgetEntryKind::NodeCreated,
+                }],
+                edge_grounds: vec![crate::EdgeGround {
+                    source: "reviewer".into(),
+                    target: "shipper".into(),
+                    kind: "handoff".into(),
+                    end: crate::EdgeEnd::Target,
+                    ground: crate::ConsentGround::Rule,
+                }],
+                outcome_message: None,
             }),
             RuntimeRecordV1::MessageDeadLettered {
                 message_id: crate::MessageId::new(),
@@ -996,6 +1016,34 @@ mod tests {
                 reason: "handler failed".into(),
                 resulting_status: crate::RunStatus::Failed,
                 dead_lettered_at_ms: 8,
+                cause: crate::DeadLetterCause::HandlerFailed,
+            },
+            RuntimeRecordV1::ChangeRefused {
+                request_id: crate::ChangeRequestId::new(),
+                node_id: "builder".into(),
+                run_id: crate::RunId::new(),
+                input_message_id: crate::MessageId::new(),
+                kind: crate::RefusalKind::CannotPay,
+                detail: "short by 2".into(),
+                outcome_message: None,
+                refused_at_ms: 9,
+            },
+            RuntimeRecordV1::RunStopped {
+                run_id: crate::RunId::new(),
+                cap: 20,
+                steps: 20,
+                dead_lettered: vec![crate::MessageId::new()],
+                stopped_at_ms: 10,
+            },
+            RuntimeRecordV1::EffectCompleted {
+                effect_id: crate::EffectId::new(),
+                outcome: crate::EffectOutcome::Failed {
+                    code: "adapter_error".into(),
+                    message: "no".into(),
+                },
+                result_message: None,
+                completed_at_ms: 11,
+                counters: std::collections::BTreeMap::from([("tokens".to_owned(), 42_u64)]),
             },
         ];
         store.commit(1, &records).await.unwrap();

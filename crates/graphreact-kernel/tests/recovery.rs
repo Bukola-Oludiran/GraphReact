@@ -206,6 +206,7 @@ fn a_result_recorded_for_a_removed_node_just_before_a_crash_is_dead_lettered_on_
                 outcome: EffectOutcome::Succeeded(Value::Null),
                 result_message: Some(result),
                 completed_at_ms: 0,
+                counters: std::collections::BTreeMap::new(),
             }],
         ))
         .unwrap();

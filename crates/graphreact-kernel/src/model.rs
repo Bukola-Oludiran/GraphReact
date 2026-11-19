@@ -301,7 +301,10 @@ impl Model {
     pub fn apply(&mut self, record: &RuntimeRecordV1) -> Result<Applied, ModelError> {
         let mut applied = Applied::default();
         match record {
-            RuntimeRecordV1::MessageEnqueued(message) => self.deliver(message, &mut applied),
+            // Outside mail starts a run. Mail the kernel itself originates
+            // arrives as a plain enqueue.
+            RuntimeRecordV1::RunStarted { message, .. }
+            | RuntimeRecordV1::MessageEnqueued(message) => self.deliver(message, &mut applied),
             RuntimeRecordV1::ActivationCommitted(commit) => {
                 let input = self.take_message(&commit.input_message_id)?;
                 for write in &commit.state_writes {
@@ -448,6 +451,8 @@ mod tests {
             artifacts: Vec::new(),
             resulting_status: RunStatus::Running,
             blocked_emits: Vec::new(),
+            change_requests: Vec::new(),
+            edge_responses: Vec::new(),
         }
     }
 
@@ -533,6 +538,7 @@ mod tests {
                 outcome: EffectOutcome::Succeeded(serde_json::Value::Null),
                 result_message: Some(result.clone()),
                 completed_at_ms: 0,
+                counters: std::collections::BTreeMap::new(),
             })
             .unwrap();
         assert!(model.pending_effects().is_empty());
@@ -566,6 +572,7 @@ mod tests {
                 reason: "handler failed".into(),
                 resulting_status: RunStatus::Failed,
                 dead_lettered_at_ms: 0,
+                cause: graphreact_persistence::DeadLetterCause::HandlerFailed,
             })
             .unwrap();
         assert_eq!(model.run_status(&run), Some(RunStatus::Failed));
@@ -587,6 +594,11 @@ mod tests {
             reverts: None,
             dead_lettered: Vec::new(),
             committed_at_ms: 0,
+            requested_by: graphreact_persistence::Party::Host,
+            cause: None,
+            charges: Vec::new(),
+            edge_grounds: Vec::new(),
+            outcome_message: None,
         }
     }
 
@@ -606,7 +618,7 @@ mod tests {
 
         let forward = change_record(&model, &insert_reviewer());
         model
-            .apply(&RuntimeRecordV1::StructureChanged(forward))
+            .apply(&RuntimeRecordV1::structure_changed(forward))
             .unwrap();
         assert_eq!(model.version(), 2);
         assert_ne!(model.digest(), first);
@@ -615,7 +627,7 @@ mod tests {
         let mut back = change_record(&model, &inverse);
         back.reverts = Some(2);
         model
-            .apply(&RuntimeRecordV1::StructureChanged(back))
+            .apply(&RuntimeRecordV1::structure_changed(back))
             .unwrap();
         assert_eq!(model.version(), 3);
         assert_eq!(model.digest(), first);
@@ -627,7 +639,7 @@ mod tests {
         let mut model = Model::genesis(pipeline());
         let forward = change_record(&model, &insert_reviewer());
         model
-            .apply(&RuntimeRecordV1::StructureChanged(forward))
+            .apply(&RuntimeRecordV1::structure_changed(forward))
             .unwrap();
 
         let run = RunId::new();
@@ -645,7 +657,7 @@ mod tests {
         let mut back = change_record(&model, &inverse);
         back.dead_lettered = vec![waiting.id.clone()];
         model
-            .apply(&RuntimeRecordV1::StructureChanged(back))
+            .apply(&RuntimeRecordV1::structure_changed(back))
             .unwrap();
 
         assert_eq!(model.dead_letters().len(), 1);
@@ -663,7 +675,7 @@ mod tests {
         let mut gap = good.clone();
         gap.version = 5;
         assert!(matches!(
-            model.apply(&RuntimeRecordV1::StructureChanged(gap)),
+            model.apply(&RuntimeRecordV1::structure_changed(gap)),
             Err(ModelError::VersionGap {
                 expected: 2,
                 found: 5
@@ -673,14 +685,14 @@ mod tests {
         let mut wrong_digest = good.clone();
         wrong_digest.digest_after = DeploymentDigest::of(b"something else");
         assert!(matches!(
-            model.apply(&RuntimeRecordV1::StructureChanged(wrong_digest)),
+            model.apply(&RuntimeRecordV1::structure_changed(wrong_digest)),
             Err(ModelError::DigestMismatch { version: 2 })
         ));
 
         let mut wrong_base = good;
         wrong_base.digest_before = DeploymentDigest::of(b"not the base");
         assert!(matches!(
-            model.apply(&RuntimeRecordV1::StructureChanged(wrong_base)),
+            model.apply(&RuntimeRecordV1::structure_changed(wrong_base)),
             Err(ModelError::WrongBase { version: 2 })
         ));
         assert_eq!(model.version(), 1, "a refused record changes nothing");

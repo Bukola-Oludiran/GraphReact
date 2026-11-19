@@ -19,14 +19,17 @@ pub use codec::{decode_runtime_record, decode_runtime_snapshot};
 pub use engine::{BoxFuture, CommitReceipt, LeaseGrant, PersistenceEngine, PersistenceStatus};
 pub use error::{PersistenceError, Result};
 pub use ids::{
-    ArtifactId, AttemptId, CorrelationId, DeploymentId, EffectId, MessageId, RunId, TimerId,
+    ArtifactId, AttemptId, ChangeRequestId, CorrelationId, DeploymentId, EffectId, MessageId,
+    RunId, TimerId,
 };
 pub use local::{
     decode_local_frame, encode_local_frame, DecodedLocalFrame, LocalConfig, LocalPersistence,
 };
 pub use records::{
-    canonical_json_bytes, ActivationCommit, ArtifactMetadata, BlockedEmit, DeploymentBundle,
-    DeploymentDigest, DurableMessage, DurableStateWrite, EffectIntent, EffectOutcome, ReplayPolicy,
-    RunStatus, RuntimeRecordV1, RuntimeSnapshotV1, StructureChange, TimerIntent, FORMAT_VERSION,
-    MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, SEGMENT_TARGET_BYTES, SNAPSHOT_ACTIVATION_INTERVAL,
+    canonical_json_bytes, ActivationCommit, ArtifactMetadata, BlockedEmit, BudgetEntry,
+    BudgetEntryKind, ChangeCause, ChangeRequest, ConsentGround, DeadLetterCause, DeploymentBundle,
+    DeploymentDigest, DurableMessage, DurableStateWrite, EdgeEnd, EdgeGround, EdgeResponse,
+    EffectIntent, EffectOutcome, Party, RefusalKind, ReplayPolicy, RunStatus, RuntimeRecordV1,
+    RuntimeSnapshotV1, StructureChange, TimerIntent, FORMAT_VERSION, MAX_ARTIFACT_BYTES,
+    MAX_RECORD_BYTES, SEGMENT_TARGET_BYTES, SNAPSHOT_ACTIVATION_INTERVAL,
 };
