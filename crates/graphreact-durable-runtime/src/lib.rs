@@ -17,7 +17,7 @@ pub use deployment::{
 pub use effects::{
     dispatch_pending_effects, dispatch_pending_effects_observed, AdapterFuture,
     DeterministicIdempotentAdapter, DurableEffectAdapter, EffectAdapterError,
-    EffectAdapterRegistry, EffectDispatchSummary,
+    EffectAdapterRegistry, EffectDispatchSummary, EffectReport, ReportFuture,
 };
 pub use entrypoints::{validate_entrypoint_manifests, EntrypointValidationError};
 pub use runs::{cancel_run, get_run, start_run, RunInfo, RunServiceError, StartRunOutcome};

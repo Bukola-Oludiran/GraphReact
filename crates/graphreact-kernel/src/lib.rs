@@ -28,10 +28,13 @@ pub use authority::{authorize, Refusal};
 pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
-    Component, Components, Kernel, KernelConfig, KernelError, SendError, DEFAULT_HOP_LIMIT, DOOR,
-    EFFECT, INGRESS,
+    read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,
+    DEFAULT_HOP_LIMIT, DOOR, EFFECT, INGRESS,
 };
-pub use model::{DeadLetter, Model, ModelError, PendingRequest, VersionEntry, GENESIS_VERSION};
+pub use model::{
+    DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RetiredMeter, VersionEntry,
+    GENESIS_VERSION,
+};
 pub use structure::{
     Consent, Contract, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError, ValidationError,
     ValidationWarning,

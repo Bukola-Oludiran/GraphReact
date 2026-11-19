@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use graphreact_persistence::{
-    AttemptId, ChangeRequest, ChangeRequestId, DeploymentDigest, DurableMessage, EffectId,
-    EffectIntent, EffectOutcome, MessageId, Party, RunId, RunStatus, RuntimeRecordV1,
+    AttemptId, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest, DurableMessage,
+    EffectId, EffectIntent, EffectOutcome, MessageId, Party, RunId, RunStatus, RuntimeRecordV1,
     StructureChange,
 };
 
@@ -45,6 +45,33 @@ pub struct PendingEffect {
     /// Whether a dispatch record is in the log. If it is, the adapter may
     /// already have been called.
     pub dispatched: bool,
+    /// The version that removed the node that asked for this effect, if
+    /// one has. What the effect goes on to count belongs to that node, not
+    /// to a later one with the same id.
+    pub orphaned_in: Option<u64>,
+}
+
+/// What a node has done, counted from the log. Recorded, never enforced.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NodeMeter {
+    /// Activations that committed.
+    pub activations: u64,
+    /// Activations whose handler failed. Counted separately.
+    pub failed_activations: u64,
+    /// Effect dispatches. An effect invoked again after a crash is
+    /// dispatched again and counts again.
+    pub effect_dispatches: u64,
+    /// Named counts reported by adapters, summed. Not interpreted.
+    pub counters: BTreeMap<String, u64>,
+}
+
+/// The meter of a node that has been removed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredMeter {
+    pub node_id: String,
+    /// The version that removed the node.
+    pub removed_in: u64,
+    pub meter: NodeMeter,
 }
 
 /// A change a node asked for that the door has not yet settled.
@@ -131,6 +158,14 @@ pub struct Model {
     runs: HashMap<RunId, RunState>,
     ended_runs: HashMap<RunId, RunStatus>,
     dead_letters: Vec<DeadLetter>,
+    /// Results of effects whose node was removed before they finished,
+    /// with the version that removed it. Such a result is never delivered,
+    /// not even to a new node that reuses the id.
+    orphan_mail: HashMap<MessageId, u64>,
+    /// One meter per living node. A node that is removed takes its meter
+    /// with it, so a reused id starts a fresh one.
+    meters: BTreeMap<String, NodeMeter>,
+    retired_meters: Vec<RetiredMeter>,
     /// Change requests from nodes, in the order they were committed, that
     /// have neither become a version nor been refused.
     requests: Vec<PendingRequest>,
@@ -156,6 +191,9 @@ impl Model {
             .collect();
         Self {
             balances,
+            orphan_mail: HashMap::new(),
+            meters: BTreeMap::new(),
+            retired_meters: Vec::new(),
             requests: Vec::new(),
             structure: Arc::new(structure),
             history: vec![VersionEntry {
@@ -226,6 +264,58 @@ impl Model {
     #[must_use]
     pub fn dead_letters(&self) -> &[DeadLetter] {
         &self.dead_letters
+    }
+
+    /// If this message is the result of an effect whose node was removed
+    /// before it finished, the version that removed the node.
+    #[must_use]
+    pub fn orphaned_in(&self, message: &MessageId) -> Option<u64> {
+        self.orphan_mail.get(message).copied()
+    }
+
+    /// A living node's meter. `None` if it has done nothing yet.
+    #[must_use]
+    pub fn meter(&self, node: &str) -> Option<&NodeMeter> {
+        self.meters.get(node)
+    }
+
+    /// Every living node's meter.
+    #[must_use]
+    pub fn meters(&self) -> &BTreeMap<String, NodeMeter> {
+        &self.meters
+    }
+
+    /// The meters of nodes that have been removed, oldest first.
+    #[must_use]
+    pub fn retired_meters(&self) -> &[RetiredMeter] {
+        &self.retired_meters
+    }
+
+    /// The meter a pending effect counts towards: its node's, or that
+    /// node's retired meter if the node has since been removed.
+    fn meter_for_effect(&mut self, effect_id: &EffectId) -> Option<&mut NodeMeter> {
+        let pending = self.effects.get(effect_id)?;
+        let node = pending.intent.node_id.clone();
+        match pending.orphaned_in {
+            None => Some(self.meters.entry(node).or_default()),
+            Some(version) => {
+                let position = self
+                    .retired_meters
+                    .iter()
+                    .position(|retired| retired.node_id == node && retired.removed_in == version);
+                let index = position.unwrap_or_else(|| {
+                    self.retired_meters.push(RetiredMeter {
+                        node_id: node,
+                        removed_in: version,
+                        meter: NodeMeter::default(),
+                    });
+                    self.retired_meters.len() - 1
+                });
+                self.retired_meters
+                    .get_mut(index)
+                    .map(|retired| &mut retired.meter)
+            }
+        }
     }
 
     /// Change requests from nodes that the door has not yet settled,
@@ -321,6 +411,7 @@ impl Model {
     }
 
     fn take_message(&mut self, id: &MessageId) -> Result<DurableMessage, ModelError> {
+        self.orphan_mail.remove(id);
         let node = self
             .location
             .remove(id)
@@ -365,6 +456,7 @@ impl Model {
             | RuntimeRecordV1::MessageEnqueued(message) => self.deliver(message, &mut applied),
             RuntimeRecordV1::ActivationCommitted(commit) => {
                 let input = self.take_message(&commit.input_message_id)?;
+                self.meters.entry(input.to.clone()).or_default().activations += 1;
                 for write in &commit.state_writes {
                     self.state
                         .entry(write.node_id.clone())
@@ -382,6 +474,7 @@ impl Model {
                         PendingEffect {
                             intent: intent.clone(),
                             dispatched: false,
+                            orphaned_in: None,
                         },
                     );
                     applied.new_effects.push(intent.clone());
@@ -406,13 +499,23 @@ impl Model {
                     .get_mut(effect_id)
                     .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?
                     .dispatched = true;
+                if let Some(meter) = self.meter_for_effect(effect_id) {
+                    meter.effect_dispatches += 1;
+                }
             }
             RuntimeRecordV1::EffectCompleted {
                 effect_id,
                 outcome,
                 result_message,
+                counters,
                 ..
             } => {
+                if let Some(meter) = self.meter_for_effect(effect_id) {
+                    for (name, count) in counters {
+                        let total = meter.counters.entry(name.clone()).or_default();
+                        *total = total.saturating_add(*count);
+                    }
+                }
                 let pending = self
                     .effects
                     .remove(effect_id)
@@ -425,12 +528,29 @@ impl Model {
                 }
                 if let Some(message) = result_message {
                     self.deliver(message, &mut applied);
+                    // The node that asked is gone. Whatever now has its
+                    // id, this result is not for it.
+                    if let Some(version) = pending.orphaned_in {
+                        self.orphan_mail.insert(message.id.clone(), version);
+                    }
                 }
                 self.settle(&run_id);
             }
             RuntimeRecordV1::MessageDeadLettered {
-                message_id, reason, ..
-            } => self.dead_letter(message_id, reason)?,
+                message_id,
+                node_id,
+                reason,
+                cause,
+                ..
+            } => {
+                self.dead_letter(message_id, reason)?;
+                if *cause == DeadLetterCause::HandlerFailed {
+                    self.meters
+                        .entry(node_id.clone())
+                        .or_default()
+                        .failed_activations += 1;
+                }
+            }
             RuntimeRecordV1::StructureChanged(change) => {
                 self.apply_change(change)?;
                 if let Some(cause) = &change.cause {
@@ -501,10 +621,24 @@ impl Model {
 
         let balances = self.balances_after(change, &ops, &next)?;
 
-        // A removed node's state goes with it. Re-adding the id starts empty.
+        // A removed node's state goes with it, and so does its meter.
+        // Re-adding the id starts both afresh.
         for op in &ops {
             if let Op::RemoveNode { id, .. } = op {
                 self.state.remove(id);
+                if let Some(meter) = self.meters.remove(id) {
+                    self.retired_meters.push(RetiredMeter {
+                        node_id: id.clone(),
+                        removed_in: version,
+                        meter,
+                    });
+                }
+                // An effect it asked for may still be in flight.
+                for pending in self.effects.values_mut() {
+                    if pending.intent.node_id == *id && pending.orphaned_in.is_none() {
+                        pending.orphaned_in = Some(version);
+                    }
+                }
             }
         }
         self.balances = balances;
@@ -748,7 +882,7 @@ mod tests {
                 reason: "handler failed".into(),
                 resulting_status: RunStatus::Failed,
                 dead_lettered_at_ms: 0,
-                cause: graphreact_persistence::DeadLetterCause::HandlerFailed,
+                cause: DeadLetterCause::HandlerFailed,
             })
             .unwrap();
         assert_eq!(model.run_status(&run), Some(RunStatus::Failed));

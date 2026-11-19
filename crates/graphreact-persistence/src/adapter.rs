@@ -12,6 +12,51 @@ use crate::{EffectId, ReplayPolicy};
 pub type AdapterFuture<'a, T> =
     std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, EffectAdapterError>> + Send + 'a>>;
 
+/// What an adapter hands back from [`DurableEffectAdapter::execute`].
+pub type ReportFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = EffectReport> + Send + 'a>>;
+
+/// The result of one call, with any named counters the adapter wants
+/// recorded, tokens for example.
+///
+/// Counters are stored with the effect's result and not interpreted. They
+/// are reported whether the call succeeded or failed, because a call that
+/// fails has often spent something too.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EffectReport {
+    pub result: Result<serde_json::Value, EffectAdapterError>,
+    pub counters: BTreeMap<String, u64>,
+}
+
+impl EffectReport {
+    #[must_use]
+    pub fn ok(value: serde_json::Value) -> Self {
+        Self::from(Ok(value))
+    }
+
+    #[must_use]
+    pub fn err(error: EffectAdapterError) -> Self {
+        Self::from(Err(error))
+    }
+
+    /// Add to a named counter.
+    #[must_use]
+    pub fn with_counter(mut self, name: impl Into<String>, count: u64) -> Self {
+        let counter = self.counters.entry(name.into()).or_default();
+        *counter = counter.saturating_add(count);
+        self
+    }
+}
+
+impl From<Result<serde_json::Value, EffectAdapterError>> for EffectReport {
+    fn from(result: Result<serde_json::Value, EffectAdapterError>) -> Self {
+        Self {
+            result,
+            counters: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum EffectAdapterError {
     #[error("effect adapter `{0}` is not registered")]
@@ -35,7 +80,7 @@ pub trait DurableEffectAdapter: std::fmt::Debug + Send + Sync {
         effect_id: &'a EffectId,
         operation: &'a str,
         input: &'a serde_json::Value,
-    ) -> AdapterFuture<'a, serde_json::Value>;
+    ) -> ReportFuture<'a>;
 
     /// Best-effort cooperative cancellation. It cannot roll back an external
     /// side effect that already completed.
@@ -86,8 +131,8 @@ mod tests {
             _effect_id: &'a EffectId,
             _operation: &'a str,
             input: &'a serde_json::Value,
-        ) -> AdapterFuture<'a, serde_json::Value> {
-            Box::pin(async move { Ok(input.clone()) })
+        ) -> ReportFuture<'a> {
+            Box::pin(async move { EffectReport::ok(input.clone()).with_counter("calls", 1) })
         }
     }
 
@@ -103,5 +148,27 @@ mod tests {
             registry.require("missing").unwrap_err(),
             EffectAdapterError::NotRegistered("missing".into())
         );
+    }
+
+    #[test]
+    fn a_report_carries_counters_whether_the_call_succeeded_or_failed() {
+        let ok = EffectReport::ok(serde_json::json!(1))
+            .with_counter("tokens", 40)
+            .with_counter("tokens", 2);
+        assert_eq!(ok.counters, BTreeMap::from([("tokens".to_owned(), 42)]));
+        assert!(ok.result.is_ok());
+
+        let failed = EffectReport::err(EffectAdapterError::Operation {
+            operation: "complete".into(),
+            message: "overloaded".into(),
+        })
+        .with_counter("tokens", 7);
+        assert!(failed.result.is_err());
+        assert_eq!(failed.counters["tokens"], 7);
+
+        // An adapter with nothing to count just converts its result.
+        assert!(EffectReport::from(Ok(serde_json::Value::Null))
+            .counters
+            .is_empty());
     }
 }

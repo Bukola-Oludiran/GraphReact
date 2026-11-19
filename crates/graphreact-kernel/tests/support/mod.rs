@@ -10,7 +10,7 @@ use graphreact_kernel::{
     Structure,
 };
 use graphreact_persistence::{
-    AdapterFuture, DurableEffectAdapter, EffectAdapterRegistry, EffectId, ReplayPolicy,
+    DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectReport, ReplayPolicy, ReportFuture,
 };
 use serde_json::{json, Value};
 
@@ -97,7 +97,7 @@ impl DurableEffectAdapter for RecordingAdapter {
         effect_id: &'a EffectId,
         operation: &'a str,
         input: &'a Value,
-    ) -> AdapterFuture<'a, Value> {
+    ) -> ReportFuture<'a> {
         Box::pin(async move {
             self.calls
                 .lock()
@@ -109,7 +109,7 @@ impl DurableEffectAdapter for RecordingAdapter {
                 tokio::time::sleep(self.delay).await;
             }
             self.in_flight.fetch_sub(1, Ordering::SeqCst);
-            Ok(json!({ "built": input }))
+            EffectReport::ok(json!({ "built": input }))
         })
     }
 }

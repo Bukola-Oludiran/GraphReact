@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use graphreact_kernel::{Components, Kernel, KernelConfig, Submission};
 use graphreact_persistence::{
-    AdapterFuture, DurableEffectAdapter, EffectAdapterRegistry, EffectId, ReplayPolicy, RunId,
-    RunStatus, RuntimeRecordV1,
+    DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectReport, ReplayPolicy,
+    ReportFuture, RunId, RunStatus, RuntimeRecordV1,
 };
 use serde_json::{json, Value};
 use support::{counter, insert_reviewer, shipped, shop, shop_floor, Gate, PATIENCE};
@@ -49,7 +49,7 @@ impl DurableEffectAdapter for FileAdapter {
         effect_id: &'a EffectId,
         operation: &'a str,
         input: &'a Value,
-    ) -> AdapterFuture<'a, Value> {
+    ) -> ReportFuture<'a> {
         Box::pin(async move {
             let mut file = std::fs::OpenOptions::new()
                 .create(true)
@@ -61,7 +61,7 @@ impl DurableEffectAdapter for FileAdapter {
             if self.hang_on_slow && operation == "slow-compile" {
                 std::future::pending::<()>().await;
             }
-            Ok(input.clone())
+            EffectReport::ok(input.clone())
         })
     }
 }
@@ -310,8 +310,8 @@ fn reviewer_added_mid_activation_then_reverted_then_killed_recovers_on_version_3
             record,
             RuntimeRecordV1::EffectDispatched { .. }
         )),
-        3,
-        "the dispatch already in the log is not recorded a second time"
+        4,
+        "every invocation is recorded, so the interrupted effect has two dispatch records"
     );
     assert_eq!(
         count(&log, |record| matches!(

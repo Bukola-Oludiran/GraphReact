@@ -7,8 +7,8 @@ use graphreact_core::{
     PermissionManifest, Scheduler,
 };
 use graphreact_durable_runtime::{
-    dispatch_pending_effects, enqueue_durable_message, install_local, recover, AdapterFuture,
-    DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry,
+    dispatch_pending_effects, enqueue_durable_message, install_local, recover,
+    DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry, EffectReport, ReportFuture,
 };
 use graphreact_persistence::{
     ActivationCommit, AttemptId, CorrelationId, DeploymentDigest, DeploymentId, EffectId,
@@ -76,45 +76,49 @@ impl DurableEffectAdapter for FileIdempotentAdapter {
         effect_id: &'a EffectId,
         operation: &'a str,
         input: &'a serde_json::Value,
-    ) -> AdapterFuture<'a, serde_json::Value> {
+    ) -> ReportFuture<'a> {
         Box::pin(async move {
-            std::fs::create_dir_all(&self.directory).map_err(|error| {
-                EffectAdapterError::Operation {
-                    operation: operation.to_owned(),
-                    message: error.to_string(),
-                }
-            })?;
-            let path = self.directory.join(effect_id.to_string());
-            let created = match std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&path)
-            {
-                Ok(file) => {
-                    serde_json::to_writer(file, input).map_err(|error| {
-                        EffectAdapterError::Operation {
-                            operation: operation.to_owned(),
-                            message: error.to_string(),
-                        }
-                    })?;
-                    true
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
-                Err(error) => {
-                    return Err(EffectAdapterError::Operation {
+            let result: Result<serde_json::Value, EffectAdapterError> = async {
+                std::fs::create_dir_all(&self.directory).map_err(|error| {
+                    EffectAdapterError::Operation {
                         operation: operation.to_owned(),
                         message: error.to_string(),
-                    });
+                    }
+                })?;
+                let path = self.directory.join(effect_id.to_string());
+                let created = match std::fs::OpenOptions::new()
+                    .create_new(true)
+                    .write(true)
+                    .open(&path)
+                {
+                    Ok(file) => {
+                        serde_json::to_writer(file, input).map_err(|error| {
+                            EffectAdapterError::Operation {
+                                operation: operation.to_owned(),
+                                message: error.to_string(),
+                            }
+                        })?;
+                        true
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+                    Err(error) => {
+                        return Err(EffectAdapterError::Operation {
+                            operation: operation.to_owned(),
+                            message: error.to_string(),
+                        });
+                    }
+                };
+                if created && self.crash_after_new_effect {
+                    std::process::abort();
                 }
-            };
-            if created && self.crash_after_new_effect {
-                std::process::abort();
+                Ok(serde_json::json!({
+                    "effect_id": effect_id.to_string(),
+                    "operation": operation,
+                    "input": input,
+                }))
             }
-            Ok(serde_json::json!({
-                "effect_id": effect_id.to_string(),
-                "operation": operation,
-                "input": input,
-            }))
+            .await;
+            EffectReport::from(result)
         })
     }
 }

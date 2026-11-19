@@ -10,9 +10,9 @@ use graphreact_kernel::{
     KernelConfig, KernelError, Structure, Submission, EFFECT,
 };
 use graphreact_persistence::{
-    AdapterFuture, AttemptId, CorrelationId, DurableEffectAdapter, DurableMessage,
-    EffectAdapterRegistry, EffectId, EffectOutcome, LocalConfig, LocalPersistence, MessageId,
-    PersistenceEngine, ReplayPolicy, RunStatus, RuntimeRecordV1,
+    AttemptId, CorrelationId, DurableEffectAdapter, DurableMessage, EffectAdapterRegistry,
+    EffectId, EffectOutcome, EffectReport, LocalConfig, LocalPersistence, MessageId,
+    PersistenceEngine, ReplayPolicy, ReportFuture, RunStatus, RuntimeRecordV1,
 };
 use serde_json::Value;
 use support::{bump, counter, PATIENCE};
@@ -35,13 +35,13 @@ impl DurableEffectAdapter for Probe {
         _effect_id: &'a EffectId,
         _operation: &'a str,
         input: &'a Value,
-    ) -> AdapterFuture<'a, Value> {
+    ) -> ReportFuture<'a> {
         Box::pin(async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             if self.hang {
                 std::future::pending::<()>().await;
             }
-            Ok(input.clone())
+            EffectReport::ok(input.clone())
         })
     }
 }
@@ -219,7 +219,10 @@ fn a_result_recorded_for_a_removed_node_just_before_a_crash_is_dead_lettered_on_
     assert_eq!(calls.load(Ordering::SeqCst), 0, "the effect had finished");
     let dead = kernel.dead_letters();
     assert_eq!(dead.len(), 1);
-    assert_eq!(dead[0].reason, "node `worker` no longer exists");
+    assert_eq!(
+        dead[0].reason,
+        "node `worker`, which asked for this, was removed in version 2"
+    );
     assert_eq!(kernel.run_status(&run), Some(RunStatus::Failed));
     assert!(matches!(
         kernel.log().unwrap().last(),

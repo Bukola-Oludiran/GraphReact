@@ -4,7 +4,8 @@ use std::sync::Mutex;
 
 use graphreact_core::Scheduler;
 pub use graphreact_persistence::{
-    AdapterFuture, DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry,
+    AdapterFuture, DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry, EffectReport,
+    ReportFuture,
 };
 use graphreact_persistence::{
     CorrelationId, DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId,
@@ -126,7 +127,8 @@ pub async fn dispatch_pending_effects_observed(
 
         let execution = adapter
             .execute(&effect_id, &intent.operation, &intent.input)
-            .await;
+            .await
+            .result;
         let (outcome, message_type, payload) = match execution {
             Ok(value) => (
                 EffectOutcome::Succeeded(value.clone()),
@@ -219,24 +221,28 @@ impl DurableEffectAdapter for DeterministicIdempotentAdapter {
         effect_id: &'a EffectId,
         operation: &'a str,
         input: &'a serde_json::Value,
-    ) -> AdapterFuture<'a, serde_json::Value> {
+    ) -> ReportFuture<'a> {
         Box::pin(async move {
-            self.invocations.fetch_add(1, Ordering::SeqCst);
-            let mut results = self
-                .results
-                .lock()
-                .map_err(|_| EffectAdapterError::RegistryPoisoned)?;
-            if let Some(result) = results.get(effect_id) {
-                return Ok(result.clone());
+            let result: Result<serde_json::Value, EffectAdapterError> = async {
+                self.invocations.fetch_add(1, Ordering::SeqCst);
+                let mut results = self
+                    .results
+                    .lock()
+                    .map_err(|_| EffectAdapterError::RegistryPoisoned)?;
+                if let Some(result) = results.get(effect_id) {
+                    return Ok(result.clone());
+                }
+                let result = serde_json::json!({
+                    "effect_id": effect_id.to_string(),
+                    "operation": operation,
+                    "input": input,
+                });
+                results.insert(effect_id.clone(), result.clone());
+                self.external_side_effects.fetch_add(1, Ordering::SeqCst);
+                Ok(result)
             }
-            let result = serde_json::json!({
-                "effect_id": effect_id.to_string(),
-                "operation": operation,
-                "input": input,
-            });
-            results.insert(effect_id.clone(), result.clone());
-            self.external_side_effects.fetch_add(1, Ordering::SeqCst);
-            Ok(result)
+            .await;
+            EffectReport::from(result)
         })
     }
 }
@@ -304,12 +310,14 @@ mod tests {
             "record",
             &serde_json::json!({"value": 42}),
         ))
+        .result
         .unwrap();
         let retry = futures::executor::block_on(adapter.execute(
             &effect_id,
             "record",
             &serde_json::json!({"value": 999}),
         ))
+        .result
         .unwrap();
 
         assert_eq!(retry, first);
@@ -376,10 +384,14 @@ mod tests {
             _effect_id: &'a EffectId,
             _operation: &'a str,
             _input: &'a serde_json::Value,
-        ) -> AdapterFuture<'a, serde_json::Value> {
+        ) -> ReportFuture<'a> {
             Box::pin(async move {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                Ok(serde_json::Value::Null)
+                let result: Result<serde_json::Value, EffectAdapterError> = async {
+                    self.calls.fetch_add(1, Ordering::SeqCst);
+                    Ok(serde_json::Value::Null)
+                }
+                .await;
+                EffectReport::from(result)
             })
         }
     }

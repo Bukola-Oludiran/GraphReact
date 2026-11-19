@@ -13,7 +13,10 @@ mod ids;
 mod local;
 mod records;
 
-pub use adapter::{AdapterFuture, DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry};
+pub use adapter::{
+    AdapterFuture, DurableEffectAdapter, EffectAdapterError, EffectAdapterRegistry, EffectReport,
+    ReportFuture,
+};
 pub use cluster::{ClusterConfig, ClusterPersistence};
 pub use codec::{decode_runtime_record, decode_runtime_snapshot};
 pub use engine::{BoxFuture, CommitReceipt, LeaseGrant, PersistenceEngine, PersistenceStatus};

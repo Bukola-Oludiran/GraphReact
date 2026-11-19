@@ -520,7 +520,10 @@ fn an_effect_result_for_a_removed_node_is_dead_lettered_without_holding_up_the_c
     assert_eq!(adapter.call_count(), 1);
     let dead = kernel.dead_letters();
     assert_eq!(dead.len(), 1);
-    assert_eq!(dead[0].reason, "node `worker` no longer exists");
+    assert_eq!(
+        dead[0].reason,
+        "node `worker`, which asked for this, was removed in version 2"
+    );
     assert_eq!(kernel.run_status(&run), Some(RunStatus::Failed));
 
     // The result is in the log, then its dead letter.

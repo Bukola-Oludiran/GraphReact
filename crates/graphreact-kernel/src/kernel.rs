@@ -19,15 +19,15 @@ use std::time::{Duration, Instant};
 use graphreact_persistence::{
     ActivationCommit, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId, DurableMessage,
     DurableStateWrite, EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome,
-    LocalConfig, LocalPersistence, MessageId, PersistenceEngine, PersistenceError, ReplayPolicy,
-    RunId, RunStatus, RuntimeRecordV1,
+    EffectReport, LocalConfig, LocalPersistence, MessageId, PersistenceEngine, PersistenceError,
+    ReplayPolicy, RunId, RunStatus, RuntimeRecordV1,
 };
 use parking_lot::{Condvar, Mutex};
 
 use crate::activation::{correlation_for, ActivationCtx, ActivationOutput, Incoming, NodeBehavior};
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
-use crate::model::{Applied, DeadLetter, Model, ModelError, VersionEntry};
+use crate::model::{Applied, DeadLetter, Model, ModelError, NodeMeter, RetiredMeter, VersionEntry};
 use crate::structure::{Contract, NodeSpec, Structure, StructureError};
 
 /// How many hops a message from outside may cause before emits are blocked.
@@ -437,53 +437,52 @@ impl Shared {
         drop(inner);
         if let Ok(applied) = committed {
             for intent in applied.new_effects {
-                self.spawn_effect(intent, false);
+                self.spawn_effect(intent);
             }
         }
     }
 
     /// Run one effect off the worker pool. Many run at once; a slow adapter
     /// delays only its own result.
-    fn spawn_effect(self: &Arc<Self>, intent: EffectIntent, already_dispatched: bool) {
+    ///
+    /// Every invocation gets a dispatch record of its own, written before
+    /// the adapter is called. A crash in between is then known to be
+    /// ambiguous, and an effect invoked again after a crash is counted
+    /// again: the log counts attempts.
+    fn spawn_effect(self: &Arc<Self>, intent: EffectIntent) {
         let shared = Arc::clone(self);
         self.effects.spawn(async move {
-            if !already_dispatched {
-                // The dispatch record must be durable before the adapter is
-                // called, so that a crash in between is known to be ambiguous.
-                let recorded = tokio::task::block_in_place(|| {
-                    let mut inner = shared.inner.lock();
-                    shared
-                        .commit(
-                            &mut inner,
-                            RuntimeRecordV1::EffectDispatched {
-                                effect_id: intent.id.clone(),
-                                dispatched_at_ms: unix_time_ms(),
-                            },
-                        )
-                        .is_ok()
-                });
-                if !recorded {
-                    return;
-                }
+            let recorded = tokio::task::block_in_place(|| {
+                let mut inner = shared.inner.lock();
+                shared
+                    .commit(
+                        &mut inner,
+                        RuntimeRecordV1::EffectDispatched {
+                            effect_id: intent.id.clone(),
+                            dispatched_at_ms: unix_time_ms(),
+                        },
+                    )
+                    .is_ok()
+            });
+            if !recorded {
+                return;
             }
-            let result = match shared.adapters.get(&intent.adapter) {
+            let report = match shared.adapters.get(&intent.adapter) {
                 Some(adapter) => {
                     adapter
                         .execute(&intent.id, &intent.operation, &intent.input)
                         .await
                 }
-                None => Err(EffectAdapterError::NotRegistered(intent.adapter.clone())),
+                None => {
+                    EffectReport::err(EffectAdapterError::NotRegistered(intent.adapter.clone()))
+                }
             };
-            tokio::task::block_in_place(|| shared.complete_effect(&intent, result));
+            tokio::task::block_in_place(|| shared.complete_effect(&intent, report));
         });
     }
 
-    fn complete_effect(
-        &self,
-        intent: &EffectIntent,
-        result: Result<serde_json::Value, EffectAdapterError>,
-    ) {
-        let (outcome, message_type, payload) = match result {
+    fn complete_effect(&self, intent: &EffectIntent, report: EffectReport) {
+        let (outcome, message_type, payload) = match report.result {
             Ok(value) => (
                 EffectOutcome::Succeeded(value.clone()),
                 intent.result_type.clone(),
@@ -521,7 +520,8 @@ impl Shared {
                 outcome,
                 result_message: Some(message.clone()),
                 completed_at_ms: unix_time_ms(),
-                counters: BTreeMap::new(),
+                // Whatever the adapter counted, on success or failure.
+                counters: report.counters,
             },
         );
         if completed.is_ok() {
@@ -537,7 +537,18 @@ impl Shared {
         inner: &mut Inner,
         message: &DurableMessage,
     ) -> Result<bool, KernelError> {
+        let orphaned_in = inner.model.orphaned_in(&message.id);
         let (cause, reason) = match inner.model.structure().nodes.get(&message.to) {
+            // A new node may have taken the id since. The result is not
+            // for it.
+            _ if orphaned_in.is_some() => (
+                DeadLetterCause::TargetGone,
+                format!(
+                    "node `{}`, which asked for this, was removed in version {}",
+                    message.to,
+                    orphaned_in.unwrap_or_default()
+                ),
+            ),
             None => (
                 DeadLetterCause::TargetGone,
                 format!("node `{}` no longer exists", message.to),
@@ -671,24 +682,7 @@ impl Kernel {
         let store = LocalConfig::discover(&config.root)?;
         let fencing = store.fencing_token;
         let engine = LocalPersistence::open(store)?;
-        if futures::executor::block_on(engine.read_snapshot())?.is_some() {
-            return Err(KernelError::SnapshotUnsupported);
-        }
-        let genesis = futures::executor::block_on(engine.read_bundle())?
-            .ok_or(KernelError::MissingGenesis)?;
-        let mut model = Model::genesis(Structure::from_bundle(&genesis)?);
-        for record in futures::executor::block_on(engine.replay(0))? {
-            model.apply(&record)?;
-        }
-        // The lineage must hold the structure the log arrived at.
-        let stored = futures::executor::block_on(engine.read_bundle_by_digest(model.digest()))?
-            .map(|bundle| Structure::from_bundle(&bundle))
-            .transpose()?;
-        if stored.as_ref() != Some(&**model.structure()) {
-            return Err(KernelError::LineageBroken {
-                version: model.version(),
-            });
-        }
+        let model = fold(&engine)?;
         check_runnable(model.structure(), &components)?;
         Self::start(config, engine, fencing, components, adapters, model)
     }
@@ -849,6 +843,24 @@ impl Kernel {
         self.shared.inner.lock().model.balances().clone()
     }
 
+    /// What a node has done, counted from the log. Recorded, never enforced.
+    #[must_use]
+    pub fn meter(&self, node: &str) -> Option<NodeMeter> {
+        self.shared.inner.lock().model.meter(node).cloned()
+    }
+
+    /// Every living node's meter.
+    #[must_use]
+    pub fn meters(&self) -> BTreeMap<String, NodeMeter> {
+        self.shared.inner.lock().model.meters().clone()
+    }
+
+    /// The meters of nodes that have been removed, oldest first.
+    #[must_use]
+    pub fn retired_meters(&self) -> Vec<RetiredMeter> {
+        self.shared.inner.lock().model.retired_meters().to_vec()
+    }
+
     /// Number of messages waiting for a node.
     #[must_use]
     pub fn mailbox_len(&self, node: &str) -> usize {
@@ -986,7 +998,7 @@ impl Shared {
                 )?;
             } else {
                 // Idempotent: call again with the same effect id.
-                self.spawn_effect(effect.intent, effect.dispatched);
+                self.spawn_effect(effect.intent);
             }
         }
 
@@ -996,6 +1008,39 @@ impl Shared {
         }
         Ok(())
     }
+}
+
+/// Rebuild the model from a store: the first bundle, then every record.
+fn fold(engine: &LocalPersistence) -> Result<Model, KernelError> {
+    if futures::executor::block_on(engine.read_snapshot())?.is_some() {
+        return Err(KernelError::SnapshotUnsupported);
+    }
+    let genesis =
+        futures::executor::block_on(engine.read_bundle())?.ok_or(KernelError::MissingGenesis)?;
+    let mut model = Model::genesis(Structure::from_bundle(&genesis)?);
+    for record in futures::executor::block_on(engine.replay(0))? {
+        model.apply(&record)?;
+    }
+    // The lineage must hold the structure the log arrived at.
+    let stored = futures::executor::block_on(engine.read_bundle_by_digest(model.digest()))?
+        .map(|bundle| Structure::from_bundle(&bundle))
+        .transpose()?;
+    if stored.as_ref() != Some(&**model.structure()) {
+        return Err(KernelError::LineageBroken {
+            version: model.version(),
+        });
+    }
+    Ok(model)
+}
+
+/// Read what a store's log says, without starting a kernel on it: the
+/// structure and its version, balances, meters, mailboxes, runs.
+///
+/// Nothing is written and nothing runs. The store must not be open
+/// elsewhere.
+pub fn read_model(root: impl AsRef<std::path::Path>) -> Result<Model, KernelError> {
+    let engine = LocalPersistence::open(LocalConfig::discover(root.as_ref())?)?;
+    fold(&engine)
 }
 
 /// A structure can run when it is valid and every node's component is
