@@ -96,11 +96,11 @@ Made on 19 November, after the slice, in three rounds the same day. This text is
 ### Structure budget (enforced)
 
 - A unit is a node alive at once. Removing a node returns its unit and its unspent budget to its funder.
-- A node is paid for by its funder: one unit plus the node's starting budget. For a new node the funder is the requester. For a restored node it is the funder recorded for it, and the change is refused if that funder cannot pay.
+- A node is paid for by its funder: one unit plus the node's starting budget. For a new node the funder is the requester. For a restored node it is the funder recorded for it, and the change is refused if that funder cannot pay. Only the host may restore a removed node.
 - A budget is stated when the node is created and is fixed for now.
-- The first structure may declare a funder per node. The host funds the top. Each node declares its starting budget.
+- The first structure may declare a funder per node. The host funds the top. Each node declares its starting budget. The first structure must be affordable: a node that funds others in it pays for them out of its starting budget, and a first structure in which one cannot is refused.
 - A node may be removed by anything with authority over it. The default is a cascade: the nodes it funded go too. The cascade is expanded when the change is planned, and listed in the plan. The removal may instead hand the funded nodes to the removed node's funder, with their budgets, at no new charge.
-- A fifth operation, change funder, moves a node to a new funder and keeps its mail and state. Hand-over uses it.
+- A fifth operation, change funder, moves a node to a new funder and keeps its mail and state. It costs the new funder one unit plus the node's starting budget, paid to the old funder. Hand-over uses it, and because the removed node then returns what it was paid, a hand-over comes to no new charge and its revert restores every balance.
 - The funder is part of the structure and of its digest, and so is the starting budget. Balances are not; they are derived from the log.
 - The payer is set by the kernel, never by the request. The author stays a free-text label.
 - The charge sits inside the change record.
@@ -108,7 +108,7 @@ Made on 19 November, after the slice, in three rounds the same day. This text is
 ### Meter (recorded, never enforced)
 
 - Activations and effect calls per node.
-- An adapter may return optional named counters, tokens for example. They are stored with the effect result and not interpreted.
+- An adapter may return optional named counters, tokens for example, whether the call succeeded or failed. They are stored with the effect result and not interpreted.
 - An effect invoked twice across a crash counts as two.
 - Failed activations are counted separately.
 - A reused node id starts a fresh meter.
@@ -118,7 +118,7 @@ Made on 19 November, after the slice, in three rounds the same day. This text is
 - A step is one committed activation or one effect dispatch, repeats included. So a failed activation is not a step and a change request is not a step, and an effect dispatched again after a crash is a second step: a crash can use up part of a run's cap.
 - A run has one count of steps. It replaces the hop limit.
 - The kernel has a default cap, which the host can override per outside message. The default value is not chosen yet.
-- A run is stopped when it would take a step past its cap. A stopped run commits nothing further. Its waiting mail is dead-lettered. Activations in progress are discarded and their input dead-lettered. Effects in flight are cancelled where the adapter supports it, and late results are dead-lettered.
+- A run is stopped when it would take a step past its cap. A stopped run commits nothing further. Its waiting mail is dead-lettered. Activations in progress are discarded and their input dead-lettered. Effects in flight are cancelled where the adapter supports it. An effect that completes after the stop is still recorded, and its result is dead-lettered.
 - A run ends when nothing of it is outstanding, or when it is stopped. A stopped run ends in a distinct "stopped at cap" status.
 - The cap does not bound two things. An effect that never returns takes no steps, so a run waiting on one never reaches the cap. Work that leaves and comes back in from outside, such as an adapter that sends a message into the kernel, starts a new run with a fresh count. The cap bounds a run, not the system.
 
@@ -182,7 +182,8 @@ The hard rule still limits removal. A source cannot drop the last edge that feed
 
 ### Refusals
 
-- `ChangeRefused` is written when a node's request is refused, and never for the host. A change the host submits and the door rejects writes nothing, as today.
+- `ChangeRefused` is written when a node's request is refused, whatever the reason: no authority, consent refused, cannot pay, failed validation, a door timeout, or a run stopped before the request was submitted. It is never written for the host. A change the host submits and the door rejects writes nothing, as today.
+- The outcome of a node's request, committed or refused, reaches the node as a message on a system route, like an effect result.
 
 ### One format version
 
@@ -229,12 +230,7 @@ None of this is done. It is what the decisions above mean for the code as it sta
 
 ### Still open
 
-- **Counters from a call that failed.** `execute` returns counters only alongside a success. A failed model call has usually spent tokens too.
-- **Who may revert the removal of a node.** Who pays is decided: the recorded funder. Who may ask is not. A node's own request always funds from itself, so as things stand only the host can restore a node under another funder.
-- **Change funder and balances.** A hand-over is free. What the change-funder operation costs when it runs the other way is not stated. If it is free too, reverting a hand-over removal restores the removed node at full charge to its funder while the handed nodes return to it for nothing: the restored node ends with more than it had and its funder with less. Nothing is created, but the revert does not restore balances.
-- **An effect result after the stop.** A stopped run commits nothing further, and a late result is dead-lettered. Whether a completion record is still written for it. Without one the adapter's counters for that call never reach the meter.
-- **To confirm: the first structure must be affordable.** Read from "a node is paid for by its funder" and "the host funds the top": a node that funds others in the first structure pays for them out of its declared starting budget, and a first structure in which it cannot is refused.
-- **To confirm: `ChangeRefused` covers every reason.** No authority, consent refused, cannot pay, failed validation, a door timeout, and a run stopped before the request was submitted.
+Nothing. The six points listed here on 19 November were all agreed and are folded into the sections above.
 
 ## What was built
 
