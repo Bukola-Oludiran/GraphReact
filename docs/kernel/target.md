@@ -70,7 +70,7 @@ Twelve parts, and every requirement is met by at least one of them.
 | **Budgets** | Tokens, time and context are counted per node and per group in the log, with limits that refuse work when reached. | R14 |
 | **Scoreboard and views** | Judge nodes write outcome records. Views are rebuilt from the log: current structure, version history, where each task is, queue depth per gate. | R10, R15 |
 
-Two parts were narrowed by decisions on 19 November, recorded in README.md under "Decided, not built". Budgets: spend is metered but not capped, and the enforced limits are a count of nodes a holder may create and a cap on work per run, so R14 is met only as measurement. Edges: their number is not limited; an edge is added by consent of both ends or by a node that funds both.
+Two parts were narrowed by decisions on 19 November, recorded in README.md under "Decided, not built". Budgets: spend is metered but not capped, and the enforced limits are a count of nodes a holder may create and a cap on work per run, so R14 is met only as measurement. Edges: their number is not limited; an edge is added by a node with authority over both ends, or by consent of the far end as its contract declares.
 
 Validation has something to check here because edges and contracts carry meaning. A change is rejected if a message type some node emits would have no legal recipient, if a required input would have no source, or if it breaks a stated policy such as "nothing ships without passing a review gate".
 
