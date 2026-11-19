@@ -10,6 +10,7 @@ use std::time::Duration;
 use graphreact_kernel::{
     ActivationCtx, ChangeError, ChangeReceipt, Changeset, Components, Contract, EffectRequest,
     HandlerError, Incoming, Kernel, KernelConfig, PlanError, Structure, Submission,
+    ValidationError, ValidationWarning,
 };
 use graphreact_persistence::{RunStatus, RuntimeRecordV1, StructureChange};
 use serde_json::{json, Value};
@@ -276,10 +277,14 @@ fn a_change_that_does_not_validate_is_rejected_and_writes_nothing() {
     let Err(ChangeError::Rejected(errors)) = stranded else {
         panic!("expected a rejection, got {stranded:?}");
     };
-    assert_eq!(errors.len(), 2, "{errors:?}");
-    assert!(errors
-        .iter()
-        .all(|error| matches!(error, PlanError::Invalid(_))));
+    // No source for what it requires is an error. Nowhere for its output
+    // to go would only be a warning.
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(matches!(
+        &errors[0],
+        PlanError::Invalid(ValidationError::RequiredInputWithoutSource { node, .. })
+            if node == "reviewer"
+    ));
 
     // A component the kernel has no code for.
     let mut auditor = reviewer.clone();
@@ -526,4 +531,81 @@ fn an_effect_result_for_a_removed_node_is_dead_lettered_without_holding_up_the_c
         log[completed_at + 1],
         RuntimeRecordV1::MessageDeadLettered { .. }
     ));
+}
+
+#[test]
+fn a_change_that_leaves_an_emit_without_a_recipient_commits_with_a_warning_and_the_send_is_blocked()
+{
+    let components = Components::new()
+        .with(
+            "Talker",
+            Contract::new().accepts_external(["go"]).emits(["note"]),
+            |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                // With nowhere to send, the emit is refused; the handler goes on.
+                if ctx.emit("note", Value::Null).is_err() {
+                    bump(ctx, "blocked");
+                }
+                bump(ctx, "spoke");
+                Ok(())
+            },
+        )
+        .with(
+            "Listener",
+            Contract::new().accepts(["note"]),
+            |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                bump(ctx, "heard");
+                Ok(())
+            },
+        );
+    let structure = Structure::new()
+        .with_node(components.node("talker", "Talker").unwrap())
+        .with_node(components.node("listener", "Listener").unwrap())
+        .with_edge(
+            graphreact_kernel::EdgeSpec::new("talker", "listener", "chat").carrying(["note"]),
+        );
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components,
+        registry(Arc::new(RecordingAdapter::default())),
+        structure,
+    )
+    .unwrap();
+
+    kernel.send("talker", "go", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(counter(&kernel, "listener", "heard"), 1);
+
+    let cut = Changeset::new().remove_edge(graphreact_kernel::EdgeSpec::new(
+        "talker", "listener", "chat",
+    ));
+    let warning = ValidationWarning::EmitWithoutRecipient {
+        node: "talker".into(),
+        message_type: "note".into(),
+    };
+    assert_eq!(kernel.door().plan(&cut).warnings, vec![warning.clone()]);
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(cut, "test", "cut the talker off"))
+        .unwrap();
+    assert_eq!(receipt.version, 2);
+    assert_eq!(receipt.warnings, vec![warning]);
+    assert_eq!(kernel.structure().warnings().len(), 1);
+
+    // The send is now blocked, and recorded in the activation that tried.
+    kernel.send("talker", "go", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(counter(&kernel, "talker", "spoke"), 2);
+    assert_eq!(counter(&kernel, "talker", "blocked"), 1);
+    assert_eq!(counter(&kernel, "listener", "heard"), 1);
+    let log = kernel.log().unwrap();
+    let Some(RuntimeRecordV1::ActivationCommitted(last)) = log.last() else {
+        panic!("the last record should be the talker's activation");
+    };
+    assert_eq!(last.blocked_emits.len(), 1);
+    assert_eq!(
+        last.blocked_emits[0].reason,
+        "no edge from `talker` carries `note`"
+    );
+    assert!(kernel.dead_letters().is_empty());
 }

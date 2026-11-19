@@ -29,5 +29,6 @@ pub use kernel::{
 };
 pub use model::{DeadLetter, Model, ModelError, VersionEntry, GENESIS_VERSION};
 pub use structure::{
-    Contract, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError, ValidationError,
+    Consent, Contract, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError, ValidationError,
+    ValidationWarning,
 };

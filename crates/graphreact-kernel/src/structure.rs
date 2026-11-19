@@ -202,22 +202,52 @@ pub enum ValidationError {
         kind: String,
         missing: String,
     },
-    #[error(
-        "edge {source_id} -> {target} ({kind}) can carry nothing: `{target}` accepts no type that `{source_id}` emits"
-    )]
+    #[error("edge {source_id} -> {target} ({kind}) lists no message types")]
     EdgeCarriesNothing {
         source_id: String,
         target: String,
         kind: String,
     },
     #[error(
-        "node `{node}` emits `{message_type}` but no outgoing edge leads to a node that accepts it"
+        "edge {source_id} -> {target} ({kind}) lists `{message_type}`, which `{source_id}` does not emit"
     )]
-    EmitWithoutRecipient { node: String, message_type: String },
-    #[error("node `{node}` requires `{message_type}` but no incoming edge comes from a node that emits it")]
+    CarriesNotEmitted {
+        source_id: String,
+        target: String,
+        kind: String,
+        message_type: String,
+    },
+    #[error(
+        "edge {source_id} -> {target} ({kind}) lists `{message_type}`, which `{target}` does not accept"
+    )]
+    CarriesNotAccepted {
+        source_id: String,
+        target: String,
+        kind: String,
+        message_type: String,
+    },
+    #[error("there is more than one edge {source_id} -> {target} ({kind})")]
+    DuplicateEdge {
+        source_id: String,
+        target: String,
+        kind: String,
+    },
+    #[error(
+        "node `{node}` requires `{message_type}` but no incoming edge carries it from a node that emits it"
+    )]
     RequiredInputWithoutSource { node: String, message_type: String },
     #[error("node `{node}` requires `{message_type}` without accepting it")]
     RequiredButNotAccepted { node: String, message_type: String },
+}
+
+/// Something a structure allows that is probably not wanted. A warning
+/// does not stop a change.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ValidationWarning {
+    #[error(
+        "node `{node}` emits `{message_type}` but no outgoing edge carries it; the send will be blocked"
+    )]
+    EmitWithoutRecipient { node: String, message_type: String },
 }
 
 /// Why an emit is not allowed. The text is what gets recorded.
@@ -227,9 +257,15 @@ pub enum EmitDenied {
     NotDeclared { from: String, message_type: String },
     #[error("no edge from `{from}` to `{to}`")]
     NoEdge { from: String, to: String },
+    #[error("no edge from `{from}` to `{to}` carries `{message_type}`")]
+    NotCarried {
+        from: String,
+        to: String,
+        message_type: String,
+    },
     #[error("`{to}` does not accept `{message_type}`")]
     NotAccepted { to: String, message_type: String },
-    #[error("no edge from `{from}` leads to a node that accepts `{message_type}`")]
+    #[error("no edge from `{from}` carries `{message_type}`")]
     NoRecipient { from: String, message_type: String },
     #[error("hop limit reached")]
     HopLimit,
@@ -267,6 +303,12 @@ impl Structure {
     /// kind is its `kind` attribute, or `structural` for nesting and
     /// `explicit` for an `<edge>` tag without one. Direction is as written:
     /// source to target, and parent to child for nesting.
+    ///
+    /// How markup states what an edge carries, who funds a node and what
+    /// its budget is has not been decided. Until it is, an edge carries
+    /// its `filter` attribute if it has one, the list the old runtime used
+    /// for the same purpose, and otherwise every type its source emits and
+    /// its target accepts; every node is funded by the host with no budget.
     pub fn from_ir(
         ir: &GrxIr,
         catalog: &BTreeMap<String, Contract>,
@@ -304,9 +346,38 @@ impl Structure {
                     },
                     str::to_owned,
                 );
-            structure
-                .edges
-                .insert(EdgeSpec::new(&edge.source, &edge.target, kind));
+            let listed = edge
+                .attrs
+                .get("filter")
+                .and_then(serde_json::Value::as_array)
+                .map(|types| {
+                    types
+                        .iter()
+                        .filter_map(|value| value.as_str().map(str::to_owned))
+                        .collect::<BTreeSet<_>>()
+                });
+            let carries = listed.unwrap_or_else(|| {
+                let emitted = structure
+                    .nodes
+                    .get(&edge.source)
+                    .map(|node| &node.contract.emits);
+                let accepted = structure
+                    .nodes
+                    .get(&edge.target)
+                    .map(|node| &node.contract.accepts);
+                match (emitted, accepted) {
+                    (Some(emitted), Some(accepted)) => {
+                        emitted.intersection(accepted).cloned().collect()
+                    }
+                    _ => BTreeSet::new(),
+                }
+            });
+            structure.edges.insert(EdgeSpec {
+                source: edge.source.clone(),
+                target: edge.target.clone(),
+                kind,
+                carries,
+            });
         }
         Ok(structure)
     }
@@ -363,26 +434,31 @@ impl Structure {
             .map_err(|error| StructureError::NotAStructure(error.to_string()))
     }
 
-    fn has_edge_between(&self, from: &str, to: &str) -> bool {
+    /// The edge with this source, target and kind, whatever it carries.
+    /// There is at most one.
+    #[must_use]
+    pub fn find_edge(&self, source: &str, target: &str, kind: &str) -> Option<&EdgeSpec> {
         self.edges
             .iter()
-            .any(|edge| edge.source == from && edge.target == to)
+            .find(|edge| edge.source == source && edge.target == target && edge.kind == kind)
+    }
+
+    fn accepts(&self, node: &str, message_type: &str) -> bool {
+        self.nodes
+            .get(node)
+            .is_some_and(|node| node.contract.accepts.contains(message_type))
     }
 
     /// Nodes that would receive `message_type` emitted by `from` without a
-    /// named target: every node at the end of an outgoing edge that accepts
-    /// the type. Each node appears once however many edges lead to it.
+    /// named target: the target of every outgoing edge that carries the
+    /// type. Each node appears once however many edges lead to it.
     pub fn recipients(&self, from: &str, message_type: &str) -> Result<Vec<String>, EmitDenied> {
         self.check_declared(from, message_type)?;
         let recipients: BTreeSet<&str> = self
             .edges
             .iter()
-            .filter(|edge| edge.source == from)
-            .filter(|edge| {
-                self.nodes
-                    .get(&edge.target)
-                    .is_some_and(|node| node.contract.accepts.contains(message_type))
-            })
+            .filter(|edge| edge.source == from && edge.carries.contains(message_type))
+            .filter(|edge| self.accepts(&edge.target, message_type))
             .map(|edge| edge.target.as_str())
             .collect();
         if recipients.is_empty() {
@@ -394,7 +470,8 @@ impl Structure {
         Ok(recipients.into_iter().map(str::to_owned).collect())
     }
 
-    /// Whether `from` may send `message_type` to `to`.
+    /// Whether `from` may send `message_type` to `to`: some edge between
+    /// them must carry it.
     pub fn check_emit_to(
         &self,
         from: &str,
@@ -402,17 +479,25 @@ impl Structure {
         message_type: &str,
     ) -> Result<(), EmitDenied> {
         self.check_declared(from, message_type)?;
-        if !self.has_edge_between(from, to) {
+        let mut between = self
+            .edges
+            .iter()
+            .filter(|edge| edge.source == from && edge.target == to)
+            .peekable();
+        if between.peek().is_none() {
             return Err(EmitDenied::NoEdge {
                 from: from.to_owned(),
                 to: to.to_owned(),
             });
         }
-        let accepts = self
-            .nodes
-            .get(to)
-            .is_some_and(|node| node.contract.accepts.contains(message_type));
-        if !accepts {
+        if !between.any(|edge| edge.carries.contains(message_type)) {
+            return Err(EmitDenied::NotCarried {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                message_type: message_type.to_owned(),
+            });
+        }
+        if !self.accepts(to, message_type) {
             return Err(EmitDenied::NotAccepted {
                 to: to.to_owned(),
                 message_type: message_type.to_owned(),
@@ -441,38 +526,59 @@ impl Structure {
     #[must_use]
     pub fn validate(&self) -> Vec<ValidationError> {
         let mut errors = Vec::new();
+        let mut seen = BTreeSet::new();
         for edge in &self.edges {
+            let (source_id, target, kind) =
+                (edge.source.clone(), edge.target.clone(), edge.kind.clone());
+            if !seen.insert((&edge.source, &edge.target, &edge.kind)) {
+                errors.push(ValidationError::DuplicateEdge {
+                    source_id: source_id.clone(),
+                    target: target.clone(),
+                    kind: kind.clone(),
+                });
+            }
             let source = self.nodes.get(&edge.source);
-            let target = self.nodes.get(&edge.target);
-            for (endpoint, found) in [(&edge.source, source), (&edge.target, target)] {
+            let target_node = self.nodes.get(&edge.target);
+            for (endpoint, found) in [(&edge.source, source), (&edge.target, target_node)] {
                 if found.is_none() {
                     errors.push(ValidationError::UnknownEndpoint {
-                        source_id: edge.source.clone(),
-                        target: edge.target.clone(),
-                        kind: edge.kind.clone(),
+                        source_id: source_id.clone(),
+                        target: target.clone(),
+                        kind: kind.clone(),
                         missing: endpoint.clone(),
                     });
                 }
             }
-            if let (Some(source), Some(target)) = (source, target) {
-                if source.contract.emits.is_disjoint(&target.contract.accepts) {
-                    errors.push(ValidationError::EdgeCarriesNothing {
-                        source_id: edge.source.clone(),
-                        target: edge.target.clone(),
-                        kind: edge.kind.clone(),
+            if edge.carries.is_empty() {
+                errors.push(ValidationError::EdgeCarriesNothing {
+                    source_id: source_id.clone(),
+                    target: target.clone(),
+                    kind: kind.clone(),
+                });
+            }
+            let (Some(source), Some(target_node)) = (source, target_node) else {
+                continue;
+            };
+            for message_type in &edge.carries {
+                if !source.contract.emits.contains(message_type) {
+                    errors.push(ValidationError::CarriesNotEmitted {
+                        source_id: source_id.clone(),
+                        target: target.clone(),
+                        kind: kind.clone(),
+                        message_type: message_type.clone(),
+                    });
+                }
+                if !target_node.contract.accepts.contains(message_type) {
+                    errors.push(ValidationError::CarriesNotAccepted {
+                        source_id: source_id.clone(),
+                        target: target.clone(),
+                        kind: kind.clone(),
+                        message_type: message_type.clone(),
                     });
                 }
             }
         }
         for node in self.nodes.values() {
-            for message_type in &node.contract.emits {
-                if self.recipients(&node.id, message_type).is_err() {
-                    errors.push(ValidationError::EmitWithoutRecipient {
-                        node: node.id.clone(),
-                        message_type: message_type.clone(),
-                    });
-                }
-            }
             for message_type in &node.contract.requires {
                 if !node.contract.accepts.contains(message_type) {
                     errors.push(ValidationError::RequiredButNotAccepted {
@@ -483,6 +589,7 @@ impl Structure {
                 }
                 let has_source = self.edges.iter().any(|edge| {
                     edge.target == node.id
+                        && edge.carries.contains(message_type)
                         && self
                             .nodes
                             .get(&edge.source)
@@ -497,6 +604,25 @@ impl Structure {
             }
         }
         errors
+    }
+
+    /// Things this structure allows that are probably not wanted. They do
+    /// not stop it becoming a version. A warning is a function of the
+    /// structure, so it is never stored.
+    #[must_use]
+    pub fn warnings(&self) -> Vec<ValidationWarning> {
+        let mut warnings = Vec::new();
+        for node in self.nodes.values() {
+            for message_type in &node.contract.emits {
+                if self.recipients(&node.id, message_type).is_err() {
+                    warnings.push(ValidationWarning::EmitWithoutRecipient {
+                        node: node.id.clone(),
+                        message_type: message_type.clone(),
+                    });
+                }
+            }
+        }
+        warnings
     }
 }
 
@@ -535,12 +661,17 @@ pub(crate) mod fixtures {
         node("shipper", "Shipper", Contract::new().requires(["draft"]))
     }
 
+    /// An edge that carries drafts.
+    pub fn drafts(source: &str, target: &str, kind: &str) -> EdgeSpec {
+        EdgeSpec::new(source, target, kind).carrying(["draft"])
+    }
+
     /// builder -> shipper
     pub fn pipeline() -> Structure {
         Structure::new()
             .with_node(builder())
             .with_node(shipper())
-            .with_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+            .with_edge(drafts("builder", "shipper", "handoff"))
     }
 }
 
@@ -553,7 +684,7 @@ mod tests {
     fn digest_depends_on_content_not_on_construction_order() {
         let one = pipeline();
         let two = Structure::new()
-            .with_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+            .with_edge(drafts("builder", "shipper", "handoff"))
             .with_node(shipper())
             .with_node(builder());
         assert_eq!(one.digest(), two.digest());
@@ -592,20 +723,20 @@ mod tests {
         funded.nodes.get_mut("shipper").unwrap().funder = Some("builder".into());
         let mut budgeted = base.clone();
         budgeted.nodes.get_mut("builder").unwrap().budget = 3;
-        let typed = Structure::new()
+        let untyped = Structure::new()
             .with_node(builder())
             .with_node(shipper())
-            .with_edge(EdgeSpec::new("builder", "shipper", "handoff").carrying(["draft"]));
+            .with_edge(EdgeSpec::new("builder", "shipper", "handoff"));
         let mut consenting = base.clone();
         consenting.nodes.get_mut("shipper").unwrap().contract = shipper()
             .contract
             .consent_to_accept("draft", Consent::Accept { component: None });
-        let digests: BTreeSet<_> = [&base, &funded, &budgeted, &typed, &consenting]
+        let digests: BTreeSet<_> = [&base, &funded, &budgeted, &untyped, &consenting]
             .iter()
             .map(|structure| structure.digest().0)
             .collect();
         assert_eq!(digests.len(), 5, "each field changes the digest");
-        for structure in [&funded, &budgeted, &typed, &consenting] {
+        for structure in [&funded, &budgeted, &untyped, &consenting] {
             let bundle = structure.to_bundle(DeploymentId::new());
             assert_eq!(&Structure::from_bundle(&bundle).unwrap(), structure);
         }
@@ -631,8 +762,55 @@ mod tests {
         );
     }
 
+    /// A builder that also emits memos, and a shipper that would accept
+    /// them, joined by an edge that carries drafts only.
+    fn drafts_only() -> Structure {
+        let mut structure = pipeline();
+        let builder = structure.nodes.get_mut("builder").unwrap();
+        builder.contract.emits.insert("memo".into());
+        let shipper = structure.nodes.get_mut("shipper").unwrap();
+        shipper.contract.accepts.insert("memo".into());
+        structure
+    }
+
     #[test]
-    fn emit_is_denied_without_an_edge_or_an_accepting_target() {
+    fn an_edge_carries_only_the_types_it_lists() {
+        let structure = drafts_only();
+        assert!(structure
+            .check_emit_to("builder", "shipper", "draft")
+            .is_ok());
+        // Both ends could exchange a memo, but the edge does not list it.
+        assert_eq!(
+            structure.check_emit_to("builder", "shipper", "memo"),
+            Err(EmitDenied::NotCarried {
+                from: "builder".into(),
+                to: "shipper".into(),
+                message_type: "memo".into()
+            })
+        );
+        assert_eq!(
+            structure.recipients("builder", "memo"),
+            Err(EmitDenied::NoRecipient {
+                from: "builder".into(),
+                message_type: "memo".into()
+            })
+        );
+
+        // A second edge of another kind can carry it; the kind is only a label.
+        let with_memos =
+            structure.with_edge(EdgeSpec::new("builder", "shipper", "anything").carrying(["memo"]));
+        assert!(with_memos
+            .check_emit_to("builder", "shipper", "memo")
+            .is_ok());
+        assert_eq!(
+            with_memos.recipients("builder", "memo").unwrap(),
+            vec!["shipper".to_owned()]
+        );
+        assert_eq!(with_memos.validate(), Vec::new());
+    }
+
+    #[test]
+    fn emit_is_denied_without_an_edge() {
         let structure = pipeline().with_node(reviewer());
         assert_eq!(
             structure.check_emit_to("builder", "reviewer", "draft"),
@@ -648,55 +826,49 @@ mod tests {
                 message_type: "brief".into()
             })
         );
-        let mut loud = pipeline();
-        loud.nodes
-            .get_mut("builder")
-            .unwrap()
-            .contract
-            .emits
-            .insert("gossip".into());
-        assert_eq!(
-            loud.check_emit_to("builder", "shipper", "gossip"),
-            Err(EmitDenied::NotAccepted {
-                to: "shipper".into(),
-                message_type: "gossip".into()
-            })
-        );
-        assert_eq!(
-            loud.recipients("builder", "gossip"),
-            Err(EmitDenied::NoRecipient {
-                from: "builder".into(),
-                message_type: "gossip".into()
-            })
-        );
     }
 
     #[test]
-    fn valid_pipeline_has_no_errors() {
+    fn valid_pipeline_has_no_errors_and_no_warnings() {
         assert_eq!(pipeline().validate(), Vec::new());
+        assert_eq!(pipeline().warnings(), Vec::new());
     }
 
     #[test]
-    fn validation_finds_emits_without_recipient_and_inputs_without_source() {
+    fn a_required_input_without_a_source_is_an_error_and_an_emit_without_a_recipient_a_warning() {
         let no_edge = Structure::new().with_node(builder()).with_node(shipper());
         assert_eq!(
             no_edge.validate(),
-            vec![
-                ValidationError::EmitWithoutRecipient {
-                    node: "builder".into(),
-                    message_type: "draft".into()
-                },
-                ValidationError::RequiredInputWithoutSource {
-                    node: "shipper".into(),
-                    message_type: "draft".into()
-                },
-            ]
+            vec![ValidationError::RequiredInputWithoutSource {
+                node: "shipper".into(),
+                message_type: "draft".into()
+            }]
+        );
+        assert_eq!(
+            no_edge.warnings(),
+            vec![ValidationWarning::EmitWithoutRecipient {
+                node: "builder".into(),
+                message_type: "draft".into()
+            }]
+        );
+
+        // An edge that does not carry the required type is not a source.
+        let mut wrong_type = drafts_only();
+        wrong_type.edges.clear();
+        let wrong_type =
+            wrong_type.with_edge(EdgeSpec::new("builder", "shipper", "handoff").carrying(["memo"]));
+        assert_eq!(
+            wrong_type.validate(),
+            vec![ValidationError::RequiredInputWithoutSource {
+                node: "shipper".into(),
+                message_type: "draft".into()
+            }]
         );
     }
 
     #[test]
-    fn validation_finds_dangling_and_useless_edges() {
-        let dangling = pipeline().with_edge(EdgeSpec::new("builder", "ghost", "handoff"));
+    fn validation_finds_edges_that_cannot_work() {
+        let dangling = pipeline().with_edge(drafts("builder", "ghost", "handoff"));
         assert!(dangling
             .validate()
             .contains(&ValidationError::UnknownEndpoint {
@@ -706,18 +878,44 @@ mod tests {
                 missing: "ghost".into(),
             }));
 
-        let backwards = pipeline().with_edge(EdgeSpec::new("shipper", "builder", "handoff"));
-        assert!(backwards
+        let empty = pipeline().with_edge(EdgeSpec::new("builder", "shipper", "empty"));
+        assert!(empty
             .validate()
             .contains(&ValidationError::EdgeCarriesNothing {
-                source_id: "shipper".into(),
-                target: "builder".into(),
-                kind: "handoff".into(),
+                source_id: "builder".into(),
+                target: "shipper".into(),
+                kind: "empty".into(),
             }));
+
+        // Backwards: the shipper does not emit drafts and the builder does
+        // not accept them.
+        let backwards = pipeline().with_edge(drafts("shipper", "builder", "handoff"));
+        let errors = backwards.validate();
+        assert!(errors.contains(&ValidationError::CarriesNotEmitted {
+            source_id: "shipper".into(),
+            target: "builder".into(),
+            kind: "handoff".into(),
+            message_type: "draft".into(),
+        }));
+        assert!(errors.contains(&ValidationError::CarriesNotAccepted {
+            source_id: "shipper".into(),
+            target: "builder".into(),
+            kind: "handoff".into(),
+            message_type: "draft".into(),
+        }));
+
+        // The same source, target and kind twice, carrying different things.
+        let twice = drafts_only()
+            .with_edge(EdgeSpec::new("builder", "shipper", "handoff").carrying(["memo"]));
+        assert!(twice.validate().contains(&ValidationError::DuplicateEdge {
+            source_id: "builder".into(),
+            target: "shipper".into(),
+            kind: "handoff".into(),
+        }));
     }
 
     #[test]
-    fn structure_is_built_from_grx_markup_with_direction_and_kind() {
+    fn structure_is_built_from_grx_markup_with_direction_kind_and_types() {
         let ir = graphreact_grx_parser::ir::parse_to_ir(
             r#"<Graph id="shop">
   <Builder id="builder" />
@@ -731,11 +929,13 @@ mod tests {
             ("Shipper".to_owned(), shipper().contract),
         ]);
         let structure = Structure::from_ir(&ir, &catalog).unwrap();
+        // With no list in the markup the edge carries what both ends share.
         assert_eq!(
             structure.edges,
-            BTreeSet::from([EdgeSpec::new("builder", "shipper", "handoff")])
+            BTreeSet::from([drafts("builder", "shipper", "handoff")])
         );
         assert_eq!(structure.nodes["builder"].component, "Builder");
+        assert_eq!(structure.nodes["builder"].funder, None);
         assert_eq!(structure.validate(), Vec::new());
 
         let missing = Structure::from_ir(&ir, &BTreeMap::new());
@@ -743,5 +943,30 @@ mod tests {
             missing,
             Err(StructureError::UnknownComponent { .. })
         ));
+    }
+
+    #[test]
+    fn markup_can_list_what_an_edge_carries() {
+        let ir = graphreact_grx_parser::ir::parse_to_ir(
+            r#"<Graph id="shop">
+  <Builder id="builder" />
+  <Shipper id="shipper" />
+  <edge source="builder" target="shipper" filter={["memo"]} />
+</Graph>"#,
+        )
+        .unwrap();
+        let mut memo_builder = builder().contract;
+        memo_builder.emits.insert("memo".into());
+        let mut memo_shipper = Contract::new().accepts(["draft", "memo"]);
+        memo_shipper.requires.clear();
+        let catalog = BTreeMap::from([
+            ("Builder".to_owned(), memo_builder),
+            ("Shipper".to_owned(), memo_shipper),
+        ]);
+        let structure = Structure::from_ir(&ir, &catalog).unwrap();
+        assert_eq!(
+            structure.edges,
+            BTreeSet::from([EdgeSpec::new("builder", "shipper", "explicit").carrying(["memo"])])
+        );
     }
 }

@@ -606,8 +606,8 @@ mod tests {
         Changeset::new()
             .add_node(reviewer())
             .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
-            .add_edge(EdgeSpec::new("builder", "reviewer", "review"))
-            .add_edge(EdgeSpec::new("reviewer", "shipper", "handoff"))
+            .add_edge(drafts("builder", "reviewer", "review"))
+            .add_edge(drafts("reviewer", "shipper", "handoff"))
     }
 
     #[test]

@@ -171,7 +171,7 @@ fn relay(components: &Components) -> Structure {
     Structure::new()
         .with_node(components.node("builder", "Builder").unwrap())
         .with_node(components.node("shipper", "Shipper").unwrap())
-        .with_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+        .with_edge(EdgeSpec::new("builder", "shipper", "handoff").carrying(["draft"]))
 }
 
 #[test]
@@ -226,17 +226,19 @@ fn a_blocked_emit_fails_in_the_handler_and_is_recorded_in_the_commit() {
     let components = Components::new()
         .with(
             "Rogue",
-            Contract::new().accepts_external(["go"]).emits(["draft"]),
+            Contract::new()
+                .accepts_external(["go"])
+                .emits(["draft", "memo"]),
             |ctx: Ctx<'_, '_>, _: &Incoming| -> Result<(), HandlerError> {
                 // No edge to the vault, though the vault would accept a draft.
                 let no_edge = ctx.emit_to("vault", "draft", Value::Null);
                 // A type this node never declared.
                 let undeclared = ctx.emit("secret", Value::Null);
-                // Along an edge that exists, to a node that does not accept it.
-                let unaccepted = ctx.emit_to("shipper", "secret", Value::Null);
+                // A type both ends share, on an edge that does not list it.
+                let not_carried = ctx.emit_to("shipper", "memo", Value::Null);
                 assert!(matches!(no_edge, Err(EmitDenied::NoEdge { .. })));
                 assert!(matches!(undeclared, Err(EmitDenied::NotDeclared { .. })));
-                assert!(matches!(unaccepted, Err(EmitDenied::NotDeclared { .. })));
+                assert!(matches!(not_carried, Err(EmitDenied::NotCarried { .. })));
                 // The legal emit still goes through.
                 assert_eq!(ctx.emit("draft", Value::Null)?, 1);
                 Ok(())
@@ -244,7 +246,7 @@ fn a_blocked_emit_fails_in_the_handler_and_is_recorded_in_the_commit() {
         )
         .with(
             "Shipper",
-            Contract::new().requires(["draft"]),
+            Contract::new().requires(["draft"]).accepts(["memo"]),
             counting("got"),
         )
         .with("Vault", Contract::new().accepts(["draft"]), counting("got"));
@@ -252,7 +254,7 @@ fn a_blocked_emit_fails_in_the_handler_and_is_recorded_in_the_commit() {
         .with_node(components.node("rogue", "Rogue").unwrap())
         .with_node(components.node("shipper", "Shipper").unwrap())
         .with_node(components.node("vault", "Vault").unwrap())
-        .with_edge(EdgeSpec::new("rogue", "shipper", "handoff"));
+        .with_edge(EdgeSpec::new("rogue", "shipper", "handoff").carrying(["draft"]));
     let (_dir, kernel) = start(components, structure);
 
     let run = kernel.send("rogue", "go", Value::Null).unwrap();
@@ -280,6 +282,10 @@ fn a_blocked_emit_fails_in_the_handler_and_is_recorded_in_the_commit() {
     assert_eq!(blocked[0].reason, "no edge from `rogue` to `vault`");
     assert_eq!(blocked[1].to, None);
     assert_eq!(blocked[1].message_type, "secret");
+    assert_eq!(
+        blocked[2].reason,
+        "no edge from `rogue` to `shipper` carries `memo`"
+    );
     assert!(blocked.iter().all(|entry| entry.from == "rogue"));
     assert_eq!(commits[0].emitted_messages.len(), 1);
     assert!(commits[1].blocked_emits.is_empty());
@@ -500,8 +506,8 @@ fn a_message_loop_stops_at_the_hop_limit() {
     let structure = Structure::new()
         .with_node(components.node("ping", "Ping").unwrap())
         .with_node(components.node("pong", "Pong").unwrap())
-        .with_edge(EdgeSpec::new("ping", "pong", "rally"))
-        .with_edge(EdgeSpec::new("pong", "ping", "rally"));
+        .with_edge(EdgeSpec::new("ping", "pong", "rally").carrying(["ball"]))
+        .with_edge(EdgeSpec::new("pong", "ping", "rally").carrying(["ball"]));
     let (_dir, kernel) = start(components, structure);
 
     let run = kernel.send("ping", "ball", Value::Null).unwrap();

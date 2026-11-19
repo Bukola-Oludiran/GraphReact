@@ -27,6 +27,7 @@ use graphreact_persistence::{
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError};
 use crate::kernel::{unix_time_ms, Inner, KernelError, Shared};
 use crate::model::GENESIS_VERSION;
+use crate::structure::ValidationWarning;
 
 /// A request to change the structure.
 #[derive(Debug, Clone)]
@@ -78,6 +79,8 @@ pub struct ChangeReceipt {
     /// Messages that were waiting for a node the change removed.
     pub dead_lettered: Vec<MessageId>,
     pub reverts: Option<u64>,
+    /// Things the change newly allows that are probably not wanted.
+    pub warnings: Vec<ValidationWarning>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -246,6 +249,7 @@ impl ChangeDoor {
             digest: planned.target_digest,
             dead_lettered,
             reverts: submission.reverts,
+            warnings: planned.warnings.clone(),
         })
     }
 

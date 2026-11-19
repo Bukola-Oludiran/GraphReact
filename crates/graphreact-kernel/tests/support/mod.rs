@@ -246,7 +246,7 @@ pub fn shop_floor(components: &Components) -> Structure {
         .with_node(components.node("builder", "Builder").unwrap())
         .with_node(components.node("shipper", "Shipper").unwrap())
         .with_node(components.node("ticker", "Ticker").unwrap())
-        .with_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+        .with_edge(EdgeSpec::new("builder", "shipper", "handoff").carrying(["draft"]))
 }
 
 /// The change under test: put a reviewer between builder and shipper.
@@ -254,8 +254,8 @@ pub fn insert_reviewer(components: &Components) -> graphreact_kernel::Changeset 
     graphreact_kernel::Changeset::new()
         .add_node(components.node("reviewer", "Reviewer").unwrap())
         .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
-        .add_edge(EdgeSpec::new("builder", "reviewer", "review"))
-        .add_edge(EdgeSpec::new("reviewer", "shipper", "handoff"))
+        .add_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"]))
+        .add_edge(EdgeSpec::new("reviewer", "shipper", "handoff").carrying(["draft"]))
 }
 
 /// Poll for something the kernel's own condition variable does not cover.

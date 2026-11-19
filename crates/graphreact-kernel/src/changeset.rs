@@ -10,16 +10,26 @@ use std::collections::BTreeSet;
 use graphreact_persistence::DeploymentDigest;
 use serde::{Deserialize, Serialize};
 
-use crate::structure::{EdgeSpec, NodeSpec, Structure, ValidationError};
+use crate::structure::{EdgeSpec, NodeSpec, Structure, ValidationError, ValidationWarning};
 
 /// One structural operation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
-    AddNode { node: NodeSpec },
-    RemoveNode { id: String },
-    AddEdge { edge: EdgeSpec },
-    RemoveEdge { edge: EdgeSpec },
+    AddNode {
+        node: NodeSpec,
+    },
+    RemoveNode {
+        id: String,
+    },
+    AddEdge {
+        edge: EdgeSpec,
+    },
+    /// The edge is found by its source, target and kind. What it carries
+    /// need not be restated; the plan fills it in from the base.
+    RemoveEdge {
+        edge: EdgeSpec,
+    },
 }
 
 impl Op {
@@ -152,6 +162,10 @@ pub struct Plan {
     pub removed_nodes: BTreeSet<String>,
     pub target: Structure,
     pub errors: Vec<PlanError>,
+    /// Things the change would newly allow that are probably not wanted,
+    /// such as an emitted type left with no recipient. They do not stop
+    /// the change.
+    pub warnings: Vec<ValidationWarning>,
 }
 
 impl Plan {
@@ -174,9 +188,13 @@ pub fn apply_ops(base: &Structure, ops: &[Op]) -> Result<Structure, PlanError> {
 fn apply_one(structure: &mut Structure, op: &Op) -> Result<(), PlanError> {
     match op {
         Op::RemoveEdge { edge } => {
-            if !structure.edges.remove(edge) {
+            let Some(found) = structure
+                .find_edge(&edge.source, &edge.target, &edge.kind)
+                .cloned()
+            else {
                 return Err(PlanError::EdgeNotFound(edge.clone()));
-            }
+            };
+            structure.edges.remove(&found);
         }
         Op::RemoveNode { id } => {
             if structure.nodes.remove(id).is_none() {
@@ -190,9 +208,13 @@ fn apply_one(structure: &mut Structure, op: &Op) -> Result<(), PlanError> {
             structure.nodes.insert(node.id.clone(), node.clone());
         }
         Op::AddEdge { edge } => {
-            if !structure.edges.insert(edge.clone()) {
+            if structure
+                .find_edge(&edge.source, &edge.target, &edge.kind)
+                .is_some()
+            {
                 return Err(PlanError::EdgeExists(edge.clone()));
             }
+            structure.edges.insert(edge.clone());
         }
     }
     Ok(())
@@ -207,8 +229,19 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
     // operations of one kind keep the order they were listed in.
     let mut ops: Vec<Op> = Vec::new();
     for op in &changeset.ops {
-        if !ops.contains(op) {
-            ops.push(op.clone());
+        // A removal names an edge by source, target and kind. Record the
+        // whole edge, so the log shows what was removed.
+        let op = match op {
+            Op::RemoveEdge { edge } => Op::RemoveEdge {
+                edge: base
+                    .find_edge(&edge.source, &edge.target, &edge.kind)
+                    .unwrap_or(edge)
+                    .clone(),
+            },
+            other => other.clone(),
+        };
+        if !ops.contains(&op) {
+            ops.push(op);
         }
     }
 
@@ -276,6 +309,12 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
         errors.push(PlanError::Empty);
     }
     errors.extend(target.validate().into_iter().map(PlanError::Invalid));
+    let already = base.warnings();
+    let warnings = target
+        .warnings()
+        .into_iter()
+        .filter(|warning| !already.contains(warning))
+        .collect();
 
     inverse_ops.reverse();
     Plan {
@@ -289,6 +328,7 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
         removed_nodes,
         target,
         errors,
+        warnings,
     }
 }
 
@@ -296,14 +336,15 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
 mod tests {
     use super::*;
     use crate::structure::fixtures::*;
+    use crate::structure::Contract;
 
     /// Put a reviewer between builder and shipper.
     pub fn insert_reviewer() -> Changeset {
         Changeset::new()
-            .add_edge(EdgeSpec::new("reviewer", "shipper", "handoff"))
+            .add_edge(drafts("reviewer", "shipper", "handoff"))
             .add_node(reviewer())
             .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
-            .add_edge(EdgeSpec::new("builder", "reviewer", "review"))
+            .add_edge(drafts("builder", "reviewer", "review"))
     }
 
     #[test]
@@ -311,12 +352,21 @@ mod tests {
         let base = pipeline();
         let plan = plan(&base, 1, &insert_reviewer());
         assert_eq!(plan.errors, Vec::new());
+        assert_eq!(plan.warnings, Vec::new());
         assert_eq!(plan.base_version, 1);
         assert_eq!(plan.base_digest, base.digest());
         assert_eq!(
             plan.ops.iter().map(Op::rank).collect::<Vec<_>>(),
             vec![0, 2, 3, 3],
             "remove edges, then add nodes, then add edges"
+        );
+        // The removal named the edge by source, target and kind; the plan
+        // records what it carried.
+        assert_eq!(
+            plan.ops[0],
+            Op::RemoveEdge {
+                edge: drafts("builder", "shipper", "handoff")
+            }
         );
         assert_eq!(
             plan.touched,
@@ -358,7 +408,7 @@ mod tests {
         let with_reviewer = plan(&pipeline(), 1, &insert_reviewer()).target;
         let change = Changeset::new()
             .remove_node("reviewer")
-            .add_edge(EdgeSpec::new("builder", "shipper", "handoff"));
+            .add_edge(drafts("builder", "shipper", "handoff"));
         let planned = plan(&with_reviewer, 2, &change);
         assert_eq!(planned.errors, Vec::new());
         assert_eq!(planned.cascaded.len(), 2);
@@ -369,23 +419,62 @@ mod tests {
     }
 
     #[test]
-    fn a_change_that_strands_a_message_type_is_rejected() {
-        // Adding the reviewer without rerouting leaves it with no source
-        // and leaves its output with nowhere to go.
+    fn a_change_that_leaves_a_required_input_without_a_source_is_rejected() {
+        // Adding the reviewer without rerouting leaves it with no source,
+        // which is an error, and leaves its output with nowhere to go,
+        // which is only a warning.
         let planned = plan(&pipeline(), 1, &Changeset::new().add_node(reviewer()));
-        assert!(planned.errors.contains(&PlanError::Invalid(
-            ValidationError::RequiredInputWithoutSource {
+        assert_eq!(
+            planned.errors,
+            vec![PlanError::Invalid(
+                ValidationError::RequiredInputWithoutSource {
+                    node: "reviewer".into(),
+                    message_type: "draft".into()
+                }
+            )]
+        );
+        assert_eq!(
+            planned.warnings,
+            vec![ValidationWarning::EmitWithoutRecipient {
                 node: "reviewer".into(),
                 message_type: "draft".into()
-            }
-        )));
-        assert!(planned.errors.contains(&PlanError::Invalid(
-            ValidationError::EmitWithoutRecipient {
-                node: "reviewer".into(),
-                message_type: "draft".into()
-            }
-        )));
+            }]
+        );
         assert!(!planned.is_ok());
+    }
+
+    #[test]
+    fn a_change_that_leaves_an_emit_without_a_recipient_plans_with_a_warning() {
+        // A listener that accepts drafts without requiring them.
+        let listener = node("listener", "Listener", Contract::new().accepts(["draft"]));
+        let base = Structure::new()
+            .with_node(builder())
+            .with_node(listener)
+            .with_edge(drafts("builder", "listener", "handoff"));
+        assert_eq!(base.warnings(), Vec::new());
+
+        let planned = plan(
+            &base,
+            1,
+            &Changeset::new().remove_edge(EdgeSpec::new("builder", "listener", "handoff")),
+        );
+        assert!(planned.is_ok(), "{:?}", planned.errors);
+        assert_eq!(
+            planned.warnings,
+            vec![ValidationWarning::EmitWithoutRecipient {
+                node: "builder".into(),
+                message_type: "draft".into()
+            }]
+        );
+
+        // A warning the base already had is not reported again.
+        let unrelated = plan(
+            &planned.target,
+            2,
+            &Changeset::new().add_node(node("spare", "Spare", Contract::new())),
+        );
+        assert!(unrelated.is_ok());
+        assert_eq!(unrelated.warnings, Vec::new());
     }
 
     #[test]
@@ -398,7 +487,7 @@ mod tests {
                 .add_node(builder())
                 .remove_node("ghost")
                 .remove_edge(EdgeSpec::new("builder", "shipper", "review"))
-                .add_edge(EdgeSpec::new("builder", "shipper", "handoff")),
+                .add_edge(drafts("builder", "shipper", "handoff")),
         );
         assert!(planned
             .errors
@@ -411,11 +500,46 @@ mod tests {
             .contains(&PlanError::EdgeNotFound(EdgeSpec::new(
                 "builder", "shipper", "review"
             ))));
-        assert!(planned
-            .errors
-            .contains(&PlanError::EdgeExists(EdgeSpec::new(
-                "builder", "shipper", "handoff"
-            ))));
+        assert!(planned.errors.contains(&PlanError::EdgeExists(drafts(
+            "builder", "shipper", "handoff"
+        ))));
+    }
+
+    #[test]
+    fn an_edge_with_the_same_ends_and_kind_cannot_be_added_twice_whatever_it_carries() {
+        let mut base = pipeline();
+        base.nodes
+            .get_mut("builder")
+            .unwrap()
+            .contract
+            .emits
+            .insert("memo".into());
+        base.nodes
+            .get_mut("shipper")
+            .unwrap()
+            .contract
+            .accepts
+            .insert("memo".into());
+        let memos = EdgeSpec::new("builder", "shipper", "handoff").carrying(["memo"]);
+        let planned = plan(&base, 1, &Changeset::new().add_edge(memos.clone()));
+        assert_eq!(planned.errors, vec![PlanError::EdgeExists(memos.clone())]);
+
+        // Changing what an edge carries is a removal and an addition.
+        let both = EdgeSpec::new("builder", "shipper", "handoff").carrying(["draft", "memo"]);
+        let planned = plan(
+            &base,
+            1,
+            &Changeset::new()
+                .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+                .add_edge(both.clone()),
+        );
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(planned.target.edges, BTreeSet::from([both]));
+        assert_eq!(
+            plan(&planned.target, 2, &planned.inverse).target,
+            base,
+            "the inverse puts back the edge as it was"
+        );
     }
 
     #[test]
