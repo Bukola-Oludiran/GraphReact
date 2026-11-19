@@ -287,6 +287,7 @@ mod tests {
             effect_intents: vec![intent],
             artifacts: Vec::new(),
             resulting_status: RunStatus::WaitingEffect,
+            blocked_emits: Vec::new(),
         })
     }
 

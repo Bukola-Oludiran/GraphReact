@@ -620,6 +620,7 @@ fn activation_records(
         } else {
             RunStatus::Running
         },
+        blocked_emits: Vec::new(),
     }));
     Ok(records)
 }

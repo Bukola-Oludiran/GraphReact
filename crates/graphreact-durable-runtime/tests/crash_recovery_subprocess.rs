@@ -147,6 +147,7 @@ fn activation_with_effect(intent: EffectIntent) -> RuntimeRecordV1 {
         effect_intents: vec![intent],
         artifacts: Vec::new(),
         resulting_status: RunStatus::WaitingEffect,
+        blocked_emits: Vec::new(),
     })
 }
 

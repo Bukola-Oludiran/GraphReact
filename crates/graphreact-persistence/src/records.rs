@@ -6,7 +6,9 @@ use crate::{
     ArtifactId, AttemptId, CorrelationId, DeploymentId, EffectId, MessageId, RunId, TimerId,
 };
 
-pub const FORMAT_VERSION: u16 = 1;
+/// Version 2 added `ActivationCommit::blocked_emits`, which changes the
+/// encoding of an existing record, so version 1 logs are refused on open.
+pub const FORMAT_VERSION: u16 = 2;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -256,6 +258,21 @@ pub struct ArtifactMetadata {
     pub created_at_ms: u64,
 }
 
+/// An emit a node attempted that the structure does not allow. Recorded in
+/// the activation that attempted it; no message was created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedEmit {
+    pub from: String,
+    /// The named target, or `None` for an emit to every legal recipient.
+    pub to: Option<String>,
+    pub message_type: String,
+    pub reason: String,
+}
+
+/// One activation: one input message and everything it caused.
+///
+/// The messages in `emitted_messages` are durable, and will be delivered,
+/// by virtue of this record. No further record is written for them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActivationCommit {
     pub run_id: RunId,
@@ -268,6 +285,33 @@ pub struct ActivationCommit {
     pub effect_intents: Vec<EffectIntent>,
     pub artifacts: Vec<ArtifactMetadata>,
     pub resulting_status: RunStatus,
+    pub blocked_emits: Vec<BlockedEmit>,
+}
+
+/// One committed change to the structure: a new version.
+///
+/// The changeset and its inverse are stored as JSON so that this crate does
+/// not need to know a runtime's operation types.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StructureChange {
+    /// The version this record creates. Counts up by one and never repeats.
+    pub version: u64,
+    pub digest_before: DeploymentDigest,
+    pub digest_after: DeploymentDigest,
+    /// Operations in the order they were applied.
+    #[serde(with = "json_value")]
+    pub changeset: serde_json::Value,
+    /// The changeset that undoes this one, captured when it was applied.
+    #[serde(with = "json_value")]
+    pub inverse: serde_json::Value,
+    pub author: String,
+    pub reason: String,
+    /// The version this change takes back, if it is a revert.
+    pub reverts: Option<u64>,
+    /// Messages that were waiting for a node this change removed. Their
+    /// bodies are already in the log; this lists them by id only.
+    pub dead_lettered: Vec<MessageId>,
+    pub committed_at_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -324,6 +368,20 @@ pub enum RuntimeRecordV1 {
     SnapshotInstalled {
         sequence: u64,
         digest: [u8; 32],
+    },
+    /// A new structure version. Appended after the original variants so
+    /// their encoding is unchanged.
+    StructureChanged(StructureChange),
+    /// A message that will not be delivered: its handler failed, or its
+    /// target no longer exists.
+    MessageDeadLettered {
+        message_id: MessageId,
+        run_id: RunId,
+        node_id: String,
+        reason: String,
+        /// The run's status once this message is gone.
+        resulting_status: RunStatus,
+        dead_lettered_at_ms: u64,
     },
 }
 

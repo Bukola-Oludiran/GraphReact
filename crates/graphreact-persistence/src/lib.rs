@@ -25,8 +25,8 @@ pub use local::{
     decode_local_frame, encode_local_frame, DecodedLocalFrame, LocalConfig, LocalPersistence,
 };
 pub use records::{
-    canonical_json_bytes, ActivationCommit, ArtifactMetadata, DeploymentBundle, DeploymentDigest,
-    DurableMessage, DurableStateWrite, EffectIntent, EffectOutcome, ReplayPolicy, RunStatus,
-    RuntimeRecordV1, RuntimeSnapshotV1, TimerIntent, FORMAT_VERSION, MAX_ARTIFACT_BYTES,
-    MAX_RECORD_BYTES, SEGMENT_TARGET_BYTES, SNAPSHOT_ACTIVATION_INTERVAL,
+    canonical_json_bytes, ActivationCommit, ArtifactMetadata, BlockedEmit, DeploymentBundle,
+    DeploymentDigest, DurableMessage, DurableStateWrite, EffectIntent, EffectOutcome, ReplayPolicy,
+    RunStatus, RuntimeRecordV1, RuntimeSnapshotV1, StructureChange, TimerIntent, FORMAT_VERSION,
+    MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, SEGMENT_TARGET_BYTES, SNAPSHOT_ACTIVATION_INTERVAL,
 };

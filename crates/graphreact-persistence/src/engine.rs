@@ -58,7 +58,37 @@ pub trait PersistenceEngine: std::fmt::Debug + Send + Sync {
 
     fn put_bundle<'a>(&'a self, bundle: &'a DeploymentBundle) -> BoxFuture<'a, ()>;
 
+    /// Read the store's first bundle: the one whose digest is its identity.
     fn read_bundle(&self) -> BoxFuture<'_, Option<DeploymentBundle>>;
+
+    /// Read any bundle in the store's lineage by digest.
+    ///
+    /// A store that keeps a lineage accepts further bundles through
+    /// [`Self::put_bundle`] and returns them here. The default keeps only
+    /// the first bundle.
+    fn read_bundle_by_digest(
+        &self,
+        digest: DeploymentDigest,
+    ) -> BoxFuture<'_, Option<DeploymentBundle>> {
+        Box::pin(async move {
+            if digest == self.deployment_digest() {
+                self.read_bundle().await
+            } else {
+                Ok(None)
+            }
+        })
+    }
+
+    /// Digests of every bundle the store holds, in no particular order.
+    fn bundle_digests(&self) -> BoxFuture<'_, Vec<DeploymentDigest>> {
+        Box::pin(async move {
+            Ok(self
+                .read_bundle()
+                .await?
+                .map(|bundle| vec![bundle.digest])
+                .unwrap_or_default())
+        })
+    }
 
     fn put_artifact<'a>(
         &'a self,

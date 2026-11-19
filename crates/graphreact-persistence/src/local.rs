@@ -183,12 +183,22 @@ impl LocalConfig {
                 bundles_dir.display()
             ))
         })?;
-        if bundle_paths.len() != 1 {
-            return Err(PersistenceError::Configuration(format!(
-                "multiple immutable deployment bundles found in {}",
-                bundles_dir.display()
-            )));
-        }
+        // A store with a lineage holds one bundle per structure version. Its
+        // identity is the first bundle, whose digest every log frame carries.
+        let identity_path;
+        let path = if bundle_paths.len() == 1 {
+            path
+        } else {
+            let digest = first_frame_digest(&root.join("runtime.grxlog"))?.ok_or_else(|| {
+                PersistenceError::Configuration(format!(
+                    "multiple deployment bundles found in {} and the log is empty, so the \
+                     store's identity cannot be told apart",
+                    bundles_dir.display()
+                ))
+            })?;
+            identity_path = bundles_dir.join(format!("{}.grxbundle", digest.hex()));
+            &identity_path
+        };
         let bytes = std::fs::read(path).map_err(|error| PersistenceError::io(path, error))?;
         let bundle: DeploymentBundle = postcard::from_bytes(&bytes)
             .map_err(|error| PersistenceError::Codec(error.to_string()))?;
@@ -421,9 +431,10 @@ impl PersistenceEngine for LocalPersistence {
 
     fn put_bundle<'a>(&'a self, bundle: &'a DeploymentBundle) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            if bundle.deployment_id != self.cfg.deployment_id
-                || bundle.digest != self.cfg.deployment_digest
-            {
+            // The configured digest is the store's identity. Further bundles
+            // form its lineage and need only belong to the same deployment
+            // and be internally consistent.
+            if bundle.deployment_id != self.cfg.deployment_id || !bundle.verify_digest() {
                 return Err(PersistenceError::DeploymentDigestMismatch);
             }
             let bytes =
@@ -438,22 +449,52 @@ impl PersistenceEngine for LocalPersistence {
     }
 
     fn read_bundle(&self) -> BoxFuture<'_, Option<DeploymentBundle>> {
+        self.read_bundle_by_digest(self.cfg.deployment_digest)
+    }
+
+    fn read_bundle_by_digest(
+        &self,
+        digest: DeploymentDigest,
+    ) -> BoxFuture<'_, Option<DeploymentBundle>> {
         Box::pin(async move {
             let path = self
                 .cfg
                 .root
                 .join("bundles")
-                .join(format!("{}.grxbundle", self.cfg.deployment_digest.hex()));
+                .join(format!("{}.grxbundle", digest.hex()));
             if !path.exists() {
                 return Ok(None);
             }
             let bytes = std::fs::read(&path).map_err(|e| PersistenceError::io(&path, e))?;
             let bundle: DeploymentBundle =
                 postcard::from_bytes(&bytes).map_err(|e| PersistenceError::Codec(e.to_string()))?;
-            if bundle.digest != self.cfg.deployment_digest {
+            if bundle.digest != digest
+                || bundle.deployment_id != self.cfg.deployment_id
+                || !bundle.verify_digest()
+            {
                 return Err(PersistenceError::DeploymentDigestMismatch);
             }
             Ok(Some(bundle))
+        })
+    }
+
+    fn bundle_digests(&self) -> BoxFuture<'_, Vec<DeploymentDigest>> {
+        Box::pin(async move {
+            let dir = self.cfg.root.join("bundles");
+            let mut digests = Vec::new();
+            for entry in std::fs::read_dir(&dir).map_err(|e| PersistenceError::io(&dir, e))? {
+                let path = entry.map_err(|e| PersistenceError::io(&dir, e))?.path();
+                if path.extension().is_some_and(|value| value == "grxbundle") {
+                    if let Some(digest) = path
+                        .file_stem()
+                        .and_then(std::ffi::OsStr::to_str)
+                        .and_then(parse_digest_hex)
+                    {
+                        digests.push(digest);
+                    }
+                }
+            }
+            Ok(digests)
         })
     }
 
@@ -745,6 +786,38 @@ fn read_snapshot_pointer(root: &Path) -> crate::Result<Option<(u64, String)>> {
     Ok(Some((seq, name.to_string())))
 }
 
+/// Digest in the header of the first log frame, or `None` for an empty log.
+fn first_frame_digest(log_path: &Path) -> crate::Result<Option<DeploymentDigest>> {
+    let mut file = match File::open(log_path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(PersistenceError::io(log_path, error)),
+    };
+    let mut header = [0_u8; 42];
+    match file.read_exact(&mut header) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(error) => return Err(PersistenceError::io(log_path, error)),
+    }
+    if header[..8] != MAGIC {
+        return Err(PersistenceError::InvalidMagic { sequence: 0 });
+    }
+    Ok(Some(DeploymentDigest(
+        header[10..42].try_into().expect("digest width"),
+    )))
+}
+
+fn parse_digest_hex(value: &str) -> Option<DeploymentDigest> {
+    if value.len() != 64 || !value.is_ascii() {
+        return None;
+    }
+    let mut out = [0_u8; 32];
+    for (index, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).ok()?;
+    }
+    Some(DeploymentDigest(out))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(
         String::with_capacity(bytes.len() * 2),
@@ -821,6 +894,112 @@ mod tests {
         let discovered = LocalConfig::discover(dir.path()).unwrap();
         assert_eq!(discovered.deployment_id, deployment_id);
         assert_eq!(discovered.deployment_digest, bundle.digest);
+    }
+
+    #[tokio::test]
+    async fn store_keeps_a_lineage_of_bundles_and_still_discovers_its_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let deployment_id = DeploymentId::new();
+        let first = DeploymentBundle::new(
+            deployment_id.clone(),
+            serde_json::json!({"version": 1}),
+            b"first".to_vec(),
+        );
+        let second = DeploymentBundle::new(
+            deployment_id.clone(),
+            serde_json::json!({"version": 2}),
+            b"second".to_vec(),
+        );
+        let cfg = LocalConfig::new(dir.path(), deployment_id.clone(), first.digest);
+        {
+            let store = LocalPersistence::open(cfg).unwrap();
+            store.put_bundle(&first).await.unwrap();
+            store.put_bundle(&second).await.unwrap();
+            // The same content twice is one bundle, not two.
+            store.put_bundle(&first).await.unwrap();
+
+            assert_eq!(store.read_bundle().await.unwrap().unwrap(), first);
+            assert_eq!(
+                store
+                    .read_bundle_by_digest(second.digest)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                second
+            );
+            assert!(store
+                .read_bundle_by_digest(DeploymentDigest::of(b"absent"))
+                .await
+                .unwrap()
+                .is_none());
+            let mut digests = store.bundle_digests().await.unwrap();
+            digests.sort_by_key(|digest| digest.0);
+            let mut expected = vec![first.digest, second.digest];
+            expected.sort_by_key(|digest| digest.0);
+            assert_eq!(digests, expected);
+
+            // With two bundles and no log, identity is ambiguous.
+            assert!(matches!(
+                LocalConfig::discover(dir.path()),
+                Err(PersistenceError::Configuration(_))
+            ));
+            store.commit(1, &[record()]).await.unwrap();
+        }
+        // Once a frame exists, its header names the identity bundle.
+        let discovered = LocalConfig::discover(dir.path()).unwrap();
+        assert_eq!(discovered.deployment_id, deployment_id);
+        assert_eq!(discovered.deployment_digest, first.digest);
+    }
+
+    #[tokio::test]
+    async fn bundle_from_another_deployment_or_with_a_bad_digest_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = test_config(dir.path());
+        let deployment_id = cfg.deployment_id.clone();
+        let store = LocalPersistence::open(cfg).unwrap();
+        let foreign =
+            DeploymentBundle::new(DeploymentId::new(), serde_json::json!({}), b"x".to_vec());
+        assert!(matches!(
+            store.put_bundle(&foreign).await,
+            Err(PersistenceError::DeploymentDigestMismatch)
+        ));
+        let mut tampered =
+            DeploymentBundle::new(deployment_id, serde_json::json!({}), b"x".to_vec());
+        tampered.payload = b"y".to_vec();
+        assert!(matches!(
+            store.put_bundle(&tampered).await,
+            Err(PersistenceError::DeploymentDigestMismatch)
+        ));
+    }
+
+    #[tokio::test]
+    async fn structure_change_and_dead_letter_records_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LocalPersistence::open(test_config(dir.path())).unwrap();
+        let records = vec![
+            RuntimeRecordV1::StructureChanged(crate::StructureChange {
+                version: 2,
+                digest_before: DeploymentDigest::of(b"before"),
+                digest_after: DeploymentDigest::of(b"after"),
+                changeset: serde_json::json!([{"op": "add_node", "id": "reviewer"}]),
+                inverse: serde_json::json!([{"op": "remove_node", "id": "reviewer"}]),
+                author: "test".into(),
+                reason: "round trip".into(),
+                reverts: None,
+                dead_lettered: vec![crate::MessageId::new()],
+                committed_at_ms: 7,
+            }),
+            RuntimeRecordV1::MessageDeadLettered {
+                message_id: crate::MessageId::new(),
+                run_id: crate::RunId::new(),
+                node_id: "reviewer".into(),
+                reason: "handler failed".into(),
+                resulting_status: crate::RunStatus::Failed,
+                dead_lettered_at_ms: 8,
+            },
+        ];
+        store.commit(1, &records).await.unwrap();
+        assert_eq!(store.replay(0).await.unwrap(), records);
     }
 
     #[tokio::test]
