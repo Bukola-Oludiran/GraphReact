@@ -206,7 +206,88 @@ Changed, and built:
 
 - **The "ask me" handshake.** A contract may say it. An edge that depends on it is refused with a reason that says the handshake is not built. `ActivationCommit.edge_responses` and `ConsentGround::Acceptance` are in format 3 for it and are never written.
 - **Anyone but the host restoring a removed node.** Only the public handle can revert.
-- **Renaming the `WaitingEffect` status to `Waiting`.** To be done at the next log format change, not on its own. Nothing since has needed one, so it has not been done.
+- **Renaming the `WaitingEffect` status to `Waiting`.** To be done at the next log format change, not on its own. That change is log format 4, the first step of judging and replay below.
+- **Judging and replay.** The next section.
+
+## Judging and replay
+
+Decided on 19 November, with the go-ahead to build it on branch `kernel/slice-3`, which continues from `kernel/slice-2`. None of it is built yet. The design was read against the code before any was written, and building waits on the points under "Raised before building".
+
+### Judge
+
+- A judge is a node whose component is declared a judge, or the host.
+- Only judges may score. A score from any other node is refused and recorded.
+- A judge node has no outgoing edges except to other judges. This is a validation rule.
+- A score names four things: its subject, which is a run or one message; the judge, which is a node and its component version, or a host label; one or more named measures, each a number or a yes/no; and every structure digest the subject ran under, in order.
+- Each component declares a version, recorded in the structure and its digest.
+
+### Replay
+
+- A branch is a new store. It holds the parent's records up to just before the earliest chosen run began, then a record of its origin (parent, position, changeset, settings), then the changeset applied through the door with host authority, then the same outside messages in their original order.
+- Other work in progress at the branch point is dropped on the branch, with records. Node state is kept as it was.
+- The parent store is never written to. A branch can itself be branched.
+- A call on a branch that is identical to a call completed in the recorded run reuses that result without calling. Identical means the same node, adapter, operation and input, and the k-th such call matches the k-th. Its original counters are metered, marked reused.
+- A call not seen before runs for real if its adapter says that is safe.
+- A call that would change the outside world is never made. The node gets a typed "not available on a branch" result, unless the host supplied a stand-in for that adapter.
+- Reuse is on by default and can be switched off.
+- Handlers must be deterministic: a decision depends only on node state and the message.
+- A comparison is a module that only reads stores. Per structure, across repeats, it gives each measure's average and range, steps, calls, counters with reused ones shown, runs stopped at the cap, and the judge's own spread where one subject has several scores from the same judge.
+
+### Build order
+
+1. Log format 4 and bundle format 4 in one step: score output, origin record, reused mark, component version, judge flag, and the `Waiting` rename.
+2. Component versions, judge components, and the validation rules.
+3. Scores, from a judge node and from the host.
+4. A mode that follows the recorded message order, and the reproduction check.
+5. Creating a branch.
+6. Adapter behaviour on a branch, and reuse.
+7. The comparison module.
+8. Branching a branch.
+
+### Acceptance tests
+
+1. A recorded run replayed with no change and reuse on, following recorded order, gives identical records.
+2. A handler that reads the clock directly is caught by that check.
+3. The reviewer change, replayed five times against a fake adapter with known behaviour, shows the expected difference in a measure and in cost.
+4. A branch never invokes an adapter marked as changing the outside world.
+5. A worker's attempt to score is refused and recorded; a judge with an edge back to a worker fails validation.
+6. A run that changed its own structure gets a score listing both digests.
+7. After several branches, the parent store is byte for byte unchanged.
+8. A second change replayed from the first branch's result matches both changes replayed together from the original.
+
+Each new check is to be broken once to confirm that its test fails without it.
+
+### Out of scope
+
+Searching over structures, credit assignment, storage shared between a branch and its parent, snapshots, and CLI and observer work.
+
+### Raised before building
+
+These came from reading the design against the code on 19 November. The first six are places where the design disagrees with the code or with itself. The rest are things the design does not state. Each has a proposal; none is decided, and nothing is built on any of them.
+
+Where the design disagrees with the code or itself:
+
+1. **"Identical records" cannot hold as written.** Every id the kernel makes below the outside message is a fresh random one (emitted messages, effects, results, change requests, outcomes), and every record carries a clock stamp. And a reused call is marked reused, so with reuse on the replay differs from the recording by design. Proposal: derive each id from what caused it (an emitted message from its activation's input and its position, an effect likewise, a result from its effect, an outcome from its request), and send the outside message again exactly as recorded, with its message id, run id and cap. "Identical" then means equal once clock stamps and the reused mark are set aside. The alternative is to keep random ids and compare under a one-to-one renaming, which is weaker and has more to get wrong.
+2. **Reading a store writes to it.** `read_model` opens a store the way a kernel does: it takes the writer lock, creates any missing directory and the lock file, and cuts off a torn tail. A throwaway run confirmed it: a clean store was unchanged, a store with a torn tail lost the tail, and a store missing `snapshots/` and `writer.lock` gained them. Proposal: a read-only reader in `graphreact-persistence` that opens nothing for writing, takes no lock, creates nothing and stops at a torn tail without repairing it. Branching and comparison use only that. A store can then be read while a kernel is running on it.
+3. **Dropping "with records" is unsafe across a crash.** A commit of several records is not atomic, and a kernel that starts on a store calls again any idempotent effect it finds in flight. If the parent's unfinished work were dropped by records after the origin record, a crash in between would leave it pending on the branch, and the next start would call the parent's effects for real. Proposal: the origin record itself lists what is dropped, by id, as `RunStopped` does. The branch is built under a temporary name and moved into place once that record is durable. And the branch rules belong to the store: any kernel started on a store whose log has an origin record applies them, however it was opened.
+4. **The format list in step 1 is short.** A host's score has no activation to be an output of, so it needs a record. A refused score needs a place. A dropped run needs an end status, and none of the present ones is true of it. The "not available on a branch" result needs a typed form. The format changes once, so these have to be settled first. Proposal: a `ScoreRecorded` record for the host; `refused_scores` in the activation's commit, beside blocked emits; a run status `Dropped`; and one field on a completion saying how it came about: called, reused, stand-in, or not available.
+5. **A host change made during a recorded run is not replayed.** A branch applies one changeset before the first message and then sends outside messages only. A recording in which the host changed the structure part-way, as the first slice's acceptance test does, cannot reproduce. Proposal: accept that, and have the reproduction check name the host change when the recording has one.
+6. **Two versions of a component cannot be registered at once.** The registry is keyed by name, and the kernel will not start if a node disagrees with its registered component. A branch starts on the structure at the branch point, so replaying with a new version of a component needs the old and the new registered together. Proposal: key the registry by name and version.
+
+What the design does not state:
+
+7. **What "ran under" means.** Proposal: every version current from the subject's first record to its last, or to the moment of scoring if it has not finished. For a message that is from the record that created it to the record that took it out of its mailbox. The kernel fills the list in; a judge cannot.
+8. **A score for a subject the store does not know.** Proposal: refused and recorded, like a worker's. The handler has returned by then and is not told.
+9. **Whether a reused call is a step.** Proposal: yes. Every effect a node asks for on a branch takes one dispatch step however it is settled, so a replay stops at its cap where the recording did. Calls and counters include reused ones, with the reused part also kept apart.
+10. **Which recorded results can be reused.** Proposal: a success or a failure the node saw, whether it was called, reused or a stand-in in the recording. Not an indeterminate one, and not "not available".
+11. **An adapter that says nothing about safety, and the order of the rules.** Proposal: it is treated as changing the outside world. A call is settled by reuse first, then by a stand-in if the host gave one for that adapter, then by the real adapter if it says it is safe, and otherwise it is not available.
+12. **When outside messages are sent.** Proposal: in their original order, and each waits until every chosen run that had ended before it in the recording has ended on the branch. Runs that overlapped in the recording may overlap.
+13. **Following the recorded order once the branch differs from it,** which any real changeset causes. Proposal: the mode follows until the first difference, says where it was, and the ordinary scheduler takes over. The reproduction check passes when the end of the recording is reached with no difference. The mode is off unless asked for.
+14. **Chosen runs.** Proposal: the caller names them. The outside messages of other runs that began after the branch point are not sent.
+15. **Repeats, and "per structure".** Proposal: one branch is one replay, and five repeats are five branches from one parent with one changeset. The comparison is given a list of stores and groups runs by the ordered list of digests each ran under.
+16. **The judge's own spread.** Proposal: within one store, where one subject has two or more scores from the same judge, the range of each measure.
+17. **What "matches" means in test 8.** Proposal: the same structure digest, the same node state, and the same figures from the comparison module for the replayed run. Version numbers differ by one by construction and are set aside.
+18. **Whether a judge may ask for structural changes.** Proposal: no new rule. The edge rule applies to whatever it asks for.
 
 ## Consent, against `graphreact-core`
 
