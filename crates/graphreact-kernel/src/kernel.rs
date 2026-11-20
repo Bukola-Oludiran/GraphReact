@@ -1337,6 +1337,13 @@ impl Shared {
             let Some(settle) = settle else {
                 return;
             };
+            // While the call is out, this task keeps only a way back to
+            // the kernel. A kernel that is stopped abandons the calls
+            // that are still out. One that never returned would
+            // otherwise hold the kernel, and the lock on its store with
+            // it, and the store could not be opened again.
+            let kernel = Arc::downgrade(&shared);
+            drop(shared);
             let source = settle.source();
             let mut came_back_late = None;
             let (outcome, counters) = match settle {
@@ -1375,6 +1382,12 @@ impl Shared {
                     // Whatever the adapter counted, on success or failure.
                     (outcome, report.counters)
                 }
+            };
+            // If the kernel has gone there is nowhere to record the
+            // result. The dispatch is in the log, and whoever opens the
+            // store next settles the effect from that.
+            let Some(shared) = kernel.upgrade() else {
+                return;
             };
             tokio::task::block_in_place(|| {
                 shared.complete_effect(&intent, outcome, counters, source);

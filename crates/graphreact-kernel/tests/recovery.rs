@@ -335,3 +335,44 @@ fn outside_mail_still_waiting_at_a_crash_is_handled_after_recovery() {
         assert_eq!(recovered.run_status(run), Some(RunStatus::Succeeded));
     }
 }
+
+#[test]
+fn a_store_can_be_opened_again_though_a_call_of_the_stopped_kernel_never_returned() {
+    use support::{bench, bench_floor, desk_registry, noted, Desk};
+    let dir = tempfile::tempdir().unwrap();
+    let config = KernelConfig::new(dir.path());
+    // A desk that holds its caller's thread until it is answered.
+    let desk = Desk::default();
+    let components = bench();
+    let kernel = Kernel::create(
+        &config,
+        components.clone(),
+        desk_registry(&desk),
+        bench_floor(&components, (1, 100), (1, 100)),
+    )
+    .unwrap();
+    let run = kernel
+        .send("reviewer", "draft", serde_json::json!({ "name": "d1" }))
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    kernel.shutdown();
+
+    // The call is still out, and will be for as long as this test
+    // likes. The kernel has let go of the store all the same: it can be
+    // opened at once, and the call is made again.
+    let second_desk = Desk::default();
+    let recovered = Kernel::recover(&config, bench(), desk_registry(&second_desk)).unwrap();
+    assert!(second_desk.wait_asked("d1"));
+    second_desk.answer("d1");
+    assert!(recovered.wait_idle(PATIENCE));
+    assert_eq!(recovered.run_status(&run), Some(RunStatus::Succeeded));
+
+    // The first call returns at last. Its kernel is gone, so its answer
+    // goes nowhere: the store has the one result it had.
+    let records = recovered.log().unwrap().len();
+    desk.answer_everyone();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert_eq!(recovered.log().unwrap().len(), records);
+    assert_eq!(noted(&recovered, "reviewer", "reviewed").len(), 1);
+    assert_eq!(recovered.fault(), None);
+}
