@@ -1635,7 +1635,9 @@ impl Model {
                     (1, id.as_str())
                 }
                 Op::ChangeFunder { id, .. } => (2, id.as_str()),
-                Op::SetCapacity { id, .. } => (1, id.as_str()),
+                Op::SetCapacity { id, .. }
+                | Op::SetSchedule { id, .. }
+                | Op::RemoveSchedule { id, .. } => (1, id.as_str()),
                 Op::AddEdge { .. } | Op::RemoveEdge { .. } | Op::SetQueueLimit { .. } => continue,
             };
             for _ in 0..count {

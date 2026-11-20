@@ -682,6 +682,7 @@ fn spare_node() -> graphreact_kernel::NodeSpec {
     graphreact_kernel::NodeSpec {
         capacity: graphreact_kernel::DEFAULT_CAPACITY,
         queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+        schedules: std::collections::BTreeMap::new(),
         id: "spare".into(),
         component: "Quiet".into(),
         version: "1".into(),

@@ -20,7 +20,7 @@ const BUNDLE_KIND: &str = "graphreact-kernel/structure";
 /// digest, and a bundle in an earlier format is refused. Format 4 added a
 /// node's component version and whether it is a judge. Format 5 added a
 /// node's capacity and the limit on its queue.
-const BUNDLE_FORMAT_VERSION: u64 = 5;
+const BUNDLE_FORMAT_VERSION: u64 = 6;
 
 /// How many work messages a node may have in hand unless its structure
 /// says otherwise.
@@ -35,6 +35,11 @@ pub const DEFAULT_CAPACITY: u32 = 1;
 /// and a half of backlog, and at thirty seconds a model call it is fifty
 /// minutes. A structure whose nodes make model calls should set less.
 pub const DEFAULT_QUEUE_LIMIT: u32 = 100;
+
+/// The shortest interval a schedule may have, in milliseconds: one
+/// second. Each firing is a message from outside with a run of its own,
+/// and a record synced to disk.
+pub const MIN_SCHEDULE_INTERVAL_MS: u64 = 1_000;
 
 /// The version a component has when it is registered without one.
 pub const DEFAULT_COMPONENT_VERSION: &str = "1";
@@ -197,6 +202,35 @@ impl From<Contract> for Declared {
     }
 }
 
+/// A message sent to a node at a fixed interval, as part of the
+/// structure. Each firing is a message from outside, with a run of its
+/// own. A schedule belongs to its node and goes when the node goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleSpec {
+    /// The type of the message. The node must accept it from outside.
+    pub message_type: String,
+    pub payload: serde_json::Value,
+    /// The interval, in milliseconds. Slots are counted from the stamp
+    /// of the change that added the schedule or last changed it.
+    pub every_ms: u64,
+}
+
+impl ScheduleSpec {
+    /// Send a message of this type, with this payload, every `interval`.
+    #[must_use]
+    pub fn every(
+        interval: std::time::Duration,
+        message_type: impl Into<String>,
+        payload: serde_json::Value,
+    ) -> Self {
+        Self {
+            message_type: message_type.into(),
+            payload,
+            every_ms: u64::try_from(interval.as_millis()).unwrap_or(u64::MAX),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeSpec {
     pub id: String,
@@ -221,6 +255,9 @@ pub struct NodeSpec {
     pub capacity: u32,
     /// How many messages may wait in the node's queue for a seat.
     pub queue_limit: u32,
+    /// The node's schedules, by name. Each costs the node's funder one
+    /// unit, as a seat does.
+    pub schedules: BTreeMap<String, ScheduleSpec>,
 }
 
 impl NodeSpec {
@@ -245,6 +282,13 @@ impl NodeSpec {
     #[must_use]
     pub fn with_queue_limit(mut self, limit: u32) -> Self {
         self.queue_limit = limit;
+        self
+    }
+
+    /// Give the node a schedule under this name.
+    #[must_use]
+    pub fn with_schedule(mut self, name: impl Into<String>, schedule: ScheduleSpec) -> Self {
+        self.schedules.insert(name.into(), schedule);
         self
     }
 }
@@ -348,6 +392,22 @@ pub enum ValidationError {
     #[error("node `{node}` has no seats: a node needs a capacity of at least one")]
     NoSeats { node: String },
     #[error(
+        "schedule `{schedule}` sends `{message_type}` to node `{node}`, which does not accept that type from outside"
+    )]
+    ScheduleNotAccepted {
+        node: String,
+        schedule: String,
+        message_type: String,
+    },
+    #[error(
+        "schedule `{schedule}` on node `{node}` fires every {every_ms} ms: the shortest interval is {MIN_SCHEDULE_INTERVAL_MS} ms"
+    )]
+    ScheduleTooOften {
+        node: String,
+        schedule: String,
+        every_ms: u64,
+    },
+    #[error(
         "edge {source_id} -> {target} ({kind}) leads from a judge to a node that is not a judge"
     )]
     JudgeFeedsWorker {
@@ -444,6 +504,7 @@ impl Structure {
                 NodeSpec {
                     capacity: crate::structure::DEFAULT_CAPACITY,
                     queue_limit: crate::structure::DEFAULT_QUEUE_LIMIT,
+                    schedules: std::collections::BTreeMap::new(),
                     id: node.id.clone(),
                     component: node.component.clone(),
                     version: declared.version.clone(),
@@ -555,11 +616,13 @@ impl Structure {
             .map_err(|error| StructureError::NotAStructure(error.to_string()))
     }
 
-    /// What a node costs its funder: one unit for each of its seats, plus
-    /// the budget it starts with.
+    /// What a node costs its funder: one unit for each of its seats and
+    /// for each of its schedules, plus the budget it starts with.
     #[must_use]
     pub fn cost(node: &NodeSpec) -> u64 {
-        node.budget.saturating_add(u64::from(node.capacity))
+        node.budget
+            .saturating_add(u64::from(node.capacity))
+            .saturating_add(node.schedules.len() as u64)
     }
 
     /// The nodes `funder` paid for directly.
@@ -815,6 +878,27 @@ impl Structure {
                     node: node.id.clone(),
                 });
             }
+            // A scheduled message comes from outside, like the host's.
+            for (name, schedule) in &node.schedules {
+                if !node
+                    .contract
+                    .accepts_external
+                    .contains(&schedule.message_type)
+                {
+                    errors.push(ValidationError::ScheduleNotAccepted {
+                        node: node.id.clone(),
+                        schedule: name.clone(),
+                        message_type: schedule.message_type.clone(),
+                    });
+                }
+                if schedule.every_ms < MIN_SCHEDULE_INTERVAL_MS {
+                    errors.push(ValidationError::ScheduleTooOften {
+                        node: node.id.clone(),
+                        schedule: name.clone(),
+                        every_ms: schedule.every_ms,
+                    });
+                }
+            }
             if let Some(funder) = &node.funder {
                 if !self.nodes.contains_key(funder) {
                     errors.push(ValidationError::UnknownFunder {
@@ -878,6 +962,7 @@ pub(crate) mod fixtures {
         NodeSpec {
             capacity: crate::structure::DEFAULT_CAPACITY,
             queue_limit: crate::structure::DEFAULT_QUEUE_LIMIT,
+            schedules: std::collections::BTreeMap::new(),
             id: id.into(),
             component: component.into(),
             version: "1".into(),

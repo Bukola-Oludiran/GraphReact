@@ -53,6 +53,7 @@ fn reviewer(budget: u64) -> NodeSpec {
     NodeSpec {
         capacity: graphreact_kernel::DEFAULT_CAPACITY,
         queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+        schedules: std::collections::BTreeMap::new(),
         id: "reviewer".into(),
         component: "Reviewer".into(),
         version: "1".into(),
@@ -390,6 +391,7 @@ fn d_a_node_that_keeps_asking_for_nodes_stops_at_its_budget() {
                     changeset: Changeset::new().add_node(NodeSpec {
                         capacity: graphreact_kernel::DEFAULT_CAPACITY,
                         queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+                        schedules: std::collections::BTreeMap::new(),
                         id: format!("leaf-{made}"),
                         component: "Leaf".into(),
                         version: "1".into(),
@@ -531,6 +533,7 @@ fn managers() -> Components {
                 "add-leaf" => Changeset::new().add_node(NodeSpec {
                     capacity: graphreact_kernel::DEFAULT_CAPACITY,
                     queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+                    schedules: std::collections::BTreeMap::new(),
                     id: leaf,
                     component: "Manager".into(),
                     version: "1".into(),

@@ -54,8 +54,8 @@ pub use replay::{
     ReplayOptions, ReplayReport, DEFAULT_REPLAY_WAIT, REPLAY_WAIT_MARGIN,
 };
 pub use structure::{
-    Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError,
-    ValidationError, ValidationWarning, DEFAULT_CAPACITY, DEFAULT_COMPONENT_VERSION,
-    DEFAULT_QUEUE_LIMIT,
+    Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, ScheduleSpec, Structure,
+    StructureError, ValidationError, ValidationWarning, DEFAULT_CAPACITY,
+    DEFAULT_COMPONENT_VERSION, DEFAULT_QUEUE_LIMIT, MIN_SCHEDULE_INTERVAL_MS,
 };
 pub use views::{flow_view, FlowView, MessageStanding, NodeFlow, Standing};

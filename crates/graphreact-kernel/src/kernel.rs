@@ -279,6 +279,7 @@ fn spec(id: String, component: &str, registered: &Component) -> NodeSpec {
     NodeSpec {
         capacity: crate::structure::DEFAULT_CAPACITY,
         queue_limit: crate::structure::DEFAULT_QUEUE_LIMIT,
+        schedules: std::collections::BTreeMap::new(),
         id,
         component: component.to_owned(),
         version: registered.version.clone(),

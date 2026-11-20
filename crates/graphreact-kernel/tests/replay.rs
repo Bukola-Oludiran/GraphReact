@@ -737,6 +737,7 @@ fn planning() -> Components {
                         let notebook = graphreact_kernel::NodeSpec {
                             capacity: graphreact_kernel::DEFAULT_CAPACITY,
                             queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+                            schedules: std::collections::BTreeMap::new(),
                             id: "notebook".into(),
                             component: "Notebook".into(),
                             version: "1".into(),

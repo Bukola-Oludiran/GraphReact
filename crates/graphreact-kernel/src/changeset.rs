@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphreact_persistence::{BudgetEntry, BudgetEntryKind, DeploymentDigest, Party};
 use serde::{Deserialize, Serialize};
 
-use crate::structure::{EdgeSpec, NodeSpec, Structure, ValidationError, ValidationWarning};
+use crate::structure::{
+    EdgeSpec, NodeSpec, ScheduleSpec, Structure, ValidationError, ValidationWarning,
+};
 
 /// What happens to the nodes a removed node funded.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +73,19 @@ pub enum Op {
     SetQueueLimit {
         id: String,
         limit: u32,
+    },
+    /// Give a node a schedule, or change the one it has under this name.
+    /// A new one costs the node's funder a unit. Either way its slots
+    /// are counted afresh from this change.
+    SetSchedule {
+        id: String,
+        name: String,
+        schedule: ScheduleSpec,
+    },
+    /// Take a schedule from a node. Its funder gets the unit back.
+    RemoveSchedule {
+        id: String,
+        name: String,
     },
 }
 
@@ -145,6 +160,32 @@ impl Changeset {
         self
     }
 
+    /// Give a node a schedule under this name, or change the one it has.
+    #[must_use]
+    pub fn set_schedule(
+        mut self,
+        id: impl Into<String>,
+        name: impl Into<String>,
+        schedule: ScheduleSpec,
+    ) -> Self {
+        self.ops.push(Op::SetSchedule {
+            id: id.into(),
+            name: name.into(),
+            schedule,
+        });
+        self
+    }
+
+    /// Take the schedule of this name from a node.
+    #[must_use]
+    pub fn remove_schedule(mut self, id: impl Into<String>, name: impl Into<String>) -> Self {
+        self.ops.push(Op::RemoveSchedule {
+            id: id.into(),
+            name: name.into(),
+        });
+        self
+    }
+
     /// Let this many messages wait in a node's queue.
     #[must_use]
     pub fn set_queue_limit(mut self, id: impl Into<String>, limit: u32) -> Self {
@@ -187,6 +228,23 @@ impl Changeset {
                             id: id.clone(),
                             limit: kept.queue_limit,
                         });
+                    }
+                    for name in node.schedules.keys() {
+                        if !kept.schedules.contains_key(name) {
+                            changeset.ops.push(Op::RemoveSchedule {
+                                id: id.clone(),
+                                name: name.clone(),
+                            });
+                        }
+                    }
+                    for (name, schedule) in &kept.schedules {
+                        if node.schedules.get(name) != Some(schedule) {
+                            changeset.ops.push(Op::SetSchedule {
+                                id: id.clone(),
+                                name: name.clone(),
+                                schedule: schedule.clone(),
+                            });
+                        }
                     }
                 }
                 Some(_) => {
@@ -239,9 +297,9 @@ impl Changeset {
     }
 }
 
-/// Whether two specs are one node whose funder, seats or queue limit
-/// changed, and nothing else: what the operations that keep a node's
-/// mail and state can do.
+/// Whether two specs are one node whose funder, seats, queue limit or
+/// schedules changed, and nothing else: what the operations that keep a
+/// node's mail and state can do.
 fn same_node_resized_or_moved(a: &NodeSpec, b: &NodeSpec) -> bool {
     a.component == b.component
         && a.version == b.version
@@ -259,6 +317,10 @@ pub enum PlanError {
     CapacityUnchanged(String),
     #[error("node `{0}` already has that queue limit")]
     QueueLimitUnchanged(String),
+    #[error("node `{node}` already has exactly that schedule under `{name}`")]
+    ScheduleUnchanged { node: String, name: String },
+    #[error("node `{node}` has no schedule `{name}`")]
+    ScheduleNotFound { node: String, name: String },
     #[error("node `{0}` already exists")]
     NodeExists(String),
     #[error("node `{0}` does not exist")]
@@ -313,7 +375,9 @@ impl Touched {
                 Op::RemoveNode { id, .. }
                 | Op::ChangeFunder { id, .. }
                 | Op::SetCapacity { id, .. }
-                | Op::SetQueueLimit { id, .. } => {
+                | Op::SetQueueLimit { id, .. }
+                | Op::SetSchedule { id, .. }
+                | Op::RemoveSchedule { id, .. } => {
                     touched.nodes.insert(id.clone());
                 }
                 Op::AddEdge { edge } | Op::RemoveEdge { edge } => {
@@ -503,6 +567,68 @@ fn apply_one(structure: &mut Structure, op: &Op) -> Result<Done, PlanError> {
                     limit: before,
                 },
                 charges: Vec::new(),
+            })
+        }
+        Op::SetSchedule { id, name, schedule } => {
+            let Some(node) = structure.nodes.get_mut(id) else {
+                return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            if node.schedules.get(name) == Some(schedule) {
+                return Err(PlanError::ScheduleUnchanged {
+                    node: id.clone(),
+                    name: name.clone(),
+                });
+            }
+            let before = node.schedules.insert(name.clone(), schedule.clone());
+            // A schedule is a unit, as a seat is. A new one is paid for
+            // by the node's funder; changing one costs nothing. There is
+            // one entry either way, so the entries line up with the
+            // operations.
+            let price = i64::from(before.is_none());
+            let funder = node.funder.clone();
+            Ok(Done {
+                inverse: match before {
+                    Some(schedule) => Op::SetSchedule {
+                        id: id.clone(),
+                        name: name.clone(),
+                        schedule,
+                    },
+                    None => Op::RemoveSchedule {
+                        id: id.clone(),
+                        name: name.clone(),
+                    },
+                },
+                charges: vec![entry(
+                    funder.as_ref(),
+                    -price,
+                    id,
+                    BudgetEntryKind::ScheduleChanged,
+                )],
+            })
+        }
+        Op::RemoveSchedule { id, name } => {
+            let Some(node) = structure.nodes.get_mut(id) else {
+                return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            let Some(schedule) = node.schedules.remove(name) else {
+                return Err(PlanError::ScheduleNotFound {
+                    node: id.clone(),
+                    name: name.clone(),
+                });
+            };
+            let funder = node.funder.clone();
+            Ok(Done {
+                inverse: Op::SetSchedule {
+                    id: id.clone(),
+                    name: name.clone(),
+                    schedule,
+                },
+                charges: vec![entry(
+                    funder.as_ref(),
+                    1,
+                    id,
+                    BudgetEntryKind::ScheduleChanged,
+                )],
             })
         }
         Op::RemoveNode { id, .. } => {
@@ -733,8 +859,13 @@ fn order(base: &Structure, ops: &mut [Op]) {
         }
         Op::RemoveNode { id, .. } => (2, usize::MAX - depth_in_base(id)),
         Op::AddNode { node } => (3, depth_among_added(&node.id)),
-        // A node is resized where it stands, once every node is in place.
+        // A node is resized where it stands, once every node is in place,
+        // and its schedules are set there too. A schedule is taken away
+        // before one is given, so that one changeset can do both under
+        // the same name.
         Op::SetCapacity { .. } | Op::SetQueueLimit { .. } => (4, 1),
+        Op::RemoveSchedule { .. } => (4, 2),
+        Op::SetSchedule { .. } => (4, 3),
         Op::AddEdge { .. } => (5, 0),
     });
 }
@@ -770,7 +901,10 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
                     }
                     // Its seats or its queue change, so the node is held
                     // while they do.
-                    Op::SetCapacity { id, .. } | Op::SetQueueLimit { id, .. } => {
+                    Op::SetCapacity { id, .. }
+                    | Op::SetQueueLimit { id, .. }
+                    | Op::SetSchedule { id, .. }
+                    | Op::RemoveSchedule { id, .. } => {
                         touched.insert(id.clone());
                     }
                     // Who funds a node does not affect its mail, so a
@@ -841,6 +975,8 @@ mod tests {
                 }
                 Op::SetCapacity { id, capacity } => format!("seat {id} {capacity}"),
                 Op::SetQueueLimit { id, limit } => format!("queue {id} {limit}"),
+                Op::SetSchedule { id, name, .. } => format!("schedule {id} {name}"),
+                Op::RemoveSchedule { id, name } => format!("unschedule {id} {name}"),
             })
             .collect()
     }
@@ -1249,6 +1385,185 @@ mod tests {
             planned.removed_nodes.is_empty(),
             "the node keeps its mail and state"
         );
+    }
+
+    /// The funded tree, with a mid that takes `tick` from outside.
+    fn ticking_tree(top_budget: u64) -> Structure {
+        let mut base = funded_tree(top_budget);
+        if let Some(mid) = base.nodes.get_mut("mid") {
+            mid.contract.accepts_external.insert("tick".into());
+        }
+        base
+    }
+
+    fn every(seconds: u64) -> ScheduleSpec {
+        ScheduleSpec::every(
+            std::time::Duration::from_secs(seconds),
+            "tick",
+            serde_json::json!({}),
+        )
+    }
+
+    #[test]
+    fn a_schedule_is_a_unit_its_funder_pays_for_and_gets_back() {
+        // top has 10 and has paid 4 for mid and 3 for side.
+        let base = ticking_tree(10);
+        assert_eq!(base.balance("top"), Some(3));
+
+        // A schedule for mid costs top one unit, and makes a new structure.
+        let added = plan(
+            &base,
+            1,
+            &Changeset::new().set_schedule("mid", "hourly", every(3_600)),
+        );
+        assert_eq!(added.errors, Vec::new());
+        assert_eq!(
+            added.charges,
+            vec![BudgetEntry {
+                account: Party::Node("top".into()),
+                delta: -1,
+                node: "mid".into(),
+                kind: BudgetEntryKind::ScheduleChanged,
+            }]
+        );
+        assert_eq!(added.target.balance("top"), Some(2));
+        assert_eq!(added.target.nodes["mid"].schedules["hourly"], every(3_600));
+        assert_ne!(added.target.digest(), base.digest());
+        assert!(added.touched.contains("mid"));
+        assert_eq!(
+            Structure::cost(&added.target.nodes["mid"]),
+            Structure::cost(&base.nodes["mid"]) + 1
+        );
+        charges_account_for_every_balance(&base, &added);
+
+        // Changing it costs nothing, and is still a change with an entry.
+        let changed = plan(
+            &added.target,
+            2,
+            &Changeset::new().set_schedule("mid", "hourly", every(60)),
+        );
+        assert_eq!(changed.errors, Vec::new());
+        assert_eq!(changed.charges.len(), 1);
+        assert_eq!(changed.charges[0].delta, 0);
+        assert_eq!(changed.target.balance("top"), Some(2));
+        assert_ne!(changed.target.digest(), added.target.digest());
+        // Its inverse puts the first one back.
+        let back = plan(&changed.target, 3, &changed.inverse);
+        assert_eq!(back.target.digest(), added.target.digest());
+
+        // The inverse of adding takes it away, and the unit comes back.
+        assert_eq!(names(&added.inverse.ops), ["unschedule mid hourly"]);
+        let removed = plan(&added.target, 2, &added.inverse);
+        assert_eq!(removed.errors, Vec::new());
+        assert_eq!(net(&removed.charges, "top"), 1);
+        assert_eq!(removed.target.digest(), base.digest());
+        charges_account_for_every_balance(&added.target, &removed);
+        // And the inverse of removing gives it again.
+        assert_eq!(names(&removed.inverse.ops), ["schedule mid hourly"]);
+
+        // A change must change something, and name what is there.
+        let same = plan(
+            &added.target,
+            2,
+            &Changeset::new().set_schedule("mid", "hourly", every(3_600)),
+        );
+        assert!(same.errors.contains(&PlanError::ScheduleUnchanged {
+            node: "mid".into(),
+            name: "hourly".into()
+        }));
+        let missing = plan(&base, 1, &Changeset::new().remove_schedule("mid", "hourly"));
+        assert!(missing.errors.contains(&PlanError::ScheduleNotFound {
+            node: "mid".into(),
+            name: "hourly".into()
+        }));
+        let nobody = plan(
+            &base,
+            1,
+            &Changeset::new().set_schedule("nobody", "hourly", every(60)),
+        );
+        assert!(nobody
+            .errors
+            .contains(&PlanError::NodeNotFound("nobody".into())));
+
+        // A scheduled message comes from outside: the node must take its
+        // type from outside, and no oftener than once a second.
+        let unwanted = plan(
+            &base,
+            1,
+            &Changeset::new().set_schedule("side", "hourly", every(3_600)),
+        );
+        assert_eq!(
+            unwanted.errors,
+            vec![PlanError::Invalid(ValidationError::ScheduleNotAccepted {
+                node: "side".into(),
+                schedule: "hourly".into(),
+                message_type: "tick".into()
+            })]
+        );
+        let mut hasty = every(1);
+        hasty.every_ms = 999;
+        let too_often = plan(
+            &base,
+            1,
+            &Changeset::new().set_schedule("mid", "hasty", hasty),
+        );
+        assert_eq!(
+            too_often.errors,
+            vec![PlanError::Invalid(ValidationError::ScheduleTooOften {
+                node: "mid".into(),
+                schedule: "hasty".into(),
+                every_ms: 999
+            })]
+        );
+        // One more unit than top has left.
+        let poor = ticking_tree(7);
+        assert_eq!(poor.balance("top"), Some(0));
+        let unpaid = plan(
+            &poor,
+            1,
+            &Changeset::new().set_schedule("mid", "hourly", every(3_600)),
+        );
+        assert_eq!(
+            unpaid.errors,
+            vec![PlanError::Invalid(ValidationError::CannotPay {
+                node: "top".into(),
+                short_by: 1
+            })]
+        );
+    }
+
+    #[test]
+    fn between_sets_and_removes_schedules_where_they_alone_changed() {
+        let mut base = ticking_tree(10);
+        if let Some(mid) = base.nodes.get_mut("mid") {
+            mid.schedules.insert("old".into(), every(60));
+            mid.schedules.insert("kept".into(), every(120));
+            mid.schedules.insert("slower".into(), every(5));
+        }
+        let mut target = base.clone();
+        if let Some(mid) = target.nodes.get_mut("mid") {
+            mid.schedules.remove("old");
+            mid.schedules.insert("slower".into(), every(50));
+            mid.schedules.insert("new".into(), every(3_600));
+        }
+        let changeset = Changeset::between(&base, &target);
+        assert_eq!(
+            names(&changeset.ops),
+            [
+                "unschedule mid old",
+                "schedule mid new",
+                "schedule mid slower"
+            ]
+        );
+        let planned = plan(&base, 1, &changeset);
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(planned.target.digest(), target.digest());
+        assert!(
+            planned.removed_nodes.is_empty(),
+            "the node keeps its mail and state"
+        );
+        // One taken away and one added: nobody is out of pocket.
+        assert_eq!(net(&planned.charges, "top"), 0);
     }
 
     #[test]

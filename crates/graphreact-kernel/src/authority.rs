@@ -173,6 +173,32 @@ pub fn authorize(
                     )));
                 }
             }
+            Op::SetSchedule { id, name, .. } => {
+                // A new schedule is charged to the node's funder, as a
+                // seat is, so the same rule holds: a node may not give
+                // itself one. Changing one it has costs nobody anything.
+                let adds = base
+                    .nodes
+                    .get(id)
+                    .is_some_and(|node| !node.schedules.contains_key(name));
+                let asks_for_itself = matches!(requester, Party::Node(asker) if asker == id);
+                if !base.has_authority(requester, id) {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over `{id}` and cannot set its schedules"
+                    )));
+                } else if adds && asks_for_itself {
+                    refusals.push(no_authority(format!(
+                        "`{id}` cannot give itself a schedule: it is charged to its funder, so its funder, anything above it, or the host must ask"
+                    )));
+                }
+            }
+            Op::RemoveSchedule { id, .. } => {
+                if !base.has_authority(requester, id) {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over `{id}` and cannot remove its schedules"
+                    )));
+                }
+            }
             Op::RemoveEdge { edge } => {
                 // Authority over either end is enough. Each end has it
                 // over itself.
@@ -614,6 +640,58 @@ mod tests {
         assert!(authorize(&base, &deep, &node_party("top"), false).is_ok());
         assert!(authorize(&base, &deep, &node_party("mid"), false).is_ok());
         assert!(authorize(&base, &deep, &node_party("leaf"), false).is_err());
+    }
+
+    #[test]
+    fn a_new_schedule_must_be_asked_for_by_someone_above_the_node() {
+        let mut base = funded_tree(10);
+        if let Some(mid) = base.nodes.get_mut("mid") {
+            mid.contract.accepts_external.insert("tick".into());
+        }
+        let hourly = |seconds| {
+            crate::structure::ScheduleSpec::every(
+                std::time::Duration::from_secs(seconds),
+                "tick",
+                serde_json::json!({}),
+            )
+        };
+        let add = plan(
+            &base,
+            1,
+            &Changeset::new().set_schedule("mid", "hourly", hourly(3_600)),
+        );
+        assert_eq!(add.errors, Vec::new());
+        // The unit is charged to top, so top may ask, and so may the host.
+        assert!(authorize(&base, &add, &node_party("top"), false).is_ok());
+        assert!(authorize(&base, &add, &Party::Host, false).is_ok());
+        // mid has authority over itself, but not to spend top's budget.
+        let refused = authorize(&base, &add, &node_party("mid"), false).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+        assert!(refused[0].detail.contains("cannot give itself a schedule"));
+        assert_eq!(
+            kinds(authorize(&base, &add, &node_party("side"), false)),
+            vec![RefusalKind::NoAuthority]
+        );
+
+        // Changing one it has, or giving one up, costs nobody anything:
+        // ordinary authority is enough, the node's own included.
+        let with = add.target.clone();
+        let change = plan(
+            &with,
+            2,
+            &Changeset::new().set_schedule("mid", "hourly", hourly(60)),
+        );
+        assert_eq!(change.errors, Vec::new());
+        assert!(authorize(&with, &change, &node_party("mid"), false).is_ok());
+        assert!(authorize(&with, &change, &node_party("top"), false).is_ok());
+        assert!(authorize(&with, &change, &node_party("side"), false).is_err());
+        let remove = plan(&with, 2, &Changeset::new().remove_schedule("mid", "hourly"));
+        assert_eq!(remove.errors, Vec::new());
+        assert!(authorize(&with, &remove, &node_party("mid"), false).is_ok());
+        assert_eq!(
+            kinds(authorize(&with, &remove, &node_party("side"), false)),
+            vec![RefusalKind::NoAuthority]
+        );
     }
 
     #[test]

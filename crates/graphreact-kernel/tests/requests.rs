@@ -24,6 +24,7 @@ fn helper(id: &str, budget: u64) -> NodeSpec {
     NodeSpec {
         capacity: graphreact_kernel::DEFAULT_CAPACITY,
         queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+        schedules: std::collections::BTreeMap::new(),
         id: id.to_owned(),
         component: "Helper".to_owned(),
         version: "1".into(),

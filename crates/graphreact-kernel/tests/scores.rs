@@ -51,6 +51,7 @@ fn bench(slot: KernelSlot) -> Components {
                             changeset: Changeset::new().add_node(graphreact_kernel::NodeSpec {
                                 capacity: graphreact_kernel::DEFAULT_CAPACITY,
                                 queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
+                                schedules: std::collections::BTreeMap::new(),
                                 id: "helper".into(),
                                 component: "Helper".into(),
                                 version: "1".into(),
