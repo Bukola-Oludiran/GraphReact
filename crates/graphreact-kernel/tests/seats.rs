@@ -48,6 +48,14 @@ fn queued(kernel: &Kernel) -> Vec<String> {
     queue
 }
 
+/// The calls the desk has seen, sorted. Two drafts in hand at once have
+/// their calls out at once, and either may reach the desk first.
+fn asked_so_far(desk: &Desk) -> Vec<String> {
+    let mut asked = desk.asked();
+    asked.sort();
+    asked
+}
+
 fn reviewed(kernel: &Kernel) -> Vec<String> {
     noted(kernel, "reviewer", "reviewed")
         .iter()
@@ -66,7 +74,7 @@ fn a_node_never_has_more_in_hand_than_its_seats_and_the_rest_wait_oldest_first()
     assert!(eventually(|| in_hand(&kernel) == 2));
     assert_eq!(queued(&kernel), ["d3", "d4", "d5"]);
     assert_eq!(
-        desk.asked(),
+        asked_so_far(&desk),
         ["d1", "d2"],
         "no third draft has been started"
     );
@@ -76,7 +84,7 @@ fn a_node_never_has_more_in_hand_than_its_seats_and_the_rest_wait_oldest_first()
     assert!(desk.wait_asked("d3"));
     assert_eq!(in_hand(&kernel), 2);
     assert_eq!(queued(&kernel), ["d4", "d5"]);
-    assert_eq!(desk.asked(), ["d1", "d2", "d3"]);
+    assert_eq!(asked_so_far(&desk), ["d1", "d2", "d3"]);
 
     desk.answer("d1");
     assert!(desk.wait_asked("d4"));
@@ -89,7 +97,7 @@ fn a_node_never_has_more_in_hand_than_its_seats_and_the_rest_wait_oldest_first()
     assert_eq!(in_hand(&kernel), 0);
     assert_eq!(reviewed(&kernel).len(), 5);
     // The desk never saw more than two drafts it had not yet answered.
-    assert_eq!(desk.asked(), ["d1", "d2", "d3", "d4", "d5"]);
+    assert_eq!(asked_so_far(&desk), ["d1", "d2", "d3", "d4", "d5"]);
 }
 
 #[test]
@@ -257,7 +265,7 @@ fn more_seats_take_in_what_was_queued_and_fewer_put_nothing_out() {
         ["d4"],
         "still waiting: the one seat is taken"
     );
-    assert_eq!(desk.asked(), ["d1", "d2", "d3"]);
+    assert_eq!(asked_so_far(&desk), ["d1", "d2", "d3"]);
     desk.answer("d3");
     assert!(desk.wait_asked("d4"));
     desk.answer("d4");

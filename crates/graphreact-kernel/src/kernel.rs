@@ -400,6 +400,9 @@ pub(crate) struct Inner {
     /// call the process made before it last stopped is not timed: it is
     /// made again, and timed from then.
     in_flight: HashMap<EffectId, u64>,
+    /// Late counts a branch is carrying over from its recording that
+    /// are not yet written. The kernel is not idle while there are any.
+    late_counts_to_write: usize,
 }
 
 impl Inner {
@@ -423,6 +426,27 @@ impl Inner {
 
     fn following(&self) -> bool {
         self.replay.as_ref().is_some_and(ReplayState::is_following)
+    }
+
+    /// If the recording being followed has a next step that cannot be
+    /// taken here, stop following and note where. Returns whether it did.
+    fn note_stall(&mut self) -> bool {
+        let stalled = self
+            .replay
+            .as_ref()
+            .is_some_and(|replay| replay.stalled(&self.model));
+        if stalled {
+            if let Some(replay) = self.replay.as_mut() {
+                replay.differed(None);
+            }
+        }
+        stalled
+    }
+
+    fn may_note_late(&self, intent: &EffectIntent) -> bool {
+        self.replay
+            .as_ref()
+            .is_none_or(|replay| replay.may_note_late(intent))
     }
 
     /// Whether a run's steps are being held to a recording just now.
@@ -497,6 +521,7 @@ impl Inner {
             && self.model.pending_requests().is_empty()
             // A send waiting for room will go in or be given up.
             && !self.model.has_waiting_sends()
+            && self.late_counts_to_write == 0
             && !self
                 .model
                 .nodes_with_mail()
@@ -1133,8 +1158,16 @@ impl Shared {
             .collect();
         for (id, run, due) in waiting {
             // While a recording is being followed the clock is not
-            // consulted for the runs being replayed.
+            // consulted for the runs being replayed: a send is given up
+            // where the recording gave it up.
             if inner.follows(&run) {
+                let its_turn = inner
+                    .replay
+                    .as_ref()
+                    .is_some_and(|replay| replay.expects_give_up(&id));
+                if its_turn {
+                    self.give_up_send(inner, &id)?;
+                }
                 continue;
             }
             if due <= now {
@@ -1211,6 +1244,13 @@ impl Shared {
                         source: settle.source(),
                     },
                 );
+                // A reused time-out may bring a late count with it, to be
+                // written once the result is in.
+                if dispatched.is_ok()
+                    && matches!(&settle, Settle::Reuse(recorded) if recorded.late.is_some())
+                {
+                    inner.late_counts_to_write += 1;
+                }
                 // Only a call that is really made can fail to come back.
                 if dispatched.is_ok() && matches!(settle, Settle::Call(_) | Settle::StandIn(_)) {
                     inner.in_flight.insert(intent.id.clone(), dispatched_at_ms);
@@ -1222,8 +1262,12 @@ impl Shared {
                 return;
             };
             let source = settle.source();
+            let mut came_back_late = None;
             let (outcome, counters) = match settle {
-                Settle::Reuse(recorded) => (recorded.outcome, recorded.counters),
+                Settle::Reuse(recorded) => {
+                    came_back_late = recorded.late;
+                    (recorded.outcome, recorded.counters)
+                }
                 Settle::NotAvailable => (
                     EffectOutcome::Failed {
                         code: NOT_AVAILABLE_ON_BRANCH.into(),
@@ -1258,8 +1302,44 @@ impl Shared {
             };
             tokio::task::block_in_place(|| {
                 shared.complete_effect(&intent, outcome, counters, source);
+                // A reused time-out brings with it what the recorded
+                // call counted when it came back late.
+                if let Some(counters) = came_back_late {
+                    shared.note_late_return(&intent, counters);
+                }
             });
         });
+    }
+
+    /// Carry over to a branch what a timed-out call counted when it came
+    /// back late in the recording. Nothing is called here, so nothing
+    /// comes back: the record is written where the recording has it.
+    fn note_late_return(&self, intent: &EffectIntent, counters: BTreeMap<String, u64>) {
+        let mut inner = self.inner.lock();
+        loop {
+            if inner.shutdown {
+                return;
+            }
+            if inner.may_note_late(intent) {
+                break;
+            }
+            self.changed.wait(&mut inner);
+        }
+        inner.late_counts_to_write = inner.late_counts_to_write.saturating_sub(1);
+        self.changed.notify_all();
+        if inner.model.timed_out(&intent.id) {
+            let _ = self.commit(
+                &mut inner,
+                RuntimeRecordV1::EffectReturnedLate {
+                    effect_id: intent.id.clone(),
+                    run_id: intent.run_id.clone(),
+                    node_id: intent.node_id.clone(),
+                    counters,
+                    source: EffectSource::Reused,
+                    returned_at_ms: unix_time_ms(),
+                },
+            );
+        }
     }
 
     /// How an effect is to be settled.
@@ -1554,6 +1634,9 @@ fn clock_loop(shared: &Arc<Shared>) {
         if inner.shutdown {
             return;
         }
+        if inner.note_stall() {
+            shared.changed.notify_all();
+        }
         // If this fails the kernel has stopped and recorded why.
         let Ok(next) = shared.settle_what_is_due(&mut inner) else {
             return;
@@ -1578,6 +1661,14 @@ fn worker_loop(shared: &Arc<Shared>) {
                 }
                 if let Some(job) = shared.start_activation(&mut inner) {
                     break job;
+                }
+                // Nothing can start. If that is because the recording
+                // being followed asks for a step that cannot be taken
+                // here, following ends, and everything is looked at
+                // again.
+                if inner.note_stall() {
+                    shared.changed.notify_all();
+                    continue;
                 }
                 shared.changed.wait(&mut inner);
             }
@@ -1702,6 +1793,7 @@ impl Kernel {
                 fault: None,
                 replay,
                 in_flight: HashMap::new(),
+                late_counts_to_write: 0,
             }),
             changed: Condvar::new(),
             door: Mutex::new(()),
@@ -1965,34 +2057,51 @@ impl Kernel {
     /// then dead-lettered, so the run is seen to have failed here.
     fn send_recorded(&self, inner: &mut Inner, sent: &Outside) -> Result<(), KernelError> {
         let message = &sent.message;
+        // A message from outside must be of a type the node takes from
+        // outside. A notice travels on a system route, like a result.
+        let accepts = |node: &NodeSpec| {
+            if sent.full_queue.is_some() {
+                node.contract.accepts.contains(&message.message_type)
+            } else {
+                node.contract
+                    .accepts_external
+                    .contains(&message.message_type)
+            }
+        };
         let undeliverable = match inner.model.structure().nodes.get(&message.to) {
             None => Some((
                 DeadLetterCause::TargetGone,
                 format!("node `{}` does not exist here", message.to),
             )),
-            Some(node)
-                if !node
-                    .contract
-                    .accepts_external
-                    .contains(&message.message_type) =>
-            {
-                Some((
-                    DeadLetterCause::NotAccepted,
-                    format!(
-                        "node `{}` does not accept `{}` from outside here",
-                        message.to, message.message_type
-                    ),
-                ))
-            }
+            Some(node) if !accepts(node) => Some((
+                DeadLetterCause::NotAccepted,
+                format!(
+                    "node `{}` does not accept `{}` here",
+                    message.to, message.message_type
+                ),
+            )),
+            // The host would have been refused. A replay has to send the
+            // message all the same, so that the run is seen here, and
+            // seen to have failed.
+            Some(_) if inner.model.is_full(&message.to) => Some((
+                DeadLetterCause::Full,
+                format!("node `{}` is full here", message.to),
+            )),
             Some(_) => None,
         };
-        self.shared.commit(
-            inner,
-            RuntimeRecordV1::RunStarted {
+        let began = match &sent.full_queue {
+            None => RuntimeRecordV1::RunStarted {
                 message: message.clone(),
                 step_cap: sent.step_cap,
             },
-        )?;
+            Some(queue) => RuntimeRecordV1::QueueFullNoticed {
+                message: message.clone(),
+                step_cap: sent.step_cap,
+                queue: queue.clone(),
+                full_for_ms: 0,
+            },
+        };
+        self.shared.commit(inner, began)?;
         if let Some((cause, reason)) = undeliverable {
             self.shared.commit(
                 inner,

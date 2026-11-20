@@ -21,13 +21,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use graphreact_persistence::{
-    canonical_json_bytes, DurableEffectAdapter, DurableMessage, EffectAdapterRegistry, EffectId,
-    EffectIntent, EffectOutcome, EffectSource, RunId, RunStatus, RuntimeRecordV1,
+    canonical_json_bytes, DeadLetterCause, DurableEffectAdapter, DurableMessage,
+    EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId, RunId,
+    RunStatus, RuntimeRecordV1,
 };
 use sha2::{Digest, Sha256};
 
 use crate::kernel::KernelError;
-use crate::model::{Model, ModelError, PendingRequest};
+use crate::model::{Model, ModelError, PendingRequest, Place};
 use crate::structure::Structure;
 
 /// How long a replay waits, unless told otherwise, for the runs it is
@@ -64,6 +65,10 @@ pub(crate) fn call_key(intent: &EffectIntent) -> [u8; 32] {
 pub(crate) struct RecordedResult {
     pub outcome: EffectOutcome,
     pub counters: BTreeMap<String, u64>,
+    /// What the call counted when it came back late, if it timed out in
+    /// the recording and came back afterwards. A replay that reuses the
+    /// time-out carries this over too.
+    pub late: Option<BTreeMap<String, u64>>,
 }
 
 /// The run a record belongs to, if it belongs to one. `run_of_effect`
@@ -202,6 +207,9 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
 pub struct Outside {
     pub message: DurableMessage,
     pub step_cap: u64,
+    /// For a notice that a queue had stayed full, the node whose queue
+    /// it was. `None` for a message from outside.
+    pub full_queue: Option<String>,
     /// The chosen runs that had already ended when this message arrived in
     /// the recording. On a replay it is not sent until they have ended
     /// there too.
@@ -267,7 +275,22 @@ impl Recording {
                     .map(|pending| pending.intent.run_id.clone())
             });
             if run.as_ref().is_some_and(|run| chosen.contains(run)) {
-                if let RuntimeRecordV1::RunStarted { message, step_cap } = record {
+                // A run begins with a message from outside, or with a
+                // notice that a queue has stayed full. A replay sends
+                // either again as it was recorded.
+                let began = match record {
+                    RuntimeRecordV1::RunStarted { message, step_cap } => {
+                        Some((message, *step_cap, None))
+                    }
+                    RuntimeRecordV1::QueueFullNoticed {
+                        message,
+                        step_cap,
+                        queue,
+                        ..
+                    } => Some((message, *step_cap, Some(queue.clone()))),
+                    _ => None,
+                };
+                if let Some((message, step_cap, full_queue)) = began {
                     position.get_or_insert(index as u64);
                     let after = outside
                         .iter()
@@ -281,7 +304,8 @@ impl Recording {
                         .collect();
                     outside.push(Outside {
                         message: message.clone(),
-                        step_cap: *step_cap,
+                        step_cap,
+                        full_queue,
                         after,
                     });
                 }
@@ -313,8 +337,22 @@ impl Recording {
                                 RecordedResult {
                                     outcome: outcome.clone(),
                                     counters: counters.clone(),
+                                    late: None,
                                 },
                             );
+                        }
+                    }
+                    // What a timed-out call counted when it came back
+                    // goes with its result.
+                    RuntimeRecordV1::EffectReturnedLate {
+                        effect_id,
+                        counters,
+                        ..
+                    } => {
+                        if let Some(result) =
+                            calls.get(effect_id).and_then(|call| results.get_mut(call))
+                        {
+                            result.late = Some(counters.clone());
                         }
                     }
                     _ => {}
@@ -687,8 +725,65 @@ impl ReplayState {
         }
         matches!(
             self.expecting(),
-            Some(RuntimeRecordV1::RunStarted { message, .. }) if message.run_id == *run
+            Some(
+                RuntimeRecordV1::RunStarted { message, .. }
+                | RuntimeRecordV1::QueueFullNoticed { message, .. }
+            ) if message.run_id == *run
         )
+    }
+
+    /// Whether the recording gives up the send of this message next.
+    /// While a recording is followed a send is given up there, and
+    /// nowhere else: the clock is not consulted.
+    pub fn expects_give_up(&self, message: &MessageId) -> bool {
+        matches!(
+            self.expecting(),
+            Some(RuntimeRecordV1::SendGivenUp { message_id, .. }) if message_id == message
+        )
+    }
+
+    /// Whether word that a timed-out call came back late may be written
+    /// now.
+    pub fn may_note_late(&self, intent: &EffectIntent) -> bool {
+        if self.free(&intent.run_id) {
+            return true;
+        }
+        matches!(
+            self.expecting(),
+            Some(RuntimeRecordV1::EffectReturnedLate { effect_id, .. }) if *effect_id == intent.id
+        )
+    }
+
+    /// Whether the recording's next step cannot be taken here, and no
+    /// record would ever show it.
+    ///
+    /// The recording says, by its order, what each node had in hand and
+    /// which sends were waiting. Here that can differ with no record
+    /// differing: a change that gave a node fewer seats leaves a message
+    /// queued that the recording handles next, and one that gave it more
+    /// room lets in a send the recording gives up next. Following would
+    /// wait for ever. So this counts as a difference.
+    pub fn stalled(&self, model: &Model) -> bool {
+        let not_in_hand = |id: &MessageId| {
+            matches!(
+                model.place_of(id),
+                Some((_, Place::Queued | Place::WaitingToLeave))
+            )
+        };
+        match self.expecting() {
+            Some(RuntimeRecordV1::ActivationCommitted(commit)) => {
+                not_in_hand(&commit.input_message_id)
+            }
+            Some(RuntimeRecordV1::MessageDeadLettered {
+                message_id,
+                cause: DeadLetterCause::HandlerFailed,
+                ..
+            }) => not_in_hand(message_id),
+            Some(RuntimeRecordV1::SendGivenUp { message_id, .. }) => {
+                !matches!(model.place_of(message_id), Some((_, Place::WaitingToLeave)))
+            }
+            _ => false,
+        }
     }
 
     /// A record has been written. If it belongs to a chosen run, it must
@@ -1008,6 +1103,59 @@ mod tests {
         let extra = whole.report().difference.unwrap();
         assert_eq!(extra.position, scene.log.len());
         assert_eq!(extra.expected, None);
+    }
+
+    #[test]
+    fn a_recorded_step_that_needs_a_message_still_queued_here_cannot_be_taken() {
+        // Recorded with two seats: the second brief is in hand, and its
+        // handler fails, while the first is still in hand.
+        let runs = [RunId::new(), RunId::new()];
+        let briefs = [
+            message(&runs[0], "__ingress__", "builder"),
+            message(&runs[1], "__ingress__", "builder"),
+        ];
+        let started = |brief: &DurableMessage| RuntimeRecordV1::RunStarted {
+            message: brief.clone(),
+            step_cap: 100,
+        };
+        let failed = |brief: &DurableMessage| RuntimeRecordV1::MessageDeadLettered {
+            message_id: brief.id.clone(),
+            run_id: brief.run_id.clone(),
+            node_id: "builder".into(),
+            reason: "handler failed".into(),
+            resulting_status: RunStatus::Failed,
+            dead_lettered_at_ms: 9,
+            cause: DeadLetterCause::HandlerFailed,
+        };
+        let log = vec![
+            started(&briefs[0]),
+            started(&briefs[1]),
+            failed(&briefs[1]),
+            failed(&briefs[0]),
+        ];
+        let recording = Recording::of(&two_seat_pipeline(), &log, &runs).unwrap();
+        let mut replay = ReplayState::new(recording, &ReplayOptions::default());
+
+        // Replayed where the builder has one seat.
+        let mut here = Model::genesis(crate::structure::fixtures::pipeline());
+        for record in &log[..2] {
+            assert!(!replay.stalled(&here));
+            here.apply(record).unwrap();
+            replay.observe(record, run_of(record, |_| None).as_ref());
+        }
+        // The recording fails the second brief next. Here it is queued
+        // behind the first, so that step cannot be taken.
+        assert_eq!(
+            here.place_of(&briefs[1].id),
+            Some(("builder", Place::Queued))
+        );
+        assert!(replay.stalled(&here));
+        // Where it is in hand, the step can be taken.
+        let mut roomy = Model::genesis(two_seat_pipeline());
+        for record in &log[..2] {
+            roomy.apply(record).unwrap();
+        }
+        assert!(!replay.stalled(&roomy));
     }
 
     #[test]
