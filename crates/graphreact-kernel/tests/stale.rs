@@ -129,9 +129,69 @@ fn components(shipper_gate: Gate) -> Components {
             Contract::new(),
             |_: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> { Ok(()) },
         )
+        .with(
+            "Planner",
+            Contract::new()
+                .accepts_external(["plan", "write"])
+                .accepts(["change_committed", "change_refused"])
+                .emits(["note"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                let ask = |changeset: Changeset| ChangeAsk {
+                    changeset,
+                    reason: "somewhere to keep notes".into(),
+                    committed_type: "change_committed".into(),
+                    refused_type: "change_refused".into(),
+                };
+                let record = |ctx: &mut ActivationCtx<'_>, key: &str, value: Value| {
+                    let mut list = ctx
+                        .state(key)
+                        .and_then(|value| value.as_array().cloned())
+                        .unwrap_or_default();
+                    list.push(value);
+                    ctx.set_state(key, Value::Array(list));
+                };
+                match message.message_type.as_str() {
+                    // In one activation: a notebook, and then an edge to
+                    // it, as two requests. The second builds on the first.
+                    "plan" => {
+                        ctx.request_change(ask(Changeset::new().add_node(NodeSpec {
+                            id: "notebook".into(),
+                            component: "Notebook".into(),
+                            contract: Contract::new().accepts(["note"]),
+                            props: json!({}),
+                            funder: None,
+                            budget: 0,
+                        })))?;
+                        ctx.request_change(ask(Changeset::new().add_edge(
+                            EdgeSpec::new("planner", "notebook", "notes").carrying(["note"]),
+                        )))?;
+                    }
+                    "write" => {
+                        ctx.emit("note", Value::Null)?;
+                    }
+                    "change_committed" => {
+                        record(ctx, "committed", message.payload["version"].clone());
+                    }
+                    "change_refused" => {
+                        record(ctx, "refusals", message.payload["kind"].clone());
+                    }
+                    other => return Err(format!("unexpected `{other}`").into()),
+                }
+                Ok(())
+            },
+        )
+        .with(
+            "Notebook",
+            Contract::new().accepts(["note"]),
+            |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                bump(ctx, "notes");
+                Ok(())
+            },
+        )
 }
 
-/// builder -> reviewer -> shipper, and three leads with a unit each.
+/// builder -> reviewer -> shipper, three leads with a unit each, and a
+/// planner with a unit and nowhere yet to send its notes.
 fn start(gate: Gate) -> (tempfile::TempDir, Kernel) {
     let components = components(gate);
     let lead = |id: &str| components.node(id, "Lead").unwrap().with_budget(1);
@@ -142,6 +202,12 @@ fn start(gate: Gate) -> (tempfile::TempDir, Kernel) {
         .with_node(lead("lead-a"))
         .with_node(lead("lead-b"))
         .with_node(lead("lead-c"))
+        .with_node(
+            components
+                .node("planner", "Planner")
+                .unwrap()
+                .with_budget(1),
+        )
         .with_edge(drafts("builder", "reviewer", "review"))
         .with_edge(drafts("reviewer", "shipper", "handoff"));
     let dir = tempfile::tempdir().unwrap();
@@ -294,4 +360,67 @@ fn a_request_is_not_stale_when_what_changed_is_unrelated() {
     assert_eq!(kernel.version(), 3);
     assert!(refusals(&kernel).is_empty());
     assert!(kernel.structure().nodes.contains_key("reviewer-of-lead-a"));
+}
+
+#[test]
+fn a_request_is_not_made_stale_by_an_earlier_request_from_the_same_activation() {
+    let gate = Gate::default();
+    gate.open();
+    let (_dir, kernel) = start(gate);
+
+    // One handler, one activation, two requests: a node, and an edge to it.
+    let run = kernel.send("planner", "plan", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+
+    // Both succeeded, in the order they were asked, as two versions.
+    assert!(refusals(&kernel).is_empty(), "{:#?}", refusals(&kernel));
+    assert_eq!(kernel.version(), 3);
+    assert_eq!(
+        kernel.state("planner", "committed"),
+        Some(json!([2, 3])),
+        "the planner heard both outcomes"
+    );
+    assert_eq!(kernel.state("planner", "refusals"), None);
+    let structure = kernel.structure();
+    assert_eq!(
+        structure.nodes["notebook"].funder.as_deref(),
+        Some("planner")
+    );
+    assert!(structure
+        .find_edge("planner", "notebook", "notes")
+        .is_some());
+    assert_eq!(kernel.balance("planner"), Some(0));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Succeeded));
+
+    // In the log: one activation carrying both requests, and two changes
+    // that both name that activation as their cause. The second was made
+    // after the first had already touched the notebook.
+    let log = kernel.log().unwrap();
+    let asking = log
+        .iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) if commit.change_requests.len() == 2 => {
+                Some(commit)
+            }
+            _ => None,
+        })
+        .expect("one activation should carry both requests");
+    let changes: Vec<_> = log
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::StructureChanged(change) => Some(change),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changes.len(), 2);
+    for (change, request) in changes.iter().zip(&asking.change_requests) {
+        let cause = change.cause.as_ref().unwrap();
+        assert_eq!(cause.input_message_id, asking.input_message_id);
+        assert_eq!(cause.request_id, request.id);
+    }
+
+    // The edge works.
+    kernel.send("planner", "write", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(counter(&kernel, "notebook", "notes"), 1);
 }

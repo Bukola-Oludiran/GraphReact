@@ -32,6 +32,9 @@ pub struct VersionEntry {
     /// The nodes and edges the change that made this version touched.
     /// Nothing for the first.
     pub touched: Touched,
+    /// If a node's request made this version, the input message of the
+    /// activation that asked. It identifies that activation.
+    pub asked_in: Option<MessageId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +243,7 @@ impl Model {
                 reverts: None,
                 inverse: Changeset::new(),
                 touched: Touched::default(),
+                asked_in: None,
             }],
             state: HashMap::new(),
             mailboxes: BTreeMap::new(),
@@ -359,12 +363,23 @@ impl Model {
 
     /// The first change committed after `version` that touched anything
     /// in `wanted`, with what it was. It does not matter who made the
-    /// change, the host or a node.
+    /// change, the host or a node, with one exception.
+    ///
+    /// A change made by an earlier request from the activation named in
+    /// `asking` is passed over. Requests from one activation were made
+    /// together, about the same structure, and the later ones may build on
+    /// the earlier: a node, and then an edge to it.
     #[must_use]
-    pub fn changed_since(&self, version: u64, wanted: &Touched) -> Option<(u64, String)> {
+    pub fn changed_since(
+        &self,
+        version: u64,
+        wanted: &Touched,
+        asking: Option<&MessageId>,
+    ) -> Option<(u64, String)> {
         self.history
             .iter()
             .filter(|entry| entry.version > version)
+            .filter(|entry| asking.is_none() || entry.asked_in.as_ref() != asking)
             .find_map(|entry| {
                 wanted
                     .overlap(&entry.touched)
@@ -822,6 +837,10 @@ impl Model {
             reverts: change.reverts,
             inverse: Changeset { ops: inverse },
             touched: Touched::of(&ops),
+            asked_in: change
+                .cause
+                .as_ref()
+                .map(|cause| cause.input_message_id.clone()),
         });
         Ok(())
     }
@@ -1331,18 +1350,77 @@ mod tests {
         );
         // Asked under version 1, it is stale because of version 2.
         assert_eq!(
-            model.changed_since(1, &beside),
+            model.changed_since(1, &beside, None),
             Some((2, "node `builder`".to_owned()))
         );
         // Asked under version 2 or later, nothing it touches has changed.
-        assert_eq!(model.changed_since(2, &beside), None);
-        assert_eq!(model.changed_since(3, &beside), None);
+        assert_eq!(model.changed_since(2, &beside, None), None);
+        assert_eq!(model.changed_since(3, &beside, None), None);
+        // The host's changes belong to no activation.
+        assert!(model.history().iter().all(|entry| entry.asked_in.is_none()));
         // What a change touched is kept with its version, from the log.
         assert!(model.history()[0].touched.nodes.is_empty());
         assert_eq!(model.history()[1].touched.nodes.len(), 3);
         assert_eq!(
             model.history()[2].touched.nodes,
             std::collections::BTreeSet::from(["spare".to_owned()])
+        );
+    }
+
+    #[test]
+    fn an_earlier_request_from_the_same_activation_does_not_make_a_later_one_stale() {
+        let mut model = Model::genesis(funded_tree(10));
+        let run = RunId::new();
+        let asking = message(&run, "__ingress__", "top");
+        let other = message(&run, "__ingress__", "side");
+        for input in [&asking, &other] {
+            model
+                .apply(&RuntimeRecordV1::MessageEnqueued(input.clone()))
+                .unwrap();
+        }
+        // Version 2 is made by a request from the activation on `asking`.
+        let add_extra = Changeset::new().add_node(plain("extra").funded_by("top"));
+        let mut first = change_record(&model, &add_extra);
+        first.cause = Some(graphreact_persistence::ChangeCause {
+            request_id: ChangeRequestId::new(),
+            run_id: run.clone(),
+            input_message_id: asking.id.clone(),
+        });
+        let mut commit_asking = commit(&asking, Vec::new());
+        commit_asking.change_requests.push(ChangeRequest {
+            id: first.cause.as_ref().unwrap().request_id.clone(),
+            ..request(&add_extra)
+        });
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(commit_asking))
+            .unwrap();
+        model
+            .apply(&RuntimeRecordV1::structure_changed(first))
+            .unwrap();
+        assert_eq!(model.history()[1].asked_in, Some(asking.id.clone()));
+
+        // A second request touches the node the first one added.
+        let touches_extra = Touched::of(&Changeset::new().change_funder("extra", None).ops);
+        // From the same activation, it is not stale.
+        assert_eq!(
+            model.changed_since(1, &touches_extra, Some(&asking.id)),
+            None
+        );
+        // From any other activation, asked under the same version, it is.
+        assert_eq!(
+            model.changed_since(1, &touches_extra, Some(&other.id)),
+            Some((2, "node `extra`".to_owned()))
+        );
+
+        // The exemption covers that activation's own changes and no others.
+        // The host removes the node again: version 3.
+        let removal = change_record(&model, &Changeset::new().remove_node("extra"));
+        model
+            .apply(&RuntimeRecordV1::structure_changed(removal))
+            .unwrap();
+        assert_eq!(
+            model.changed_since(1, &touches_extra, Some(&asking.id)),
+            Some((3, "node `extra`".to_owned()))
         );
     }
 }

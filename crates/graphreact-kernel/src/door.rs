@@ -364,9 +364,15 @@ impl ChangeDoor {
         // committed. If a change since then touched anything this request
         // touches, the node asked about something that is no longer there,
         // and it is told so before anything else is said about the request.
+        // A change made by an earlier request from the same activation
+        // does not count: those requests were made together.
         if let Some(pending) = asked_by {
             let wanted = Touched::of(&planned.ops);
-            let stale = inner.model.changed_since(pending.asked_under, &wanted);
+            let stale = inner.model.changed_since(
+                pending.asked_under,
+                &wanted,
+                Some(&pending.input_message_id),
+            );
             if let Some((changed_in, what)) = stale {
                 return Err(ChangeError::Stale {
                     asked_under: pending.asked_under,
