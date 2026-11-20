@@ -697,7 +697,7 @@ fn a_send_whose_sender_is_removed_goes_on_waiting_and_gets_in_when_there_is_room
     // The draft is in the log and on its way. It goes on waiting, with
     // no seat behind it any more, and its run is not over.
     assert_eq!(waiting_with_seats(kernel), [("d2".to_owned(), false)]);
-    assert!(kernel.structure().nodes.get("builder").is_none());
+    assert!(!kernel.structure().nodes.contains_key("builder"));
     assert_eq!(kernel.run_status(&run), Some(RunStatus::Running));
 
     // The reviewer finishes, and the draft gets in, though its sender
