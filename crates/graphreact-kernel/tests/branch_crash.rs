@@ -202,7 +202,10 @@ fn a_crash_between_a_reused_dispatch_and_its_result_is_settled_again_without_a_c
     assert!(held.wait_entered(1));
 
     // The crash: the store exactly as it is on disk at this moment.
+    // Twice over, to open it afterwards in two ways.
+    let crashed_too = dir.path().join("crashed-too");
     copy_dir(&branch_root, &crashed_root);
+    copy_dir(&branch_root, &crashed_too);
     let crashed = read_model(&crashed_root).unwrap();
     let pending: Vec<_> = crashed.pending_effects().values().collect();
     assert_eq!(pending.len(), 1);
@@ -273,6 +276,43 @@ fn a_crash_between_a_reused_dispatch_and_its_result_is_settled_again_without_a_c
         .unwrap()
         .replay_interruptions()
         .is_empty());
+
+    // Opened like any other store, with no recording to reuse from, the
+    // crashed branch is still known for what it is: the log is made to
+    // say its replay was found part-way. The call that cannot be reused
+    // now is not made either, since the press may change the world.
+    let third_press = Arc::new(Press::default());
+    let plainly = Kernel::recover(
+        &KernelConfig::new(&crashed_too),
+        workshop(open_gate()),
+        presses(third_press.clone()),
+    )
+    .unwrap();
+    assert!(plainly.wait_idle(PATIENCE));
+    assert_eq!(third_press.calls.load(Ordering::SeqCst), 0);
+    plainly.shutdown();
+    let plainly = read_model(&crashed_too).unwrap();
+    assert_eq!(plainly.replay_interruptions().len(), 1);
+    assert_eq!(
+        plainly.replay_interruptions()[0].kind,
+        ReplayInterruption::FoundPartWay
+    );
+    // Both runs have ended there now, so opening it again finds nothing
+    // part-way and adds no second record.
+    Kernel::recover(
+        &KernelConfig::new(&crashed_too),
+        workshop(open_gate()),
+        presses(third_press),
+    )
+    .unwrap()
+    .shutdown();
+    assert_eq!(
+        read_model(&crashed_too)
+            .unwrap()
+            .replay_interruptions()
+            .len(),
+        1
+    );
 
     // The comparison flags the one that was. Nothing else about that
     // store gives it away: both its runs ended well, as in the other.

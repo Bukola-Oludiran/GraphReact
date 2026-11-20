@@ -28,14 +28,15 @@ use std::time::Duration;
 use graphreact_persistence::{
     canonical_json_bytes, BranchOrigin, BranchSettings, DeploymentBundle, DeploymentDigest,
     DeploymentId, EffectAdapterRegistry, LocalConfig, LocalPersistence, PersistenceEngine,
-    PersistenceError, ReplayInterruption, RunId, RuntimeRecordV1, StoreReader,
+    PersistenceError, RunId, RuntimeRecordV1, StoreReader,
 };
 use sha2::{Digest, Sha256};
 
 use crate::changeset::{plan, Changeset, Op, PlanError};
 use crate::door::{ChangeError, Submission};
 use crate::kernel::{
-    check_runnable, fold, genesis_of, unix_time_ms, Components, Kernel, KernelConfig, KernelError,
+    check_runnable, fold, genesis_of, note_a_replay_found_part_way, unix_time_ms, Components,
+    Kernel, KernelConfig, KernelError,
 };
 use crate::model::{Model, ModelError};
 use crate::replay::{
@@ -333,30 +334,10 @@ impl Branch {
             .chosen
             .iter()
             .any(|run| model.run_status(run).is_some());
-        // A replay that was begun and is not finished was interrupted:
-        // the process running it stopped. That goes into the log before
-        // anything else is done here, so that what follows is never taken
-        // for one unbroken replay.
-        let (mut unsent, mut unfinished) = (Vec::new(), Vec::new());
-        for run in &origin.chosen {
-            match model.run_status(run) {
-                None => unsent.push(run.clone()),
-                Some(status) if !status.is_terminal() => unfinished.push(run.clone()),
-                Some(_) => {}
-            }
-        }
-        if begun && !(unsent.is_empty() && unfinished.is_empty()) {
-            let interrupted = RuntimeRecordV1::ReplayInterrupted {
-                kind: ReplayInterruption::FoundPartWay,
-                unsent,
-                unfinished,
-                interrupted_at_ms: unix_time_ms(),
-            };
-            futures::executor::block_on(
-                engine.commit(fencing, std::slice::from_ref(&interrupted)),
-            )?;
-            model.apply(&interrupted)?;
-        }
+        // If the replay was begun and is not finished, it was
+        // interrupted, and the log is made to say so before anything else
+        // is done here.
+        note_a_replay_found_part_way(&engine, fencing, &mut model)?;
         let options = ReplayOptions {
             follow: origin.settings.follow && !begun,
             wait: Duration::from_millis(origin.settings.wait_ms),

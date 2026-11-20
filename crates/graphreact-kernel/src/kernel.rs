@@ -1198,8 +1198,11 @@ impl Kernel {
         let store = LocalConfig::discover(&config.root)?;
         let fencing = store.fencing_token;
         let engine = LocalPersistence::open(store)?;
-        let model = fold(&engine)?;
+        let mut model = fold(&engine)?;
         check_runnable(model.structure(), &components)?;
+        // A branch opened this way is still a branch. If its replay was
+        // left part-way, the log is made to say so here too.
+        note_a_replay_found_part_way(&engine, fencing, &mut model)?;
         Self::start(config, engine, fencing, components, adapters, model, None)
     }
 
@@ -1823,6 +1826,44 @@ impl Shared {
         }
         Ok(())
     }
+}
+
+/// If the store is a branch whose replay was begun and is not finished,
+/// record that the replay was interrupted: the process that was running
+/// it stopped. Whatever is written after this is then never taken for
+/// part of one unbroken replay.
+///
+/// This is done by whatever opens the store, before any worker starts,
+/// so it does not matter how the store was opened.
+pub(crate) fn note_a_replay_found_part_way(
+    engine: &LocalPersistence,
+    fencing: u64,
+    model: &mut Model,
+) -> Result<(), KernelError> {
+    let Some(origin) = model.origin() else {
+        return Ok(());
+    };
+    let (mut unsent, mut unfinished) = (Vec::new(), Vec::new());
+    for run in &origin.chosen {
+        match model.run_status(run) {
+            None => unsent.push(run.clone()),
+            Some(status) if !status.is_terminal() => unfinished.push(run.clone()),
+            Some(_) => {}
+        }
+    }
+    let begun = unsent.len() < origin.chosen.len();
+    if !begun || (unsent.is_empty() && unfinished.is_empty()) {
+        return Ok(());
+    }
+    let interrupted = RuntimeRecordV1::ReplayInterrupted {
+        kind: ReplayInterruption::FoundPartWay,
+        unsent,
+        unfinished,
+        interrupted_at_ms: unix_time_ms(),
+    };
+    futures::executor::block_on(engine.commit(fencing, std::slice::from_ref(&interrupted)))?;
+    model.apply(&interrupted)?;
+    Ok(())
 }
 
 /// Rebuild the model from a store: the first bundle, then every record.
