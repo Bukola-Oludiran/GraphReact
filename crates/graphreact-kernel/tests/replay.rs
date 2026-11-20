@@ -641,6 +641,18 @@ fn the_wait_for_a_run_that_never_ends_is_bounded_and_nothing_further_is_sent() {
             ));
             assert_eq!(difference.found, None);
         }
+
+        // Asked again, long after anything was last written here, the
+        // replay waits its 300 ms afresh before it gives up. Only time
+        // spent waiting counts against it, not time before it was asked.
+        std::thread::sleep(Duration::from_millis(400));
+        let asked = std::time::Instant::now();
+        assert!(matches!(replay.replay(), Err(ReplayError::TimedOut { .. })));
+        assert!(
+            asked.elapsed() >= Duration::from_millis(300),
+            "gave up after {:?}",
+            asked.elapsed()
+        );
     }
 }
 

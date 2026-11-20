@@ -403,6 +403,10 @@ pub(crate) struct Inner {
     /// Late counts a branch is carrying over from its recording that
     /// are not yet written. The kernel is not idle while there are any.
     late_counts_to_write: usize,
+    /// When this kernel last wrote a record, or when it started if it
+    /// has written none. A replay gives up only when nothing has been
+    /// written for as long as it may wait.
+    last_record_at: Instant,
 }
 
 impl Inner {
@@ -619,6 +623,7 @@ impl Shared {
         };
         match applied {
             Ok(applied) => {
+                inner.last_record_at = Instant::now();
                 // A replay checks each record of a replayed run against
                 // the recording, and stops following at the first that
                 // differs.
@@ -1858,6 +1863,7 @@ impl Kernel {
                 replay,
                 in_flight: HashMap::new(),
                 late_counts_to_write: 0,
+                last_record_at: Instant::now(),
             }),
             changed: Condvar::new(),
             door: Mutex::new(()),
@@ -1991,9 +1997,13 @@ impl Kernel {
     /// every chosen run that had ended before it in the recording has
     /// ended here; runs that overlapped in the recording may overlap.
     ///
-    /// Each wait is bounded by the replay's wait setting. When it passes,
-    /// nothing further is sent, the kernel stops following, and the error
-    /// names the runs that were being waited on.
+    /// The replay goes on waiting for as long as records are being
+    /// written here, by any run. It gives up only when nothing has been
+    /// written for the replay's wait setting: then nothing further is
+    /// sent, the kernel stops following, and the error names the runs
+    /// that were being waited on. So a replay that is slow but moving is
+    /// never given up, and one that is stuck on a call that will not
+    /// return is.
     pub fn replay(&self) -> Result<ReplayReport, ReplayError> {
         let (outside, wait) = {
             let inner = self.shared.inner.lock();
@@ -2015,10 +2025,15 @@ impl Kernel {
                 .cloned()
                 .collect()
         };
+        // The moment the replay gives up, unless a record is written
+        // first: the wait, counted from the last record or from when
+        // this wait began, whichever is later. A record written long
+        // before the replay was asked for does not count against it.
+        let gives_up_at =
+            |inner: &Inner, started: Instant| inner.last_record_at.max(started) + wait;
         for (index, sent) in outside.iter().enumerate() {
             let run = &sent.message.run_id;
             let started = Instant::now();
-            let deadline = started + wait;
             let mut inner = self.shared.inner.lock();
             loop {
                 inner.check_alive()?;
@@ -2035,6 +2050,7 @@ impl Kernel {
                     self.send_recorded(&mut inner, sent)?;
                     break;
                 }
+                let deadline = gives_up_at(&inner, started);
                 if Instant::now() >= deadline {
                     if waiting_on.is_empty() {
                         // Its turn in the recording never came: the runs
@@ -2054,7 +2070,6 @@ impl Kernel {
             }
         }
         let started = Instant::now();
-        let deadline = started + wait;
         let mut inner = self.shared.inner.lock();
         loop {
             inner.check_alive()?;
@@ -2062,6 +2077,7 @@ impl Kernel {
             if waiting_on.is_empty() {
                 break;
             }
+            let deadline = gives_up_at(&inner, started);
             if Instant::now() >= deadline {
                 let still_going = waiting_on.clone();
                 return Err(self.give_up(&mut inner, waiting_on, started, &[], still_going));

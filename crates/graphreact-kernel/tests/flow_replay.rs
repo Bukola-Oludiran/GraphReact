@@ -674,14 +674,16 @@ fn given_up_in(root: &Path) -> usize {
 }
 
 /// Replay a branch of the jam with the wait given, on a kernel whose
-/// sends may wait `deadline`. Returns the kernel, and whether the replay
-/// came to its end.
+/// sends may wait `deadline`. The two nodes are let send, and so come to
+/// wait on each other, `jams_after` into the replay. Returns the kernel,
+/// and whether the replay came to its end.
 fn replay_the_jam(
     parent: &Path,
     root: &Path,
     runs: &[RunId],
     deadline: Duration,
     wait: Duration,
+    jams_after: Duration,
 ) -> (Kernel, bool) {
     // The scheduler is left to itself, so deadlines go by the clock.
     let plan_for = BranchPlan::new("jam", runs.to_vec())
@@ -705,6 +707,7 @@ fn replay_the_jam(
         (branch, finished)
     });
     assert!(gate.wait_entered(2));
+    std::thread::sleep(jams_after);
     gate.open();
     replaying.join().unwrap()
 }
@@ -771,6 +774,7 @@ fn a_replay_that_waits_longer_than_a_send_may_sees_a_jam_parted_and_a_shorter_on
         &runs,
         deadline,
         deadline + Duration::from_secs(5),
+        Duration::ZERO,
     );
     assert!(finished, "the jam was parted before the replay gave up");
     assert!(patient.wait_idle(PATIENCE));
@@ -793,6 +797,7 @@ fn a_replay_that_waits_longer_than_a_send_may_sees_a_jam_parted_and_a_shorter_on
         &runs,
         deadline,
         Duration::from_millis(60),
+        Duration::ZERO,
     );
     assert!(!finished, "the replay gave up before the deadline");
     assert!(hasty.wait_idle(PATIENCE));
@@ -807,4 +812,116 @@ fn a_replay_that_waits_longer_than_a_send_may_sees_a_jam_parted_and_a_shorter_on
     for run in &runs {
         assert_eq!(hasty.run_status(run), Some(RunStatus::Succeeded));
     }
+    hasty.shutdown();
+
+    // A jam that forms late. A send may wait 700 ms and the replay
+    // waits 1.5 s, and the two come to wait on each other a second into
+    // the replay. Counted from when the replay began to wait, 1.5 s
+    // would be up before the deadline parted them. But the wait is for
+    // nothing to be written, and something is: the two sends when the
+    // jam forms, and the give-up 700 ms after.
+    let late_root = dir.path().join("late");
+    let began = Instant::now();
+    let (late, finished) = replay_the_jam(
+        &parent_root,
+        &late_root,
+        &runs,
+        Duration::from_millis(700),
+        Duration::from_millis(1_500),
+        Duration::from_secs(1),
+    );
+    assert!(
+        finished,
+        "however late the jam forms, the deadline parts it first"
+    );
+    assert!(
+        began.elapsed() >= Duration::from_millis(1_700),
+        "the replay went on for longer than its wait"
+    );
+    for run in &runs {
+        assert_eq!(late.run_status(run), Some(RunStatus::Succeeded));
+    }
+    assert!(given_up_in(&late_root) >= 1);
+    assert!(!records_of(&late_root)
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::ReplayInterrupted { .. })));
+}
+
+/// Two of these pass a ball back and forth, counting down, and take
+/// 50 ms over each pass.
+fn pacers() -> Components {
+    Components::new().with(
+        "Pacer",
+        Contract::new()
+            .accepts_external(["serve"])
+            .accepts(["ball"])
+            .emits(["ball"]),
+        |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            std::thread::sleep(Duration::from_millis(50));
+            let left = message.payload["left"].as_u64().unwrap_or(0);
+            if left > 0 {
+                ctx.emit("ball", json!({ "left": left - 1 }))?;
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn a_replay_that_is_slow_but_moving_is_not_given_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let components = pacers();
+    let floor = Structure::new()
+        .with_node(components.node("near", "Pacer").unwrap())
+        .with_node(components.node("far", "Pacer").unwrap())
+        .with_edge(EdgeSpec::new("near", "far", "over").carrying(["ball"]))
+        .with_edge(EdgeSpec::new("far", "near", "back").carrying(["ball"]));
+    let parent = Kernel::create(
+        &KernelConfig::new(&parent_root),
+        components.clone(),
+        EffectAdapterRegistry::default(),
+        floor,
+    )
+    .unwrap();
+    // Two runs, one after the other. Each is ten passes of 50 ms: half
+    // a second, with a record written at every pass.
+    let mut runs = Vec::new();
+    for _ in 0..2 {
+        let run = parent.send("near", "serve", json!({ "left": 9 })).unwrap();
+        assert!(parent.wait_until(PATIENCE, |model| {
+            model.run_status(&run) == Some(RunStatus::Succeeded)
+        }));
+        runs.push(run);
+    }
+    parent.shutdown();
+
+    // The replay may wait 400 ms. Each run takes longer than that, and
+    // the second is not sent until the first has ended, so the replay
+    // waits more than its 400 ms twice over. It is never idle for 400 ms,
+    // though, and that is what the wait is for.
+    let plan_for = BranchPlan::new("slow", runs.clone()).with_wait(Duration::from_millis(400));
+    Branch::create(&parent_root, &branch_root, &plan_for).unwrap();
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        components,
+        EffectAdapterRegistry::default(),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    let began = Instant::now();
+    let report = branch.replay().unwrap();
+    assert!(
+        began.elapsed() >= Duration::from_millis(900),
+        "the replay took {:?}",
+        began.elapsed()
+    );
+    assert!(report.follow.reproduced(), "{}", report.follow);
+    for run in &runs {
+        assert_eq!(branch.run_status(run), Some(RunStatus::Succeeded));
+    }
+    assert!(!records_of(&branch_root)
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::ReplayInterrupted { .. })));
 }

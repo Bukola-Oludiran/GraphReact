@@ -705,8 +705,9 @@ pub struct BranchSettings {
     /// Whether the replay follows the order of the recorded run until it
     /// first differs from it.
     pub follow: bool,
-    /// How long the replay waits for the runs it is waiting on before it
-    /// gives up and sends nothing further.
+    /// How long the replay goes on waiting for the runs it is waiting
+    /// on, with no record written on the branch, before it gives up and
+    /// sends nothing further.
     pub wait_ms: u64,
 }
 

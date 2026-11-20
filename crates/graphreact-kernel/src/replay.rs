@@ -36,19 +36,25 @@ use crate::structure::Structure;
 /// move on and end. A guess, like the deadline it is added to.
 pub const REPLAY_WAIT_MARGIN: Duration = Duration::from_secs(60);
 
-/// How long a replay waits, unless told otherwise, for the runs it is
-/// waiting on before it gives up: as long as a send may wait for room by
-/// default, and a margin.
+/// How long a replay goes on waiting with no record written, unless
+/// told otherwise, before it gives up on the runs it is waiting on: as
+/// long as a send may wait for room by default, and a margin.
+///
+/// The wait is an idle wait. Every record the kernel writes, for any
+/// run, starts it again, so a replay that is slow but moving is never
+/// given up.
 ///
 /// A run that keeps taking steps ends at its cap, and a reused call
-/// returns at once. What can hold a run open without a step is a call
-/// that never returns, and nothing stops such a call. This bounds how
-/// long a replay waits for one.
+/// returns at once. What can hold a run open with nothing written is a
+/// call that never returns, and nothing stops such a call. This bounds
+/// how long a replay waits for one.
 ///
-/// Nodes each waiting on the next hold their runs open too, until a
-/// send's deadline parts them. So the wait is worked out from that
-/// deadline, and is longer: a replay that gave up sooner would give up
-/// on a jam the deadline was about to part.
+/// Nodes each waiting on the next write nothing either, until a send's
+/// deadline parts them, and giving a send up is a record. So the wait is
+/// worked out from that deadline, and is longer: whenever the nodes came
+/// to wait on each other, the deadline parts them before the replay
+/// gives up. That holds for the default deadline. A send that may wait
+/// longer than the replay does can still outlast it.
 pub const DEFAULT_REPLAY_WAIT: Duration =
     Duration::from_secs(DEFAULT_SEND_DEADLINE.as_secs() + REPLAY_WAIT_MARGIN.as_secs());
 
@@ -588,6 +594,8 @@ pub enum ReplayError {
     TimedOut {
         /// The runs the replay was waiting on.
         waiting_on: Vec<RunId>,
+        /// How long the replay had been waiting for them. Nothing had
+        /// been written for the last of that, as long as its wait.
         waited: Duration,
         /// The chosen runs whose outside messages were never sent.
         unsent: Vec<RunId>,
@@ -601,7 +609,8 @@ pub enum ReplayError {
 pub struct ReplayOptions {
     /// Follow the recorded order until the replay first differs from it.
     pub follow: bool,
-    /// How long to wait for the runs the replay is waiting on.
+    /// How long to go on waiting, with no record written, for the runs
+    /// the replay is waiting on.
     pub wait: Duration,
 }
 

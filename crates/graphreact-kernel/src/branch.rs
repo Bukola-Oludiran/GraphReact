@@ -61,7 +61,8 @@ pub struct BranchPlan {
     /// differs from it. On whenever reuse is on, unless switched off, and
     /// always off when reuse is off.
     pub follow: bool,
-    /// How long the replay waits for the runs it is waiting on.
+    /// How long the replay goes on waiting, with no record written on
+    /// the branch, for the runs it is waiting on.
     pub wait: Duration,
 }
 
