@@ -4,12 +4,13 @@
 //! appends a record and then applies it; recovery applies the same records
 //! from the start. There is no state the log does not see.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 
 mod flow;
 
-use flow::{Flow, Sender, TimedOut};
+pub(crate) use flow::told_of;
+use flow::{Flow, Removed, Sender, TimedOut};
 pub use flow::{
     FullSince, ItemRef, Passage, Place, Seat, Undelivered, UndeliveredWhy, WaitingSend, Watch,
 };
@@ -865,6 +866,44 @@ impl Model {
         Ok(())
     }
 
+    /// A send that was waiting to leave its sender will not be delivered:
+    /// it was given up, or its target was removed. `removed` is the send,
+    /// already taken out of the line. If its sender is told, the word is
+    /// an answer on the item that sent it, and the run is none the
+    /// worse. If nobody is, the message is simply lost, as a dead letter
+    /// is, and `lost` says why.
+    fn undeliver(
+        &mut self,
+        removed: Removed,
+        why: UndeliveredWhy,
+        told: Option<&DurableMessage>,
+        lost: &str,
+        applied: &mut Applied,
+    ) {
+        self.one_less(removed.item.as_ref());
+        let run_id = removed.message.run_id.clone();
+        self.flow.undelivered.push(Undelivered {
+            message: removed.message.clone(),
+            why,
+            told: told.is_some(),
+            at_ms: self.flow.now_ms,
+        });
+        if let Some(told) = told {
+            self.deliver_reply(told, removed.item.as_ref(), applied);
+        } else {
+            let run = self.run_mut(&run_id);
+            run.worst = worse(run.worst, RunStatus::Failed);
+            self.dead_letters.push(DeadLetter {
+                message_id: removed.message.id.clone(),
+                run_id: run_id.clone(),
+                node_id: removed.message.to.clone(),
+                reason: lost.to_owned(),
+            });
+        }
+        self.settle_items(removed.item.into_iter().collect(), applied);
+        self.settle(&run_id);
+    }
+
     /// Apply one record. Records the kernel does not write are ignored.
     pub fn apply(&mut self, record: &RuntimeRecordV1) -> Result<Applied, ModelError> {
         let mut applied = Applied::default();
@@ -1203,30 +1242,13 @@ impl Model {
                 if removed.place != Place::WaitingToLeave {
                     return Err(ModelError::NotWaiting(message_id.clone()));
                 }
-                self.one_less(removed.item.as_ref());
-                let run_id = removed.message.run_id.clone();
-                self.flow.undelivered.push(Undelivered {
-                    message: removed.message.clone(),
-                    why: UndeliveredWhy::GaveUp,
-                    told: told.is_some(),
-                    at_ms: self.flow.now_ms,
-                });
-                if let Some(told) = told {
-                    self.deliver_reply(told, removed.item.as_ref(), &mut applied);
-                } else {
-                    // Nobody could be told, so the message is simply
-                    // lost, as a dead letter is.
-                    let run = self.run_mut(&run_id);
-                    run.worst = worse(run.worst, RunStatus::Failed);
-                    self.dead_letters.push(DeadLetter {
-                        message_id: removed.message.id.clone(),
-                        run_id: run_id.clone(),
-                        node_id: removed.message.to.clone(),
-                        reason: "its send was given up, and its sender could not be told".into(),
-                    });
-                }
-                self.settle_items(removed.item.into_iter().collect(), &mut applied);
-                self.settle(&run_id);
+                self.undeliver(
+                    removed,
+                    UndeliveredWhy::GaveUp,
+                    told.as_ref(),
+                    "its send was given up, and its sender could not be told",
+                    &mut applied,
+                );
             }
             RuntimeRecordV1::Resumed {
                 stopped_at_ms,
@@ -1483,11 +1505,50 @@ impl Model {
             }
         }
         self.balances = balances;
+        // The new structure is in force before any mail is dropped. A
+        // removed node is then a node that is not there: nothing takes
+        // a seat at it or gets into its queue. Were the old structure
+        // still in force, dropping a removed node's own mail would make
+        // room at it, a send that was waiting for that room would go in
+        // and be dropped as the node's mail, and its sender would never
+        // be told.
+        let next = Arc::new(next);
+        self.structure = Arc::clone(&next);
         let reason = format!("node removed in version {version}");
+        let removed_nodes: BTreeSet<String> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::RemoveNode { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
         for id in &change.dead_lettered {
-            self.dead_letter(id, &reason, applied)?;
+            // A send that never got in is still its sender's business.
+            // The sender is told, as it is when a send is given up, if
+            // it is still there and takes such word. The change record
+            // lists the send by id only, so the word is worked out
+            // here, from the send and the record's stamp.
+            if matches!(self.place_of(id), Some((_, Place::WaitingToLeave))) {
+                let tell = self.sender_would_be_told(id, &next, &removed_nodes);
+                let dropped = self.remove_message(id)?;
+                let told = tell.then(|| {
+                    told_of(
+                        &dropped.message,
+                        UndeliveredWhy::TargetRemoved,
+                        change.committed_at_ms,
+                    )
+                });
+                self.undeliver(
+                    dropped,
+                    UndeliveredWhy::TargetRemoved,
+                    told.as_ref(),
+                    &reason,
+                    applied,
+                );
+            } else {
+                self.dead_letter(id, &reason, applied)?;
+            }
         }
-        self.structure = Arc::new(next);
         // A removed node's seats go with it. A node with more seats, or
         // more room in its queue, takes in what was waiting for them.
         for op in &ops {
@@ -1592,7 +1653,7 @@ mod tests {
     use super::*;
     use crate::changeset::plan;
     use crate::structure::fixtures::*;
-    use crate::structure::EdgeSpec;
+    use crate::structure::{EdgeSpec, NodeSpec};
     use graphreact_persistence::{
         ActivationCommit, AttemptId, CorrelationId, EffectSource, ReplayPolicy,
     };
@@ -1835,6 +1896,137 @@ mod tests {
             model.apply(&given_up),
             Err(ModelError::NotWaiting(id)) if id == sent.id
         ));
+    }
+
+    /// A sender with one seat that takes word of undelivered sends, and
+    /// a reviewer that takes one item and has no room for another to
+    /// wait.
+    fn sender_and_full_reviewer() -> (NodeSpec, Structure) {
+        let mut sender = plain("a").with_capacity(1).with_queue_limit(9);
+        sender
+            .contract
+            .accepts
+            .insert(graphreact_persistence::SEND_UNDELIVERED.to_owned());
+        let structure = Structure::new()
+            .with_node(sender.clone())
+            .with_node(plain("r").with_capacity(1).with_queue_limit(0));
+        (sender, structure)
+    }
+
+    /// The record of a change that removes `node`, listing what was for
+    /// it by id, as the door does.
+    fn removal(model: &Model, node: &str, stamp: u64) -> RuntimeRecordV1 {
+        let mut change = change_record(model, &Changeset::new().remove_node(node));
+        change.dead_lettered = model
+            .mail_for(node)
+            .map(|message| message.id.clone())
+            .collect();
+        change.committed_at_ms = stamp;
+        RuntimeRecordV1::structure_changed(change)
+    }
+
+    #[test]
+    fn a_sender_keeps_its_seat_until_it_has_handled_word_that_its_send_was_dropped() {
+        let (_, structure) = sender_and_full_reviewer();
+        let mut model = Model::genesis(structure);
+        let (run, other, later) = (RunId::new(), RunId::new(), RunId::new());
+        let busy = message(&other, "__ingress__", "r");
+        enqueue(&mut model, &busy);
+        let work = message(&run, "__ingress__", "a");
+        let next = message(&later, "__ingress__", "a");
+        enqueue(&mut model, &work);
+        enqueue(&mut model, &next);
+        let sent = message(&run, "a", "r");
+        handle(&mut model, &work, vec![sent.clone()]);
+        assert_eq!(model.place_of(&sent.id), Some(("r", Place::WaitingToLeave)));
+        assert_eq!(model.place_of(&next.id), Some(("a", Place::Queued)));
+
+        // The reviewer is removed. Its record lists both messages alike.
+        let record = removal(&model, "r", 77);
+        let applied = model.apply(&record).unwrap();
+
+        // The sender is told, by a message worked out from the send and
+        // the record's stamp.
+        let told = model.mailbox("a").unwrap().front().unwrap().clone();
+        assert_eq!(
+            told.id,
+            MessageId::derived("undelivered", &[sent.id.as_str()])
+        );
+        assert_eq!(told.from, crate::kernel::FLOW);
+        assert_eq!(told.message_type, graphreact_persistence::SEND_UNDELIVERED);
+        assert_eq!(told.payload["why"], "target_removed");
+        assert_eq!(told.payload["message_id"], sent.id.as_str());
+        assert_eq!(told.created_at_ms, 77);
+        assert_eq!(told.run_id, run);
+        assert_eq!(applied.delivered_to, vec!["a".to_owned()]);
+        // The word is an answer on the item that sent it, so that item
+        // keeps its seat, and the next brief still waits for one.
+        assert_eq!(model.seats("a").len(), 1);
+        assert_eq!(model.seats("a")[0].item, work.id);
+        assert_eq!(model.seats("a")[0].outstanding, 1);
+        assert_eq!(model.place_of(&next.id), Some(("a", Place::Queued)));
+        // What the reviewer had in hand is a dead letter. The send is not.
+        assert_eq!(model.dead_letters().len(), 1);
+        assert_eq!(model.dead_letters()[0].message_id, busy.id);
+        assert_eq!(model.run_status(&other), Some(RunStatus::Failed));
+        assert_eq!(model.undelivered().len(), 1);
+        assert_eq!(model.undelivered()[0].why, UndeliveredWhy::TargetRemoved);
+        assert!(model.undelivered()[0].told);
+
+        // Once the word is handled the seat is freed, the next brief
+        // takes it, and the run ends none the worse.
+        handle(&mut model, &told, Vec::new());
+        assert_eq!(model.seats("a").len(), 1);
+        assert_eq!(model.seats("a")[0].item, next.id);
+        assert_eq!(model.place_of(&next.id), Some(("a", Place::Ready)));
+        assert_eq!(model.run_status(&run), Some(RunStatus::Succeeded));
+    }
+
+    #[test]
+    fn word_of_a_dropped_send_is_for_the_node_that_sent_it_and_no_other() {
+        let (sender, structure) = sender_and_full_reviewer();
+        let mut model = Model::genesis(structure);
+        let (run, other) = (RunId::new(), RunId::new());
+        let busy = message(&other, "__ingress__", "r");
+        enqueue(&mut model, &busy);
+        let work = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &work);
+        let sent = message(&run, "a", "r");
+        handle(&mut model, &work, vec![sent.clone()]);
+
+        // The sender is removed. Its send goes on waiting, with no seat
+        // behind it any more.
+        let record = removal(&model, "a", 5);
+        model.apply(&record).unwrap();
+        let waiting: Vec<_> = model.waiting_sends().collect();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].message.id, sent.id);
+        assert_eq!(waiting[0].item, None);
+        assert_eq!(model.run_status(&run), Some(RunStatus::Running));
+
+        // Another node is added under the sender's id, and it takes
+        // word of undelivered sends too.
+        let added = change_record(&model, &Changeset::new().add_node(sender));
+        model
+            .apply(&RuntimeRecordV1::structure_changed(added))
+            .unwrap();
+
+        // Then the reviewer is removed. The new node sent nothing, and
+        // is told nothing: the send is lost, and its run has failed.
+        let record = removal(&model, "r", 9);
+        model.apply(&record).unwrap();
+        assert!(model.mailbox("a").is_none_or(VecDeque::is_empty));
+        assert!(model.seats("a").is_empty());
+        assert_eq!(model.undelivered().len(), 1);
+        assert_eq!(model.undelivered()[0].why, UndeliveredWhy::TargetRemoved);
+        assert!(!model.undelivered()[0].told);
+        let lost: Vec<_> = model
+            .dead_letters()
+            .iter()
+            .filter(|letter| letter.message_id == sent.id)
+            .collect();
+        assert_eq!(lost.len(), 1);
+        assert_eq!(model.run_status(&run), Some(RunStatus::Failed));
     }
 
     #[test]

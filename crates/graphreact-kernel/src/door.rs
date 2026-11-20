@@ -113,8 +113,11 @@ pub struct ChangeReceipt {
     pub version: u64,
     pub digest_before: DeploymentDigest,
     pub digest: DeploymentDigest,
-    /// Messages that were waiting for a node the change removed.
+    /// Messages that were for a node the change removed, and are lost.
     pub dead_lettered: Vec<MessageId>,
+    /// Sends that were still waiting to get into a removed node's queue,
+    /// and whose senders have been told they were not delivered.
+    pub undelivered: Vec<MessageId>,
     pub reverts: Option<u64>,
     /// Things the change newly allows that are probably not wanted.
     pub warnings: Vec<ValidationWarning>,
@@ -473,17 +476,26 @@ impl ChangeDoor {
         if asked_by.is_some_and(|pending| inner.model.is_stopped(&pending.run_id)) {
             return Err(ChangeError::RunStopped);
         }
-        // Mail for a node that is going away is dead-lettered by id,
-        // inside the change record: what it has in hand, what is queued,
-        // and sends still waiting to get into its queue. Nothing can add
-        // to these now: every node with an edge to a removed node is
-        // held too.
-        let dead_lettered: Vec<MessageId> = planned
+        // Mail for a node that is going away is dropped by id, inside
+        // the change record: what it has in hand, what is queued, and
+        // sends still waiting to get into its queue. Nothing can add to
+        // these now: every node with an edge to a removed node is held
+        // too.
+        let dropped: Vec<MessageId> = planned
             .removed_nodes
             .iter()
             .flat_map(|node| inner.model.mail_for(node))
             .map(|message| message.id.clone())
             .collect();
+        // A send that never got in is not lost if its sender can be
+        // told. The model works that out the same way when it applies
+        // the record, which lists every dropped message alike.
+        let (undelivered, dead_lettered): (Vec<MessageId>, Vec<MessageId>) =
+            dropped.iter().cloned().partition(|id| {
+                inner
+                    .model
+                    .sender_would_be_told(id, &planned.target, &planned.removed_nodes)
+            });
 
         // Store the new structure before the record that names it, so the
         // log never points at a bundle that is not there.
@@ -521,7 +533,7 @@ impl ChangeDoor {
                 author: submission.author.clone(),
                 reason: submission.reason.clone(),
                 reverts: submission.reverts,
-                dead_lettered: dead_lettered.clone(),
+                dead_lettered: dropped,
                 committed_at_ms: unix_time_ms(),
                 requested_by: submission.requester.clone(),
                 cause: asked_by.map(|pending| ChangeCause {
@@ -539,6 +551,7 @@ impl ChangeDoor {
             digest_before: planned.base_digest,
             digest: planned.target_digest,
             dead_lettered,
+            undelivered,
             reverts: submission.reverts,
             warnings: planned.warnings.clone(),
         })

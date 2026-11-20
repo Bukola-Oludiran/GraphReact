@@ -674,8 +674,13 @@ pub struct StructureChange {
     pub reason: String,
     /// The version this change takes back, if it is a revert.
     pub reverts: Option<u64>,
-    /// Messages that were waiting for a node this change removed. Their
-    /// bodies are already in the log; this lists them by id only.
+    /// Messages that were for a node this change removed: in its hand,
+    /// in its queue, or still waiting to get into its queue. Their
+    /// bodies are already in the log; this lists them by id only. All
+    /// are dropped. Those of the first two kinds are dead letters. The
+    /// sender of one of the third kind is told it was not delivered, if
+    /// the sender is still there and takes such word, and that word is
+    /// worked out from this record and is in no record of its own.
     pub dead_lettered: Vec<MessageId>,
     pub committed_at_ms: u64,
     /// Who asked. Set by the runtime.

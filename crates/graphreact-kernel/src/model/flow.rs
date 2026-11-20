@@ -8,9 +8,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use graphreact_persistence::{ChangeRequestId, DurableMessage, EffectId, MessageId, RunId};
+use graphreact_persistence::{
+    ChangeRequestId, DurableMessage, EffectId, MessageId, RunId, SEND_UNDELIVERED,
+};
 
 use super::{Applied, Model, ModelError};
+use crate::kernel::FLOW;
+use crate::structure::Structure;
 
 /// Where an undelivered message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +86,8 @@ pub enum UndeliveredWhy {
     RefusedFull,
     /// The send waited for room as long as it may.
     GaveUp,
+    /// The send was waiting for room at a node that a change removed.
+    TargetRemoved,
 }
 
 impl UndeliveredWhy {
@@ -91,7 +97,39 @@ impl UndeliveredWhy {
         match self {
             Self::RefusedFull => "refused_full",
             Self::GaveUp => "deadline",
+            Self::TargetRemoved => "target_removed",
         }
+    }
+}
+
+/// The message that tells a node one of its sends was not delivered. It
+/// travels on a system route, as an effect's result does.
+///
+/// Everything in it comes from the send and from `at_ms`, so whoever
+/// makes it makes the same message: the kernel when it writes it into a
+/// record, and the model when a change record drops a waiting send and
+/// carries no message of its own.
+pub(crate) fn told_of(message: &DurableMessage, why: UndeliveredWhy, at_ms: u64) -> DurableMessage {
+    DurableMessage {
+        // A send is refused, given up or dropped once, so its id gives
+        // this one's.
+        id: MessageId::derived("undelivered", &[message.id.as_str()]),
+        run_id: message.run_id.clone(),
+        attempt_id: message.attempt_id.clone(),
+        correlation_id: message.correlation_id.clone(),
+        from: FLOW.to_owned(),
+        to: message.from.clone(),
+        message_type: SEND_UNDELIVERED.to_owned(),
+        payload: serde_json::json!({
+            "message_id": message.id.as_str(),
+            "to": message.to,
+            "message_type": message.message_type,
+            "payload": message.payload,
+            "why": why.as_str(),
+        }),
+        ttl: 0,
+        created_at_ms: at_ms,
+        direct: false,
     }
 }
 
@@ -303,7 +341,8 @@ impl Model {
         &self.flow.passages
     }
 
-    /// Sends that were refused at once or given up, in log order.
+    /// Sends that were refused at once, given up, or dropped while they
+    /// waited because their target was removed, in log order.
     #[must_use]
     pub fn undelivered(&self) -> &[Undelivered] {
         &self.flow.undelivered
@@ -382,6 +421,45 @@ impl Model {
                     .flatten()
                     .map(|sent| &sent.message),
             )
+    }
+
+    /// Whether the sender of a message is told if a change drops it:
+    /// the message is a send still waiting to leave, its sender is
+    /// still there once the change has been made, and the sender's
+    /// contract takes such word.
+    ///
+    /// `after` is the structure the change leaves and `removed` the
+    /// nodes it removes. A node the change removes is not told, even
+    /// where the same change puts another node in its place under the
+    /// same id: the word would be for a node that never sent anything.
+    ///
+    /// The door asks this to say what a change will do, and the model
+    /// asks it when it applies the record, so the two cannot disagree.
+    #[must_use]
+    pub fn sender_would_be_told(
+        &self,
+        id: &MessageId,
+        after: &Structure,
+        removed: &BTreeSet<String>,
+    ) -> bool {
+        let Some((target, Place::WaitingToLeave)) = self.place_of(id) else {
+            return false;
+        };
+        let Some(sent) = self
+            .flow
+            .waiting
+            .get(target)
+            .and_then(|waiting| waiting.iter().find(|sent| sent.message.id == *id))
+        else {
+            return false;
+        };
+        // No item: the sender has gone since it sent this.
+        sent.item.is_some()
+            && !removed.contains(&sent.message.from)
+            && after
+                .nodes
+                .get(&sent.message.from)
+                .is_some_and(|node| node.contract.accepts.contains(SEND_UNDELIVERED))
     }
 
     /// Whether holding `item` would leave its node with every seat taken

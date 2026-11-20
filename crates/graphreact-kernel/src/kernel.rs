@@ -34,8 +34,8 @@ use crate::activation::{
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
 use crate::model::{
-    Applied, DeadLetter, ItemRef, Model, ModelError, NodeMeter, RefusedScoreEntry, RetiredMeter,
-    RunSteps, UndeliveredWhy, VersionEntry,
+    told_of, Applied, DeadLetter, ItemRef, Model, ModelError, NodeMeter, RefusedScoreEntry,
+    RetiredMeter, RunSteps, UndeliveredWhy, VersionEntry,
 };
 use crate::replay::{
     run_of, FollowReport, Outside, RecordedResult, Recording, RecordingError, ReplayError,
@@ -936,7 +936,7 @@ impl Shared {
             if goes_in {
                 *before += 1;
             } else if if_full == IfFull::Refuse {
-                let told = told_of(&message, UndeliveredWhy::RefusedFull);
+                let told = told_of(&message, UndeliveredWhy::RefusedFull, unix_time_ms());
                 sends.flow.undelivered.push(UndeliveredSend {
                     message,
                     told: Some(told),
@@ -1050,7 +1050,7 @@ impl Shared {
                 .nodes
                 .get(&sent.message.from)
                 .is_some_and(|node| node.contract.accepts.contains(SEND_UNDELIVERED));
-        let told = sender_can_be_told.then(|| told_of(&sent.message, UndeliveredWhy::GaveUp));
+        let told = sender_can_be_told.then(|| told_of(&sent.message, UndeliveredWhy::GaveUp, now));
         let (messages, taint) = if told.is_some() {
             (0, None)
         } else {
@@ -1675,31 +1675,6 @@ struct Sends {
     flow: ActivationFlow,
     /// How many of `emitted` will wait to leave.
     waiting: usize,
-}
-
-/// The message that tells a node one of its sends was not delivered. It
-/// travels on a system route, as an effect's result does.
-fn told_of(message: &DurableMessage, why: UndeliveredWhy) -> DurableMessage {
-    DurableMessage {
-        // A send is given up or refused once, so its id gives this one's.
-        id: MessageId::derived("undelivered", &[message.id.as_str()]),
-        run_id: message.run_id.clone(),
-        attempt_id: message.attempt_id.clone(),
-        correlation_id: message.correlation_id.clone(),
-        from: FLOW.to_owned(),
-        to: message.from.clone(),
-        message_type: SEND_UNDELIVERED.to_owned(),
-        payload: serde_json::json!({
-            "message_id": message.id.as_str(),
-            "to": message.to,
-            "message_type": message.message_type,
-            "payload": message.payload,
-            "why": why.as_str(),
-        }),
-        ttl: 0,
-        created_at_ms: unix_time_ms(),
-        direct: false,
-    }
 }
 
 /// Watch the clock for what falls due: a send that has waited as long as

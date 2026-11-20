@@ -6,8 +6,9 @@ mod support;
 use std::time::Duration;
 
 use graphreact_kernel::{
-    ActivationCtx, Changeset, Contract, EdgeSpec, HandlerError, IfFull, Incoming, Kernel,
-    KernelConfig, Place, SendDenied, SendError, Structure, Submission,
+    read_model, ActivationCtx, Changeset, Contract, EdgeSpec, HandlerError, IfFull, Incoming,
+    Kernel, KernelConfig, Model, Place, SendDenied, SendError, Structure, Submission,
+    UndeliveredWhy,
 };
 use graphreact_persistence::{RunId, RunStatus, RuntimeRecordV1, WhenFull, SEND_UNDELIVERED};
 use serde_json::{json, Value};
@@ -386,14 +387,47 @@ fn a_node_that_cannot_be_told_cannot_ask_to_be_refused_and_its_lost_send_fails_t
     assert!(kernel.wait_idle(PATIENCE));
 }
 
+/// The change records of a log, in order.
+fn changes(kernel: &Kernel) -> Vec<graphreact_persistence::StructureChange> {
+    kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::StructureChanged(change) => Some(*change),
+            _ => None,
+        })
+        .collect()
+}
+
+fn undelivered_of(model: &Model) -> Vec<(String, UndeliveredWhy, bool)> {
+    model
+        .undelivered()
+        .iter()
+        .map(|lost| {
+            (
+                lost.message.payload["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                lost.why,
+                lost.told,
+            )
+        })
+        .collect()
+}
+
 #[test]
-fn a_send_waiting_for_a_node_that_is_removed_is_dead_lettered_and_its_sender_freed() {
-    let bench = start((1, 100), (1, 0));
+fn the_sender_of_a_send_waiting_for_a_node_that_is_removed_is_told_as_for_a_send_given_up() {
+    // The reviewer has one seat and room for one draft to wait.
+    let bench = start((1, 100), (1, 1));
     let (kernel, desk) = (&bench.kernel, &bench.desk);
-    named(kernel, "d1");
+    let in_hand = named(kernel, "d1");
     assert!(desk.wait_asked("d1"));
-    let run = named(kernel, "d2");
-    assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
+    let queued = named(kernel, "d2");
+    assert!(eventually(|| queue_of(kernel, "reviewer") == ["d2"]));
+    let run = named(kernel, "d3");
+    assert!(eventually(|| waiting_to_leave(kernel) == ["d3"]));
     assert_eq!(seats_of(kernel, "builder"), 1);
 
     let receipt = kernel
@@ -404,12 +438,194 @@ fn a_send_waiting_for_a_node_that_is_removed_is_dead_lettered_and_its_sender_fre
             "take the reviewer out",
         ))
         .unwrap();
-    // The draft that never got in is listed in the change record.
+    // The draft in the reviewer's queue is lost with the reviewer. The
+    // one that never got in is not: its sender is told. Dropping the
+    // queued draft made no room for it at a node that was going.
     assert_eq!(receipt.dead_lettered.len(), 1);
+    assert_eq!(receipt.undelivered.len(), 1);
     assert_eq!(waiting_to_leave(kernel), Vec::<String>::new());
-    assert_eq!(seats_of(kernel, "builder"), 0);
+
+    // The builder is told as it is of a send given up: by the same type,
+    // from the same place, with the draft itself and why.
+    assert!(eventually(
+        || noted(kernel, "builder", "undelivered").len() == 1
+    ));
+    let told = noted(kernel, "builder", "undelivered").remove(0);
+    assert_eq!(told["why"], "target_removed");
+    assert_eq!(told["to"], "reviewer");
+    assert_eq!(told["message_type"], "draft");
+    assert_eq!(told["payload"]["name"], "d3");
+    assert_eq!(told["message_id"], receipt.undelivered[0].as_str());
+    // Its seat is freed once it has handled the word, and its run is
+    // none the worse. The run whose draft was queued has failed.
+    assert!(eventually(|| seats_of(kernel, "builder") == 0));
+    assert!(kernel.wait_until(PATIENCE, |model| model.run_status(&run)
+        == Some(RunStatus::Succeeded)));
+    assert_eq!(kernel.run_status(&queued), Some(RunStatus::Failed));
+
+    // It is all by the one change record, which lists both drafts by id
+    // and alike. Nothing was given up, and the word is in no record.
+    let change = changes(kernel).remove(0);
+    assert_eq!(change.dead_lettered.len(), 2);
+    assert!(change.dead_lettered.contains(&receipt.dead_lettered[0]));
+    assert!(change.dead_lettered.contains(&receipt.undelivered[0]));
+    let log = kernel.log().unwrap();
+    assert!(!log
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::SendGivenUp { .. })));
+    let handled = log
+        .iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit)
+                if commit.run_id == run
+                    && commit
+                        .state_writes
+                        .iter()
+                        .any(|write| write.key == "undelivered") =>
+            {
+                Some(commit.input_message_id.clone())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let bodies_in_the_log = serde_json::to_string(
+        &log.iter()
+            .filter_map(|record| match record {
+                RuntimeRecordV1::ActivationCommitted(commit) => Some(
+                    commit
+                        .emitted_messages
+                        .iter()
+                        .map(|message| message.id.to_string())
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    assert!(!bodies_in_the_log.contains(handled.as_str()));
+
+    let live = {
+        let mut seen = Vec::new();
+        kernel.wait_until(Duration::ZERO, |model| {
+            seen = undelivered_of(model);
+            true
+        });
+        seen
+    };
+    assert_eq!(
+        live,
+        [("d3".to_owned(), UndeliveredWhy::TargetRemoved, true)]
+    );
+    // The reviewer's call is still out at the desk. Its answer is for a
+    // node that is gone. That and the queued draft are the dead letters.
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+    let dead = kernel.dead_letters();
+    assert_eq!(dead.len(), 2);
+    assert_eq!(dead[0].message_id, receipt.dead_lettered[0]);
+    assert_eq!(dead[0].run_id, queued);
+    assert_eq!(dead[1].run_id, in_hand);
+    assert_eq!(kernel.run_status(&in_hand), Some(RunStatus::Failed));
+
+    // Read from the log alone, the store says the same: the word to the
+    // builder is worked out again from the change record.
+    let folded = read_model(bench._dir.path()).unwrap();
+    assert_eq!(undelivered_of(&folded), live);
+    assert_eq!(folded.run_status(&run), Some(RunStatus::Succeeded));
+    assert_eq!(folded.dead_letters(), dead.as_slice());
+    assert_eq!(
+        folded.node_state("builder").get("undelivered"),
+        Some(&json!([told]))
+    );
+    assert!(folded.seats("builder").is_empty());
+}
+
+#[test]
+fn a_sender_that_cannot_be_told_loses_its_waiting_send_when_the_target_is_removed() {
+    // The kernel's deadline is far off: nothing here is given up.
+    let bench = deaf_bench(Duration::from_secs(600));
+    let (kernel, desk) = (&bench.kernel, &bench.desk);
+    named(kernel, "d1");
+    assert!(desk.wait_asked("d1"));
+    let run = named(kernel, "d2");
+    assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
+
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().remove_node("reviewer"),
+            "test",
+            "take the reviewer out",
+        ))
+        .unwrap();
+    // The builder's contract takes no word of an undelivered send, so
+    // the draft is lost with the reviewer's other mail.
+    assert_eq!(receipt.undelivered, Vec::new());
+    assert_eq!(receipt.dead_lettered.len(), 1);
+    assert!(kernel.wait_until(PATIENCE, |model| model.run_status(&run)
+        == Some(RunStatus::Failed)));
+    assert!(eventually(|| seats_of(kernel, "builder") == 0));
+    let dead = kernel.dead_letters();
+    let lost: Vec<_> = dead.iter().filter(|letter| letter.run_id == run).collect();
+    assert_eq!(lost.len(), 1);
+    assert!(lost[0].reason.contains("node removed in version 2"));
+    let mut undelivered = Vec::new();
+    kernel.wait_until(Duration::ZERO, |model| {
+        undelivered = undelivered_of(model);
+        true
+    });
+    assert_eq!(
+        undelivered,
+        [("d2".to_owned(), UndeliveredWhy::TargetRemoved, false)]
+    );
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+}
+
+#[test]
+fn a_node_put_in_the_senders_place_by_the_same_change_is_not_told() {
+    let bench = start((1, 100), (1, 0));
+    let (kernel, desk) = (&bench.kernel, &bench.desk);
+    named(kernel, "d1");
+    assert!(desk.wait_asked("d1"));
+    let run = named(kernel, "d2");
+    assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
+
+    // One change takes the reviewer out and puts a new builder in the
+    // old one's place, under the same id.
+    let components = support::bench();
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new()
+                .remove_node("reviewer")
+                .remove_node("builder")
+                .add_node(components.node("builder", "Builder").unwrap()),
+            "test",
+            "a new builder and no reviewer",
+        ))
+        .unwrap();
+    // The new builder takes such word, but it sent nothing. The draft
+    // is lost, and its run has failed.
+    assert_eq!(receipt.undelivered, Vec::new());
     assert!(kernel.wait_until(PATIENCE, |model| model.run_status(&run)
         == Some(RunStatus::Failed)));
     desk.answer_everyone();
     assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(
+        noted(kernel, "builder", "undelivered"),
+        Vec::<Value>::new(),
+        "the new builder was told nothing"
+    );
+    assert_eq!(kernel.mailbox_len("builder"), 0);
+    let mut undelivered = Vec::new();
+    kernel.wait_until(Duration::ZERO, |model| {
+        undelivered = undelivered_of(model);
+        true
+    });
+    assert_eq!(
+        undelivered,
+        [("d2".to_owned(), UndeliveredWhy::TargetRemoved, false)]
+    );
 }
