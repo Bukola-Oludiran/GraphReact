@@ -562,6 +562,8 @@ fn test_6_a_run_that_changed_its_own_structure_is_scored_under_both_digests() {
                     "plan" => {
                         ctx.request_change(ChangeAsk {
                             changeset: Changeset::new().add_node(NodeSpec {
+                                capacity: graphreact_kernel::DEFAULT_CAPACITY,
+                                queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
                                 id: "helper".into(),
                                 component: "Helper".into(),
                                 version: "1".into(),

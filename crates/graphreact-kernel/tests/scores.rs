@@ -49,6 +49,8 @@ fn bench(slot: KernelSlot) -> Components {
                     "plan" => {
                         ctx.request_change(ChangeAsk {
                             changeset: Changeset::new().add_node(graphreact_kernel::NodeSpec {
+                                capacity: graphreact_kernel::DEFAULT_CAPACITY,
+                                queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
                                 id: "helper".into(),
                                 component: "Helper".into(),
                                 version: "1".into(),

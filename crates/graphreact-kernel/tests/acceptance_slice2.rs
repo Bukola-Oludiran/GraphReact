@@ -51,6 +51,8 @@ fn reviewer_contract() -> Contract {
 /// no funder; the kernel sets it.
 fn reviewer(budget: u64) -> NodeSpec {
     NodeSpec {
+        capacity: graphreact_kernel::DEFAULT_CAPACITY,
+        queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
         id: "reviewer".into(),
         component: "Reviewer".into(),
         version: "1".into(),
@@ -386,6 +388,8 @@ fn d_a_node_that_keeps_asking_for_nodes_stops_at_its_budget() {
                 let made = bump(ctx, "asked");
                 ctx.request_change(ChangeAsk {
                     changeset: Changeset::new().add_node(NodeSpec {
+                        capacity: graphreact_kernel::DEFAULT_CAPACITY,
+                        queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
                         id: format!("leaf-{made}"),
                         component: "Leaf".into(),
                         version: "1".into(),
@@ -525,6 +529,8 @@ fn managers() -> Components {
             let leaf = format!("{}-leaf", ctx.node_id());
             let changeset = match message.message_type.as_str() {
                 "add-leaf" => Changeset::new().add_node(NodeSpec {
+                    capacity: graphreact_kernel::DEFAULT_CAPACITY,
+                    queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
                     id: leaf,
                     component: "Manager".into(),
                     version: "1".into(),

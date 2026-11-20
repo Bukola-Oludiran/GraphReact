@@ -307,3 +307,70 @@ fn balances_come_back_from_the_log_after_a_restart() {
     assert_eq!(recovered.balances(), before);
     log_and_structure_agree(&recovered);
 }
+
+#[test]
+fn more_seats_are_a_new_version_charged_to_the_funder_and_refused_when_it_cannot_pay() {
+    // top has 10 and has paid 4 for mid and 3 for side.
+    let (dir, kernel, components) = start(10);
+    assert_eq!(kernel.balance("top"), Some(3));
+
+    let version = submit(&kernel, Changeset::new().set_capacity("mid", 3)).unwrap();
+    assert_eq!(version, 2, "more seats are a new version");
+    assert_eq!(kernel.structure().nodes["mid"].capacity, 3);
+    assert_eq!(
+        kernel.balance("top"),
+        Some(1),
+        "two seats cost top two units"
+    );
+    assert_eq!(
+        kernel.balance("mid"),
+        Some(2),
+        "mid's own budget is untouched"
+    );
+    let change = changes(&kernel).pop().unwrap();
+    assert_eq!(change.charges.len(), 1);
+    assert_eq!(change.charges[0].account, Party::Node("top".into()));
+    assert_eq!(change.charges[0].delta, -2);
+    assert_eq!(change.charges[0].kind, BudgetEntryKind::CapacityChanged);
+
+    // Two more would cost top 2. It has 1.
+    let records_before = kernel.log().unwrap().len();
+    let refused = submit(&kernel, Changeset::new().set_capacity("mid", 5));
+    let Err(ChangeError::Rejected(errors)) = refused else {
+        panic!("expected the raise to be rejected, got {refused:?}");
+    };
+    assert_eq!(
+        errors,
+        vec![PlanError::Invalid(ValidationError::CannotPay {
+            node: "top".into(),
+            short_by: 1
+        })]
+    );
+    assert_eq!(kernel.version(), 2);
+    assert_eq!(kernel.log().unwrap().len(), records_before);
+
+    // Giving a seat up returns its unit, and taking the raise back
+    // returns the rest.
+    submit(&kernel, Changeset::new().set_capacity("mid", 2)).unwrap();
+    assert_eq!(kernel.balance("top"), Some(2));
+    kernel
+        .door()
+        .revert(2, "test", "take the seats back")
+        .unwrap();
+    assert_eq!(kernel.structure().nodes["mid"].capacity, 1);
+    assert_eq!(kernel.balance("top"), Some(3));
+    log_and_structure_agree(&kernel);
+
+    // The balances come back from the log.
+    let before = kernel.balances();
+    kernel.shutdown();
+    let recovered = Kernel::recover(
+        &KernelConfig::new(dir.path()),
+        components,
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    assert_eq!(recovered.balances(), before);
+    assert_eq!(recovered.structure().nodes["mid"].capacity, 1);
+    log_and_structure_agree(&recovered);
+}

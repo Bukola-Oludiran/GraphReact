@@ -723,6 +723,8 @@ fn planning() -> Components {
                 match message.message_type.as_str() {
                     "plan" => {
                         let notebook = graphreact_kernel::NodeSpec {
+                            capacity: graphreact_kernel::DEFAULT_CAPACITY,
+                            queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
                             id: "notebook".into(),
                             component: "Notebook".into(),
                             version: "1".into(),

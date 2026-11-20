@@ -18,8 +18,23 @@ const BUNDLE_KIND: &str = "graphreact-kernel/structure";
 /// an edge carries, and consent in the contract. Format 3 lets accept by
 /// rule name a list of components where it named one. All of it is in the
 /// digest, and a bundle in an earlier format is refused. Format 4 added a
-/// node's component version and whether it is a judge.
-const BUNDLE_FORMAT_VERSION: u64 = 4;
+/// node's component version and whether it is a judge. Format 5 added a
+/// node's capacity and the limit on its queue.
+const BUNDLE_FORMAT_VERSION: u64 = 5;
+
+/// How many work messages a node may have in hand unless its structure
+/// says otherwise.
+pub const DEFAULT_CAPACITY: u32 = 1;
+
+/// How many messages may wait in a node's queue unless its structure
+/// says otherwise.
+///
+/// A guess, like the cap on steps. A burst the host sends in a loop
+/// should not be refused by a node that is keeping up, and a node this
+/// far behind is plainly behind: at a second an item it is over a minute
+/// and a half of backlog, and at thirty seconds a model call it is fifty
+/// minutes. A structure whose nodes make model calls should set less.
+pub const DEFAULT_QUEUE_LIMIT: u32 = 100;
 
 /// The version a component has when it is registered without one.
 pub const DEFAULT_COMPONENT_VERSION: &str = "1";
@@ -201,6 +216,11 @@ pub struct NodeSpec {
     /// The structure budget the node starts with: how many units it may
     /// spend on nodes of its own.
     pub budget: u64,
+    /// How many work messages the node may have in hand at once: its
+    /// seats. Each seat costs the node's funder one unit.
+    pub capacity: u32,
+    /// How many messages may wait in the node's queue for a seat.
+    pub queue_limit: u32,
 }
 
 impl NodeSpec {
@@ -213,6 +233,18 @@ impl NodeSpec {
     #[must_use]
     pub fn with_budget(mut self, budget: u64) -> Self {
         self.budget = budget;
+        self
+    }
+
+    #[must_use]
+    pub fn with_capacity(mut self, capacity: u32) -> Self {
+        self.capacity = capacity;
+        self
+    }
+
+    #[must_use]
+    pub fn with_queue_limit(mut self, limit: u32) -> Self {
+        self.queue_limit = limit;
         self
     }
 }
@@ -313,6 +345,8 @@ pub enum ValidationError {
     FunderCycle { node: String },
     #[error("node `{node}` cannot pay for the nodes it funds: it is short by {short_by}")]
     CannotPay { node: String, short_by: u64 },
+    #[error("node `{node}` has no seats: a node needs a capacity of at least one")]
+    NoSeats { node: String },
     #[error(
         "edge {source_id} -> {target} ({kind}) leads from a judge to a node that is not a judge"
     )]
@@ -408,6 +442,8 @@ impl Structure {
             structure.nodes.insert(
                 node.id.clone(),
                 NodeSpec {
+                    capacity: crate::structure::DEFAULT_CAPACITY,
+                    queue_limit: crate::structure::DEFAULT_QUEUE_LIMIT,
                     id: node.id.clone(),
                     component: node.component.clone(),
                     version: declared.version.clone(),
@@ -519,11 +555,11 @@ impl Structure {
             .map_err(|error| StructureError::NotAStructure(error.to_string()))
     }
 
-    /// What a node costs its funder: one unit for being alive, plus the
-    /// budget it starts with.
+    /// What a node costs its funder: one unit for each of its seats, plus
+    /// the budget it starts with.
     #[must_use]
     pub fn cost(node: &NodeSpec) -> u64 {
-        node.budget.saturating_add(1)
+        node.budget.saturating_add(u64::from(node.capacity))
     }
 
     /// The nodes `funder` paid for directly.
@@ -773,6 +809,12 @@ impl Structure {
 
     fn validate_funding(&self, errors: &mut Vec<ValidationError>) {
         for node in self.nodes.values() {
+            // A node with no seat could never take work.
+            if node.capacity == 0 {
+                errors.push(ValidationError::NoSeats {
+                    node: node.id.clone(),
+                });
+            }
             if let Some(funder) = &node.funder {
                 if !self.nodes.contains_key(funder) {
                     errors.push(ValidationError::UnknownFunder {
@@ -834,6 +876,8 @@ pub(crate) mod fixtures {
 
     pub fn node(id: &str, component: &str, contract: Contract) -> NodeSpec {
         NodeSpec {
+            capacity: crate::structure::DEFAULT_CAPACITY,
+            queue_limit: crate::structure::DEFAULT_QUEUE_LIMIT,
             id: id.into(),
             component: component.into(),
             version: "1".into(),

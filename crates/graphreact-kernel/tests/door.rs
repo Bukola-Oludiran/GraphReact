@@ -681,6 +681,8 @@ type LeakedDoor = Arc<std::sync::Mutex<Option<graphreact_kernel::ChangeDoor>>>;
 
 fn spare_node() -> graphreact_kernel::NodeSpec {
     graphreact_kernel::NodeSpec {
+        capacity: graphreact_kernel::DEFAULT_CAPACITY,
+        queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
         id: "spare".into(),
         component: "Quiet".into(),
         version: "1".into(),

@@ -26,6 +26,8 @@ fn hire(lead: &str) -> Changeset {
     let id = format!("reviewer-of-{lead}");
     Changeset::new()
         .add_node(NodeSpec {
+            capacity: graphreact_kernel::DEFAULT_CAPACITY,
+            queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
             id: id.clone(),
             component: "Reviewer".into(),
             version: "1".into(),
@@ -42,6 +44,8 @@ fn hire(lead: &str) -> Changeset {
 /// An assistant of the lead's own, connected to nothing.
 fn hire_assistant(lead: &str) -> Changeset {
     Changeset::new().add_node(NodeSpec {
+        capacity: graphreact_kernel::DEFAULT_CAPACITY,
+        queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
         id: format!("assistant-of-{lead}"),
         component: "Assistant".into(),
         version: "1".into(),
@@ -159,6 +163,8 @@ fn components(shipper_gate: Gate) -> Components {
                     // it, as two requests. The second builds on the first.
                     "plan" => {
                         ctx.request_change(ask(Changeset::new().add_node(NodeSpec {
+                            capacity: graphreact_kernel::DEFAULT_CAPACITY,
+                            queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
                             id: "notebook".into(),
                             component: "Notebook".into(),
                             version: "1".into(),
@@ -343,6 +349,8 @@ fn a_request_is_not_stale_when_what_changed_is_unrelated() {
 
     // The host adds an unrelated node. Version 2.
     let spare = NodeSpec {
+        capacity: graphreact_kernel::DEFAULT_CAPACITY,
+        queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
         id: "spare".into(),
         component: "Assistant".into(),
         version: "1".into(),

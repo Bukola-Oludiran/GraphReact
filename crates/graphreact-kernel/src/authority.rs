@@ -144,6 +144,35 @@ pub fn authorize(
                     )));
                 }
             }
+            Op::SetCapacity { id, capacity } => {
+                // More seats are charged to the node's funder. Every
+                // other charge falls on whoever asked, so a node may not
+                // ask for more seats for itself: its own authority over
+                // itself does not count for a raise. Its funder, anything
+                // above that, and the host may. Fewer seats cost nobody
+                // anything, and ordinary authority is enough.
+                let raises = base
+                    .nodes
+                    .get(id)
+                    .is_some_and(|node| *capacity > node.capacity);
+                let asks_for_itself = matches!(requester, Party::Node(asker) if asker == id);
+                if !base.has_authority(requester, id) {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over `{id}` and cannot change its seats"
+                    )));
+                } else if raises && asks_for_itself {
+                    refusals.push(no_authority(format!(
+                        "`{id}` cannot give itself more seats: they are charged to its funder, so its funder, anything above it, or the host must ask"
+                    )));
+                }
+            }
+            Op::SetQueueLimit { id, .. } => {
+                if !base.has_authority(requester, id) {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over `{id}` and cannot change its queue limit"
+                    )));
+                }
+            }
             Op::RemoveEdge { edge } => {
                 // Authority over either end is enough. Each end has it
                 // over itself.
@@ -561,5 +590,51 @@ mod tests {
         let refused = authorize(&base, &direct, &node_party("top"), false).unwrap_err();
         assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
         assert!(authorize(&base, &direct, &Party::Host, false).is_ok());
+    }
+
+    #[test]
+    fn more_seats_must_be_asked_for_by_someone_above_the_node() {
+        let base = funded_tree(10);
+        let raise = plan(&base, 1, &Changeset::new().set_capacity("mid", 2));
+        assert_eq!(raise.errors, Vec::new());
+        // The seats are charged to top, so top may ask, and so may the host.
+        assert!(authorize(&base, &raise, &node_party("top"), false).is_ok());
+        assert!(authorize(&base, &raise, &Party::Host, false).is_ok());
+        // mid has authority over itself, but not to spend top's budget.
+        let refused = authorize(&base, &raise, &node_party("mid"), false).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+        assert!(refused[0].detail.contains("cannot give itself more seats"));
+        // A node with no authority over mid at all.
+        assert_eq!(
+            kinds(authorize(&base, &raise, &node_party("side"), false)),
+            vec![RefusalKind::NoAuthority]
+        );
+        // Further up counts too: top funded mid, which funded leaf.
+        let deep = plan(&base, 1, &Changeset::new().set_capacity("leaf", 2));
+        assert!(authorize(&base, &deep, &node_party("top"), false).is_ok());
+        assert!(authorize(&base, &deep, &node_party("mid"), false).is_ok());
+        assert!(authorize(&base, &deep, &node_party("leaf"), false).is_err());
+    }
+
+    #[test]
+    fn fewer_seats_and_a_queue_limit_need_ordinary_authority() {
+        let wide = Structure::new()
+            .with_node(plain("top").with_budget(10))
+            .with_node(plain("mid").funded_by("top").with_capacity(3))
+            .with_node(plain("side").funded_by("top"));
+        // Giving seats up returns units to the funder, so the node may.
+        let lower = plan(&wide, 1, &Changeset::new().set_capacity("mid", 1));
+        assert_eq!(lower.errors, Vec::new());
+        assert!(authorize(&wide, &lower, &node_party("mid"), false).is_ok());
+        assert!(authorize(&wide, &lower, &node_party("top"), false).is_ok());
+        assert!(authorize(&wide, &lower, &node_party("side"), false).is_err());
+        // A queue limit costs nothing.
+        let queue = plan(&wide, 1, &Changeset::new().set_queue_limit("mid", 5));
+        assert!(authorize(&wide, &queue, &node_party("mid"), false).is_ok());
+        assert!(authorize(&wide, &queue, &node_party("top"), false).is_ok());
+        assert_eq!(
+            kinds(authorize(&wide, &queue, &node_party("side"), false)),
+            vec![RefusalKind::NoAuthority]
+        );
     }
 }

@@ -1233,7 +1233,8 @@ impl Model {
                     (1, id.as_str())
                 }
                 Op::ChangeFunder { id, .. } => (2, id.as_str()),
-                Op::AddEdge { .. } | Op::RemoveEdge { .. } => continue,
+                Op::SetCapacity { id, .. } => (1, id.as_str()),
+                Op::AddEdge { .. } | Op::RemoveEdge { .. } | Op::SetQueueLimit { .. } => continue,
             };
             for _ in 0..count {
                 let entry = entries.next().ok_or_else(|| mismatch(about))?;

@@ -22,6 +22,8 @@ fn helper_contract() -> Contract {
 /// A helper as a request would describe it. No funder: the kernel sets it.
 fn helper(id: &str, budget: u64) -> NodeSpec {
     NodeSpec {
+        capacity: graphreact_kernel::DEFAULT_CAPACITY,
+        queue_limit: graphreact_kernel::DEFAULT_QUEUE_LIMIT,
         id: id.to_owned(),
         component: "Helper".to_owned(),
         version: "1".into(),

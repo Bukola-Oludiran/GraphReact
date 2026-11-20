@@ -53,5 +53,6 @@ pub use replay::{
 };
 pub use structure::{
     Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError,
-    ValidationError, ValidationWarning, DEFAULT_COMPONENT_VERSION,
+    ValidationError, ValidationWarning, DEFAULT_CAPACITY, DEFAULT_COMPONENT_VERSION,
+    DEFAULT_QUEUE_LIMIT,
 };

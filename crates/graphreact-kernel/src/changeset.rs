@@ -59,6 +59,19 @@ pub enum Op {
         id: String,
         funder: Option<String>,
     },
+    /// Give a node more seats or fewer. Its funder pays a unit for each
+    /// seat added and gets one back for each given up. The node keeps
+    /// its mail and its state, and nothing it has in hand is put out.
+    SetCapacity {
+        id: String,
+        capacity: u32,
+    },
+    /// Change how many messages may wait in a node's queue. It costs
+    /// nothing, and nothing already waiting is put out.
+    SetQueueLimit {
+        id: String,
+        limit: u32,
+    },
 }
 
 /// A set of operations submitted as one change. Order does not matter;
@@ -122,11 +135,33 @@ impl Changeset {
         self
     }
 
+    /// Give a node this many seats.
+    #[must_use]
+    pub fn set_capacity(mut self, id: impl Into<String>, capacity: u32) -> Self {
+        self.ops.push(Op::SetCapacity {
+            id: id.into(),
+            capacity,
+        });
+        self
+    }
+
+    /// Let this many messages wait in a node's queue.
+    #[must_use]
+    pub fn set_queue_limit(mut self, id: impl Into<String>, limit: u32) -> Self {
+        self.ops.push(Op::SetQueueLimit {
+            id: id.into(),
+            limit,
+        });
+        self
+    }
+
     /// The changeset that turns `from` into `to`.
     ///
-    /// A node whose funder alone differs is moved. A node that differs in
-    /// any other way is removed and added again, which loses its mail and
-    /// state; the nodes it funds are handed over and then moved back.
+    /// A node that differs only in its funder, its seats or its queue
+    /// limit is moved or resized, and keeps its mail and state. A node
+    /// that differs in any other way is removed and added again, which
+    /// loses both; the nodes it funds are handed over and then moved
+    /// back.
     #[must_use]
     pub fn between(from: &Structure, to: &Structure) -> Self {
         let mut changeset = Self::new();
@@ -134,11 +169,25 @@ impl Changeset {
         for (id, node) in &from.nodes {
             match to.nodes.get(id) {
                 Some(same) if same == node => {}
-                Some(moved) if only_funder_differs(node, moved) => {
-                    changeset.ops.push(Op::ChangeFunder {
-                        id: id.clone(),
-                        funder: moved.funder.clone(),
-                    });
+                Some(kept) if same_node_resized_or_moved(node, kept) => {
+                    if kept.funder != node.funder {
+                        changeset.ops.push(Op::ChangeFunder {
+                            id: id.clone(),
+                            funder: kept.funder.clone(),
+                        });
+                    }
+                    if kept.capacity != node.capacity {
+                        changeset.ops.push(Op::SetCapacity {
+                            id: id.clone(),
+                            capacity: kept.capacity,
+                        });
+                    }
+                    if kept.queue_limit != node.queue_limit {
+                        changeset.ops.push(Op::SetQueueLimit {
+                            id: id.clone(),
+                            limit: kept.queue_limit,
+                        });
+                    }
                 }
                 Some(_) => {
                     replaced.insert(id.as_str());
@@ -190,9 +239,11 @@ impl Changeset {
     }
 }
 
-fn only_funder_differs(a: &NodeSpec, b: &NodeSpec) -> bool {
-    a.funder != b.funder
-        && a.component == b.component
+/// Whether two specs are one node whose funder, seats or queue limit
+/// changed, and nothing else: what the operations that keep a node's
+/// mail and state can do.
+fn same_node_resized_or_moved(a: &NodeSpec, b: &NodeSpec) -> bool {
+    a.component == b.component
         && a.version == b.version
         && a.judge == b.judge
         && a.contract == b.contract
@@ -204,6 +255,10 @@ fn only_funder_differs(a: &NodeSpec, b: &NodeSpec) -> bool {
 pub enum PlanError {
     #[error("the changeset changes nothing")]
     Empty,
+    #[error("node `{0}` already has that many seats")]
+    CapacityUnchanged(String),
+    #[error("node `{0}` already has that queue limit")]
+    QueueLimitUnchanged(String),
     #[error("node `{0}` already exists")]
     NodeExists(String),
     #[error("node `{0}` does not exist")]
@@ -255,7 +310,10 @@ impl Touched {
                 Op::AddNode { node } => {
                     touched.nodes.insert(node.id.clone());
                 }
-                Op::RemoveNode { id, .. } | Op::ChangeFunder { id, .. } => {
+                Op::RemoveNode { id, .. }
+                | Op::ChangeFunder { id, .. }
+                | Op::SetCapacity { id, .. }
+                | Op::SetQueueLimit { id, .. } => {
                     touched.nodes.insert(id.clone());
                 }
                 Op::AddEdge { edge } | Op::RemoveEdge { edge } => {
@@ -402,6 +460,49 @@ fn apply_one(structure: &mut Structure, op: &Op) -> Result<Done, PlanError> {
                         BudgetEntryKind::FunderChanged,
                     ),
                 ],
+            })
+        }
+        Op::SetCapacity { id, capacity } => {
+            let Some(node) = structure.nodes.get_mut(id) else {
+                return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            if node.capacity == *capacity {
+                return Err(PlanError::CapacityUnchanged(id.clone()));
+            }
+            let before = node.capacity;
+            node.capacity = *capacity;
+            // A seat is a unit. The funder pays for each one added and
+            // gets one back for each given up.
+            let price = i64::from(*capacity) - i64::from(before);
+            let funder = node.funder.clone();
+            Ok(Done {
+                inverse: Op::SetCapacity {
+                    id: id.clone(),
+                    capacity: before,
+                },
+                charges: vec![entry(
+                    funder.as_ref(),
+                    -price,
+                    id,
+                    BudgetEntryKind::CapacityChanged,
+                )],
+            })
+        }
+        Op::SetQueueLimit { id, limit } => {
+            let Some(node) = structure.nodes.get_mut(id) else {
+                return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            if node.queue_limit == *limit {
+                return Err(PlanError::QueueLimitUnchanged(id.clone()));
+            }
+            let before = node.queue_limit;
+            node.queue_limit = *limit;
+            Ok(Done {
+                inverse: Op::SetQueueLimit {
+                    id: id.clone(),
+                    limit: before,
+                },
+                charges: Vec::new(),
             })
         }
         Op::RemoveNode { id, .. } => {
@@ -632,6 +733,8 @@ fn order(base: &Structure, ops: &mut [Op]) {
         }
         Op::RemoveNode { id, .. } => (2, usize::MAX - depth_in_base(id)),
         Op::AddNode { node } => (3, depth_among_added(&node.id)),
+        // A node is resized where it stands, once every node is in place.
+        Op::SetCapacity { .. } | Op::SetQueueLimit { .. } => (4, 1),
         Op::AddEdge { .. } => (5, 0),
     });
 }
@@ -664,6 +767,11 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
                     Op::RemoveNode { id, .. } => {
                         touched.insert(id.clone());
                         removed_nodes.insert(id.clone());
+                    }
+                    // Its seats or its queue change, so the node is held
+                    // while they do.
+                    Op::SetCapacity { id, .. } | Op::SetQueueLimit { id, .. } => {
+                        touched.insert(id.clone());
                     }
                     // Who funds a node does not affect its mail, so a
                     // move holds nothing.
@@ -731,6 +839,8 @@ mod tests {
                 Op::ChangeFunder { id, funder } => {
                     format!("move {id} to {}", funder.as_deref().unwrap_or("host"))
                 }
+                Op::SetCapacity { id, capacity } => format!("seat {id} {capacity}"),
+                Op::SetQueueLimit { id, limit } => format!("queue {id} {limit}"),
             })
             .collect()
     }
@@ -1013,6 +1123,132 @@ mod tests {
         assert_eq!(hosted.errors, Vec::new());
         assert_eq!(hosted.charges[0].account, Party::Host);
         assert_eq!(hosted.charges[0].delta, -1_001);
+    }
+
+    #[test]
+    fn a_seat_is_a_unit_its_funder_pays_for_and_gets_back() {
+        // top has 10 and has paid 4 for mid and 3 for side.
+        let base = funded_tree(10);
+        assert_eq!(base.balance("top"), Some(3));
+
+        // Two more seats for mid cost top two units.
+        let raised = plan(&base, 1, &Changeset::new().set_capacity("mid", 3));
+        assert_eq!(raised.errors, Vec::new());
+        assert_eq!(
+            raised.charges,
+            vec![BudgetEntry {
+                account: Party::Node("top".into()),
+                delta: -2,
+                node: "mid".into(),
+                kind: BudgetEntryKind::CapacityChanged,
+            }]
+        );
+        assert_eq!(raised.target.balance("top"), Some(1));
+        assert_eq!(
+            raised.target.balance("mid"),
+            Some(2),
+            "mid's own budget is untouched"
+        );
+        assert!(
+            raised.touched.contains("mid"),
+            "the node is held while its seats change"
+        );
+        charges_account_for_every_balance(&base, &raised);
+
+        // The inverse gives the seats up, and the units come back.
+        let lowered = plan(&raised.target, 2, &raised.inverse);
+        assert_eq!(lowered.errors, Vec::new());
+        assert_eq!(net(&lowered.charges, "top"), 2);
+        assert_eq!(lowered.target.digest(), base.digest());
+        charges_account_for_every_balance(&raised.target, &lowered);
+
+        // One seat more than top can pay for.
+        let too_many = plan(&base, 1, &Changeset::new().set_capacity("mid", 5));
+        assert_eq!(
+            too_many.errors,
+            vec![PlanError::Invalid(ValidationError::CannotPay {
+                node: "top".into(),
+                short_by: 1
+            })]
+        );
+
+        // A node needs at least one seat, and a change must change something.
+        let none = plan(&base, 1, &Changeset::new().set_capacity("mid", 0));
+        assert_eq!(
+            none.errors,
+            vec![PlanError::Invalid(ValidationError::NoSeats {
+                node: "mid".into()
+            })]
+        );
+        let same = plan(&base, 1, &Changeset::new().set_capacity("mid", 1));
+        assert!(same
+            .errors
+            .contains(&PlanError::CapacityUnchanged("mid".into())));
+        let missing = plan(&base, 1, &Changeset::new().set_capacity("nobody", 2));
+        assert!(missing
+            .errors
+            .contains(&PlanError::NodeNotFound("nobody".into())));
+    }
+
+    #[test]
+    fn a_queue_limit_costs_nothing_and_its_inverse_puts_it_back() {
+        let base = funded_tree(10);
+        let planned = plan(&base, 1, &Changeset::new().set_queue_limit("mid", 4));
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(planned.charges, Vec::new());
+        assert_eq!(planned.target.nodes["mid"].queue_limit, 4);
+        assert_eq!(planned.target.balance("top"), base.balance("top"));
+        assert!(planned.touched.contains("mid"));
+        // A queue may have no room at all: mail is then taken only when a
+        // seat is free.
+        let none = plan(&base, 1, &Changeset::new().set_queue_limit("mid", 0));
+        assert_eq!(none.errors, Vec::new());
+        let back = plan(&planned.target, 2, &planned.inverse);
+        assert_eq!(back.errors, Vec::new());
+        assert_eq!(back.target.digest(), base.digest());
+        let same = plan(
+            &base,
+            1,
+            &Changeset::new().set_queue_limit("mid", crate::structure::DEFAULT_QUEUE_LIMIT),
+        );
+        assert!(same
+            .errors
+            .contains(&PlanError::QueueLimitUnchanged("mid".into())));
+    }
+
+    #[test]
+    fn a_new_node_costs_a_unit_for_each_of_its_seats() {
+        let base = funded_tree(10);
+        let planned = plan(
+            &base,
+            1,
+            &Changeset::new().add_node(plain("wide").funded_by("top").with_capacity(3)),
+        );
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(net(&planned.charges, "top"), -3);
+        assert_eq!(planned.target.balance("top"), Some(0));
+        // Removing it returns all three.
+        let removed = plan(&planned.target, 2, &Changeset::new().remove_node("wide"));
+        assert_eq!(net(&removed.charges, "top"), 3);
+    }
+
+    #[test]
+    fn between_resizes_a_node_whose_seats_or_queue_alone_changed() {
+        let base = funded_tree(10);
+        let mut target = base.clone();
+        if let Some(mid) = target.nodes.get_mut("mid") {
+            mid.capacity = 2;
+            mid.queue_limit = 7;
+        }
+        let changeset = Changeset::between(&base, &target);
+        assert_eq!(names(&changeset.ops), ["seat mid 2", "queue mid 7"]);
+        let planned = plan(&base, 1, &changeset);
+        assert_eq!(planned.errors, Vec::new());
+        assert_eq!(planned.target.digest(), target.digest());
+        assert!(
+            planned.removed_nodes.is_empty(),
+            "the node keeps its mail and state"
+        );
     }
 
     #[test]
