@@ -606,6 +606,7 @@ fn activation_records(
         });
     }
     records.push(RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+        flow: graphreact_persistence::ActivationFlow::default(),
         run_id,
         attempt_id,
         input_message_id,
@@ -674,6 +675,7 @@ fn durable_effect_intent(
     intent: &graphreact_core::DurableEffectIntent,
 ) -> Result<EffectIntent, String> {
     Ok(EffectIntent {
+        deadline_ms: None,
         id: EffectId::parse(intent.id.clone())
             .map_err(|error| format!("invalid durable effect id: {error}"))?,
         key: intent.key.clone(),

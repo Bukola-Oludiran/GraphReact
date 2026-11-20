@@ -316,6 +316,7 @@ impl<'a> ActivationCtx<'a> {
             ],
         );
         self.output.effects.push(EffectIntent {
+            deadline_ms: None,
             id: id.clone(),
             key: request.key,
             run_id: self.input.run_id.clone(),

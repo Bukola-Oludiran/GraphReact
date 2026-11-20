@@ -26,7 +26,15 @@ use crate::{
 /// the end of the list. That leaves the encoding of every earlier record
 /// as it was, so a log written before it reads the same, and the version
 /// did not change.
-pub const FORMAT_VERSION: u16 = 4;
+///
+/// Version 5 added, in one step, what capacity and flow need: a clock
+/// stamp and the flow outputs on `ActivationCommit` (what each send does
+/// when its target is full, sends refused at once, a hold, releases, and
+/// asks to be told of a full queue), a deadline on `EffectIntent`, the
+/// records `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate` and
+/// `Resumed`, a dead-letter cause for a full queue, and a budget entry
+/// for a change of capacity.
+pub const FORMAT_VERSION: u16 = 5;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -285,6 +293,9 @@ pub struct EffectIntent {
     pub result_type: String,
     pub error_type: String,
     pub replay_policy: ReplayPolicy,
+    /// How long the runtime waits for the call, from each dispatch,
+    /// before it settles the effect as timed out. `None` waits for ever.
+    pub deadline_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -446,6 +457,72 @@ pub enum EffectSource {
 /// branch". The same word is the `kind` in the message the node receives.
 pub const NOT_AVAILABLE_ON_BRANCH: &str = "not_available_on_branch";
 
+/// The `code` of a failed outcome that stands for "the call did not come
+/// back within its deadline". The same word is the `kind` in the message
+/// the node receives.
+pub const TIMED_OUT: &str = "timed_out";
+
+/// The type of the message that tells a node one of its sends did not
+/// reach its target: it was refused at once, or given up at its deadline.
+pub const SEND_UNDELIVERED: &str = "send.undelivered";
+
+/// What a send does when its target's queue is full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenFull {
+    /// Wait for room, for at most this long. The sender keeps its seat
+    /// for the item until the send goes through or is given up.
+    Wait { for_ms: u64 },
+    /// Do not wait. If there is no room when the activation commits, the
+    /// send is refused there and then.
+    Refuse,
+}
+
+/// A send that was refused at once because its target was full. Recorded
+/// in the activation that tried it; the message went nowhere.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UndeliveredSend {
+    pub message: DurableMessage,
+    /// Tells the sender. Delivered by virtue of the record this is in.
+    pub told: Option<DurableMessage>,
+}
+
+/// A node asks to be told when a queue it funds has stayed full.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FullAsk {
+    /// The node whose queue it is.
+    pub queue: String,
+    /// How long the queue must have stayed full. `None` withdraws the ask.
+    pub after_ms: Option<u64>,
+    /// The type of the notice. The asking node's contract accepts it.
+    pub notice_type: String,
+}
+
+/// What one activation did about seats, queues and waiting.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ActivationFlow {
+    /// When the activation was committed. Whatever this record causes, a
+    /// message arriving, a seat taken, a seat freed, happened then.
+    pub committed_at_ms: u64,
+    /// For each emitted message, in the same order, what it does if its
+    /// target is full. A message with no entry waits without limit.
+    pub send_terms: Vec<WhenFull>,
+    /// Sends that asked to be refused at once and were, because their
+    /// target was full when this activation committed.
+    pub undelivered: Vec<UndeliveredSend>,
+    /// Whether the node holds this item from here on: it keeps its seat
+    /// until a later activation of the node releases it.
+    pub held: bool,
+    /// Why a hold the handler asked for was refused, if it was.
+    pub refused_hold: Option<String>,
+    /// Held items this activation released, by the id of their message.
+    pub released: Vec<MessageId>,
+    /// Releases of something the node was not holding.
+    pub refused_releases: Vec<MessageId>,
+    /// Asks to be told when a queue the node funds has stayed full.
+    pub full_asks: Vec<FullAsk>,
+}
+
 /// One activation: one input message and everything it caused.
 ///
 /// The messages in `emitted_messages` are durable, and will be delivered,
@@ -472,6 +549,8 @@ pub struct ActivationCommit {
     /// Scores that were refused: the node is not a judge, or the store
     /// does not know the subject.
     pub refused_scores: Vec<RefusedScore>,
+    /// Seats, queues and waiting: see [`ActivationFlow`].
+    pub flow: ActivationFlow,
 }
 
 /// The node request that led to a structural change or a refusal.
@@ -494,6 +573,9 @@ pub enum BudgetEntryKind {
     NodeRemoved,
     /// A node moved between funders: the new one paid the old one.
     FunderChanged,
+    /// A node's capacity changed: its funder paid for more seats, or got
+    /// back the units of the seats given up.
+    CapacityChanged,
 }
 
 /// One movement of structure budget. A balance is the node's starting
@@ -566,6 +648,10 @@ pub enum DeadLetterCause {
     TargetGone,
     NotAccepted,
     RunStopped,
+    /// The target's queue was full. Only a message from outside that a
+    /// replay sends again is recorded and then refused this way; a host's
+    /// own send to a full queue is refused before anything is written.
+    Full,
 }
 
 /// One committed change to the structure: a new version.
@@ -786,6 +872,55 @@ pub enum RuntimeRecordV1 {
         unfinished: Vec<RunId>,
         interrupted_at_ms: u64,
     },
+    /// A send that was waiting for room in its target's queue was given
+    /// up: its deadline passed. The message will not be delivered.
+    SendGivenUp {
+        message_id: MessageId,
+        run_id: RunId,
+        from: String,
+        to: String,
+        /// How long it had waited, not counting time the process was down.
+        waited_ms: u64,
+        /// Tells the sender. Delivered by virtue of this record.
+        told: Option<DurableMessage>,
+        /// The run's status once this send is gone.
+        resulting_status: RunStatus,
+        given_up_at_ms: u64,
+    },
+    /// A node is told that a queue it funds has stayed full. The notice
+    /// starts a run of its own, as a message from outside does.
+    QueueFullNoticed {
+        message: DurableMessage,
+        step_cap: u64,
+        /// The node whose queue it is.
+        queue: String,
+        /// How long the queue had been full, not counting time the
+        /// process was down.
+        full_for_ms: u64,
+    },
+    /// The call for an effect came back after the effect had been settled
+    /// as timed out. Its result is discarded. What it counted is metered,
+    /// marked late.
+    EffectReturnedLate {
+        effect_id: EffectId,
+        run_id: RunId,
+        node_id: String,
+        counters: BTreeMap<String, u64>,
+        /// `Called` or `StandIn` for a call that came back late here;
+        /// `Reused` where a branch carries over what the recorded call
+        /// counted late.
+        source: EffectSource,
+        returned_at_ms: u64,
+    },
+    /// A runtime started on a store that had work waiting on a deadline.
+    /// The time between the last record before it and this one is taken
+    /// as time the process was down, and does not count toward the
+    /// deadline of a waiting send or toward how long a queue has been
+    /// full.
+    Resumed {
+        stopped_at_ms: u64,
+        resumed_at_ms: u64,
+    },
 }
 
 impl RuntimeRecordV1 {
@@ -825,7 +960,7 @@ pub struct RuntimeSnapshotV1 {
 }
 
 #[cfg(test)]
-mod format_4_tests {
+mod format_tests {
     use super::*;
     use crate::{decode_local_frame, decode_runtime_record, encode_local_frame, PersistenceError};
 
@@ -935,8 +1070,132 @@ mod format_4_tests {
                 kind: ScoreRefusal::NotAJudge,
                 reason: "node `builder` is not a judge".into(),
             }],
+            flow: ActivationFlow::default(),
         });
         assert_eq!(round_trip(&commit), commit);
+    }
+
+    fn message() -> DurableMessage {
+        let run_id = RunId::new();
+        DurableMessage {
+            id: MessageId::new(),
+            correlation_id: CorrelationId::new(),
+            run_id,
+            attempt_id: AttemptId::new(),
+            from: "builder".into(),
+            to: "reviewer".into(),
+            message_type: "draft".into(),
+            payload: serde_json::json!({"n": 1}),
+            ttl: 0,
+            created_at_ms: 5,
+            direct: false,
+        }
+    }
+
+    #[test]
+    fn the_records_capacity_and_flow_add_survive_the_log_encoding() {
+        let commit = RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+            run_id: RunId::new(),
+            attempt_id: AttemptId::new(),
+            input_message_id: MessageId::new(),
+            state_writes: Vec::new(),
+            emitted_messages: vec![message(), message()],
+            timers_scheduled: Vec::new(),
+            timers_cancelled: Vec::new(),
+            effect_intents: vec![EffectIntent {
+                id: EffectId::new(),
+                key: "call".into(),
+                run_id: RunId::new(),
+                attempt_id: AttemptId::new(),
+                node_id: "reviewer".into(),
+                adapter: "model".into(),
+                operation: "review".into(),
+                input: serde_json::json!({}),
+                result_type: "reviewed".into(),
+                error_type: "review.failed".into(),
+                replay_policy: ReplayPolicy::Idempotent,
+                deadline_ms: Some(2_000),
+            }],
+            artifacts: Vec::new(),
+            resulting_status: RunStatus::Running,
+            blocked_emits: Vec::new(),
+            change_requests: Vec::new(),
+            edge_responses: Vec::new(),
+            scores: Vec::new(),
+            refused_scores: Vec::new(),
+            flow: ActivationFlow {
+                committed_at_ms: 11,
+                send_terms: vec![WhenFull::Wait { for_ms: 600_000 }, WhenFull::Refuse],
+                undelivered: vec![UndeliveredSend {
+                    message: message(),
+                    told: Some(message()),
+                }],
+                held: true,
+                refused_hold: Some("it would take the last free seat".into()),
+                released: vec![MessageId::new()],
+                refused_releases: vec![MessageId::new()],
+                full_asks: vec![
+                    FullAsk {
+                        queue: "reviewer".into(),
+                        after_ms: Some(30_000),
+                        notice_type: "reviewer.full".into(),
+                    },
+                    FullAsk {
+                        queue: "shipper".into(),
+                        after_ms: None,
+                        notice_type: "shipper.full".into(),
+                    },
+                ],
+            },
+        });
+        assert_eq!(round_trip(&commit), commit);
+
+        let given_up = RuntimeRecordV1::SendGivenUp {
+            message_id: MessageId::new(),
+            run_id: RunId::new(),
+            from: "builder".into(),
+            to: "reviewer".into(),
+            waited_ms: 600_000,
+            told: Some(message()),
+            resulting_status: RunStatus::Running,
+            given_up_at_ms: 12,
+        };
+        assert_eq!(round_trip(&given_up), given_up);
+
+        let noticed = RuntimeRecordV1::QueueFullNoticed {
+            message: message(),
+            step_cap: 10_000,
+            queue: "reviewer".into(),
+            full_for_ms: 30_000,
+        };
+        assert_eq!(round_trip(&noticed), noticed);
+
+        let late = RuntimeRecordV1::EffectReturnedLate {
+            effect_id: EffectId::new(),
+            run_id: RunId::new(),
+            node_id: "reviewer".into(),
+            counters: BTreeMap::from([("tokens".to_owned(), 40)]),
+            source: EffectSource::Called,
+            returned_at_ms: 13,
+        };
+        assert_eq!(round_trip(&late), late);
+
+        let resumed = RuntimeRecordV1::Resumed {
+            stopped_at_ms: 14,
+            resumed_at_ms: 15,
+        };
+        assert_eq!(round_trip(&resumed), resumed);
+
+        let full = RuntimeRecordV1::MessageDeadLettered {
+            message_id: MessageId::new(),
+            run_id: RunId::new(),
+            node_id: "reviewer".into(),
+            reason: "its queue was full".into(),
+            resulting_status: RunStatus::Failed,
+            dead_lettered_at_ms: 16,
+            cause: DeadLetterCause::Full,
+        };
+        assert_eq!(round_trip(&full), full);
     }
 
     #[test]
@@ -967,7 +1226,7 @@ mod format_4_tests {
             }
             other => panic!("expected the frame to be refused, got {other:?}"),
         }
-        assert_eq!(FORMAT_VERSION, 4);
+        assert_eq!(FORMAT_VERSION, 5);
     }
 
     #[test]
@@ -1009,6 +1268,27 @@ mod format_4_tests {
                 interrupted_at_ms: 0,
             }),
             19
+        );
+        // The four that capacity and flow added follow, in this order.
+        assert_eq!(
+            place(&RuntimeRecordV1::SendGivenUp {
+                message_id: MessageId::new(),
+                run_id: RunId::new(),
+                from: "a".into(),
+                to: "b".into(),
+                waited_ms: 0,
+                told: None,
+                resulting_status: RunStatus::Failed,
+                given_up_at_ms: 0,
+            }),
+            20
+        );
+        assert_eq!(
+            place(&RuntimeRecordV1::Resumed {
+                stopped_at_ms: 0,
+                resumed_at_ms: 0,
+            }),
+            23
         );
     }
 }

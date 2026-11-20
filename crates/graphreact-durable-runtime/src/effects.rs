@@ -272,6 +272,7 @@ mod tests {
 
     fn test_intent(policy: ReplayPolicy) -> EffectIntent {
         EffectIntent {
+            deadline_ms: None,
             id: EffectId::new(),
             key: "tool-call".into(),
             run_id: RunId::new(),
@@ -288,6 +289,7 @@ mod tests {
 
     fn activation_with(intent: EffectIntent) -> RuntimeRecordV1 {
         RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+            flow: graphreact_persistence::ActivationFlow::default(),
             run_id: intent.run_id.clone(),
             attempt_id: intent.attempt_id.clone(),
             input_message_id: MessageId::new(),

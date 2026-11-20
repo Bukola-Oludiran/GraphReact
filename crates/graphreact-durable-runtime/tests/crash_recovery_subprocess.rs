@@ -125,6 +125,7 @@ impl DurableEffectAdapter for FileIdempotentAdapter {
 
 fn effect_intent() -> EffectIntent {
     EffectIntent {
+        deadline_ms: None,
         id: EffectId::new(),
         key: "tool-call".into(),
         run_id: RunId::new(),
@@ -141,6 +142,7 @@ fn effect_intent() -> EffectIntent {
 
 fn activation_with_effect(intent: EffectIntent) -> RuntimeRecordV1 {
     RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+        flow: graphreact_persistence::ActivationFlow::default(),
         run_id: intent.run_id.clone(),
         attempt_id: intent.attempt_id.clone(),
         input_message_id: MessageId::new(),

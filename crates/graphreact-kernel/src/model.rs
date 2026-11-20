@@ -1294,6 +1294,7 @@ mod tests {
 
     fn commit(input: &DurableMessage, emitted: Vec<DurableMessage>) -> ActivationCommit {
         ActivationCommit {
+            flow: graphreact_persistence::ActivationFlow::default(),
             run_id: input.run_id.clone(),
             attempt_id: input.attempt_id.clone(),
             input_message_id: input.id.clone(),
@@ -1314,6 +1315,7 @@ mod tests {
 
     fn effect(input: &DurableMessage) -> EffectIntent {
         EffectIntent {
+            deadline_ms: None,
             id: EffectId::new(),
             key: "call".into(),
             run_id: input.run_id.clone(),

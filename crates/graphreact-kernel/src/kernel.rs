@@ -742,6 +742,7 @@ impl Shared {
                 let effects = i64::try_from(output.effects.len() + output.change_requests.len())
                     .unwrap_or(i64::MAX);
                 RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+                    flow: graphreact_persistence::ActivationFlow::default(),
                     resulting_status: inner
                         .model
                         .status_after(&run_id, emitted - 1, effects, None),
