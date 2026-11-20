@@ -609,7 +609,7 @@ fn a_recorded_firing_is_reused_and_a_new_timer_waits_unless_a_stand_in_answers()
     assert_eq!(dispatches(&log), [EffectSource::Reused]);
     assert_eq!(completions(&log)[0].2, EffectSource::Reused);
     // The node is told what it was told in the recording, to the word.
-    assert_eq!(woke(&branch), [recorded.clone()]);
+    assert_eq!(woke(&branch), std::slice::from_ref(&recorded));
     assert!(branch.followed().unwrap().reproduced());
     branch.shutdown();
 
