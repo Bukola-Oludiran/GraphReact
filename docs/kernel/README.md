@@ -50,7 +50,7 @@ Four slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/s
 | Slice 3 acceptance: tests 1 to 8 under "Judging and replay" | | `tests/acceptance_slice3.rs` |
 | A node's seats and queue limit, the two operations that set them, and who may | `src/structure.rs`, `src/changeset.rs`, `src/authority.rs` | unit tests in those files, `tests/budget.rs` |
 | Seats, queues, and where every undelivered message is | `src/model/flow.rs`, `src/model.rs` | `tests/seats.rs`, unit tests in `src/model.rs` |
-| Sends that wait, refuse-at-once, the send deadline, and telling the sender | `src/kernel.rs`, `src/activation.rs` | `tests/backpressure.rs` |
+| Sends that wait, refuse-at-once, the send deadline, and telling the sender, of a send given up and of one dropped with its target | `src/kernel.rs`, `src/activation.rs`, `src/model.rs`, `src/door.rs` | `tests/backpressure.rs`, unit tests in `src/model.rs` |
 | Deadlines on effects, and calls that come back late | `src/kernel.rs` | `tests/deadlines.rs` |
 | Holding an item and releasing it | `src/kernel.rs`, `src/model.rs` | `tests/holds.rs` |
 | Recovery with work part-way through the flow | | `tests/flow_recovery.rs` |
@@ -73,7 +73,7 @@ Supporting changes outside the kernel crate:
 - `graphreact-persistence`: log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
 - `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged.
 
-Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. What has no test is listed under "Limits".
+Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 52 more were broken: 30 for the four rulings that were changed, and 22 for the paths that had no test and the faults found on the way. A test failed for 51. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. What has no test is listed under "Limits".
 
 ## How the kernel behaves
 
@@ -193,7 +193,7 @@ A first structure is closed to its own nodes unless its contracts open it: a nod
 - Every invocation of an effect has a dispatch record of its own, so an effect invoked twice across a crash counts as two. The record is written before the call, so the log counts attempts.
 - A removed node takes its meter with it, kept apart as retired. A reused node id starts a fresh meter.
 - On a branch, a dispatch that reused a recorded result, went to a stand-in, or was held back is counted as a dispatch and also under its own heading. What a reused result counted when it was first obtained is added to the node's counters again, and also kept apart as reused.
-- A call that comes back after its effect timed out is counted as a late return. What it counted is added to the node's counters and also kept apart as late.
+- A call that comes back after its effect timed out is counted as a late return. What it counted is added to the node's counters and also kept apart as late. If the node that asked has been removed, before the time-out or after it, the count goes to that node's retired meter, and not to whatever node has its id by then.
 - The same figures are kept per run, for the comparison module.
 
 ### Per-run cap (enforced)
@@ -211,9 +211,13 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 
 ### Removed nodes
 
-- Mail for a removed node is dead-lettered inside the `StructureChanged` record, by message id: what it had in hand, what was queued, and sends still waiting to get into its queue, whose senders get their seats back. The bodies are already in the log.
+- Mail for a removed node is dropped inside the `StructureChanged` record, by message id: what it had in hand, what was queued, and sends still waiting to get into its queue. The bodies are already in the log. Mail of the first two kinds is dead-lettered.
+- The sender of a send that was still waiting is told, as it is of a send given up: by `send.undelivered`, with the message itself and the reason `target_removed`. That needs the sender to be there still once the change is made, and its contract to accept the type. Its run is then none the worse, and its seat is freed when it has handled the word. A sender that cannot be told loses the send as a dead letter, and its run has failed.
+- The change record lists every dropped message alike and carries no message for the sender. The model works the word out from the send and the record's stamp, the same way live and on recovery. The door asks the model the same question, to say in its receipt which sends were told of and which messages are lost.
+- Only the node that sent is told. A node that the same change puts in the sender's place under its id is told nothing.
+- The new structure is in force before any of the mail is dropped, so nothing takes a seat or a place in the queue at a node that is going.
 - A removed node's seats go with it. An item it was holding no longer keeps its run open.
-- A send a removed node had left waiting still waits, and goes in when there is room. If it is given up there is nobody to tell.
+- A send a removed node had left waiting still waits, and goes in when there is room, though its sender and its edge are gone. If it is given up there is nobody to tell, its run fails, and a node that has taken the sender's id since is told nothing.
 - The result of an effect whose node was removed is dead-lettered when it arrives, even if a new node has since taken the id. The door does not wait for effects.
 - A removed node's state is dropped. Re-adding the id starts empty.
 
@@ -226,6 +230,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 ### The store
 
 - The frame header keeps the first structure's digest as the store's identity. Later structures are stored as further bundles under their own digests, and each change record names the digest before and after.
+- A kernel that is shut down lets go of its store though a call it made is still out, so the store can be opened again at once. The result of such a call, if it ever comes, goes nowhere. Its dispatch is in the log, and the next kernel to open the store settles the effect from that.
 - `read_model` folds a store's log into the kernel's model without starting anything. It reads through `StoreReader`, which opens nothing for writing, takes no lock, creates nothing and leaves a torn tail alone, so it never changes the store and can read one a kernel is running on.
 
 ### Components and versions
@@ -255,7 +260,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A replay that reaches the end of the recording with no difference has reproduced it. That is the reproduction check. `Kernel::followed` gives it from the kernel that ran the replay; `Recording::compare` and `Branch::check_reproduction` give it from two logs, running nothing.
 - **Handlers must be deterministic.** What a handler does may depend only on its node's state and the message it is given. A handler that reads a clock, a random number or anything else from outside writes a different record on replay, and the check says at which activation.
 - Without following, outside messages are still sent in their original order, and each waits until every chosen run that had ended before it in the recording has ended here. Runs that overlapped in the recording may overlap.
-- Each wait is bounded. A run that keeps taking steps ends at its cap, and a reused call returns at once; what can hold a run open without a step is a call that never returns. So a replay waits a set time, five minutes unless the branch says otherwise, for the runs it is waiting on. When that passes it records that it gave up, sends nothing further, stops following, and returns an error that names them. Chosen runs that were never sent have no record in the store.
+- Each wait is bounded. A run that keeps taking steps ends at its cap, and a reused call returns at once; what can hold a run open without a step is a call that never returns. So a replay waits a set time for the runs it is waiting on: eleven minutes unless the branch says otherwise, which is the ten a send may wait for room by default and one more. When that passes it records that it gave up, sends nothing further, stops following, and returns an error that names them. Chosen runs that were never sent have no record in the store.
 - A replay that was interrupted says so in its log. `ReplayInterrupted` is written when a replay gives up, and when a kernel opens a branch and finds a replay begun and not finished, whichever way it opens it. The record lists the chosen runs that were unsent and unfinished at that moment. A branch whose replay had finished is not interrupted by being opened again.
 - A change the host made during the recording is not replayed. Changes that nodes asked for are, because the nodes ask again. The check reports how many host changes the recording has.
 
@@ -316,7 +321,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A handler may ask for a send to be refused at once instead, with `emit_with` or `emit_to_with`. Whether the target is full is known only when the activation commits, so it is decided there, and a refused send is listed in that commit. The handler is not told anything while it runs.
 - Every waiting send has a deadline, recorded with it as a length of time. It is ten minutes unless the handler gave its own or the kernel's setting says otherwise. Ten minutes is a guess until real work has run. Past the deadline a clock thread gives the send up with one `SendGivenUp` record, and the sender's seat is freed.
 - Time with no process running does not count toward the deadline. A kernel that starts on a store with sends waiting writes a `Resumed` record, and the time between the last record before it and the restart is left out.
-- Refused or given up, the sender is told by a message of the fixed type `send.undelivered`, from `__flow__`. It names the message, its target and its type, carries its payload, and says why: `refused_full` or `deadline`.
+- Refused or given up, the sender is told by a message of the fixed type `send.undelivered`, from `__flow__`. It names the message, its target and its type, carries its payload, and says why: `refused_full` or `deadline`. A third reason, `target_removed`, is for a send that was still waiting when its target was removed: see "Removed nodes".
 - A node whose contract does not accept `send.undelivered` cannot ask for refuse-at-once: the call is an error to its handler. Its plain send that is given up is still recorded, and with nobody told its run ends `Failed`, with a dead letter that says so. Where the sender is told, the run is none the worse.
 
 ### Deadlines on effects
@@ -325,6 +330,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - Past the deadline the kernel settles the effect as timed out: one `EffectCompleted` record like any other, a failure with the kind `timed_out`, delivered by the request's error type. The run is none the worse for it. The adapter is asked to cancel the call.
 - A call that comes back after that is discarded as a result. One `EffectReturnedLate` record says that it came back, and what it counted is metered, marked late.
 - Only a call this process made is timed. One cut off by a crash is made again on recovery, if its adapter allows that, and is timed from the new dispatch. So time down does not count.
+- An effect of a run that has been stopped at its cap is still timed out when its deadline passes. Its result is dead-lettered, as any result for a stopped run is, and a call that comes back after that is still metered as late.
 - There are no timers a node can set.
 
 ### Holding an item
@@ -345,8 +351,10 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 
 - A branch starts with every seat free and nothing queued or waiting. Sends that were waiting to leave at the branch point are dropped with the rest of the mail, by the origin record. Asks to be told of a full queue are kept, like node state.
 - While a recording is followed, the clock is not consulted for the runs being replayed. A send is given up where the recording gave it up and nowhere else. A send the recording let through is let through, however long the replay takes. The clock raises no notice.
-- A notice whose run is among the chosen is sent again as it was recorded, with the messages from outside.
-- A time-out is a result like any other and is reused. What the recorded call counted when it came back late comes with it, written where the recording has it and marked reused.
+- A notice whose run is among the chosen is sent again as it was recorded, with the messages from outside. If the node it is for is full on the branch, it is recorded and then dead-lettered as full, as a message from outside is.
+- A recorded time-out is reused only by a call with the same deadline. It says the call did not answer within the deadline it had, and nothing about the same call under another deadline, or under none. Any other result is the call's own answer and is reused whatever deadline the call has. The deadline is no part of what makes two calls the same, so calls still line up one for one with the recording's.
+- A time-out that is not reused is settled like any call the recording has no result for: by a stand-in, by the adapter if it is safe on a branch, or not at all. With a time-out that is reused comes what the recorded call counted when it came back late, written where the recording has it and marked reused.
+- A replay waits by default as long as a send may wait for room by default, and a margin of a minute. So on a branch that is not following, nodes waiting on each other are parted by a send's deadline before the replay gives up on them. Both figures are guesses.
 - A replay stops following, and says where, when the recording's next step cannot be taken here and no record would ever show it: the step handles a message that is still queued or waiting to leave, or gives up a send that is not waiting. A branch that changes seats or queue limits would otherwise stand still until its wait ran out.
 - A message from outside that a replay sends to a node that is full here is recorded and then dead-lettered, so its run is seen on the branch, and seen to have failed.
 - With following ended or off, deadlines and notices run by the clock.
@@ -355,6 +363,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 
 - `flow_view` reads a store and says how its flow stood at the last record. It reads through `StoreReader`, so it changes nothing and can be taken while a kernel is running on the store.
 - By node: queue depth against limit, seats in use against capacity, how many of those seats are held, sends waiting to leave, and the average and longest wait from arriving to getting a seat, over the messages that have got one.
+- Beside that, the average and longest time the node's sends spent waiting to leave it, and how many sends that is over. Every send that has got in to its target is counted, at nought if it found room at once. So is every send that stopped waiting without getting in, because it was given up or dropped. A send that is still waiting is not in the figure yet, and one refused at once never waited.
 - By run: every message queued, in hand or waiting to be sent, at which node and since when. A message waiting to be sent is shown at its sender.
 
 ## Rulings on what the decisions did not state
@@ -472,7 +481,7 @@ Twelve points came up after the first rulings, while building, and were settled 
 Stand as built:
 
 1. **An outside message for a node the change removed** is still recorded on a replay and then dead-lettered, so the run is seen to have failed on the branch.
-2. **The bound on waiting** is five minutes unless the branch plan says otherwise. It applies to each wait, not to the replay as a whole, and when it passes the kernel also stops following.
+2. **The bound on waiting** is five minutes unless the branch plan says otherwise. It applies to each wait, not to the replay as a whole, and when it passes the kernel also stops following. The five minutes was changed with the fourth slice, to eleven: see ruling 22 under "Capacity and flow".
 3. **Reuse is per run.** A call matches a recorded call of the same run only.
 5. **The original's runs that are compared** are the ones the given branches chose from it, or all of them if no given branch was taken from it.
 7. **The host's score is refused from inside a handler,** as the change door is, and with the same gap.
@@ -512,7 +521,7 @@ The test for a crash on a branch failed at first for a reason that had nothing t
 
 ## Capacity and flow
 
-Given on 19 November as the first theme of gap 3, and built on branch `kernel/slice-4`, which continues from `kernel/slice-3`. This section keeps the design as it was given, the rulings made before building, and what was settled while building, which is not ruled on. How the kernel behaves as built is under "How the kernel behaves", from "Seats and queues" on. All eleven steps are built and all ten acceptance tests pass, in `tests/acceptance_slice4.rs`.
+Given on 19 November as the first theme of gap 3, and built on branch `kernel/slice-4`, which continues from `kernel/slice-3`. This section keeps the design as it was given, the rulings made before building, the rulings on what was settled while building, what was read into those rulings and is not ruled on, and what was found on the way. How the kernel behaves as built is under "How the kernel behaves", from "Seats and queues" on. All eleven steps are built and all ten acceptance tests pass, in `tests/acceptance_slice4.rs`.
 
 ### Seats
 
@@ -655,6 +664,48 @@ Changed:
 
 Asked for with these rulings: a test for each of the seven paths listed as not tested. The two rules that no log the kernel writes can reach are left as they are.
 
+All four changes are built. The seven paths have tests, but for one half of one path, which turned out to have no way to it: see point 5 of "Found while building these".
+
+One test from before the rulings changed with ruling 12. The test in `tests/backpressure.rs` for a send waiting for a node that is removed expected a dead letter and a failed run. It now expects the sender to be told and the run to be none the worse.
+
+### Read into those rulings, not ruled on
+
+Building the four changes took these readings. They are listed to be ruled on; none is decided.
+
+1. **Only a time-out is tied to its deadline (ruling 3).** A recorded success, or an adapter's own failure, is reused whatever deadline the call has on the branch, a shorter one included. A recorded time-out is not reused by the same call with no deadline. Nothing of the late count comes with a time-out that is not reused.
+2. **The word to the sender is in no record (ruling 12).** The change record lists every dropped message by id, as before, and carries no message. The model works the word out from the send and the record's stamp. It is the first message whose body is in no record: someone reading the raw log sees the activation that handled it, and not the message. Putting it in the change record would be one more field there, a second change to log format 5, which is why it was not done.
+3. **The reason it gives (ruling 12)** is `target_removed`, a third beside `refused_full` and `deadline`.
+4. **What being told changes (ruling 12).** As for a send given up: the run is none the worse and there is no dead letter. The door's receipt lists such sends apart, as `undelivered`, and no longer among its dead letters. A waiting send whose sender cannot be told is now listed by the model among undelivered sends as well as being a dead letter.
+5. **Who is not told (ruling 12).** A node that the same change puts in the sender's place under its id, and a node that took the id of a sender removed earlier.
+6. **Which sends are in the wait to leave (ruling 18).** Every send from the node that has got in, at nought for one that found room at once, and every send that stopped waiting without getting in. A send that is still waiting is not. A send given up at its deadline is in the figures: leaving those out would make a node whose every send is given up look as though none had waited.
+7. **Both waits go by record stamps (ruling 18),** so time with no process running is in them, unlike the deadlines.
+8. **Which send deadline (ruling 22).** The kernel's default of ten minutes, and not the deadline a kernel was given or a handler gave one send. A branch's wait is recorded in its origin when the branch is made, before any kernel is opened on it, and the origin has no way to say that no wait was given. So a kernel opened on a branch with a longer send deadline needs its plan given a longer wait. Following the kernel's own setting would mean recording "not given" in the origin, which changes what a recorded field means.
+9. **The margin (ruling 22)** is one minute, so the default wait is eleven. It is a guess.
+
+### Found while building these
+
+Three faults in the kernel, a fault in a test, a path with no way to it, and one consequence nobody chose.
+
+1. **A change record was applied with the old structure still in force while mail was dropped.** Dropping a removed node's own mail made room at it. A send that had been waiting for that room went in, and was then dropped as the node's mail. Before ruling 12 that did no harm. With it, the sender was never told, while the door's receipt said it had been. The new structure is now in force before any mail is dropped. A test of the model found it.
+2. **A late return for a node removed after its call had timed out** was metered against whatever node had the id by then. Point 4 of the rulings says it goes to the retired meter, and that held only where the node was removed before the time-out. It now holds both ways. The test for that path found it.
+3. **A kernel that was shut down kept its store locked while a call it had made was still out,** because the task making the call held the kernel. Opening the store again at once could fail as locked. Two recovery tests from the first slices failed that way: one once at 24 test threads while this work was being verified, the other once in forty runs with the machine under load. The fault is older than this slice. With the change, the same forty-run trial was run sixty times with no failure. The task now keeps only a weak handle while the call is out, and `tests/recovery.rs` has a test in which the call never returns.
+4. **Acceptance test 3 of this slice had a race in it.** It sent four briefs at once to a builder with room for two, and relied on the first being handled before the third arrived. It lost that race once at 24 test threads. It now sends them one at a time. The kernel was right.
+5. **A hold refused because the node has no seat for the item cannot happen.** It was listed as untested. Every message a node handles is work that has a seat, or an answer on an item that still has one. Mail with neither belongs to a stopped run or a removed node, and is dead-lettered, not handled. No activation in the whole test suite runs without a seat for its item. So this is a third rule that no log the kernel writes can reach. It has no test, and the check is left in.
+6. **A replayed notice that is dead-lettered as full still counts as the notice for that spell of fullness.** Once following has ended the clock raises no other for it, so the node is not told of that spell at all. This is as built. Nobody chose it, and it has no test.
+
+### Tests for the seven paths
+
+| Path | Where |
+| --- | --- |
+| Time down against how long a queue has been full | `tests/notice.rs`, one test |
+| A send left waiting by a sender that is then removed | `tests/backpressure.rs`, three tests, and one in `src/model.rs` |
+| A late return for a node that has been removed | `tests/deadlines.rs`, two tests: removed after the time-out, and before it |
+| A time-out in a run that has been stopped | `tests/deadlines.rs`, one test |
+| A hold refused for want of a seat | None: it cannot happen. See above |
+| A hold and a release in one activation | `tests/holds.rs`, two tests |
+| A held item in a run stopped at its cap | `tests/holds.rs`, one test |
+| A replayed notice for a node that is full on the branch | `tests/notice.rs`, one test |
+
 ### Build order, as built
 
 1. Log format 5, in one step.
@@ -668,6 +719,15 @@ Asked for with these rulings: a test for each of the seven paths listed as not t
 9. The funder notice.
 10. The views.
 11. The ten acceptance tests.
+
+After the rulings of 20 November:
+
+12. A recorded time-out is reused only by a call with the same deadline.
+13. A sender is told when the target of its waiting send is removed.
+14. The by-node view gives the wait to leave.
+15. A replay's default wait is worked out from the send deadline.
+16. Tests for the paths that had none, with the two faults they found.
+17. A stopped kernel lets go of its store though a call is out.
 
 ## Consent, against `graphreact-core`
 
@@ -704,6 +764,7 @@ The kernel as a whole:
 - **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The door refuses a call made on a thread that is running a handler, which catches a handle captured by accident. It does not catch a handler that starts its own thread, and it cannot stop host code from offering the handle to a node as a tool or a host function. Keeping it out of reach is the host's job. The host's way of scoring has the same guard and the same gap.
 - **The cap bounds a run, not the system,** as described above. An effect with no deadline that never returns stays pending in memory for as long as the process lives, and its item keeps its seat.
 - **Cancelling is best effort.** Most adapters will not implement it.
+- **A stopped kernel lets go of its store when the last handle to it is dropped.** A call that is out no longer holds it. An effect task that is inside the kernel at the instant it stops lets go a moment later, and a door handle the host has kept holds the store until the host drops it.
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
 - **Refusals grow the log.** A node that keeps asking for what it will not get writes a record each time. The per-run cap bounds how often within one run.
 - **Recovery reads the whole log.** There are no snapshots, timers, artifacts or supervision.
@@ -722,7 +783,8 @@ Capacity and flow:
 - **With one seat a node works on one item at a time,** however long its effect takes. A structure that wants a node to overlap its work has to give it seats, and pay for them.
 - **A full node refuses the host.** `send` returns "full" and nothing is written. The host cannot wait for room; it has to try again.
 - **Nothing detects nodes locked in a loop.** Each waits on the next until a send's deadline passes, ten minutes by default. The deadline parts them one send at a time.
-- **A send that is given up is lost,** unless its sender does something with the word it gets. There are no retries. A sender that cannot be told loses the message and fails its run.
+- **A send that is given up is lost,** unless its sender does something with the word it gets. There are no retries. A sender that cannot be told loses the message and fails its run. The same goes for a send dropped because its target was removed.
+- **Word of a send dropped with its target is in no record.** The model works it out from the change record. Someone reading the raw log sees the activation that handled it, and not the message. The change record's list of dropped messages is still named `dead_lettered`, though the sends whose senders are told are not dead letters.
 - **A hold can still get stuck.** The check is made once, when the activation that holds commits. A hold allowed because something was still out can leave the node with every seat held when that comes back. A held item keeps its run open with no step taken, so the cap never ends it.
 - **A timed-out call may still be running.** Cancelling is best effort. For a call that must not be made twice, the node is told only that it timed out, not whether it happened.
 - **An effect with no deadline can wait for ever,** as before, and now keeps its seat while it does.
@@ -731,13 +793,14 @@ Capacity and flow:
 - **One thread watches the clock.** It is woken by every record and looks at every waiting send, every call with a deadline and every ask. That is untried beyond a few hundred of each.
 - **Oldest first is the only order.** There are no priorities. One busy sender can keep a queue full, and the others wait behind its sends.
 - **A full judge slows the judged.** A judge may not send to a worker, but a judge whose queue is full makes a worker's send wait and holds the worker's seat.
-- **A notice can be late, and is sent once.** It waits for room at the node it is for, and one is sent for each spell of fullness however long that lasts. It says which queue and for how long, and nothing about what is in it.
+- **A notice can be late, and is sent once.** It waits for room at the node it is for, and one is sent for each spell of fullness however long that lasts. It says which queue and for how long, and nothing about what is in it. A recorded notice that a replay dead-letters because its node is full still counts as the one for that spell.
+- **Only a time-out is tied to its deadline.** A success recorded under a long deadline is reused by the same call under a shorter one, though made afresh it might have timed out.
 - **A late count on a branch can be lost.** A branch that crashes between a reused time-out and the late count that goes with it does not write the count on recovery.
 - **Following ends at the first step it cannot take,** even where another run on the branch would have freed the seat a moment later.
-- **A replay's wait is shorter than a send's deadline.** Five minutes against ten. On a branch that is not following, two nodes waiting on each other outlast the replay, and it gives up first.
+- **A replay's default wait follows the default send deadline and nothing else.** Eleven minutes against ten. A kernel given a longer send deadline, or a handler that gives one send a longer wait, can still outlast a replay whose plan was given no wait of its own. The wait is counted from when the replay began to wait, so nodes that come to wait on each other more than a minute into it outlast it too.
 - **On a branch that is not following, asks made before the branch point still raise notices** by the clock. Those start runs the recording does not have.
-- **The views read the whole log each time,** one model in memory for each call. They say how things stood at the last record, not now. A wait is from arriving to getting a seat; time spent waiting to leave a sender is not in it.
-- **Not tested.** Time down against how long a queue has been full. A send left waiting by a sender that is then removed. A late return for a node that has been removed. A time-out in a run that has been stopped. A hold refused because the node has no seat for the item, and a hold and a release in one activation. A held item in a run stopped at its cap. A replayed notice for a node that is full on the branch. Two rules have no test because no log the kernel writes can reach them: that a new message never gets ahead of sends already waiting for the same node, and the part of the stuck-hold check that looks at other mail ready at the node.
+- **The views read the whole log each time,** one model in memory for each call. They say how things stood at the last record, not now. Both waits go by record stamps, so time with no process running is in them. The figures are kept by node id: a node added under the id of one that was removed is shown with the old node's waits.
+- **Not tested.** A kernel recovered on a store that stopped between a change record and the handling of the word it gave a sender: the fold that recovery uses is tested to work the same word out, and no kernel is run on such a store. The word to a sender while a recording is followed. A recorded time-out on a branch of a branch, and against the same call with no deadline beyond a unit test. The default wait of eleven minutes itself: the test of a replay and a jam uses shorter figures, and the default is checked as a number. What becomes of a spell of fullness whose replayed notice was dead-lettered. The moment in which an effect task is inside a kernel that is stopping. Three rules have no test because no log the kernel writes can reach them: that a new message never gets ahead of sends already waiting for the same node, the part of the stuck-hold check that looks at other mail ready at the node, and a hold refused because the node has no seat for the item.
 
 Judging:
 
@@ -827,5 +890,8 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - What the defaults should be once real work has run: one seat, a queue of 100, ten minutes for a waiting send, no deadline for an effect.
 - Whether the host should be able to wait for room, where now it is refused.
 - Whether a hold that gets stuck after it was allowed, or nodes locked in a loop, should be detected. Both are out of scope for now.
-- Whether an ask to be told of a full queue should survive a branch point.
+- Whether a replay's default wait should follow the send deadline that the kernel on the branch is given. That needs the origin to record that no wait was given.
+- Whether word of a send dropped with its target should be in the change record, at the cost of a change to the log format.
+- Whether a notice that a replay dead-letters as full should leave its spell untold.
+- Whether a result other than a time-out should be tied to the deadline it was got under.
 - Whether a message that was given up should be offered again, and by whom. There are no retries.
