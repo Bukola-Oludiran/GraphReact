@@ -21,7 +21,7 @@ use graphreact_persistence::{
     DurableStateWrite, EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome,
     EffectReport, EffectSource, Judge, LocalConfig, LocalPersistence, Measure, MessageId,
     PersistenceEngine, PersistenceError, RefusedScore, ReplayPolicy, RunId, RunStatus,
-    RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject,
+    RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -1087,7 +1087,7 @@ impl Kernel {
         Self::start(config, engine, fencing, components, adapters, model, None)
     }
 
-    fn start(
+    pub(crate) fn start(
         config: &KernelConfig,
         engine: LocalPersistence,
         fencing: u64,
@@ -1680,7 +1680,7 @@ impl Shared {
 }
 
 /// Rebuild the model from a store: the first bundle, then every record.
-fn fold(engine: &LocalPersistence) -> Result<Model, KernelError> {
+pub(crate) fn fold(engine: &LocalPersistence) -> Result<Model, KernelError> {
     if futures::executor::block_on(engine.read_snapshot())?.is_some() {
         return Err(KernelError::SnapshotUnsupported);
     }
@@ -1705,16 +1705,55 @@ fn fold(engine: &LocalPersistence) -> Result<Model, KernelError> {
 /// Read what a store's log says, without starting a kernel on it: the
 /// structure and its version, balances, meters, mailboxes, runs.
 ///
-/// Nothing is written and nothing runs. The store must not be open
-/// elsewhere.
+/// Nothing is written and nothing runs: the store is read through a
+/// [`StoreReader`], which takes no lock and changes nothing. The store may
+/// be open elsewhere, and a kernel may be running on it; what comes back
+/// is the log as far as it had been written.
 pub fn read_model(root: impl AsRef<std::path::Path>) -> Result<Model, KernelError> {
-    let engine = LocalPersistence::open(LocalConfig::discover(root.as_ref())?)?;
-    fold(&engine)
+    let reader = StoreReader::open(root.as_ref())?;
+    let log = reader.read_log()?;
+    read_model_from(&reader, &log.records)
+}
+
+/// The first structure of the store a reader is on.
+pub(crate) fn genesis_of(reader: &StoreReader) -> Result<Structure, KernelError> {
+    let genesis = reader
+        .read_bundle(reader.deployment_digest())?
+        .ok_or(KernelError::MissingGenesis)?;
+    Ok(Structure::from_bundle(&genesis)?)
+}
+
+/// Fold records already read from a store into a model, and check that
+/// the store holds the structure they arrive at.
+pub(crate) fn read_model_from(
+    reader: &StoreReader,
+    records: &[RuntimeRecordV1],
+) -> Result<Model, KernelError> {
+    if reader.has_snapshot()? {
+        return Err(KernelError::SnapshotUnsupported);
+    }
+    let mut model = Model::genesis(genesis_of(reader)?);
+    for record in records {
+        model.apply(record)?;
+    }
+    let stored = reader
+        .read_bundle(model.digest())?
+        .map(|bundle| Structure::from_bundle(&bundle))
+        .transpose()?;
+    if stored.as_ref() != Some(&**model.structure()) {
+        return Err(KernelError::LineageBroken {
+            version: model.version(),
+        });
+    }
+    Ok(model)
 }
 
 /// A structure can run when it is valid and every node's component is
 /// registered with the contract the node declares.
-fn check_runnable(structure: &Structure, components: &Components) -> Result<(), KernelError> {
+pub(crate) fn check_runnable(
+    structure: &Structure,
+    components: &Components,
+) -> Result<(), KernelError> {
     let mut errors: Vec<PlanError> = structure
         .validate()
         .into_iter()

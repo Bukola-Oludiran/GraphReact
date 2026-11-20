@@ -269,3 +269,94 @@ pub fn eventually(mut condition: impl FnMut() -> bool) -> bool {
     }
     condition()
 }
+
+/// An idempotent adapter that waits at a gate before it answers, and
+/// counts the calls it receives.
+#[derive(Default)]
+pub struct GatedAdapter {
+    pub gate: Gate,
+    pub calls: AtomicUsize,
+}
+
+impl GatedAdapter {
+    pub fn call_count(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+impl std::fmt::Debug for GatedAdapter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("GatedAdapter")
+    }
+}
+
+impl DurableEffectAdapter for GatedAdapter {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        _operation: &'a str,
+        input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            tokio::task::block_in_place(|| self.gate.pass());
+            EffectReport::ok(json!({ "built": input }))
+        })
+    }
+}
+
+/// Every directory and every file under `root`, with each file's bytes:
+/// enough to tell whether anything at all was changed.
+pub fn everything_in(
+    root: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>> {
+    fn walk(
+        dir: &std::path::Path,
+        found: &mut std::collections::BTreeMap<std::path::PathBuf, Option<Vec<u8>>>,
+    ) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.insert(path.clone(), None);
+                walk(&path, found);
+            } else {
+                let bytes = std::fs::read(&path).unwrap();
+                found.insert(path, Some(bytes));
+            }
+        }
+    }
+    let mut found = std::collections::BTreeMap::new();
+    walk(root, &mut found);
+    found
+}
+
+/// Opens its gates when dropped. Declare one after a kernel whose
+/// handlers wait at those gates: if the test fails part-way, the gates
+/// open before the kernel is dropped, and its workers can stop.
+pub struct OpenOnDrop(pub Vec<Gate>);
+
+impl Drop for OpenOnDrop {
+    fn drop(&mut self) {
+        for gate in &self.0 {
+            gate.open();
+        }
+    }
+}
+
+/// Copy a directory and everything in it.
+pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let target = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &target);
+        } else {
+            std::fs::copy(&path, &target).unwrap();
+        }
+    }
+}

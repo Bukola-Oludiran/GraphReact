@@ -8,9 +8,9 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use graphreact_persistence::{
-    AttemptId, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest, DurableMessage,
-    EffectId, EffectIntent, EffectOutcome, MessageId, Party, RefusedScore, RunId, RunStatus,
-    RuntimeRecordV1, Score, ScoreSubject, StructureChange,
+    AttemptId, BranchOrigin, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest,
+    DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId, Party, RefusedScore, RunId,
+    RunStatus, RuntimeRecordV1, Score, ScoreSubject, StructureChange,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
@@ -179,6 +179,8 @@ pub enum ModelError {
         "the budget entries recorded for version {version} do not account for the balance of `{node}`"
     )]
     BalanceMismatch { version: u64, node: String },
+    #[error("the branch's origin record leaves {0} unfinished, which it should have dropped")]
+    BranchLeftWork(String),
 }
 
 fn severity(status: RunStatus) -> u8 {
@@ -238,6 +240,12 @@ pub struct Model {
     message_spans: HashMap<MessageId, Span>,
     /// The run of every message the log has seen.
     message_runs: HashMap<MessageId, RunId>,
+    /// The origin records in the log, oldest first. Empty for a store
+    /// that is not a branch; more than one for a branch of a branch.
+    origins: Vec<BranchOrigin>,
+    /// Whether the host has changed the structure since the last origin
+    /// record: that is, whether the branch's changeset has been applied.
+    host_changed_since_origin: bool,
 }
 
 impl Model {
@@ -285,6 +293,8 @@ impl Model {
             run_spans: HashMap::new(),
             message_spans: HashMap::new(),
             message_runs: HashMap::new(),
+            origins: Vec::new(),
+            host_changed_since_origin: false,
         }
     }
 
@@ -338,6 +348,34 @@ impl Model {
     #[must_use]
     pub fn dead_letters(&self) -> &[DeadLetter] {
         &self.dead_letters
+    }
+
+    /// Whether this store is a branch of another: its log has an origin
+    /// record. On a branch a call that would change the outside world is
+    /// never made, however the store was opened.
+    #[must_use]
+    pub fn is_branch(&self) -> bool {
+        !self.origins.is_empty()
+    }
+
+    /// Where this store was branched from, if it is a branch. For a
+    /// branch of a branch, this is the nearest.
+    #[must_use]
+    pub fn origin(&self) -> Option<&BranchOrigin> {
+        self.origins.last()
+    }
+
+    /// Every origin record in the log, oldest first.
+    #[must_use]
+    pub fn origins(&self) -> &[BranchOrigin] {
+        &self.origins
+    }
+
+    /// Whether the host has changed the structure since this store became
+    /// a branch. The branch's changeset is the first such change.
+    #[must_use]
+    pub fn host_changed_since_origin(&self) -> bool {
+        self.host_changed_since_origin
     }
 
     /// Every score given, by a judge node or by the host, in log order.
@@ -838,6 +876,9 @@ impl Model {
             }
             RuntimeRecordV1::StructureChanged(change) => {
                 self.apply_change(change)?;
+                if change.cause.is_none() {
+                    self.host_changed_since_origin = true;
+                }
                 if let Some(cause) = &change.cause {
                     self.settle_request(
                         &cause.request_id,
@@ -852,9 +893,69 @@ impl Model {
                 ..
             } => self.settle_request(request_id, outcome_message.as_ref(), &mut applied)?,
             RuntimeRecordV1::ScoreRecorded(score) => self.scores.push(score.clone()),
+            RuntimeRecordV1::BranchStarted(origin) => self.start_branch(origin)?,
             _ => {}
         }
         Ok(applied)
+    }
+
+    /// This store becomes a branch here. Everything that was unfinished
+    /// at this point is dropped by the same record: waiting mail, effects
+    /// without a result, requests the door had not settled. Every run
+    /// that was still going ends, dropped. Node state stays as it was.
+    fn start_branch(&mut self, origin: &BranchOrigin) -> Result<(), ModelError> {
+        for id in &origin.dropped_messages {
+            let message = self.take_message(id)?;
+            self.dead_letters.push(DeadLetter {
+                message_id: message.id,
+                run_id: message.run_id,
+                node_id: message.to,
+                reason: "left behind at the branch point".into(),
+            });
+        }
+        for id in &origin.dropped_effects {
+            self.effects
+                .remove(id)
+                .ok_or_else(|| ModelError::UnknownEffect(id.clone()))?;
+        }
+        for id in &origin.dropped_requests {
+            let position = self
+                .requests
+                .iter()
+                .position(|pending| pending.request.id == *id)
+                .ok_or_else(|| ModelError::UnknownRequest(id.clone()))?;
+            self.requests.remove(position);
+        }
+        // The record must have dropped everything. Anything left would
+        // be taken up by the next kernel to start here, as if this were
+        // still the parent.
+        let left = if self.nodes_with_mail().next().is_some() {
+            Some("mail")
+        } else if !self.effects.is_empty() {
+            Some("an effect")
+        } else if !self.requests.is_empty() {
+            Some("a change request")
+        } else {
+            None
+        };
+        if let Some(left) = left {
+            return Err(ModelError::BranchLeftWork(left.to_owned()));
+        }
+        let going: Vec<(RunId, RunState)> = self.runs.drain().collect();
+        for (run, state) in going {
+            self.close_run_span(&run);
+            self.ended_steps.insert(
+                run.clone(),
+                RunSteps {
+                    steps: state.steps,
+                    cap: state.cap,
+                },
+            );
+            self.ended_runs.insert(run, RunStatus::Dropped);
+        }
+        self.origins.push(origin.clone());
+        self.host_changed_since_origin = false;
+        Ok(())
     }
 
     /// A node's request has become a version or been refused. The message
@@ -1585,5 +1686,112 @@ mod tests {
             model.ran_under(&ScoreSubject::Message(MessageId::new())),
             None
         );
+    }
+
+    fn origin(messages: Vec<MessageId>, effects: Vec<EffectId>) -> BranchOrigin {
+        BranchOrigin {
+            parent: graphreact_persistence::DeploymentId::new(),
+            position: 0,
+            prefix_sha256: [0; 32],
+            changeset: serde_json::json!([]),
+            changeset_digest: DeploymentDigest::of(b"[]"),
+            label: "test".into(),
+            settings: graphreact_persistence::BranchSettings {
+                reuse: true,
+                follow: true,
+                wait_ms: 1,
+            },
+            chosen: Vec::new(),
+            dropped_messages: messages,
+            dropped_effects: effects,
+            dropped_requests: Vec::new(),
+            created_at_ms: 0,
+        }
+    }
+
+    #[test]
+    fn an_origin_record_drops_everything_unfinished_and_keeps_node_state() {
+        let mut model = Model::genesis(pipeline());
+        // One run that finished, and one caught half-way: its brief has
+        // been handled, an effect is out, and a draft is waiting.
+        let done = RunId::new();
+        let tick = message(&done, "__ingress__", "builder");
+        model
+            .apply(&RuntimeRecordV1::MessageEnqueued(tick.clone()))
+            .unwrap();
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(commit(
+                &tick,
+                Vec::new(),
+            )))
+            .unwrap();
+        let half = RunId::new();
+        let brief = message(&half, "__ingress__", "builder");
+        let draft = message(&half, "builder", "shipper");
+        let intent = effect(&brief);
+        let mut handled = commit(&brief, vec![draft.clone()]);
+        handled.effect_intents.push(intent.clone());
+        handled
+            .state_writes
+            .push(graphreact_persistence::DurableStateWrite {
+                node_id: "builder".into(),
+                key: "briefs".into(),
+                value: serde_json::json!(1),
+            });
+        model
+            .apply(&RuntimeRecordV1::MessageEnqueued(brief.clone()))
+            .unwrap();
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(handled))
+            .unwrap();
+        assert!(!model.is_branch());
+
+        model
+            .apply(&RuntimeRecordV1::branch_started(origin(
+                vec![draft.id.clone()],
+                vec![intent.id.clone()],
+            )))
+            .unwrap();
+        assert!(model.is_branch());
+        assert_eq!(model.run_status(&done), Some(RunStatus::Succeeded));
+        assert_eq!(model.run_status(&half), Some(RunStatus::Dropped));
+        assert!(model.pending_effects().is_empty());
+        assert_eq!(model.nodes_with_mail().count(), 0);
+        assert_eq!(model.dead_letters()[0].message_id, draft.id);
+        assert_eq!(model.node_state("builder")["briefs"], serde_json::json!(1));
+        assert!(!model.host_changed_since_origin());
+    }
+
+    #[test]
+    fn an_origin_record_that_leaves_work_unfinished_is_refused() {
+        let pending = |model: &mut Model| {
+            let run = RunId::new();
+            let brief = message(&run, "__ingress__", "builder");
+            let draft = message(&run, "builder", "shipper");
+            let intent = effect(&brief);
+            let mut handled = commit(&brief, vec![draft.clone()]);
+            handled.effect_intents.push(intent.clone());
+            model
+                .apply(&RuntimeRecordV1::MessageEnqueued(brief.clone()))
+                .unwrap();
+            model
+                .apply(&RuntimeRecordV1::ActivationCommitted(handled))
+                .unwrap();
+            (draft.id, intent.id)
+        };
+        // Leaving out the waiting mail, or the effect, is caught: either
+        // would be taken up by the next kernel to start on the branch.
+        let mut model = Model::genesis(pipeline());
+        let (_, intent) = pending(&mut model);
+        assert!(matches!(
+            model.apply(&RuntimeRecordV1::branch_started(origin(Vec::new(), vec![intent]))),
+            Err(ModelError::BranchLeftWork(what)) if what == "mail"
+        ));
+        let mut model = Model::genesis(pipeline());
+        let (draft, _) = pending(&mut model);
+        assert!(matches!(
+            model.apply(&RuntimeRecordV1::branch_started(origin(vec![draft], Vec::new()))),
+            Err(ModelError::BranchLeftWork(what)) if what == "an effect"
+        ));
     }
 }
