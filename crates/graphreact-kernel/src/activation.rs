@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use graphreact_persistence::{
     BlockedEmit, ChangeRequest, ChangeRequestId, CorrelationId, DurableMessage,
-    EffectAdapterRegistry, EffectId, EffectIntent, MessageId, RunId,
+    EffectAdapterRegistry, EffectId, EffectIntent, Judge, Measure, MessageId, RefusedScore, RunId,
+    Score, ScoreRefusal, ScoreSubject,
 };
 
 use crate::changeset::Changeset;
@@ -93,6 +94,47 @@ pub enum ChangeAskError {
     OutcomeNotAccepted { node: String, message_type: String },
 }
 
+/// Why a score was not accepted.
+#[derive(Debug, thiserror::Error)]
+pub enum ScoreError {
+    #[error("node `{0}` is not a judge, and only a judge may score")]
+    NotAJudge(String),
+    #[error("a score needs at least one measure")]
+    NoMeasures,
+    #[error("measure `{0}` is not a finite number")]
+    NotFinite(String),
+    #[error("the store knows no {0}")]
+    UnknownSubject(ScoreSubject),
+    #[error(
+        "the host's score was asked for from inside a node's handler; a node scores with `ctx.score`, and only if it is a judge"
+    )]
+    CalledFromHandler,
+    #[error(transparent)]
+    Kernel(#[from] crate::kernel::KernelError),
+}
+
+/// Check and collect the measures of a score: at least one, and every
+/// number finite.
+pub(crate) fn measures_of<I, S>(measures: I) -> Result<BTreeMap<String, Measure>, ScoreError>
+where
+    I: IntoIterator<Item = (S, Measure)>,
+    S: Into<String>,
+{
+    let measures: BTreeMap<String, Measure> = measures
+        .into_iter()
+        .map(|(name, measure)| (name.into(), measure))
+        .collect();
+    if measures.is_empty() {
+        return Err(ScoreError::NoMeasures);
+    }
+    for (name, measure) in &measures {
+        if matches!(measure, Measure::Number(value) if !value.is_finite()) {
+            return Err(ScoreError::NotFinite(name.clone()));
+        }
+    }
+    Ok(measures)
+}
+
 /// Everything one activation produced, ready to be committed.
 #[derive(Debug, Default)]
 pub(crate) struct ActivationOutput {
@@ -101,6 +143,10 @@ pub(crate) struct ActivationOutput {
     pub effects: Vec<EffectIntent>,
     pub blocked: Vec<BlockedEmit>,
     pub change_requests: Vec<ChangeRequest>,
+    /// Scores, with the structures their subjects ran under still to be
+    /// filled in by the kernel when the activation commits.
+    pub scores: Vec<Score>,
+    pub refused_scores: Vec<RefusedScore>,
 }
 
 pub struct ActivationCtx<'a> {
@@ -291,6 +337,55 @@ impl ActivationCtx<'_> {
             refused_type: ask.refused_type,
         });
         Ok(id)
+    }
+}
+
+impl ActivationCtx<'_> {
+    /// Whether this node is a judge.
+    #[must_use]
+    pub fn is_judge(&self) -> bool {
+        self.node.judge
+    }
+
+    /// Score a run or one message. Only a judge may: from any other node
+    /// this returns an error, and the attempt is recorded in the
+    /// activation.
+    ///
+    /// The kernel adds who the judge is and every structure digest the
+    /// subject ran under. If the store knows no such subject, the score is
+    /// recorded as refused when the activation commits; the handler has
+    /// returned by then and is not told.
+    pub fn score<I, S>(&mut self, subject: ScoreSubject, measures: I) -> Result<(), ScoreError>
+    where
+        I: IntoIterator<Item = (S, Measure)>,
+        S: Into<String>,
+    {
+        if !self.node.judge {
+            self.output.refused_scores.push(RefusedScore {
+                subject,
+                measures: measures
+                    .into_iter()
+                    .map(|(name, measure)| (name.into(), measure))
+                    .collect(),
+                kind: ScoreRefusal::NotAJudge,
+                reason: format!("node `{}` is not a judge", self.node.id),
+            });
+            return Err(ScoreError::NotAJudge(self.node.id.clone()));
+        }
+        let measures = measures_of(measures)?;
+        self.output.scores.push(Score {
+            subject,
+            judge: Judge::Node {
+                node_id: self.node.id.clone(),
+                component: self.node.component.clone(),
+                version: self.node.version.clone(),
+            },
+            measures,
+            // Filled in by the kernel under its lock, from the log.
+            digests: Vec::new(),
+            scored_at_ms: crate::kernel::unix_time_ms(),
+        });
+        Ok(())
     }
 }
 

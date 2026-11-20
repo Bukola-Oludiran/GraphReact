@@ -19,16 +19,21 @@ use std::time::{Duration, Instant};
 use graphreact_persistence::{
     ActivationCommit, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId, DurableMessage,
     DurableStateWrite, EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome,
-    EffectReport, LocalConfig, LocalPersistence, MessageId, PersistenceEngine, PersistenceError,
-    ReplayPolicy, RunId, RunStatus, RuntimeRecordV1,
+    EffectReport, EffectSource, Judge, LocalConfig, LocalPersistence, Measure, MessageId,
+    PersistenceEngine, PersistenceError, RefusedScore, ReplayPolicy, RunId, RunStatus,
+    RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject,
 };
 use parking_lot::{Condvar, Mutex};
 
-use crate::activation::{correlation_for, ActivationCtx, ActivationOutput, Incoming, NodeBehavior};
+use crate::activation::{
+    correlation_for, measures_of, ActivationCtx, ActivationOutput, Incoming, NodeBehavior,
+    ScoreError,
+};
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
 use crate::model::{
-    Applied, DeadLetter, Model, ModelError, NodeMeter, RetiredMeter, RunSteps, VersionEntry,
+    Applied, DeadLetter, Model, ModelError, NodeMeter, RefusedScoreEntry, RetiredMeter, RunSteps,
+    VersionEntry,
 };
 use crate::structure::{
     Contract, Declared, NodeSpec, Structure, StructureError, DEFAULT_COMPONENT_VERSION,
@@ -615,6 +620,24 @@ impl Shared {
         }
         let record = match outcome {
             Ok(output) => {
+                // What each score's subject ran under comes from the log,
+                // never from the judge. A subject the log does not know
+                // makes the score a refused one.
+                let mut scores = Vec::with_capacity(output.scores.len());
+                let mut refused_scores = output.refused_scores;
+                for mut score in output.scores {
+                    if let Some(digests) = inner.model.ran_under(&score.subject) {
+                        score.digests = digests;
+                        scores.push(score);
+                    } else {
+                        refused_scores.push(RefusedScore {
+                            reason: format!("the store knows no {}", score.subject),
+                            subject: score.subject,
+                            measures: score.measures,
+                            kind: ScoreRefusal::UnknownSubject,
+                        });
+                    }
+                }
                 let emitted = i64::try_from(output.emitted.len()).unwrap_or(i64::MAX);
                 // A change request is unfinished business for the run,
                 // just as an effect is.
@@ -644,8 +667,8 @@ impl Shared {
                     blocked_emits: output.blocked,
                     change_requests: output.change_requests,
                     edge_responses: Vec::new(),
-                    scores: Vec::new(),
-                    refused_scores: Vec::new(),
+                    scores,
+                    refused_scores,
                 })
             }
             // A failed handler commits nothing it did. Its input is
@@ -701,7 +724,7 @@ impl Shared {
                         RuntimeRecordV1::EffectDispatched {
                             effect_id: intent.id.clone(),
                             dispatched_at_ms: unix_time_ms(),
-                            source: graphreact_persistence::EffectSource::Called,
+                            source: EffectSource::Called,
                         },
                     )
                     .is_ok()
@@ -764,7 +787,7 @@ impl Shared {
                 completed_at_ms: unix_time_ms(),
                 // Whatever the adapter counted, on success or failure.
                 counters: report.counters,
-                source: graphreact_persistence::EffectSource::Called,
+                source: EffectSource::Called,
             },
         );
         if completed.is_ok() {
@@ -1050,6 +1073,59 @@ impl Kernel {
         Ok(run_id)
     }
 
+    /// Score a run or one message as the host, under a label of the
+    /// host's choosing. The kernel adds every structure digest the subject
+    /// ran under.
+    ///
+    /// Nothing is written if the score is not accepted. It is refused when
+    /// called on a thread that is running a handler: a node scores with
+    /// `ctx.score`, and only if it is a judge. Like the door's, that guard
+    /// catches accidents, not a handler that starts a thread of its own.
+    pub fn score<I, S>(
+        &self,
+        subject: ScoreSubject,
+        label: impl Into<String>,
+        measures: I,
+    ) -> Result<Score, ScoreError>
+    where
+        I: IntoIterator<Item = (S, Measure)>,
+        S: Into<String>,
+    {
+        if in_handler() {
+            return Err(ScoreError::CalledFromHandler);
+        }
+        let measures = measures_of(measures)?;
+        let mut inner = self.shared.inner.lock();
+        inner.check_alive()?;
+        let Some(digests) = inner.model.ran_under(&subject) else {
+            return Err(ScoreError::UnknownSubject(subject));
+        };
+        let score = Score {
+            subject,
+            judge: Judge::Host {
+                label: label.into(),
+            },
+            measures,
+            digests,
+            scored_at_ms: unix_time_ms(),
+        };
+        self.shared
+            .commit(&mut inner, RuntimeRecordV1::ScoreRecorded(score.clone()))?;
+        Ok(score)
+    }
+
+    /// Every score given, by a judge node or by the host, in log order.
+    #[must_use]
+    pub fn scores(&self) -> Vec<Score> {
+        self.shared.inner.lock().model.scores().to_vec()
+    }
+
+    /// Scores that were refused, in log order.
+    #[must_use]
+    pub fn refused_scores(&self) -> Vec<RefusedScoreEntry> {
+        self.shared.inner.lock().model.refused_scores().to_vec()
+    }
+
     /// The one way to change the structure.
     #[must_use]
     pub fn door(&self) -> ChangeDoor {
@@ -1266,7 +1342,7 @@ impl Shared {
                         result_message: None,
                         completed_at_ms: unix_time_ms(),
                         counters: BTreeMap::new(),
-                        source: graphreact_persistence::EffectSource::Called,
+                        source: EffectSource::Called,
                     },
                 )?;
             } else {

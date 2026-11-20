@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use graphreact_persistence::{
     AttemptId, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest, DurableMessage,
-    EffectId, EffectIntent, EffectOutcome, MessageId, Party, RunId, RunStatus, RuntimeRecordV1,
-    StructureChange,
+    EffectId, EffectIntent, EffectOutcome, MessageId, Party, RefusedScore, RunId, RunStatus,
+    RuntimeRecordV1, Score, ScoreSubject, StructureChange,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
@@ -55,6 +55,23 @@ pub struct PendingEffect {
     /// one has. What the effect goes on to count belongs to that node, not
     /// to a later one with the same id.
     pub orphaned_in: Option<u64>,
+}
+
+/// A score a node tried to give that was not accepted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefusedScoreEntry {
+    /// The node that tried.
+    pub node_id: String,
+    pub refused: RefusedScore,
+}
+
+/// The structure versions a run or a message lived through: from the
+/// record that began it to the record that ended it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Span {
+    first: u64,
+    /// `None` while the run is going, or the message is still waiting.
+    last: Option<u64>,
 }
 
 /// What a node has done, counted from the log. Recorded, never enforced.
@@ -212,6 +229,15 @@ pub struct Model {
     /// budget entries in the log, and checked against the structure at
     /// every change.
     balances: BTreeMap<String, u64>,
+    /// Every score given, by a judge node or by the host, in log order.
+    scores: Vec<Score>,
+    refused_scores: Vec<RefusedScoreEntry>,
+    /// The versions each run and each message lived through. This is what
+    /// "the structures a subject ran under" is read from.
+    run_spans: HashMap<RunId, Span>,
+    message_spans: HashMap<MessageId, Span>,
+    /// The run of every message the log has seen.
+    message_runs: HashMap<MessageId, RunId>,
 }
 
 impl Model {
@@ -254,6 +280,11 @@ impl Model {
             ended_steps: HashMap::new(),
             ended_sink: RunState::fresh(),
             dead_letters: Vec::new(),
+            scores: Vec::new(),
+            refused_scores: Vec::new(),
+            run_spans: HashMap::new(),
+            message_spans: HashMap::new(),
+            message_runs: HashMap::new(),
         }
     }
 
@@ -307,6 +338,48 @@ impl Model {
     #[must_use]
     pub fn dead_letters(&self) -> &[DeadLetter] {
         &self.dead_letters
+    }
+
+    /// Every score given, by a judge node or by the host, in log order.
+    #[must_use]
+    pub fn scores(&self) -> &[Score] {
+        &self.scores
+    }
+
+    /// Scores that were refused, in log order.
+    #[must_use]
+    pub fn refused_scores(&self) -> &[RefusedScoreEntry] {
+        &self.refused_scores
+    }
+
+    /// Every structure digest a run or a message ran under, in order, or
+    /// `None` if the log knows no such run or message.
+    ///
+    /// That is every version current from the subject's first record to
+    /// its last: for a run, from the outside message that began it to the
+    /// record that ended it; for a message, from the record that created
+    /// it to the record that took it out of its mailbox. For a subject
+    /// that has not finished, it is every version up to now.
+    #[must_use]
+    pub fn ran_under(&self, subject: &ScoreSubject) -> Option<Vec<DeploymentDigest>> {
+        let span = match subject {
+            ScoreSubject::Run(run) => self.run_spans.get(run),
+            ScoreSubject::Message(message) => self.message_spans.get(message),
+        }?;
+        let last = span.last.unwrap_or_else(|| self.version());
+        Some(
+            self.history
+                .iter()
+                .filter(|entry| entry.version >= span.first && entry.version <= last)
+                .map(|entry| entry.digest)
+                .collect(),
+        )
+    }
+
+    /// The run a message belongs to, for any message the log has seen.
+    #[must_use]
+    pub fn run_of_message(&self, message: &MessageId) -> Option<&RunId> {
+        self.message_runs.get(message)
     }
 
     /// If this message is the result of an effect whose node was removed
@@ -517,8 +590,9 @@ impl Model {
     /// A run ends at the record that leaves it with no undelivered message
     /// and no unfinished effect. It also ends when it is stopped.
     fn settle(&mut self, run: &RunId) {
-        if let Some(state) = self.runs.get(run) {
+        if let Some(state) = self.runs.get(run).copied() {
             if state.messages == 0 && state.effects == 0 {
+                self.close_run_span(run);
                 self.ended_runs.insert(run.clone(), state.worst);
                 self.ended_steps.insert(
                     run.clone(),
@@ -554,13 +628,31 @@ impl Model {
         self.effects
             .retain(|_, pending| pending.dispatched || pending.intent.run_id != *run);
         self.runs.remove(run);
+        self.close_run_span(run);
         self.ended_runs.insert(run.clone(), RunStatus::StoppedAtCap);
         self.ended_steps
             .insert(run.clone(), RunSteps { steps, cap });
         Ok(())
     }
 
+    /// A run's last record has been applied: it ran under nothing later.
+    fn close_run_span(&mut self, run: &RunId) {
+        let version = self.version();
+        if let Some(span) = self.run_spans.get_mut(run) {
+            span.last.get_or_insert(version);
+        }
+    }
+
     fn deliver(&mut self, message: &DurableMessage, applied: &mut Applied) {
+        let version = self.version();
+        let span = Span {
+            first: version,
+            last: None,
+        };
+        self.message_spans.insert(message.id.clone(), span);
+        self.message_runs
+            .insert(message.id.clone(), message.run_id.clone());
+        self.run_spans.entry(message.run_id.clone()).or_insert(span);
         self.run_mut(&message.run_id).messages += 1;
         self.location.insert(message.id.clone(), message.to.clone());
         self.mailboxes
@@ -574,6 +666,10 @@ impl Model {
 
     fn take_message(&mut self, id: &MessageId) -> Result<DurableMessage, ModelError> {
         self.orphan_mail.remove(id);
+        let version = self.version();
+        if let Some(span) = self.message_spans.get_mut(id) {
+            span.last = Some(version);
+        }
         let node = self
             .location
             .remove(id)
@@ -651,6 +747,13 @@ impl Model {
                         },
                     );
                     applied.new_effects.push(intent.clone());
+                }
+                self.scores.extend(commit.scores.iter().cloned());
+                for refused in &commit.refused_scores {
+                    self.refused_scores.push(RefusedScoreEntry {
+                        node_id: input.to.clone(),
+                        refused: refused.clone(),
+                    });
                 }
                 // A change the node asked for is recorded here and settled
                 // later, by a change record or a refusal. Until then the
@@ -748,6 +851,7 @@ impl Model {
                 outcome_message,
                 ..
             } => self.settle_request(request_id, outcome_message.as_ref(), &mut applied)?,
+            RuntimeRecordV1::ScoreRecorded(score) => self.scores.push(score.clone()),
             _ => {}
         }
         Ok(applied)
@@ -917,7 +1021,9 @@ mod tests {
     use crate::changeset::plan;
     use crate::structure::fixtures::*;
     use crate::structure::EdgeSpec;
-    use graphreact_persistence::{ActivationCommit, AttemptId, CorrelationId, ReplayPolicy};
+    use graphreact_persistence::{
+        ActivationCommit, AttemptId, CorrelationId, EffectSource, ReplayPolicy,
+    };
 
     fn message(run: &RunId, from: &str, to: &str) -> DurableMessage {
         DurableMessage {
@@ -1026,7 +1132,7 @@ mod tests {
             .apply(&RuntimeRecordV1::EffectDispatched {
                 effect_id: intent.id.clone(),
                 dispatched_at_ms: 0,
-                source: graphreact_persistence::EffectSource::Called,
+                source: EffectSource::Called,
             })
             .unwrap();
         assert!(model.pending_effects()[&intent.id].dispatched);
@@ -1039,7 +1145,7 @@ mod tests {
                 result_message: Some(result.clone()),
                 completed_at_ms: 0,
                 counters: std::collections::BTreeMap::new(),
-                source: graphreact_persistence::EffectSource::Called,
+                source: EffectSource::Called,
             })
             .unwrap();
         assert!(model.pending_effects().is_empty());
@@ -1425,6 +1531,59 @@ mod tests {
         assert_eq!(
             model.changed_since(1, &touches_extra, Some(&asking.id)),
             Some((3, "node `extra`".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_subject_ran_under_every_version_from_its_first_record_to_its_last() {
+        let mut model = Model::genesis(pipeline());
+        let first = model.digest();
+        let run = RunId::new();
+        let brief = message(&run, "__ingress__", "builder");
+        model
+            .apply(&RuntimeRecordV1::MessageEnqueued(brief.clone()))
+            .unwrap();
+        let of_run = ScoreSubject::Run(run.clone());
+        let of_brief = ScoreSubject::Message(brief.id.clone());
+        assert_eq!(model.ran_under(&of_run), Some(vec![first]));
+        assert_eq!(model.ran_under(&of_brief), Some(vec![first]));
+
+        // The structure changes while the brief is still waiting.
+        let change = change_record(&model, &insert_reviewer());
+        model
+            .apply(&RuntimeRecordV1::structure_changed(change))
+            .unwrap();
+        let second = model.digest();
+        assert_eq!(model.ran_under(&of_brief), Some(vec![first, second]));
+
+        // Handling it ends the brief and starts a draft, which never saw
+        // the first structure.
+        let draft = message(&run, "builder", "reviewer");
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(commit(
+                &brief,
+                vec![draft.clone()],
+            )))
+            .unwrap();
+        let of_draft = ScoreSubject::Message(draft.id.clone());
+        assert_eq!(model.ran_under(&of_draft), Some(vec![second]));
+
+        // A third version arrives. The brief had already been handled, so
+        // it did not run under it. The run is still going, so it did.
+        let revert = change_record(&model, &model.history()[1].inverse.clone());
+        model
+            .apply(&RuntimeRecordV1::structure_changed(revert))
+            .unwrap();
+        assert_eq!(model.digest(), first);
+        assert_eq!(model.ran_under(&of_brief), Some(vec![first, second]));
+        assert_eq!(model.ran_under(&of_run), Some(vec![first, second, first]));
+        assert_eq!(model.run_of_message(&draft.id), Some(&run));
+
+        // Nothing is known about a run or a message the log never saw.
+        assert_eq!(model.ran_under(&ScoreSubject::Run(RunId::new())), None);
+        assert_eq!(
+            model.ran_under(&ScoreSubject::Message(MessageId::new())),
+            None
         );
     }
 }

@@ -22,7 +22,7 @@ pub mod structure;
 
 pub use activation::{
     ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, HandlerError,
-    Incoming, NodeBehavior,
+    Incoming, NodeBehavior, ScoreError,
 };
 pub use authority::{authorize, Refusal};
 pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError, Touched};
@@ -32,8 +32,8 @@ pub use kernel::{
     DEFAULT_STEP_CAP, DOOR, EFFECT, INGRESS,
 };
 pub use model::{
-    DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RetiredMeter, RunSteps, VersionEntry,
-    GENESIS_VERSION,
+    DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RefusedScoreEntry, RetiredMeter,
+    RunSteps, VersionEntry, GENESIS_VERSION,
 };
 pub use structure::{
     Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError,
