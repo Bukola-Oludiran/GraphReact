@@ -595,6 +595,7 @@ struct DeskState {
     asked: Vec<String>,
     answered: std::collections::BTreeSet<String>,
     everyone: bool,
+    cancelled: usize,
 }
 
 /// An adapter whose calls a test answers one at a time, by name. A call
@@ -617,6 +618,12 @@ impl Desk {
         let (lock, signal) = &*self.inner;
         lock.lock().unwrap().everyone = true;
         signal.notify_all();
+    }
+
+    /// How many calls the kernel has asked the desk to cancel. The desk
+    /// takes note and goes on with the call all the same.
+    pub fn cancelled(&self) -> usize {
+        self.inner.0.lock().unwrap().cancelled
     }
 
     /// The names of the calls that have arrived, in the order they did.
@@ -671,6 +678,16 @@ impl DurableEffectAdapter for Desk {
             let name = input["name"].as_str().unwrap_or_default().to_owned();
             tokio::task::block_in_place(|| self.sit(&name));
             EffectReport::ok(json!({ "name": name })).with_counter("tokens", REVIEW_TOKENS)
+        })
+    }
+
+    fn cancel<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+    ) -> graphreact_persistence::AdapterFuture<'a, ()> {
+        Box::pin(async move {
+            self.inner.0.lock().unwrap().cancelled += 1;
+            Ok(())
         })
     }
 }
@@ -746,14 +763,19 @@ pub fn bench() -> Components {
             |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
                 match message.message_type.as_str() {
                     "draft" => {
-                        ctx.effect(EffectRequest {
+                        let request = EffectRequest {
                             key: "review".into(),
                             adapter: "desk".into(),
                             operation: "review".into(),
                             input: json!({ "name": message.payload["name"] }),
                             result_type: "reviewed".into(),
                             error_type: "review.failed".into(),
-                        })?;
+                        };
+                        // A draft may say how long its review may take.
+                        match message.payload["deadline_ms"].as_u64() {
+                            Some(ms) => ctx.effect_within(request, Duration::from_millis(ms))?,
+                            None => ctx.effect(request)?,
+                        };
                     }
                     "reviewed" => note(ctx, "reviewed", message.payload["name"].clone()),
                     _ => note(ctx, "failed", message.payload.clone()),

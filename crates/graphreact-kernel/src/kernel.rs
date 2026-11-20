@@ -19,11 +19,11 @@ use std::time::{Duration, Instant};
 use graphreact_persistence::{
     ActivationCommit, ActivationFlow, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId,
     DurableEffectAdapter, DurableMessage, DurableStateWrite, EffectAdapterError,
-    EffectAdapterRegistry, EffectIntent, EffectOutcome, EffectReport, EffectSource, FullAsk, Judge,
-    LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine, PersistenceError,
-    RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus, RuntimeRecordV1, Score,
-    ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend, WhenFull, NOT_AVAILABLE_ON_BRANCH,
-    SEND_UNDELIVERED,
+    EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectReport, EffectSource,
+    FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine,
+    PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus,
+    RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend, WhenFull,
+    NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -395,6 +395,11 @@ pub(crate) struct Inner {
     pub fault: Option<String>,
     /// The replay this kernel is carrying out, if it was started for one.
     pub(crate) replay: Option<ReplayState>,
+    /// Calls this process has made and not yet seen back, with when each
+    /// was dispatched. An effect's deadline is measured from here, so a
+    /// call the process made before it last stopped is not timed: it is
+    /// made again, and timed from then.
+    in_flight: HashMap<EffectId, u64>,
 }
 
 impl Inner {
@@ -1047,9 +1052,70 @@ impl Shared {
         Ok(())
     }
 
+    /// Stop waiting for a call that has not come back within its
+    /// effect's deadline. The effect is settled as timed out, with a
+    /// record like any other result, and the node is told by the
+    /// request's error type. The adapter is asked to cancel the call,
+    /// where it can.
+    fn time_out(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        intent: &EffectIntent,
+    ) -> Result<(), KernelError> {
+        let source = inner
+            .model
+            .pending_effects()
+            .get(&intent.id)
+            .and_then(|pending| pending.source)
+            .unwrap_or(EffectSource::Called);
+        let waited = intent.deadline_ms.unwrap_or_default();
+        let message = format!(
+            "adapter `{}` did not answer within {waited} ms",
+            intent.adapter
+        );
+        let result = DurableMessage {
+            id: MessageId::derived("result", &[intent.id.as_str()]),
+            run_id: intent.run_id.clone(),
+            attempt_id: intent.attempt_id.clone(),
+            correlation_id: correlation_for(&intent.run_id),
+            from: EFFECT.to_owned(),
+            to: intent.node_id.clone(),
+            message_type: intent.error_type.clone(),
+            payload: serde_json::json!({ "error": message, "kind": TIMED_OUT }),
+            ttl: 0,
+            created_at_ms: unix_time_ms(),
+            direct: false,
+        };
+        inner.in_flight.remove(&intent.id);
+        self.commit(
+            inner,
+            RuntimeRecordV1::EffectCompleted {
+                effect_id: intent.id.clone(),
+                outcome: EffectOutcome::Failed {
+                    code: TIMED_OUT.into(),
+                    message,
+                },
+                result_message: Some(result.clone()),
+                completed_at_ms: unix_time_ms(),
+                counters: BTreeMap::new(),
+                source,
+            },
+        )?;
+        self.dead_letter_if_undeliverable(inner, &result)?;
+        if let Some(adapter) = self.adapters.get(&intent.adapter) {
+            let id = intent.id.clone();
+            // Best effort. A call that comes back anyway is discarded,
+            // and what it counted is metered as late.
+            self.effects.spawn(async move {
+                let _ = adapter.cancel(&id).await;
+            });
+        }
+        Ok(())
+    }
+
     /// Do whatever the clock says is due, and say when the next thing
     /// falls due. Called by the clock thread, with the lock held.
-    fn settle_what_is_due(&self, inner: &mut Inner) -> Result<Option<u64>, KernelError> {
+    fn settle_what_is_due(self: &Arc<Self>, inner: &mut Inner) -> Result<Option<u64>, KernelError> {
         let now = unix_time_ms();
         let mut next: Option<u64> = None;
         let mut sooner = |due: u64| next = Some(next.map_or(due, |soonest| soonest.min(due)));
@@ -1075,6 +1141,25 @@ impl Shared {
                 self.give_up_send(inner, &id)?;
             } else {
                 sooner(due);
+            }
+        }
+        // Calls this process made that have a deadline.
+        let calls: Vec<(EffectIntent, u64)> = inner
+            .in_flight
+            .iter()
+            .filter_map(|(id, dispatched_at_ms)| {
+                let intent = &inner.model.pending_effects().get(id)?.intent;
+                let deadline = intent.deadline_ms?;
+                Some((intent.clone(), dispatched_at_ms.saturating_add(deadline)))
+            })
+            .collect();
+        for (intent, due) in calls {
+            if due > now {
+                sooner(due);
+            } else if inner.may_complete(&intent) {
+                // While a recording is being followed, even a time-out
+                // waits for its turn.
+                self.time_out(inner, &intent)?;
             }
         }
         Ok(next)
@@ -1117,17 +1202,21 @@ impl Shared {
                 // step like any other, whichever way it goes, so a replay
                 // stops at its cap where the recording did.
                 let settle = shared.how_to_settle(&inner, &intent);
-                shared
-                    .commit(
-                        &mut inner,
-                        RuntimeRecordV1::EffectDispatched {
-                            effect_id: intent.id.clone(),
-                            dispatched_at_ms: unix_time_ms(),
-                            source: settle.source(),
-                        },
-                    )
-                    .ok()
-                    .map(|_| settle)
+                let dispatched_at_ms = unix_time_ms();
+                let dispatched = shared.commit(
+                    &mut inner,
+                    RuntimeRecordV1::EffectDispatched {
+                        effect_id: intent.id.clone(),
+                        dispatched_at_ms,
+                        source: settle.source(),
+                    },
+                );
+                // Only a call that is really made can fail to come back.
+                if dispatched.is_ok() && matches!(settle, Settle::Call(_) | Settle::StandIn(_)) {
+                    inner.in_flight.insert(intent.id.clone(), dispatched_at_ms);
+                    shared.changed.notify_all();
+                }
+                dispatched.ok().map(|_| settle)
             });
             let Some(settle) = settle else {
                 return;
@@ -1219,12 +1308,17 @@ impl Shared {
     ) {
         let (message_type, payload) = match &outcome {
             EffectOutcome::Succeeded(value) => (intent.result_type.clone(), value.clone()),
-            // The node can tell "not available on a branch" from an
-            // adapter's own failure by the kind.
-            EffectOutcome::Failed { code, message } if code == NOT_AVAILABLE_ON_BRANCH => (
-                intent.error_type.clone(),
-                serde_json::json!({ "error": message, "kind": code }),
-            ),
+            // The node can tell "not available on a branch", and "did
+            // not come back in time", from an adapter's own failure by
+            // the kind.
+            EffectOutcome::Failed { code, message }
+                if code == NOT_AVAILABLE_ON_BRANCH || code == TIMED_OUT =>
+            {
+                (
+                    intent.error_type.clone(),
+                    serde_json::json!({ "error": message, "kind": code }),
+                )
+            }
             EffectOutcome::Failed { message, .. } => (
                 intent.error_type.clone(),
                 serde_json::json!({ "error": message }),
@@ -1255,11 +1349,32 @@ impl Shared {
             if inner.shutdown {
                 return;
             }
+            // The kernel stopped waiting for this call and settled its
+            // effect as timed out. The result is discarded. What the
+            // call counted is still metered, marked late.
+            if !inner.model.pending_effects().contains_key(&intent.id) {
+                inner.in_flight.remove(&intent.id);
+                if inner.model.timed_out(&intent.id) {
+                    let _ = self.commit(
+                        &mut inner,
+                        RuntimeRecordV1::EffectReturnedLate {
+                            effect_id: intent.id.clone(),
+                            run_id: intent.run_id.clone(),
+                            node_id: intent.node_id.clone(),
+                            counters,
+                            source,
+                            returned_at_ms: unix_time_ms(),
+                        },
+                    );
+                }
+                return;
+            }
             if inner.may_complete(intent) {
                 break;
             }
             self.changed.wait(&mut inner);
         }
+        inner.in_flight.remove(&intent.id);
         let completed = self.commit(
             &mut inner,
             RuntimeRecordV1::EffectCompleted {
@@ -1586,6 +1701,7 @@ impl Kernel {
                 shutdown: false,
                 fault: None,
                 replay,
+                in_flight: HashMap::new(),
             }),
             changed: Condvar::new(),
             door: Mutex::new(()),
