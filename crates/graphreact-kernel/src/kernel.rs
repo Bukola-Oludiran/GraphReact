@@ -1019,7 +1019,7 @@ impl Shared {
                 DeadLetterCause::TargetGone,
                 format!("node `{}` no longer exists", message.to),
             ),
-            Some(node) if !node.contract.accepts.contains(&message.message_type) => (
+            Some(node) if !accepts_by_its_route(node, message) => (
                 DeadLetterCause::NotAccepted,
                 format!(
                     "node `{}` does not accept `{}`",
@@ -1047,6 +1047,23 @@ impl Shared {
         )?;
         Ok(true)
     }
+}
+
+/// Whether a node takes a message, by the route the message came by. One
+/// from outside must be of a type the node accepts from outside. Any
+/// other, along an edge or back from an effect or the door, must be of a
+/// type it accepts.
+///
+/// The two lists are separate, and a type may be in one and not the
+/// other. Judging outside mail by the second list would dead-letter, on
+/// recovery, every outside message that was still waiting at a crash.
+fn accepts_by_its_route(node: &NodeSpec, message: &DurableMessage) -> bool {
+    let types = if message.from == INGRESS {
+        &node.contract.accepts_external
+    } else {
+        &node.contract.accepts
+    };
+    types.contains(&message.message_type)
 }
 
 /// Submit nodes' change requests, one at a time, in the order they were

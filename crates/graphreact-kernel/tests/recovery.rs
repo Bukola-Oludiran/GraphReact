@@ -276,3 +276,62 @@ fn futures_block_on<T>(future: impl std::future::Future<Output = T>) -> T {
         .unwrap()
         .block_on(future)
 }
+
+#[test]
+fn outside_mail_still_waiting_at_a_crash_is_handled_after_recovery() {
+    use graphreact_kernel::{ActivationCtx, HandlerError, Incoming};
+    use graphreact_persistence::RunStatus;
+    use support::{copy_dir, Gate, OpenOnDrop};
+
+    // A node that takes one type, and only from outside.
+    let waiting_room = |gate: Gate| {
+        Components::new().with(
+            "Slow",
+            Contract::new().accepts_external(["wait"]),
+            move |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                gate.pass();
+                bump(ctx, "handled");
+                Ok(())
+            },
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (root, crashed) = (dir.path().join("store"), dir.path().join("crashed"));
+    let held = Gate::default();
+    let components = waiting_room(held.clone());
+    let kernel = Kernel::create(
+        &KernelConfig::new(&root),
+        components.clone(),
+        EffectAdapterRegistry::default(),
+        Structure::new().with_node(components.node("slow", "Slow").unwrap()),
+    )
+    .unwrap();
+    let _release = OpenOnDrop(vec![held.clone()]);
+    // One message whose handler is running, and one waiting behind it.
+    let first = kernel.send("slow", "wait", serde_json::json!({})).unwrap();
+    assert!(held.wait_entered(1));
+    let second = kernel.send("slow", "wait", serde_json::json!({})).unwrap();
+
+    // The crash: the store as it is on disk now. Neither is handled.
+    copy_dir(&root, &crashed);
+    held.open();
+    assert!(kernel.wait_idle(PATIENCE));
+    kernel.shutdown();
+
+    let open = Gate::default();
+    open.open();
+    let recovered = Kernel::recover(
+        &KernelConfig::new(&crashed),
+        waiting_room(open),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    assert!(recovered.wait_idle(PATIENCE));
+    // Both are still owed, and both are handled: nothing that came in
+    // from outside is lost to a crash.
+    assert_eq!(recovered.dead_letters(), Vec::new());
+    assert_eq!(counter(&recovered, "slow", "handled"), 2);
+    for run in [&first, &second] {
+        assert_eq!(recovered.run_status(run), Some(RunStatus::Succeeded));
+    }
+}
