@@ -366,10 +366,9 @@ fn a_revert_is_a_further_version_and_dead_letters_waiting_mail_by_id() {
     let run_a = brief(kernel);
     assert!(shop.reviewer_gate.wait_entered(1));
     let run_b = brief(kernel);
+    // B is queued for the reviewer's one seat.
     assert!(kernel.wait_until(PATIENCE, |model| {
-        model
-            .mailbox("reviewer")
-            .is_some_and(|mail| mail.len() == 2)
+        model.mail_for("reviewer").count() == 2
     }));
 
     let door = kernel.door();

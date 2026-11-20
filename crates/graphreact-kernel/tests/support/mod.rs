@@ -583,3 +583,211 @@ pub fn add_proofreader(components: &Components) -> graphreact_kernel::Changeset 
         .add_edge(EdgeSpec::new("editor", "proofreader", "proof").carrying(["draft"]))
         .add_edge(EdgeSpec::new("proofreader", "publisher", "handoff").carrying(["draft"]))
 }
+
+// ---------------------------------------------------------------------
+// The bench: a builder that turns each brief into a draft, and a reviewer
+// that asks about each draft at a desk the test sits behind. Used to
+// stage seats, queues and sends that wait.
+// ---------------------------------------------------------------------
+
+#[derive(Default)]
+struct DeskState {
+    asked: Vec<String>,
+    answered: std::collections::BTreeSet<String>,
+    everyone: bool,
+}
+
+/// An adapter whose calls a test answers one at a time, by name. A call
+/// gives its name in its input and waits until the test answers it.
+#[derive(Clone, Default)]
+pub struct Desk {
+    inner: Arc<(Mutex<DeskState>, Condvar)>,
+}
+
+impl Desk {
+    /// Let the call with this name return.
+    pub fn answer(&self, name: &str) {
+        let (lock, signal) = &*self.inner;
+        lock.lock().unwrap().answered.insert(name.to_owned());
+        signal.notify_all();
+    }
+
+    /// Let every call return, now and from here on.
+    pub fn answer_everyone(&self) {
+        let (lock, signal) = &*self.inner;
+        lock.lock().unwrap().everyone = true;
+        signal.notify_all();
+    }
+
+    /// The names of the calls that have arrived, in the order they did.
+    pub fn asked(&self) -> Vec<String> {
+        self.inner.0.lock().unwrap().asked.clone()
+    }
+
+    /// Wait until a call with this name has arrived.
+    pub fn wait_asked(&self, name: &str) -> bool {
+        let (lock, signal) = &*self.inner;
+        let deadline = Instant::now() + PATIENCE;
+        let mut state = lock.lock().unwrap();
+        while !state.asked.iter().any(|asked| asked == name) {
+            let now = Instant::now();
+            if now >= deadline {
+                return false;
+            }
+            state = signal.wait_timeout(state, deadline - now).unwrap().0;
+        }
+        true
+    }
+
+    fn sit(&self, name: &str) {
+        let (lock, signal) = &*self.inner;
+        let mut state = lock.lock().unwrap();
+        state.asked.push(name.to_owned());
+        signal.notify_all();
+        while !state.everyone && !state.answered.contains(name) {
+            state = signal.wait(state).unwrap();
+        }
+    }
+}
+
+impl std::fmt::Debug for Desk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Desk")
+    }
+}
+
+impl DurableEffectAdapter for Desk {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        _operation: &'a str,
+        input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            let name = input["name"].as_str().unwrap_or_default().to_owned();
+            tokio::task::block_in_place(|| self.sit(&name));
+            EffectReport::ok(json!({ "name": name })).with_counter("tokens", REVIEW_TOKENS)
+        })
+    }
+}
+
+/// Answers every call at its desk when dropped. Declare one after a
+/// kernel whose calls wait there: if the test fails part-way, the calls
+/// return before the kernel is dropped, and it can stop.
+pub struct AnswerOnDrop(pub Desk);
+
+impl Drop for AnswerOnDrop {
+    fn drop(&mut self) {
+        self.0.answer_everyone();
+    }
+}
+
+/// Add a name to the list a node keeps under `key`.
+pub fn note(ctx: &mut ActivationCtx<'_>, key: &str, value: Value) {
+    let mut list = ctx
+        .state(key)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    list.push(value);
+    ctx.set_state(key, Value::Array(list));
+}
+
+/// The list a node keeps under `key`.
+pub fn noted(kernel: &Kernel, node: &str, key: &str) -> Vec<Value> {
+    kernel
+        .state(node, key)
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// The bench's components. The builder sends a draft for each brief and
+/// notes each send it is told was not delivered. The reviewer asks the
+/// desk about each draft and notes each answer.
+pub fn bench() -> Components {
+    Components::new()
+        .with(
+            "Builder",
+            Contract::new()
+                .accepts_external(["brief"])
+                .accepts([graphreact_persistence::SEND_UNDELIVERED])
+                .emits(["draft"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                if message.message_type == "brief" {
+                    ctx.emit("draft", message.payload.clone())?;
+                    note(ctx, "sent", message.payload["name"].clone());
+                } else {
+                    note(ctx, "undelivered", message.payload.clone());
+                }
+                Ok(())
+            },
+        )
+        .with(
+            "Reviewer",
+            Contract::new()
+                .accepts(["draft", "reviewed", "review.failed"])
+                .accepts_external(["draft"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                match message.message_type.as_str() {
+                    "draft" => {
+                        ctx.effect(EffectRequest {
+                            key: "review".into(),
+                            adapter: "desk".into(),
+                            operation: "review".into(),
+                            input: json!({ "name": message.payload["name"] }),
+                            result_type: "reviewed".into(),
+                            error_type: "review.failed".into(),
+                        })?;
+                    }
+                    "reviewed" => note(ctx, "reviewed", message.payload["name"].clone()),
+                    _ => note(ctx, "failed", message.payload.clone()),
+                }
+                Ok(())
+            },
+        )
+}
+
+/// builder -> reviewer, with the seats and queue limit each is given.
+pub fn bench_floor(
+    components: &Components,
+    builder: (u32, u32),
+    reviewer: (u32, u32),
+) -> Structure {
+    let sized = |id: &str, component: &str, (seats, queue): (u32, u32)| {
+        components
+            .node(id, component)
+            .unwrap()
+            .with_capacity(seats)
+            .with_queue_limit(queue)
+    };
+    Structure::new()
+        .with_node(sized("builder", "Builder", builder))
+        .with_node(sized("reviewer", "Reviewer", reviewer))
+        .with_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"]))
+}
+
+/// The adapters the bench needs: the desk.
+pub fn desk_registry(desk: &Desk) -> EffectAdapterRegistry {
+    let mut registry = EffectAdapterRegistry::default();
+    registry.register("desk", Arc::new(desk.clone()));
+    registry
+}
+
+/// The ids of a node's queued work, as the names in their payloads.
+pub fn names(
+    messages: impl IntoIterator<Item = graphreact_persistence::DurableMessage>,
+) -> Vec<String> {
+    messages
+        .into_iter()
+        .map(|message| {
+            message.payload["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}

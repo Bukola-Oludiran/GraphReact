@@ -7,11 +7,18 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 
+mod flow;
+
+use flow::{Flow, Sender, TimedOut};
+pub use flow::{
+    FullSince, ItemRef, Passage, Place, Seat, Undelivered, UndeliveredWhy, WaitingSend, Watch,
+};
+
 use graphreact_persistence::{
     AttemptId, BranchOrigin, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest,
     DurableMessage, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId, Party,
     RefusedScore, ReplayInterruption, RunId, RunStatus, RuntimeRecordV1, Score, ScoreSubject,
-    StructureChange,
+    StructureChange, WhenFull, TIMED_OUT,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
@@ -108,6 +115,11 @@ pub struct NodeMeter {
     /// The part of `counters` that came with reused results: what those
     /// calls counted when they were made, in the recording.
     pub reused_counters: BTreeMap<String, u64>,
+    /// Calls that came back after their effect had been settled as timed
+    /// out. Their results were discarded.
+    pub late_returns: u64,
+    /// The part of `counters` those late calls counted.
+    pub late_counters: BTreeMap<String, u64>,
 }
 
 /// One time the replay on a store was interrupted.
@@ -136,6 +148,10 @@ pub struct RunMeter {
     pub counters: BTreeMap<String, u64>,
     /// The part of `counters` that came with reused results.
     pub reused_counters: BTreeMap<String, u64>,
+    /// Calls that came back after their effect had timed out.
+    pub late_returns: u64,
+    /// The part of `counters` those late calls counted.
+    pub late_counters: BTreeMap<String, u64>,
 }
 
 /// The meter of a node that has been removed.
@@ -165,10 +181,12 @@ pub struct PendingRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RunState {
-    /// Messages of this run sitting in mailboxes.
+    /// Messages of this run that are somewhere: in hand, queued, or
+    /// waiting to leave their sender.
     messages: u64,
-    /// Outside work of this run that is not finished: effects without a
-    /// completion record, and change requests the door has not settled.
+    /// Other work of this run that is not finished: effects without a
+    /// completion record, change requests the door has not settled, and
+    /// items a node is holding.
     effects: u64,
     /// The worst thing that has happened in the run so far.
     worst: RunStatus,
@@ -231,6 +249,42 @@ pub enum ModelError {
     BalanceMismatch { version: u64, node: String },
     #[error("the branch's origin record leaves {0} unfinished, which it should have dropped")]
     BranchLeftWork(String),
+    #[error("record handles message {0}, which its node does not have in hand")]
+    NotInHand(MessageId),
+    #[error("record gives up the send of message {0}, which is not waiting to leave its sender")]
+    NotWaiting(MessageId),
+}
+
+/// When a record was written, by its own stamp.
+fn stamp_of(record: &RuntimeRecordV1) -> Option<u64> {
+    match record {
+        RuntimeRecordV1::RunStarted { message, .. }
+        | RuntimeRecordV1::QueueFullNoticed { message, .. }
+        | RuntimeRecordV1::MessageEnqueued(message) => Some(message.created_at_ms),
+        RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.flow.committed_at_ms),
+        RuntimeRecordV1::EffectDispatched {
+            dispatched_at_ms, ..
+        } => Some(*dispatched_at_ms),
+        RuntimeRecordV1::EffectCompleted {
+            completed_at_ms, ..
+        } => Some(*completed_at_ms),
+        RuntimeRecordV1::MessageDeadLettered {
+            dead_lettered_at_ms,
+            ..
+        } => Some(*dead_lettered_at_ms),
+        RuntimeRecordV1::StructureChanged(change) => Some(change.committed_at_ms),
+        RuntimeRecordV1::ChangeRefused { refused_at_ms, .. } => Some(*refused_at_ms),
+        RuntimeRecordV1::RunStopped { stopped_at_ms, .. } => Some(*stopped_at_ms),
+        RuntimeRecordV1::ScoreRecorded(score) => Some(score.scored_at_ms),
+        RuntimeRecordV1::BranchStarted(origin) => Some(origin.created_at_ms),
+        RuntimeRecordV1::ReplayInterrupted {
+            interrupted_at_ms, ..
+        } => Some(*interrupted_at_ms),
+        RuntimeRecordV1::SendGivenUp { given_up_at_ms, .. } => Some(*given_up_at_ms),
+        RuntimeRecordV1::EffectReturnedLate { returned_at_ms, .. } => Some(*returned_at_ms),
+        RuntimeRecordV1::Resumed { resumed_at_ms, .. } => Some(*resumed_at_ms),
+        _ => None,
+    }
 }
 
 fn severity(status: RunStatus) -> u8 {
@@ -254,9 +308,11 @@ pub struct Model {
     structure: Arc<Structure>,
     history: Vec<VersionEntry>,
     state: HashMap<String, BTreeMap<String, serde_json::Value>>,
+    /// What each node may handle now, oldest first: the work it has in
+    /// hand and not yet handled, and the answers to what it asked for.
     mailboxes: BTreeMap<String, VecDeque<DurableMessage>>,
-    /// Which mailbox each undelivered message is in.
-    location: HashMap<MessageId, String>,
+    /// Seats, queues and sends that wait.
+    flow: Flow,
     effects: BTreeMap<EffectId, PendingEffect>,
     runs: HashMap<RunId, RunState>,
     ended_runs: HashMap<RunId, RunStatus>,
@@ -341,7 +397,7 @@ impl Model {
             }],
             state: HashMap::new(),
             mailboxes: BTreeMap::new(),
-            location: HashMap::new(),
+            flow: Flow::default(),
             effects: BTreeMap::new(),
             runs: HashMap::new(),
             ended_runs: HashMap::new(),
@@ -391,12 +447,16 @@ impl Model {
         self.state.get(node).cloned().unwrap_or_default()
     }
 
+    /// What a node may handle now, oldest first: the work it has in hand
+    /// and has not yet handled, and the answers to what it asked for.
+    /// Work still waiting for a seat is in its queue, not here.
     #[must_use]
     pub fn mailbox(&self, node: &str) -> Option<&VecDeque<DurableMessage>> {
         self.mailboxes.get(node)
     }
 
-    /// Ids of nodes that have mail waiting, whether or not they exist.
+    /// Ids of nodes that have something to handle now, whether or not
+    /// they exist.
     pub fn nodes_with_mail(&self) -> impl Iterator<Item = &str> {
         self.mailboxes
             .iter()
@@ -669,13 +729,12 @@ impl Model {
         self.ended_runs.get(run) == Some(&RunStatus::StoppedAtCap)
     }
 
-    /// Every message of a run that is waiting in a mailbox, including the
-    /// input of any activation in progress.
+    /// Every message of a run that is somewhere, in hand, queued or
+    /// waiting to leave its sender, including the input of any activation
+    /// in progress.
     #[must_use]
     pub fn mail_of_run(&self, run: &RunId) -> Vec<MessageId> {
-        self.mailboxes
-            .values()
-            .flatten()
+        self.undelivered_mail()
             .filter(|message| message.run_id == *run)
             .map(|message| message.id.clone())
             .collect()
@@ -736,19 +795,29 @@ impl Model {
         cap: u64,
         steps: u64,
         dead_lettered: &[MessageId],
+        applied: &mut Applied,
     ) -> Result<(), ModelError> {
         let reason = format!("run stopped at its cap of {cap} steps");
         for id in dead_lettered {
-            let message = self.take_message(id)?;
+            let removed = self.remove_message(id)?;
             self.dead_letters.push(DeadLetter {
-                message_id: message.id,
-                run_id: message.run_id,
-                node_id: message.to,
+                message_id: removed.message.id,
+                run_id: removed.message.run_id,
+                node_id: removed.message.to.clone(),
                 reason: reason.clone(),
             });
+            // A queued message leaves room behind it. Anything else of
+            // the run counted against an item of the run, and those all
+            // go below.
+            if removed.place == Place::Queued {
+                self.refill_and_settle(&removed.message.to, applied);
+            }
         }
         self.effects
             .retain(|_, pending| pending.dispatched || pending.intent.run_id != *run);
+        // Whatever the run had in hand is in hand no longer, even where
+        // an effect of it is still in flight.
+        self.clear_seats_of_run(run, applied);
         self.runs.remove(run);
         self.close_run_span(run);
         self.ended_runs.insert(run.clone(), RunStatus::StoppedAtCap);
@@ -765,66 +834,33 @@ impl Model {
         }
     }
 
-    fn deliver(&mut self, message: &DurableMessage, applied: &mut Applied) {
-        let version = self.version();
-        let span = Span {
-            first: version,
-            last: None,
-        };
-        self.message_spans.insert(message.id.clone(), span);
-        self.message_runs
-            .insert(message.id.clone(), message.run_id.clone());
-        if !self.run_spans.contains_key(&message.run_id) {
-            self.run_spans.insert(message.run_id.clone(), span);
-            self.run_order.push(message.run_id.clone());
-        }
-        self.run_mut(&message.run_id).messages += 1;
-        self.location.insert(message.id.clone(), message.to.clone());
-        self.mailboxes
-            .entry(message.to.clone())
-            .or_default()
-            .push_back(message.clone());
-        if !applied.delivered_to.contains(&message.to) {
-            applied.delivered_to.push(message.to.clone());
-        }
-    }
-
-    fn take_message(&mut self, id: &MessageId) -> Result<DurableMessage, ModelError> {
-        self.orphan_mail.remove(id);
-        let version = self.version();
-        if let Some(span) = self.message_spans.get_mut(id) {
-            span.last = Some(version);
-        }
-        let node = self
-            .location
-            .remove(id)
-            .ok_or_else(|| ModelError::UnknownMessage(id.clone()))?;
-        let mailbox = self
-            .mailboxes
-            .get_mut(&node)
-            .ok_or_else(|| ModelError::UnknownMessage(id.clone()))?;
-        let position = mailbox
-            .iter()
-            .position(|message| message.id == *id)
-            .ok_or_else(|| ModelError::UnknownMessage(id.clone()))?;
-        let message = mailbox
-            .remove(position)
-            .ok_or_else(|| ModelError::UnknownMessage(id.clone()))?;
-        let run = self.run_mut(&message.run_id);
-        run.messages = run.messages.saturating_sub(1);
-        Ok(message)
-    }
-
-    fn dead_letter(&mut self, id: &MessageId, reason: &str) -> Result<(), ModelError> {
-        let message = self.take_message(id)?;
+    /// A message will not be delivered. Its run has failed. Wherever the
+    /// message was, what was waiting behind it moves up.
+    fn dead_letter(
+        &mut self,
+        id: &MessageId,
+        reason: &str,
+        applied: &mut Applied,
+    ) -> Result<(), ModelError> {
+        let removed = self.remove_message(id)?;
+        let message = removed.message;
         let run = self.run_mut(&message.run_id);
         run.worst = worse(run.worst, RunStatus::Failed);
         self.dead_letters.push(DeadLetter {
-            message_id: message.id,
+            message_id: message.id.clone(),
             run_id: message.run_id.clone(),
-            node_id: message.to,
+            node_id: message.to.clone(),
             reason: reason.to_owned(),
         });
+        match removed.place {
+            // One thing less on the item it counted against: the item
+            // itself, the item whose answer it was, or the sender's.
+            Place::Ready | Place::WaitingToLeave => {
+                self.one_less(removed.item.as_ref());
+                self.settle_items(removed.item.into_iter().collect(), applied);
+            }
+            Place::Queued => self.refill_and_settle(&message.to, applied),
+        }
         self.settle(&message.run_id);
         Ok(())
     }
@@ -832,22 +868,47 @@ impl Model {
     /// Apply one record. Records the kernel does not write are ignored.
     pub fn apply(&mut self, record: &RuntimeRecordV1) -> Result<Applied, ModelError> {
         let mut applied = Applied::default();
+        // Whatever this record causes happened when it was written.
+        if let Some(stamp) = stamp_of(record) {
+            self.flow.now_ms = self.flow.now_ms.max(stamp);
+        }
         match record {
             // Outside mail starts a run, and says how many steps it may take.
             RuntimeRecordV1::RunStarted { message, step_cap } => {
                 self.run_mut(&message.run_id).cap = *step_cap;
-                self.deliver(message, &mut applied);
+                self.arrive(message, None, &mut applied);
             }
-            RuntimeRecordV1::MessageEnqueued(message) => self.deliver(message, &mut applied),
+            // So does word that a queue has stayed full.
+            RuntimeRecordV1::QueueFullNoticed {
+                message,
+                step_cap,
+                queue,
+                ..
+            } => {
+                self.run_mut(&message.run_id).cap = *step_cap;
+                self.arrive(message, None, &mut applied);
+                self.flow
+                    .noticed
+                    .insert((message.to.clone(), queue.clone()));
+            }
+            RuntimeRecordV1::MessageEnqueued(message) => self.arrive(message, None, &mut applied),
             RuntimeRecordV1::RunStopped {
                 run_id,
                 cap,
                 steps,
                 dead_lettered,
                 ..
-            } => self.stop_run(run_id, *cap, *steps, dead_lettered)?,
+            } => self.stop_run(run_id, *cap, *steps, dead_lettered, &mut applied)?,
             RuntimeRecordV1::ActivationCommitted(commit) => {
-                let input = self.take_message(&commit.input_message_id)?;
+                let removed = self.remove_message(&commit.input_message_id)?;
+                if removed.place != Place::Ready {
+                    return Err(ModelError::NotInHand(commit.input_message_id.clone()));
+                }
+                let input = removed.message;
+                // The item this activation works on: the message itself,
+                // or the item whose answer it is. Its message is handled.
+                let item = removed.item;
+                self.one_less(item.as_ref());
                 self.meters.entry(input.to.clone()).or_default().activations += 1;
                 // A committed activation is one step of its run.
                 self.run_mut(&commit.run_id).steps += 1;
@@ -857,11 +918,39 @@ impl Model {
                         .or_default()
                         .insert(write.key.clone(), write.value.clone());
                 }
-                // Emitted messages are delivered by virtue of this record.
-                for message in &commit.emitted_messages {
-                    self.deliver(message, &mut applied);
+                // Emitted messages are durable by virtue of this record.
+                // One whose target has no room waits to leave, and the
+                // item keeps its seat until it has gone.
+                for (index, message) in commit.emitted_messages.iter().enumerate() {
+                    let wait_ms = match commit.flow.send_terms.get(index) {
+                        Some(WhenFull::Wait { for_ms }) => *for_ms,
+                        Some(WhenFull::Refuse) | None => u64::MAX,
+                    };
+                    let sender = Sender {
+                        item: item.clone(),
+                        wait_ms,
+                    };
+                    self.arrive(message, Some(sender), &mut applied);
+                }
+                // A send refused at once went nowhere. The sender is told.
+                for refused in &commit.flow.undelivered {
+                    self.flow.undelivered.push(Undelivered {
+                        message: refused.message.clone(),
+                        why: UndeliveredWhy::RefusedFull,
+                        told: refused.told.is_some(),
+                        at_ms: self.flow.now_ms,
+                    });
+                    if let Some(told) = &refused.told {
+                        self.deliver_reply(told, item.as_ref(), &mut applied);
+                    }
                 }
                 for intent in &commit.effect_intents {
+                    self.one_more(item.as_ref());
+                    if let Some(item) = &item {
+                        self.flow
+                            .effect_items
+                            .insert(intent.id.clone(), item.clone());
+                    }
                     self.run_mut(&intent.run_id).effects += 1;
                     let ordinal = if self.is_branch() {
                         let count = self.call_counts.entry(call_key(intent)).or_default();
@@ -894,6 +983,12 @@ impl Model {
                 // later, by a change record or a refusal. Until then the
                 // run has unfinished business.
                 for request in &commit.change_requests {
+                    self.one_more(item.as_ref());
+                    if let Some(item) = &item {
+                        self.flow
+                            .request_items
+                            .insert(request.id.clone(), item.clone());
+                    }
                     self.run_mut(&commit.run_id).effects += 1;
                     self.requests.push(PendingRequest {
                         request: request.clone(),
@@ -904,7 +999,60 @@ impl Model {
                         asked_under: self.version(),
                     });
                 }
+                // A held item keeps its seat with nothing outstanding,
+                // and keeps its run open, until it is released.
+                if commit.flow.held {
+                    if let Some(seat) = item.as_ref().and_then(|item| self.seat_of(item)) {
+                        if !seat.held {
+                            let run = seat.run_id.clone();
+                            self.set_held(item.as_ref(), true);
+                            self.run_mut(&run).effects += 1;
+                        }
+                    }
+                }
+                let mut to_settle: Vec<ItemRef> = item.iter().cloned().collect();
+                let mut released_runs = Vec::new();
+                for id in &commit.flow.released {
+                    let held = ItemRef {
+                        node: input.to.clone(),
+                        item: id.clone(),
+                    };
+                    if let Some(seat) = self.seat_of(&held) {
+                        if seat.held {
+                            let run = seat.run_id.clone();
+                            self.set_held(Some(&held), false);
+                            let state = self.run_mut(&run);
+                            state.effects = state.effects.saturating_sub(1);
+                            released_runs.push(run);
+                            to_settle.push(held);
+                        }
+                    }
+                }
+                // An ask to be told of a full queue stands apart from
+                // the item that made it, until it is asked again.
+                for ask in &commit.flow.full_asks {
+                    let key = (input.to.clone(), ask.queue.clone());
+                    match ask.after_ms {
+                        Some(after_ms) => {
+                            self.flow.watches.insert(
+                                key,
+                                Watch {
+                                    after_ms,
+                                    notice_type: ask.notice_type.clone(),
+                                },
+                            );
+                        }
+                        None => {
+                            self.flow.watches.remove(&key);
+                        }
+                    }
+                }
+                self.drop_watches_that_no_longer_hold();
+                self.settle_items(to_settle, &mut applied);
                 self.settle(&input.run_id);
+                for run in released_runs {
+                    self.settle(&run);
+                }
             }
             RuntimeRecordV1::EffectDispatched {
                 effect_id, source, ..
@@ -968,6 +1116,19 @@ impl Model {
                     .effects
                     .remove(effect_id)
                     .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
+                // The call may still come back. What it counts then is
+                // metered against the node that asked.
+                if matches!(outcome, EffectOutcome::Failed { code, .. } if code == TIMED_OUT) {
+                    self.flow.timed_out.insert(
+                        effect_id.clone(),
+                        TimedOut {
+                            node: pending.intent.node_id.clone(),
+                            orphaned_in: pending.orphaned_in,
+                        },
+                    );
+                }
+                let item = self.flow.effect_items.remove(effect_id);
+                self.one_less(item.as_ref());
                 let run_id = pending.intent.run_id;
                 let run_meter = self.run_meters.entry(run_id.clone()).or_default();
                 for (name, count) in counters {
@@ -984,14 +1145,97 @@ impl Model {
                     run.worst = worse(run.worst, RunStatus::Indeterminate);
                 }
                 if let Some(message) = result_message {
-                    self.deliver(message, &mut applied);
                     // The node that asked is gone. Whatever now has its
                     // id, this result is not for it.
+                    let asker = if pending.orphaned_in.is_some() {
+                        None
+                    } else {
+                        item.as_ref()
+                    };
+                    self.deliver_reply(message, asker, &mut applied);
                     if let Some(version) = pending.orphaned_in {
                         self.orphan_mail.insert(message.id.clone(), version);
                     }
                 }
+                self.settle_items(item.into_iter().collect(), &mut applied);
                 self.settle(&run_id);
+            }
+            RuntimeRecordV1::EffectReturnedLate {
+                effect_id,
+                run_id,
+                counters,
+                source,
+                ..
+            } => {
+                let timed_out = self
+                    .flow
+                    .timed_out
+                    .get(effect_id)
+                    .cloned()
+                    .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
+                let reused = *source == EffectSource::Reused;
+                let add = |totals: &mut BTreeMap<String, u64>| {
+                    for (name, count) in counters {
+                        let total = totals.entry(name.clone()).or_default();
+                        *total = total.saturating_add(*count);
+                    }
+                };
+                if let Some(meter) = self.meter_of(&timed_out.node, timed_out.orphaned_in) {
+                    meter.late_returns += 1;
+                    add(&mut meter.counters);
+                    add(&mut meter.late_counters);
+                    if reused {
+                        add(&mut meter.reused_counters);
+                    }
+                }
+                let run_meter = self.run_meters.entry(run_id.clone()).or_default();
+                run_meter.late_returns += 1;
+                add(&mut run_meter.counters);
+                add(&mut run_meter.late_counters);
+                if reused {
+                    add(&mut run_meter.reused_counters);
+                }
+            }
+            RuntimeRecordV1::SendGivenUp {
+                message_id, told, ..
+            } => {
+                let removed = self.remove_message(message_id)?;
+                if removed.place != Place::WaitingToLeave {
+                    return Err(ModelError::NotWaiting(message_id.clone()));
+                }
+                self.one_less(removed.item.as_ref());
+                let run_id = removed.message.run_id.clone();
+                self.flow.undelivered.push(Undelivered {
+                    message: removed.message.clone(),
+                    why: UndeliveredWhy::GaveUp,
+                    told: told.is_some(),
+                    at_ms: self.flow.now_ms,
+                });
+                if let Some(told) = told {
+                    self.deliver_reply(told, removed.item.as_ref(), &mut applied);
+                } else {
+                    // Nobody could be told, so the message is simply
+                    // lost, as a dead letter is.
+                    let run = self.run_mut(&run_id);
+                    run.worst = worse(run.worst, RunStatus::Failed);
+                    self.dead_letters.push(DeadLetter {
+                        message_id: removed.message.id.clone(),
+                        run_id: run_id.clone(),
+                        node_id: removed.message.to.clone(),
+                        reason: "its send was given up, and its sender could not be told".into(),
+                    });
+                }
+                self.settle_items(removed.item.into_iter().collect(), &mut applied);
+                self.settle(&run_id);
+            }
+            RuntimeRecordV1::Resumed {
+                stopped_at_ms,
+                resumed_at_ms,
+            } => {
+                self.flow.downtime_ms = self
+                    .flow
+                    .downtime_ms
+                    .saturating_add(resumed_at_ms.saturating_sub(*stopped_at_ms));
             }
             RuntimeRecordV1::MessageDeadLettered {
                 message_id,
@@ -1000,7 +1244,7 @@ impl Model {
                 cause,
                 ..
             } => {
-                self.dead_letter(message_id, reason)?;
+                self.dead_letter(message_id, reason, &mut applied)?;
                 if *cause == DeadLetterCause::HandlerFailed {
                     self.meters
                         .entry(node_id.clone())
@@ -1009,7 +1253,7 @@ impl Model {
                 }
             }
             RuntimeRecordV1::StructureChanged(change) => {
-                self.apply_change(change)?;
+                self.apply_change(change, &mut applied)?;
                 if change.cause.is_none() {
                     self.host_changed_since_origin = true;
                 }
@@ -1040,7 +1284,50 @@ impl Model {
             }),
             _ => {}
         }
+        self.track_fullness();
         Ok(applied)
+    }
+
+    fn set_held(&mut self, item: Option<&ItemRef>, held: bool) {
+        let Some(item) = item else {
+            return;
+        };
+        if let Some(seat) = self
+            .flow
+            .seats
+            .get_mut(&item.node)
+            .and_then(|seats| seats.iter_mut().find(|seat| seat.item == item.item))
+        {
+            seat.held = held;
+        }
+    }
+
+    /// An ask to be told of a full queue lasts while the node that asked
+    /// funds the node whose queue it is.
+    fn drop_watches_that_no_longer_hold(&mut self) {
+        let structure = Arc::clone(&self.structure);
+        self.flow.watches.retain(|(asker, queue), _| {
+            structure.nodes.contains_key(asker)
+                && structure
+                    .nodes
+                    .get(queue)
+                    .is_some_and(|spec| spec.funder.as_deref() == Some(asker.as_str()))
+        });
+        let watches = &self.flow.watches;
+        self.flow.noticed.retain(|key| watches.contains_key(key));
+    }
+
+    /// The meter of a node, or the retired meter of the node that had
+    /// its id until the version that removed it.
+    fn meter_of(&mut self, node: &str, orphaned_in: Option<u64>) -> Option<&mut NodeMeter> {
+        match orphaned_in {
+            None => Some(self.meters.entry(node.to_owned()).or_default()),
+            Some(version) => self
+                .retired_meters
+                .iter_mut()
+                .find(|retired| retired.node_id == node && retired.removed_in == version)
+                .map(|retired| &mut retired.meter),
+        }
     }
 
     /// This store becomes a branch here. Everything that was unfinished
@@ -1049,7 +1336,7 @@ impl Model {
     /// that was still going ends, dropped. Node state stays as it was.
     fn start_branch(&mut self, origin: &BranchOrigin) -> Result<(), ModelError> {
         for id in &origin.dropped_messages {
-            let message = self.take_message(id)?;
+            let message = self.remove_message(id)?.message;
             self.dead_letters.push(DeadLetter {
                 message_id: message.id,
                 run_id: message.run_id,
@@ -1073,7 +1360,7 @@ impl Model {
         // The record must have dropped everything. Anything left would
         // be taken up by the next kernel to start here, as if this were
         // still the parent.
-        let left = if self.nodes_with_mail().next().is_some() {
+        let left = if self.undelivered_mail().next().is_some() {
             Some("mail")
         } else if !self.effects.is_empty() {
             Some("an effect")
@@ -1097,6 +1384,16 @@ impl Model {
             );
             self.ended_runs.insert(run, RunStatus::Dropped);
         }
+        // With every run ended, nothing is in hand: every seat is free
+        // and no item is held. An ask to be told of a full queue is a
+        // standing instruction, like node state, and is kept.
+        self.flow.seats.clear();
+        self.flow.reply_items.clear();
+        self.flow.effect_items.clear();
+        self.flow.request_items.clear();
+        self.flow.full_since.clear();
+        self.flow.noticed.clear();
+        self.flow.timed_out.clear();
         self.origins.push(origin.clone());
         self.host_changed_since_origin = false;
         // Calls are matched against the recording of the nearest parent,
@@ -1124,14 +1421,21 @@ impl Model {
         let pending = self.requests.remove(position);
         let run = self.run_mut(&pending.run_id);
         run.effects = run.effects.saturating_sub(1);
+        let item = self.flow.request_items.remove(id);
+        self.one_less(item.as_ref());
         if let Some(message) = outcome {
-            self.deliver(message, applied);
+            self.deliver_reply(message, item.as_ref(), applied);
         }
+        self.settle_items(item.into_iter().collect(), applied);
         self.settle(&pending.run_id);
         Ok(())
     }
 
-    fn apply_change(&mut self, change: &StructureChange) -> Result<(), ModelError> {
+    fn apply_change(
+        &mut self,
+        change: &StructureChange,
+        applied: &mut Applied,
+    ) -> Result<(), ModelError> {
         let version = change.version;
         let expected = self.version() + 1;
         if version != expected {
@@ -1181,9 +1485,25 @@ impl Model {
         self.balances = balances;
         let reason = format!("node removed in version {version}");
         for id in &change.dead_lettered {
-            self.dead_letter(id, &reason)?;
+            self.dead_letter(id, &reason, applied)?;
         }
         self.structure = Arc::new(next);
+        // A removed node's seats go with it. A node with more seats, or
+        // more room in its queue, takes in what was waiting for them.
+        for op in &ops {
+            match op {
+                Op::RemoveNode { id, .. } => {
+                    for run in self.forget_node(id) {
+                        self.settle(&run);
+                    }
+                }
+                Op::SetCapacity { id, .. } | Op::SetQueueLimit { id, .. } => {
+                    self.refill_and_settle(id, applied);
+                }
+                _ => {}
+            }
+        }
+        self.drop_watches_that_no_longer_hold();
         self.history.push(VersionEntry {
             version,
             digest: change.digest_after,
@@ -1329,6 +1649,50 @@ mod tests {
             error_type: "build_failed".into(),
             replay_policy: ReplayPolicy::Idempotent,
         }
+    }
+
+    #[test]
+    fn work_takes_a_seat_or_queues_and_a_commit_for_queued_work_is_refused() {
+        // The builder has one seat.
+        let mut model = Model::genesis(pipeline());
+        let run = RunId::new();
+        let first = message(&run, "__ingress__", "builder");
+        let second = message(&run, "__ingress__", "builder");
+        for brief in [&first, &second] {
+            model
+                .apply(&RuntimeRecordV1::MessageEnqueued(brief.clone()))
+                .unwrap();
+        }
+        assert_eq!(model.place_of(&first.id), Some(("builder", Place::Ready)));
+        assert_eq!(model.place_of(&second.id), Some(("builder", Place::Queued)));
+        assert_eq!(model.seats("builder").len(), 1);
+        assert_eq!(model.mailbox("builder").unwrap().len(), 1);
+        assert_eq!(model.mail_for("builder").count(), 2);
+
+        // A record that handles the queued one does not fit this log.
+        let mut wrong = Model::genesis(pipeline());
+        for brief in [&first, &second] {
+            wrong
+                .apply(&RuntimeRecordV1::MessageEnqueued(brief.clone()))
+                .unwrap();
+        }
+        assert!(matches!(
+            wrong.apply(&RuntimeRecordV1::ActivationCommitted(commit(&second, Vec::new()))),
+            Err(ModelError::NotInHand(id)) if id == second.id
+        ));
+
+        // Handling the first frees the seat, and the second takes it by
+        // the same record.
+        let applied = model
+            .apply(&RuntimeRecordV1::ActivationCommitted(commit(
+                &first,
+                Vec::new(),
+            )))
+            .unwrap();
+        assert_eq!(applied.delivered_to, vec!["builder".to_owned()]);
+        assert_eq!(model.place_of(&first.id), None);
+        assert_eq!(model.place_of(&second.id), Some(("builder", Place::Ready)));
+        assert_eq!(model.seats("builder")[0].item, second.id);
     }
 
     #[test]
@@ -1652,7 +2016,9 @@ mod tests {
 
     #[test]
     fn a_request_is_asked_under_the_version_where_its_commit_sits_in_the_log() {
-        let mut model = Model::genesis(pipeline());
+        // Two seats: the builder takes the second brief while the request
+        // it made on the first is still unsettled.
+        let mut model = Model::genesis(two_seat_pipeline());
         let run = RunId::new();
         let early = message(&run, "__ingress__", "builder");
         let late = message(&run, "__ingress__", "builder");

@@ -195,10 +195,9 @@ impl Branch {
                 return Err(BranchError::Rejected(planned.errors));
             }
         }
+        // Everything undelivered: in hand, queued, or waiting to leave.
         let dropped_messages = model
-            .nodes_with_mail()
-            .filter_map(|node| model.mailbox(node))
-            .flatten()
+            .undelivered_mail()
             .map(|message| message.id.clone())
             .collect();
         let origin = BranchOrigin {

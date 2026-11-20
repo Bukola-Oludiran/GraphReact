@@ -17,12 +17,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    ActivationCommit, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId,
+    ActivationCommit, ActivationFlow, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId,
     DurableEffectAdapter, DurableMessage, DurableStateWrite, EffectAdapterError,
     EffectAdapterRegistry, EffectIntent, EffectOutcome, EffectReport, EffectSource, Judge,
     LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine, PersistenceError,
     RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus, RuntimeRecordV1, Score,
-    ScoreRefusal, ScoreSubject, StoreReader, NOT_AVAILABLE_ON_BRANCH,
+    ScoreRefusal, ScoreSubject, StoreReader, WhenFull, NOT_AVAILABLE_ON_BRANCH,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -58,6 +58,20 @@ use crate::structure::{
 /// and a run in which half the steps are model calls stops at five
 /// thousand calls: costly, but bounded.
 pub const DEFAULT_STEP_CAP: u64 = 10_000;
+
+/// How long a send waits for room in a full queue before it is given up,
+/// unless the handler that sent it says otherwise.
+///
+/// A guess until real work has run. It is long because giving up loses
+/// the message, and a node working through model calls can take minutes
+/// to free one place in its queue. It is longer than the 30 seconds for
+/// which the change door can hold a node still, so a send does not give
+/// up merely because the door held its target. It is also longer than a
+/// replay's wait of five minutes: two nodes waiting on each other on a
+/// branch that is not following its recording will see the replay give
+/// up before the deadline parts them, unless the branch is given a
+/// longer wait or the kernel a shorter deadline.
+pub const DEFAULT_SEND_DEADLINE: Duration = Duration::from_secs(600);
 /// Sender of a message that entered from outside.
 pub const INGRESS: &str = "__ingress__";
 /// Sender of an effect's result.
@@ -284,6 +298,9 @@ pub struct KernelConfig {
     /// How many steps one outside message may cause, unless the message
     /// is sent with a cap of its own. See [`DEFAULT_STEP_CAP`].
     pub default_step_cap: u64,
+    /// How long a send waits for room in a full queue, unless the handler
+    /// that sent it says otherwise. See [`DEFAULT_SEND_DEADLINE`].
+    pub default_send_deadline: Duration,
 }
 
 impl KernelConfig {
@@ -293,7 +310,14 @@ impl KernelConfig {
             workers: 4,
             door_wait_timeout: Duration::from_secs(30),
             default_step_cap: DEFAULT_STEP_CAP,
+            default_send_deadline: DEFAULT_SEND_DEADLINE,
         }
+    }
+
+    #[must_use]
+    pub fn with_send_deadline(mut self, deadline: Duration) -> Self {
+        self.default_send_deadline = deadline;
+        self
     }
 
     #[must_use]
@@ -349,6 +373,8 @@ pub enum SendError {
     UnknownNode(String),
     #[error("node `{node}` does not accept `{message_type}` from outside")]
     NotAcceptedFromOutside { node: String, message_type: String },
+    #[error("node `{0}` is full: every seat is taken and its queue is at its limit")]
+    Full(String),
     #[error(transparent)]
     Kernel(#[from] KernelError),
 }
@@ -453,6 +479,8 @@ impl Inner {
         self.running.is_empty()
             && self.model.awaited_effects() == 0
             && self.model.pending_requests().is_empty()
+            // A send waiting for room will go in or be given up.
+            && !self.model.has_waiting_sends()
             && !self
                 .model
                 .nodes_with_mail()
@@ -513,6 +541,7 @@ pub(crate) struct Shared {
     pub door: Mutex<()>,
     pub door_wait_timeout: Duration,
     default_step_cap: u64,
+    default_send_deadline_ms: u64,
     effects: tokio::runtime::Handle,
 }
 
@@ -738,13 +767,26 @@ impl Shared {
                         });
                     }
                 }
+                // A send whose target is full waits for room, for as long
+                // as the kernel allows.
+                let flow = ActivationFlow {
+                    committed_at_ms: unix_time_ms(),
+                    send_terms: output
+                        .emitted
+                        .iter()
+                        .map(|_| WhenFull::Wait {
+                            for_ms: self.default_send_deadline_ms,
+                        })
+                        .collect(),
+                    ..ActivationFlow::default()
+                };
                 let emitted = i64::try_from(output.emitted.len()).unwrap_or(i64::MAX);
                 // A change request is unfinished business for the run,
                 // just as an effect is.
                 let effects = i64::try_from(output.effects.len() + output.change_requests.len())
                     .unwrap_or(i64::MAX);
                 RuntimeRecordV1::ActivationCommitted(ActivationCommit {
-                    flow: graphreact_persistence::ActivationFlow::default(),
+                    flow,
                     resulting_status: inner
                         .model
                         .status_after(&run_id, emitted - 1, effects, None),
@@ -1243,6 +1285,8 @@ impl Kernel {
             door: Mutex::new(()),
             door_wait_timeout: config.door_wait_timeout,
             default_step_cap: config.default_step_cap,
+            default_send_deadline_ms: u64::try_from(config.default_send_deadline.as_millis())
+                .unwrap_or(u64::MAX),
             effects: runtime.handle().clone(),
         });
         shared.resume()?;
@@ -1303,6 +1347,11 @@ impl Kernel {
                 node: target.to_owned(),
                 message_type: message_type.to_owned(),
             });
+        }
+        // The host is not made to wait: a full node refuses, and nothing
+        // is written.
+        if inner.model.is_full(target) {
+            return Err(SendError::Full(target.to_owned()));
         }
         let run_id = RunId::new();
         let message = DurableMessage {
@@ -1667,15 +1716,12 @@ impl Kernel {
         self.shared.inner.lock().model.run_steps(run)
     }
 
-    /// Number of messages waiting for a node.
+    /// Number of messages a node has not yet handled: what it may handle
+    /// now, and the work queued for a seat.
     #[must_use]
     pub fn mailbox_len(&self, node: &str) -> usize {
-        self.shared
-            .inner
-            .lock()
-            .model
-            .mailbox(node)
-            .map_or(0, VecDeque::len)
+        let inner = self.shared.inner.lock();
+        inner.model.mailbox(node).map_or(0, VecDeque::len) + inner.model.queue(node).count()
     }
 
     /// Whether a node has an activation in progress right now.
@@ -1773,16 +1819,7 @@ impl Shared {
 
         // Mail for a node that no longer exists: an effect result that was
         // recorded just before a crash, with its dead letter not yet written.
-        let stranded: Vec<DurableMessage> = inner
-            .model
-            .nodes_with_mail()
-            .map(str::to_owned)
-            .collect::<Vec<_>>()
-            .iter()
-            .filter_map(|node| inner.model.mailbox(node))
-            .flatten()
-            .cloned()
-            .collect();
+        let stranded: Vec<DurableMessage> = inner.model.undelivered_mail().cloned().collect();
         for message in &stranded {
             self.dead_letter_if_undeliverable(&mut inner, message)?;
         }

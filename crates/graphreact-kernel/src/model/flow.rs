@@ -1,0 +1,793 @@
+//! Seats, queues and sends that wait: where every undelivered message is.
+//!
+//! All of it is worked out from the log, in order. No record says "this
+//! message got a seat". The record that freed the seat says it, by being
+//! where it is in the log, and the time is that record's stamp. The live
+//! kernel and recovery fold the same records, so they agree on who has a
+//! seat, who is queued and which send goes in next.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+
+use graphreact_persistence::{ChangeRequestId, DurableMessage, EffectId, MessageId, RunId};
+
+use super::{Applied, Model, ModelError};
+
+/// Where an undelivered message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// With its node, to be handled next or soon: a work message in hand,
+    /// or the answer to something the node asked for.
+    Ready,
+    /// In its target's queue, waiting for a seat.
+    Queued,
+    /// Still with its sender: the target's queue is full.
+    WaitingToLeave,
+}
+
+/// One item a node has in hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    /// The work message that took the seat.
+    pub item: MessageId,
+    pub run_id: RunId,
+    pub seated_at_ms: u64,
+    /// What is not finished on this item: its own message until it is
+    /// handled, each effect and change request the node asked for on it,
+    /// each answer not yet handled, and each send waiting to leave.
+    pub outstanding: u32,
+    /// Whether the node is holding the item: it keeps its seat, with
+    /// nothing outstanding, until a later activation releases it.
+    pub held: bool,
+}
+
+/// An item at a node: what a seat is kept for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ItemRef {
+    pub node: String,
+    pub item: MessageId,
+}
+
+/// A message its sender has committed to and its target has no room for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingSend {
+    pub message: DurableMessage,
+    /// The item at the sender that keeps its seat until this goes
+    /// through. `None` once the sender has gone.
+    pub item: Option<ItemRef>,
+    pub since_ms: u64,
+    /// How long it may wait before it is given up.
+    pub wait_ms: u64,
+    /// How much time the store had spent with no process running when
+    /// the wait began. Time down does not count toward the wait.
+    pub(super) downtime_before_ms: u64,
+}
+
+/// When a work message arrived, got a seat and gave it up. Each time is
+/// the stamp of the record that caused it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Passage {
+    pub node: String,
+    pub run_id: RunId,
+    /// When it began waiting to leave its sender, if it had to.
+    pub sent_at_ms: Option<u64>,
+    /// When it reached its target: its queue, or a seat at once.
+    pub arrived_at_ms: Option<u64>,
+    pub seated_at_ms: Option<u64>,
+    pub freed_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndeliveredWhy {
+    /// The sender asked to be refused at once, and the target was full.
+    RefusedFull,
+    /// The send waited for room as long as it may.
+    GaveUp,
+}
+
+impl UndeliveredWhy {
+    /// The word the sender is given.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::RefusedFull => "refused_full",
+            Self::GaveUp => "deadline",
+        }
+    }
+}
+
+/// A send that did not reach its target and will not.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Undelivered {
+    pub message: DurableMessage,
+    pub why: UndeliveredWhy,
+    /// Whether the sender was told.
+    pub told: bool,
+    pub at_ms: u64,
+}
+
+/// A node's standing ask to be told when a queue it funds stays full.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Watch {
+    pub after_ms: u64,
+    pub notice_type: String,
+}
+
+/// Since when a watched queue has been full without a break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FullSince {
+    pub since_ms: u64,
+    pub(super) downtime_before_ms: u64,
+}
+
+/// An effect the kernel settled as timed out, kept so that what its call
+/// counts if it comes back late goes to the right meter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct TimedOut {
+    pub node: String,
+    pub orphaned_in: Option<u64>,
+}
+
+/// A message taken out of wherever it was.
+pub(super) struct Removed {
+    pub message: DurableMessage,
+    pub place: Place,
+    /// The item it counted against: the item itself for a work message
+    /// in hand, the item an answer belongs to, or the sender's item for
+    /// a send that was waiting to leave.
+    pub item: Option<ItemRef>,
+}
+
+/// Who sent a work message along an edge, and how long it may wait.
+pub(super) struct Sender {
+    pub item: Option<ItemRef>,
+    pub wait_ms: u64,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Flow {
+    /// Work waiting for a seat, per node, oldest first.
+    pub queues: BTreeMap<String, VecDeque<DurableMessage>>,
+    /// Sends waiting to get into a node's queue, per target, oldest
+    /// first across all senders.
+    pub waiting: BTreeMap<String, VecDeque<WaitingSend>>,
+    pub seats: BTreeMap<String, Vec<Seat>>,
+    /// Where each undelivered message is, and at which node.
+    pub places: HashMap<MessageId, (String, Place)>,
+    /// The item each answer waiting to be handled belongs to.
+    pub reply_items: HashMap<MessageId, ItemRef>,
+    pub effect_items: HashMap<EffectId, ItemRef>,
+    pub request_items: HashMap<ChangeRequestId, ItemRef>,
+    pub passages: HashMap<MessageId, Passage>,
+    pub undelivered: Vec<Undelivered>,
+    /// By the node that asked and the node whose queue it is.
+    pub watches: BTreeMap<(String, String), Watch>,
+    pub full_since: BTreeMap<String, FullSince>,
+    /// Asks already answered for the present spell of fullness.
+    pub noticed: BTreeSet<(String, String)>,
+    pub timed_out: HashMap<EffectId, TimedOut>,
+    /// The stamp of the latest record applied.
+    pub now_ms: u64,
+    /// Time the store has spent with no process running on it, as far
+    /// as its `Resumed` records say.
+    pub downtime_ms: u64,
+}
+
+impl WaitingSend {
+    /// How long this has waited at `now_ms`, not counting time down.
+    #[must_use]
+    pub fn waited_ms(&self, now_ms: u64, downtime_ms: u64) -> u64 {
+        now_ms
+            .saturating_sub(self.since_ms)
+            .saturating_sub(downtime_ms.saturating_sub(self.downtime_before_ms))
+    }
+
+    /// The moment its wait runs out, given the time down seen so far.
+    #[must_use]
+    pub fn due_at_ms(&self, downtime_ms: u64) -> u64 {
+        self.since_ms
+            .saturating_add(self.wait_ms)
+            .saturating_add(downtime_ms.saturating_sub(self.downtime_before_ms))
+    }
+}
+
+impl FullSince {
+    /// How long the queue has been full at `now_ms`, not counting time down.
+    #[must_use]
+    pub fn full_for_ms(&self, now_ms: u64, downtime_ms: u64) -> u64 {
+        now_ms
+            .saturating_sub(self.since_ms)
+            .saturating_sub(downtime_ms.saturating_sub(self.downtime_before_ms))
+    }
+}
+
+impl Model {
+    fn capacity(&self, node: &str) -> usize {
+        self.structure
+            .nodes
+            .get(node)
+            .map_or(0, |spec| spec.capacity as usize)
+    }
+
+    fn queue_limit(&self, node: &str) -> usize {
+        self.structure
+            .nodes
+            .get(node)
+            .map_or(0, |spec| spec.queue_limit as usize)
+    }
+
+    fn seated(&self, node: &str) -> usize {
+        self.flow.seats.get(node).map_or(0, Vec::len)
+    }
+
+    fn queued(&self, node: &str) -> usize {
+        self.flow.queues.get(node).map_or(0, VecDeque::len)
+    }
+
+    /// Room at a node for the send at the head of those waiting to get
+    /// in: a free seat, if nothing is queued ahead, and what is left of
+    /// the queue.
+    fn room_behind_waiting(&self, node: &str) -> usize {
+        let queued = self.queued(node);
+        let free_seats = if queued == 0 {
+            self.capacity(node).saturating_sub(self.seated(node))
+        } else {
+            0
+        };
+        free_seats + self.queue_limit(node).saturating_sub(queued)
+    }
+
+    /// How many more work messages a node can take now. Nought while
+    /// sends are waiting to get in: they are ahead of anything new.
+    #[must_use]
+    pub fn room(&self, node: &str) -> usize {
+        if self
+            .flow
+            .waiting
+            .get(node)
+            .is_some_and(|waiting| !waiting.is_empty())
+        {
+            return 0;
+        }
+        self.room_behind_waiting(node)
+    }
+
+    /// Whether a node can take no more: every seat is taken and its
+    /// queue is at its limit.
+    #[must_use]
+    pub fn is_full(&self, node: &str) -> bool {
+        self.structure.nodes.contains_key(node) && self.room(node) == 0
+    }
+
+    /// The items a node has in hand, oldest first.
+    #[must_use]
+    pub fn seats(&self, node: &str) -> &[Seat] {
+        self.flow.seats.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The work waiting at a node for a seat, oldest first.
+    pub fn queue(&self, node: &str) -> impl Iterator<Item = &DurableMessage> {
+        self.flow.queues.get(node).into_iter().flatten()
+    }
+
+    /// Every send waiting to get into some node's queue.
+    pub fn waiting_sends(&self) -> impl Iterator<Item = &WaitingSend> {
+        self.flow.waiting.values().flatten()
+    }
+
+    #[must_use]
+    pub fn has_waiting_sends(&self) -> bool {
+        self.flow
+            .waiting
+            .values()
+            .any(|waiting| !waiting.is_empty())
+    }
+
+    /// Where an undelivered message is, and at which node. `None` for a
+    /// message that has been handled, dropped or never seen.
+    #[must_use]
+    pub fn place_of(&self, id: &MessageId) -> Option<(&str, Place)> {
+        self.flow
+            .places
+            .get(id)
+            .map(|(node, place)| (node.as_str(), *place))
+    }
+
+    /// When a work message arrived, got a seat and gave it up.
+    #[must_use]
+    pub fn passage(&self, id: &MessageId) -> Option<&Passage> {
+        self.flow.passages.get(id)
+    }
+
+    #[must_use]
+    pub fn passages(&self) -> &HashMap<MessageId, Passage> {
+        &self.flow.passages
+    }
+
+    /// Sends that were refused at once or given up, in log order.
+    #[must_use]
+    pub fn undelivered(&self) -> &[Undelivered] {
+        &self.flow.undelivered
+    }
+
+    /// The stamp of the latest record applied: the store's own idea of
+    /// the time.
+    #[must_use]
+    pub fn now_ms(&self) -> u64 {
+        self.flow.now_ms
+    }
+
+    /// Time the store has spent with no process running on it.
+    #[must_use]
+    pub fn downtime_ms(&self) -> u64 {
+        self.flow.downtime_ms
+    }
+
+    /// Standing asks to be told of a full queue, by the node that asked
+    /// and the node whose queue it is.
+    #[must_use]
+    pub fn watches(&self) -> &BTreeMap<(String, String), Watch> {
+        &self.flow.watches
+    }
+
+    /// Since when a watched queue has been full without a break.
+    #[must_use]
+    pub fn full_since(&self, queue: &str) -> Option<FullSince> {
+        self.flow.full_since.get(queue).copied()
+    }
+
+    /// Whether an ask has already been answered for the present spell
+    /// of fullness.
+    #[must_use]
+    pub fn already_noticed(&self, asker: &str, queue: &str) -> bool {
+        self.flow
+            .noticed
+            .contains(&(asker.to_owned(), queue.to_owned()))
+    }
+
+    /// Whether the kernel settled this effect as timed out.
+    #[must_use]
+    pub fn timed_out(&self, effect: &EffectId) -> bool {
+        self.flow.timed_out.contains_key(effect)
+    }
+
+    /// Every message that is somewhere: in hand, queued, or waiting to
+    /// leave its sender.
+    pub fn undelivered_mail(&self) -> impl Iterator<Item = &DurableMessage> {
+        self.mailboxes
+            .values()
+            .flatten()
+            .chain(self.flow.queues.values().flatten())
+            .chain(self.waiting_sends().map(|sent| &sent.message))
+    }
+
+    /// Every message for a node, wherever it is: in hand, queued, or
+    /// still waiting to get into its queue.
+    pub fn mail_for(&self, node: &str) -> impl Iterator<Item = &DurableMessage> {
+        self.mailboxes
+            .get(node)
+            .into_iter()
+            .flatten()
+            .chain(self.flow.queues.get(node).into_iter().flatten())
+            .chain(
+                self.flow
+                    .waiting
+                    .get(node)
+                    .into_iter()
+                    .flatten()
+                    .map(|sent| &sent.message),
+            )
+    }
+
+    /// Whether holding `item` would leave its node with every seat taken
+    /// and nothing that will ever run it again: no free seat, and nothing
+    /// outstanding on any item it has in hand.
+    ///
+    /// `outstanding_after` is what the item will have outstanding once
+    /// the activation that asks for the hold has committed.
+    #[must_use]
+    pub fn hold_would_strand(&self, item: &ItemRef, outstanding_after: u32) -> bool {
+        if outstanding_after > 0 {
+            return false;
+        }
+        let seats = self.seats(&item.node);
+        if seats.len() < self.capacity(&item.node) {
+            return false;
+        }
+        // The activation's own input is still in the node's mail when
+        // this is asked. Anything else there will run the node again.
+        if self
+            .mailboxes
+            .get(&item.node)
+            .is_some_and(|mail| mail.len() > 1)
+        {
+            return false;
+        }
+        seats
+            .iter()
+            .all(|seat| seat.item == item.item || seat.outstanding == 0)
+    }
+
+    /// The item at `node` that a message in its mail counts against: the
+    /// message itself if it is work in hand, or the item its answer
+    /// belongs to.
+    #[must_use]
+    pub fn item_of(&self, node: &str, message: &MessageId) -> Option<ItemRef> {
+        if let Some(item) = self.flow.reply_items.get(message) {
+            return Some(item.clone());
+        }
+        self.seats(node)
+            .iter()
+            .any(|seat| seat.item == *message)
+            .then(|| ItemRef {
+                node: node.to_owned(),
+                item: message.clone(),
+            })
+    }
+
+    /// The seat an item has, if it still has one.
+    #[must_use]
+    pub fn seat_of(&self, item: &ItemRef) -> Option<&Seat> {
+        self.seats(&item.node)
+            .iter()
+            .find(|seat| seat.item == item.item)
+    }
+
+    fn seat_mut(&mut self, item: &ItemRef) -> Option<&mut Seat> {
+        self.flow
+            .seats
+            .get_mut(&item.node)?
+            .iter_mut()
+            .find(|seat| seat.item == item.item)
+    }
+
+    pub(super) fn one_more(&mut self, item: Option<&ItemRef>) {
+        if let Some(seat) = item.and_then(|item| self.seat_mut(item)) {
+            seat.outstanding = seat.outstanding.saturating_add(1);
+        }
+    }
+
+    pub(super) fn one_less(&mut self, item: Option<&ItemRef>) {
+        if let Some(seat) = item.and_then(|item| self.seat_mut(item)) {
+            seat.outstanding = seat.outstanding.saturating_sub(1);
+        }
+    }
+
+    /// The log has a new message: note its run and the versions it lives
+    /// through.
+    fn note_message(&mut self, message: &DurableMessage) {
+        let version = self.version();
+        let span = super::Span {
+            first: version,
+            last: None,
+        };
+        self.message_spans.insert(message.id.clone(), span);
+        self.message_runs
+            .insert(message.id.clone(), message.run_id.clone());
+        if !self.run_spans.contains_key(&message.run_id) {
+            self.run_spans.insert(message.run_id.clone(), span);
+            self.run_order.push(message.run_id.clone());
+        }
+        self.run_mut(&message.run_id).messages += 1;
+    }
+
+    fn make_ready(&mut self, message: DurableMessage, applied: &mut Applied) {
+        self.flow
+            .places
+            .insert(message.id.clone(), (message.to.clone(), Place::Ready));
+        if !applied.delivered_to.contains(&message.to) {
+            applied.delivered_to.push(message.to.clone());
+        }
+        self.mailboxes
+            .entry(message.to.clone())
+            .or_default()
+            .push_back(message);
+    }
+
+    fn take_seat(&mut self, message: DurableMessage, applied: &mut Applied) {
+        let now = self.flow.now_ms;
+        if let Some(passage) = self.flow.passages.get_mut(&message.id) {
+            passage.seated_at_ms = Some(now);
+        }
+        self.flow
+            .seats
+            .entry(message.to.clone())
+            .or_default()
+            .push(Seat {
+                item: message.id.clone(),
+                run_id: message.run_id.clone(),
+                seated_at_ms: now,
+                // Its own message, until that is handled.
+                outstanding: 1,
+                held: false,
+            });
+        self.make_ready(message, applied);
+    }
+
+    /// A work message reaches its target: a seat if one is free and
+    /// nothing is queued ahead of it, otherwise the queue.
+    fn enter(&mut self, message: DurableMessage, applied: &mut Applied) {
+        let now = self.flow.now_ms;
+        if let Some(passage) = self.flow.passages.get_mut(&message.id) {
+            passage.arrived_at_ms.get_or_insert(now);
+        }
+        let node = message.to.clone();
+        if self.queued(&node) == 0 && self.seated(&node) < self.capacity(&node) {
+            self.take_seat(message, applied);
+        } else {
+            self.flow
+                .places
+                .insert(message.id.clone(), (node.clone(), Place::Queued));
+            self.flow.queues.entry(node).or_default().push_back(message);
+        }
+    }
+
+    /// A work message is in the log. With a sender, it is a send along an
+    /// edge: if its target has no room it waits to leave, and the
+    /// sender's item keeps its seat meanwhile. Without one it came from
+    /// outside or from the kernel, and whoever wrote the record has
+    /// already seen to the room.
+    pub(super) fn arrive(
+        &mut self,
+        message: &DurableMessage,
+        sender: Option<Sender>,
+        applied: &mut Applied,
+    ) {
+        self.note_message(message);
+        let now = self.flow.now_ms;
+        self.flow.passages.insert(
+            message.id.clone(),
+            Passage {
+                node: message.to.clone(),
+                run_id: message.run_id.clone(),
+                sent_at_ms: None,
+                arrived_at_ms: None,
+                seated_at_ms: None,
+                freed_at_ms: None,
+            },
+        );
+        // A node that is not there has no seats. Its mail is put where
+        // the kernel will find it and dead-letter it.
+        if !self.structure.nodes.contains_key(&message.to) {
+            self.make_ready(message.clone(), applied);
+            return;
+        }
+        match sender {
+            Some(sender) if self.room(&message.to) == 0 => {
+                self.one_more(sender.item.as_ref());
+                if let Some(passage) = self.flow.passages.get_mut(&message.id) {
+                    passage.sent_at_ms = Some(now);
+                }
+                self.flow.places.insert(
+                    message.id.clone(),
+                    (message.to.clone(), Place::WaitingToLeave),
+                );
+                let downtime_before_ms = self.flow.downtime_ms;
+                self.flow
+                    .waiting
+                    .entry(message.to.clone())
+                    .or_default()
+                    .push_back(WaitingSend {
+                        message: message.clone(),
+                        item: sender.item,
+                        since_ms: now,
+                        wait_ms: sender.wait_ms,
+                        downtime_before_ms,
+                    });
+            }
+            _ => self.enter(message.clone(), applied),
+        }
+    }
+
+    /// An answer to something a node asked for: an effect's result, the
+    /// outcome of a change request, or word that a send was not
+    /// delivered. It needs no seat and no room in the queue, and it
+    /// counts against the item that asked until it is handled.
+    pub(super) fn deliver_reply(
+        &mut self,
+        message: &DurableMessage,
+        item: Option<&ItemRef>,
+        applied: &mut Applied,
+    ) {
+        self.note_message(message);
+        if let Some(item) = item {
+            if self.seat_mut(item).is_some() {
+                self.one_more(Some(item));
+                self.flow
+                    .reply_items
+                    .insert(message.id.clone(), item.clone());
+            }
+        }
+        self.make_ready(message.clone(), applied);
+    }
+
+    /// Take a message out of wherever it is.
+    pub(super) fn remove_message(&mut self, id: &MessageId) -> Result<Removed, ModelError> {
+        let unknown = || ModelError::UnknownMessage(id.clone());
+        self.orphan_mail.remove(id);
+        let version = self.version();
+        if let Some(span) = self.message_spans.get_mut(id) {
+            span.last = Some(version);
+        }
+        let (node, place) = self.flow.places.remove(id).ok_or_else(unknown)?;
+        let (message, item) = match place {
+            Place::Ready => {
+                let mailbox = self.mailboxes.get_mut(&node).ok_or_else(unknown)?;
+                let position = mailbox
+                    .iter()
+                    .position(|message| message.id == *id)
+                    .ok_or_else(unknown)?;
+                let message = mailbox.remove(position).ok_or_else(unknown)?;
+                // An answer belongs to the item that asked. A work
+                // message in hand is its own item.
+                let item = self.flow.reply_items.remove(id).or_else(|| {
+                    self.seats(&node)
+                        .iter()
+                        .any(|seat| seat.item == *id)
+                        .then(|| ItemRef {
+                            node: node.clone(),
+                            item: id.clone(),
+                        })
+                });
+                (message, item)
+            }
+            Place::Queued => {
+                let queue = self.flow.queues.get_mut(&node).ok_or_else(unknown)?;
+                let position = queue
+                    .iter()
+                    .position(|message| message.id == *id)
+                    .ok_or_else(unknown)?;
+                (queue.remove(position).ok_or_else(unknown)?, None)
+            }
+            Place::WaitingToLeave => {
+                let waiting = self.flow.waiting.get_mut(&node).ok_or_else(unknown)?;
+                let position = waiting
+                    .iter()
+                    .position(|sent| sent.message.id == *id)
+                    .ok_or_else(unknown)?;
+                let sent = waiting.remove(position).ok_or_else(unknown)?;
+                (sent.message, sent.item)
+            }
+        };
+        let run = self.run_mut(&message.run_id);
+        run.messages = run.messages.saturating_sub(1);
+        Ok(Removed {
+            message,
+            place,
+            item,
+        })
+    }
+
+    /// Give seats to what is queued at a node, and let sends that were
+    /// waiting to get in take the room that leaves, oldest first. Each
+    /// send that gets in is one thing less for its sender's item, which
+    /// is added to `pending` to be looked at.
+    fn refill(&mut self, node: &str, pending: &mut Vec<ItemRef>, applied: &mut Applied) {
+        if !self.structure.nodes.contains_key(node) {
+            return;
+        }
+        while self.seated(node) < self.capacity(node) {
+            let Some(next) = self.flow.queues.get_mut(node).and_then(VecDeque::pop_front) else {
+                break;
+            };
+            self.take_seat(next, applied);
+        }
+        while self.room_behind_waiting(node) > 0 {
+            let Some(sent) = self
+                .flow
+                .waiting
+                .get_mut(node)
+                .and_then(VecDeque::pop_front)
+            else {
+                break;
+            };
+            if let Some(item) = sent.item {
+                self.one_less(Some(&item));
+                pending.push(item);
+            }
+            self.enter(sent.message, applied);
+        }
+    }
+
+    /// Free the seat of each item that has nothing left outstanding and
+    /// is not held, and follow what that sets going: the next in the
+    /// queue takes the seat, a waiting send takes its place in the
+    /// queue, and the item that send was holding up may be done in turn.
+    pub(super) fn settle_items(&mut self, mut pending: Vec<ItemRef>, applied: &mut Applied) {
+        let now = self.flow.now_ms;
+        while let Some(item) = pending.pop() {
+            let Some(seats) = self.flow.seats.get_mut(&item.node) else {
+                continue;
+            };
+            let Some(position) = seats
+                .iter()
+                .position(|seat| seat.item == item.item && seat.outstanding == 0 && !seat.held)
+            else {
+                continue;
+            };
+            seats.remove(position);
+            if let Some(passage) = self.flow.passages.get_mut(&item.item) {
+                passage.freed_at_ms = Some(now);
+            }
+            self.refill(&item.node, &mut pending, applied);
+        }
+    }
+
+    /// Room may have appeared at a node for a reason other than one of
+    /// its items finishing: a queued message was dropped, or its
+    /// capacity or queue limit changed.
+    pub(super) fn refill_and_settle(&mut self, node: &str, applied: &mut Applied) {
+        let mut pending = Vec::new();
+        self.refill(node, &mut pending, applied);
+        self.settle_items(pending, applied);
+    }
+
+    /// A run has been stopped: whatever it had in hand is in hand no
+    /// longer, whatever was still outstanding on it.
+    pub(super) fn clear_seats_of_run(&mut self, run: &RunId, applied: &mut Applied) {
+        let mut emptied = Vec::new();
+        for (node, seats) in &mut self.flow.seats {
+            let before = seats.len();
+            seats.retain(|seat| seat.run_id != *run);
+            if seats.len() != before {
+                emptied.push(node.clone());
+            }
+        }
+        for node in emptied {
+            self.refill_and_settle(&node, applied);
+        }
+    }
+
+    /// A node has been removed. Its seats go with it. A run one of them
+    /// was held for is no longer kept open by the hold; the runs are
+    /// returned so the caller can see whether they have ended.
+    pub(super) fn forget_node(&mut self, node: &str) -> Vec<RunId> {
+        let mut released = Vec::new();
+        for seat in self.flow.seats.remove(node).unwrap_or_default() {
+            if seat.held {
+                let run = self.run_mut(&seat.run_id);
+                run.effects = run.effects.saturating_sub(1);
+                released.push(seat.run_id);
+            }
+        }
+        self.flow.queues.remove(node);
+        self.flow.waiting.remove(node);
+        // A send it left waiting no longer has a seat to keep.
+        for sent in self.flow.waiting.values_mut().flatten() {
+            if sent.item.as_ref().is_some_and(|item| item.node == node) {
+                sent.item = None;
+            }
+        }
+        self.flow.reply_items.retain(|_, item| item.node != node);
+        self.flow.effect_items.retain(|_, item| item.node != node);
+        self.flow.request_items.retain(|_, item| item.node != node);
+        self.flow.full_since.remove(node);
+        released
+    }
+
+    /// Keep track of how long each watched queue has been full. Called
+    /// after every record.
+    pub(super) fn track_fullness(&mut self) {
+        let watched: BTreeSet<String> = self
+            .flow
+            .watches
+            .keys()
+            .map(|(_, queue)| queue.clone())
+            .collect();
+        self.flow
+            .full_since
+            .retain(|queue, _| watched.contains(queue));
+        for queue in watched {
+            if self.is_full(&queue) {
+                let since = FullSince {
+                    since_ms: self.flow.now_ms,
+                    downtime_before_ms: self.flow.downtime_ms,
+                };
+                self.flow.full_since.entry(queue).or_insert(since);
+            } else {
+                self.flow.full_since.remove(&queue);
+                // The spell is over. The next one is told of afresh.
+                self.flow.noticed.retain(|(_, noticed)| *noticed != queue);
+            }
+        }
+    }
+}

@@ -937,6 +937,14 @@ pub(crate) mod fixtures {
             .with_node(shipper())
             .with_edge(drafts("builder", "shipper", "handoff"))
     }
+
+    /// The same, with a builder that may have two items in hand at once.
+    pub fn two_seat_pipeline() -> Structure {
+        Structure::new()
+            .with_node(builder().with_capacity(2))
+            .with_node(shipper())
+            .with_edge(drafts("builder", "shipper", "handoff"))
+    }
 }
 
 #[cfg(test)]

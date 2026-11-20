@@ -473,14 +473,15 @@ impl ChangeDoor {
         if asked_by.is_some_and(|pending| inner.model.is_stopped(&pending.run_id)) {
             return Err(ChangeError::RunStopped);
         }
-        // Mail waiting for a node that is going away is dead-lettered by
-        // id, inside the change record. Nothing can add to these mailboxes
-        // now: every node with an edge to a removed node is held too.
+        // Mail for a node that is going away is dead-lettered by id,
+        // inside the change record: what it has in hand, what is queued,
+        // and sends still waiting to get into its queue. Nothing can add
+        // to these now: every node with an edge to a removed node is
+        // held too.
         let dead_lettered: Vec<MessageId> = planned
             .removed_nodes
             .iter()
-            .filter_map(|node| inner.model.mailbox(node))
-            .flatten()
+            .flat_map(|node| inner.model.mail_for(node))
             .map(|message| message.id.clone())
             .collect();
 

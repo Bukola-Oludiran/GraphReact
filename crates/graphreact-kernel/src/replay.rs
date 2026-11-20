@@ -73,13 +73,16 @@ pub(crate) fn run_of(
     run_of_effect: impl Fn(&EffectId) -> Option<RunId>,
 ) -> Option<RunId> {
     match record {
-        RuntimeRecordV1::RunStarted { message, .. } => Some(message.run_id.clone()),
+        RuntimeRecordV1::RunStarted { message, .. }
+        | RuntimeRecordV1::QueueFullNoticed { message, .. } => Some(message.run_id.clone()),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.run_id.clone()),
         RuntimeRecordV1::EffectDispatched { effect_id, .. }
         | RuntimeRecordV1::EffectCompleted { effect_id, .. } => run_of_effect(effect_id),
         RuntimeRecordV1::MessageDeadLettered { run_id, .. }
         | RuntimeRecordV1::ChangeRefused { run_id, .. }
-        | RuntimeRecordV1::RunStopped { run_id, .. } => Some(run_id.clone()),
+        | RuntimeRecordV1::RunStopped { run_id, .. }
+        | RuntimeRecordV1::SendGivenUp { run_id, .. }
+        | RuntimeRecordV1::EffectReturnedLate { run_id, .. } => Some(run_id.clone()),
         // A change a node asked for belongs to the run that asked. One the
         // host made belongs to no run.
         RuntimeRecordV1::StructureChanged(change) => {
@@ -104,6 +107,43 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
             for score in &mut commit.scores {
                 score.scored_at_ms = 0;
             }
+            commit.flow.committed_at_ms = 0;
+            for refused in &mut commit.flow.undelivered {
+                unstamp(&mut refused.message);
+                if let Some(told) = &mut refused.told {
+                    unstamp(told);
+                }
+            }
+        }
+        // How long a send had waited, and how long a queue had been
+        // full, are read off the clock.
+        RuntimeRecordV1::SendGivenUp {
+            waited_ms,
+            told,
+            given_up_at_ms,
+            ..
+        } => {
+            *waited_ms = 0;
+            *given_up_at_ms = 0;
+            if let Some(told) = told {
+                unstamp(told);
+            }
+        }
+        RuntimeRecordV1::QueueFullNoticed {
+            message,
+            full_for_ms,
+            ..
+        } => {
+            unstamp(message);
+            *full_for_ms = 0;
+        }
+        RuntimeRecordV1::EffectReturnedLate {
+            source,
+            returned_at_ms,
+            ..
+        } => {
+            *source = EffectSource::Called;
+            *returned_at_ms = 0;
         }
         RuntimeRecordV1::EffectDispatched {
             dispatched_at_ms,
@@ -687,7 +727,7 @@ impl ReplayState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::structure::fixtures::pipeline;
+    use crate::structure::fixtures::two_seat_pipeline;
     use graphreact_persistence::{
         ActivationCommit, AttemptId, CorrelationId, EffectOutcome, MessageId, ReplayPolicy,
     };
@@ -812,7 +852,7 @@ mod tests {
     }
 
     fn following(scene: &Scene) -> ReplayState {
-        let recording = Recording::of(&pipeline(), &scene.log, &scene.runs).unwrap();
+        let recording = Recording::of(&two_seat_pipeline(), &scene.log, &scene.runs).unwrap();
         ReplayState::new(recording, &ReplayOptions::default())
     }
 
@@ -831,7 +871,8 @@ mod tests {
         ];
         log.extend(scene.log.iter().cloned());
 
-        let recording = Recording::of(&pipeline(), &log, &[scene.runs[1].clone()]).unwrap();
+        let recording =
+            Recording::of(&two_seat_pipeline(), &log, &[scene.runs[1].clone()]).unwrap();
         // The second chosen run's outside message is the fourth record.
         assert_eq!(recording.position(), 3);
         assert_eq!(recording.runs(), &[scene.runs[1].clone()]);
@@ -842,11 +883,11 @@ mod tests {
         assert_eq!(recording.host_changes(), 0);
 
         assert!(matches!(
-            Recording::of(&pipeline(), &log, &[RunId::new()]),
+            Recording::of(&two_seat_pipeline(), &log, &[RunId::new()]),
             Err(RecordingError::UnknownRun(_))
         ));
         assert!(matches!(
-            Recording::of(&pipeline(), &log, &[]),
+            Recording::of(&two_seat_pipeline(), &log, &[]),
             Err(RecordingError::NoRuns)
         ));
     }
@@ -968,7 +1009,7 @@ mod tests {
     fn only_a_result_the_node_saw_can_be_reused() {
         let scene = scene();
         let reusable = |log: &[RuntimeRecordV1]| {
-            Recording::of(&pipeline(), log, &scene.runs)
+            Recording::of(&two_seat_pipeline(), log, &scene.runs)
                 .unwrap()
                 .reusable_results()
         };
