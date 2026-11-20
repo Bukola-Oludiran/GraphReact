@@ -674,3 +674,151 @@ fn a_new_node_the_host_asks_for_cannot_be_charged_to_another_funder() {
         .unwrap();
     assert_eq!(receipt.version, 2);
 }
+
+/// A shared slot a careless host could fill with its door after the
+/// kernel exists, so that a handler written earlier can reach it.
+type LeakedDoor = Arc<std::sync::Mutex<Option<graphreact_kernel::ChangeDoor>>>;
+
+fn spare_node() -> graphreact_kernel::NodeSpec {
+    graphreact_kernel::NodeSpec {
+        id: "spare".into(),
+        component: "Quiet".into(),
+        contract: Contract::new(),
+        props: json!({}),
+        funder: None,
+        budget: 0,
+    }
+}
+
+/// A kernel with one node whose handler has got hold of the host's door.
+fn kernel_with_a_leaked_door(
+    use_it: impl Fn(&graphreact_kernel::ChangeDoor, &mut ActivationCtx<'_>) + Send + Sync + 'static,
+) -> (tempfile::TempDir, Kernel) {
+    let leaked: LeakedDoor = Arc::default();
+    let reachable = Arc::clone(&leaked);
+    let components = Components::new()
+        .with(
+            "Meddler",
+            Contract::new().accepts_external(["go"]),
+            move |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                let door = reachable
+                    .lock()
+                    .unwrap()
+                    .clone()
+                    .expect("the door was leaked");
+                use_it(&door, ctx);
+                bump(ctx, "ran");
+                Ok(())
+            },
+        )
+        .with(
+            "Quiet",
+            Contract::new(),
+            |_: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> { Ok(()) },
+        );
+    let structure = Structure::new().with_node(components.node("meddler", "Meddler").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components,
+        registry(Arc::new(RecordingAdapter::default())),
+        structure,
+    )
+    .unwrap();
+    *leaked.lock().unwrap() = Some(kernel.door());
+    (dir, kernel)
+}
+
+#[test]
+fn the_door_refuses_to_be_used_from_inside_a_handler() {
+    let (_dir, kernel) = kernel_with_a_leaked_door(|door, ctx| {
+        let submitted = door.submit(Submission::new(
+            Changeset::new().add_node(spare_node()),
+            "meddler",
+            "from inside a handler",
+        ));
+        let reverted = door.revert(2, "meddler", "from inside a handler");
+        ctx.set_state(
+            "submit_refused",
+            json!(matches!(submitted, Err(ChangeError::CalledFromHandler))),
+        );
+        ctx.set_state(
+            "revert_refused",
+            json!(matches!(reverted, Err(ChangeError::CalledFromHandler))),
+        );
+        if let Err(error) = submitted {
+            ctx.set_state("said", json!(error.to_string()));
+        }
+    });
+
+    kernel.send("meddler", "go", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+
+    assert_eq!(
+        counter(&kernel, "meddler", "ran"),
+        1,
+        "the handler carried on"
+    );
+    assert_eq!(kernel.state("meddler", "submit_refused"), Some(json!(true)));
+    assert_eq!(kernel.state("meddler", "revert_refused"), Some(json!(true)));
+    let said = kernel.state("meddler", "said").unwrap();
+    assert!(
+        said.as_str()
+            .unwrap()
+            .contains("called from inside a node's handler"),
+        "{said}"
+    );
+    // Nothing changed and nothing was written for it.
+    assert_eq!(kernel.version(), 1);
+    assert!(changes(&kernel).is_empty());
+    assert_eq!(kernel.fault(), None);
+
+    // The same door, in the host's hands on the host's thread, works. The
+    // mark was on the worker's thread, and only while the handler ran.
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().add_node(spare_node()),
+            "test",
+            "from the host",
+        ))
+        .unwrap();
+    assert_eq!(receipt.version, 2);
+
+    // And a second message finds the guard in place again.
+    kernel.send("meddler", "go", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(counter(&kernel, "meddler", "ran"), 2);
+    assert_eq!(kernel.version(), 2);
+}
+
+/// The guard catches accidents. It sees the thread the kernel called the
+/// handler on and nothing else, so a handler that starts a thread of its
+/// own and uses a leaked door from there is not stopped. This test states
+/// that limit; keeping the door out of a handler's reach is the host's job.
+#[test]
+fn the_guard_does_not_catch_a_handler_that_starts_its_own_thread() {
+    let (_dir, kernel) = kernel_with_a_leaked_door(|door, ctx| {
+        let door = door.clone();
+        let outcome = std::thread::spawn(move || {
+            door.submit(Submission::new(
+                Changeset::new().add_node(spare_node()),
+                "meddler",
+                "from a thread the handler started",
+            ))
+            .map(|receipt| receipt.version)
+            .map_err(|error| error.to_string())
+        })
+        .join()
+        .unwrap();
+        ctx.set_state("outcome", json!(outcome));
+    });
+
+    kernel.send("meddler", "go", Value::Null).unwrap();
+    assert!(kernel.wait_idle(PATIENCE));
+
+    // It went through, as the host: unlimited, and unchecked.
+    assert_eq!(kernel.state("meddler", "outcome"), Some(json!({"Ok": 2})));
+    assert_eq!(kernel.version(), 2);
+    assert_eq!(changes(&kernel)[0].requested_by, Party::Host);
+}

@@ -11,6 +11,25 @@
 //! A node's request is an output of its activation, and the kernel submits
 //! it here on the node's behalf once that activation has committed.
 //!
+//! # A `ChangeDoor` is host authority
+//!
+//! Whatever holds a [`ChangeDoor`] can change anything, unlimited: no
+//! budget, no consent, no authority check applies to the host. So:
+//!
+//! - A handler must never capture one. A node asks with
+//!   [`ActivationCtx::request_change`](crate::ActivationCtx::request_change),
+//!   and is then checked as itself.
+//! - One must never be among the things offered to a node written in
+//!   another language, or to a node driven by a model: not as a tool, not
+//!   as a host function, not through anything that reaches one.
+//!
+//! [`ChangeDoor::submit`] and [`ChangeDoor::revert`] refuse, with
+//! [`ChangeError::CalledFromHandler`], when called on a thread that is
+//! running a handler. That guard catches accidents. It does not catch a
+//! handler that starts a thread of its own and calls from there, and it
+//! cannot: nothing ties that thread to the handler. Keeping the handle out
+//! of a handler's reach is the host's job.
+//!
 //! A change pauses only the nodes it touches. The door holds their
 //! mailboxes, waits for the activation each is in to finish, appends one
 //! record, and releases them. Every other node keeps running throughout.
@@ -26,7 +45,7 @@ use graphreact_persistence::{
 use crate::activation::correlation_for;
 use crate::authority::{authorize, Refusal};
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError, Touched};
-use crate::kernel::{unix_time_ms, Inner, KernelError, Shared, DOOR};
+use crate::kernel::{in_handler, unix_time_ms, Inner, KernelError, Shared, DOOR};
 use crate::model::{PendingRequest, GENESIS_VERSION};
 use crate::structure::{ValidationError, ValidationWarning};
 
@@ -125,6 +144,10 @@ pub enum ChangeError {
     #[error("the run that asked for this change was stopped at its cap")]
     RunStopped,
     #[error(
+        "the change door was called from inside a node's handler; a door is the host's authority and a handler must never hold one: a node asks with `request_change` and the kernel submits for it"
+    )]
+    CalledFromHandler,
+    #[error(
         "the request was made under version {asked_under}, and version {changed_in} has since changed {what}, which it touches; ask again"
     )]
     Stale {
@@ -173,6 +196,7 @@ fn refusal_kind(error: &ChangeError) -> RefusalKind {
         ChangeError::RunStopped => RefusalKind::RunStopped,
         ChangeError::Stale { .. } => RefusalKind::Stale,
         ChangeError::StaleBase { .. }
+        | ChangeError::CalledFromHandler
         | ChangeError::NotRevertible(_)
         | ChangeError::Unreadable(_)
         | ChangeError::Kernel(_) => RefusalKind::Invalid,
@@ -231,8 +255,12 @@ impl ChangeDoor {
 
     /// Plan, validate and commit a change as one new version.
     ///
-    /// A submission made here is the host's.
+    /// A submission made here is the host's. It is refused when called on
+    /// a thread that is running a handler; see the module documentation.
     pub fn submit(&self, submission: Submission) -> Result<ChangeReceipt, ChangeError> {
+        if in_handler() {
+            return Err(ChangeError::CalledFromHandler);
+        }
         self.submit_inner(&submission, None)
     }
 
@@ -503,13 +531,17 @@ impl ChangeDoor {
     /// Take back the change that made `version`, as a further version.
     ///
     /// This submits that version's stored inverse. It is refused like any
-    /// other change if the inverse no longer fits the current structure.
+    /// other change if the inverse no longer fits the current structure,
+    /// and like `submit` when called on a thread that is running a handler.
     pub fn revert(
         &self,
         version: u64,
         author: impl Into<String>,
         reason: impl Into<String>,
     ) -> Result<ChangeReceipt, ChangeError> {
+        if in_handler() {
+            return Err(ChangeError::CalledFromHandler);
+        }
         let inverse = {
             let inner = self.shared.inner.lock();
             inner

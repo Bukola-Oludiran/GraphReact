@@ -53,6 +53,39 @@ pub const EFFECT: &str = "__effect__";
 /// Sender of the message that tells a node what became of its change request.
 pub const DOOR: &str = "__door__";
 
+thread_local! {
+    /// How many handlers this thread is inside. Above nought only while a
+    /// worker is calling a node's handler.
+    static HANDLER_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Marks this thread as running a handler for as long as it lives. It is
+/// dropped when the handler returns or panics, so the mark never outlasts
+/// the call.
+pub(crate) struct HandlerScope;
+
+impl HandlerScope {
+    pub(crate) fn enter() -> Self {
+        HANDLER_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
+        Self
+    }
+}
+
+impl Drop for HandlerScope {
+    fn drop(&mut self) {
+        HANDLER_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+/// Whether the calling thread is running a node's handler right now.
+///
+/// This is how the change door refuses to be used from inside a handler.
+/// It sees only the thread the kernel called the handler on: a handler
+/// that starts a thread of its own is not seen.
+pub(crate) fn in_handler() -> bool {
+    HANDLER_DEPTH.with(|depth| depth.get() > 0)
+}
+
 pub(crate) fn unix_time_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -443,6 +476,9 @@ impl Shared {
             message_type: job.input.message_type.clone(),
             payload: job.input.payload.clone(),
         };
+        // From here until the handler returns or panics, this thread is
+        // inside a handler, and the change door will refuse it.
+        let _inside = HandlerScope::enter();
         let result = catch_unwind(AssertUnwindSafe(|| {
             let mut ctx = ActivationCtx::new(
                 &job.node,
@@ -1207,5 +1243,38 @@ fn check_runnable(structure: &Structure, components: &Components) -> Result<(), 
         Ok(())
     } else {
         Err(KernelError::InvalidStructure(errors))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_handler_mark_lasts_exactly_as_long_as_the_handler() {
+        assert!(!in_handler());
+        {
+            let _outer = HandlerScope::enter();
+            assert!(in_handler());
+            {
+                let _inner = HandlerScope::enter();
+                assert!(in_handler());
+            }
+            assert!(in_handler(), "leaving an inner call does not clear it");
+        }
+        assert!(!in_handler());
+
+        // A handler that panics leaves no mark behind.
+        let panicked = catch_unwind(|| {
+            let _inside = HandlerScope::enter();
+            panic!("handler failed");
+        });
+        assert!(panicked.is_err());
+        assert!(!in_handler());
+
+        // The mark belongs to the thread. Another thread does not have it.
+        let _inside = HandlerScope::enter();
+        let elsewhere = std::thread::spawn(in_handler).join().unwrap();
+        assert!(!elsewhere);
     }
 }
