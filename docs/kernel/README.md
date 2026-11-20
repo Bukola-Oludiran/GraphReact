@@ -38,7 +38,7 @@ Two slices, both in `crates/graphreact-kernel`. The first is on branch `kernel/s
 | Everything the kernel knows, as a fold over the log: structure, state, mail, effects, runs, balances, meters, pending requests | `src/model.rs` | unit tests in the file |
 | What a handler sees: state, emit, effect, change request | `src/activation.rs` | `tests/scheduler.rs`, `tests/requests.rs` |
 | Mailboxes, worker pool, effects, the per-run cap, recovery | `src/kernel.rs` | `tests/scheduler.rs`, `tests/recovery.rs`, `tests/meter.rs`, `tests/cap.rs` |
-| The change door and the regional pause | `src/door.rs` | `tests/door.rs`, `tests/budget.rs`, `tests/requests.rs` |
+| The change door, the regional pause, stale requests, the guard against use from a handler | `src/door.rs` | `tests/door.rs`, `tests/budget.rs`, `tests/requests.rs`, `tests/stale.rs` |
 | Slice 1 acceptance: a reviewer added mid-activation, reverted, the process killed and recovered | | `tests/acceptance.rs` |
 | Slice 2 acceptance: tests A to F below | | `tests/acceptance_slice2.rs` |
 
@@ -62,7 +62,7 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 ### Records
 
-- The log is format 3. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 2, and a format 1 bundle is refused.
+- The log is format 3. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 3, and a bundle in an earlier format is refused. The two are separate: the bundle went from 2 to 3 when accept by rule took a list, and the log did not change.
 - A commit of several records is not atomic on this log: a crash can keep a prefix. So anything that must happen together is one record.
 - The kernel writes eight kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused` and `RunStopped`.
 
@@ -103,6 +103,8 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 - The host has authority over everything and is unlimited.
 - Every submission carries who is asking, set by the kernel and never by the caller. A submission made through the public handle, `Kernel::door()`, is the host's.
 - Nodes never hold a door handle. A node's request is an output of its activation, and the kernel submits it.
+- A `ChangeDoor` is host authority: whatever holds one can change anything, with no budget, consent or authority check. A handler must never capture one, and one must never be among the things offered to a node written in another language or driven by a model.
+- `ChangeDoor::submit` and `revert` refuse, with `CalledFromHandler`, when called on a thread that is running a handler. That guard catches accidents. It does not catch a handler that starts a thread of its own and calls from there; a test states this.
 
 ### The change door
 
@@ -117,8 +119,12 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 - A handler asks with `ctx.request_change`. The request is stored in the activation's `ActivationCommit`. Once the activation has committed, the kernel submits it through the door as that node. Requests are submitted one at a time, in the order they were committed.
 - A node the request adds is funded by the node that asked, whatever the request says.
 - The outcome reaches the node as a message on a system route, of a type the request names, in the same run. A node whose contract does not accept those types cannot ask.
-- `ChangeRefused` is written when a node's request is refused, whatever the reason: no authority, consent refused, cannot pay, failed validation, a door timeout, the requester gone, or the run stopped. It is never written for the host: a change the host submits and the door rejects writes nothing.
+- `ChangeRefused` is written when a node's request is refused, whatever the reason: stale, no authority, consent refused, cannot pay, failed validation, a door timeout, the requester gone, or the run stopped. Each has a typed kind. It is never written for the host: a change the host submits and the door rejects writes nothing.
 - A request that is in the log with neither a change record nor a refusal is still pending after a restart and is submitted then, once.
+- A request is refused as stale if a structural change committed after the asking activation touched any node or edge the request touches. It does not matter who made that change. The node is told, like any other refusal, and can ask again.
+- What a change or a request touches: every node it adds, removes or moves, every edge it adds or removes, and both ends of each of those edges. That is the door's meaning of the word, plus moves.
+- The version a request was asked under is the version current where its activation's commit sits in the log. Nothing is stored for it; it comes from the order of the records.
+- Staleness is checked before validation and authority, so a node is told to ask again and is not shown an error caused by the newer structure.
 
 ### Structure budget (enforced)
 
@@ -137,7 +143,7 @@ Under these rules a node's balance always equals its starting budget less what i
 
 - Adding an edge: each end needs either the requester's authority over it or its own consent, for every type the edge carries.
 - Removing an edge: authority over either end suffices. Each end has that over itself.
-- Consent is per message type and per end, in the contract, and so per component: accept by rule, optionally only with a named component at the other end; ask me; or refuse. The default is refuse.
+- Consent is per message type and per end, in the contract, and so per component: accept by rule, optionally only with one of a list of named components at the other end; ask me; or refuse. The default is refuse.
 - "Accept by rule" is checked by the kernel with no messages.
 - Reverting a removal is an add and needs the same authority or consent. Only the host reverts, and the host has authority.
 
@@ -178,23 +184,29 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - The frame header keeps the first structure's digest as the store's identity. Later structures are stored as further bundles under their own digests, and each change record names the digest before and after.
 - `read_model` folds a store's log into the kernel's model without starting anything.
 
-## Built on a reading the decisions do not state
+## Rulings on what the decisions did not state
 
-Each of these came up while building. Where a choice could not be avoided, the narrower one was taken. None is settled.
+Eight points came up while building the second slice that the decisions did not cover. Bukola ruled on them afterwards: seven stand as built, and one was changed.
 
-1. **The default cap is a proposal: 10,000 steps.** The reasoning is beside `DEFAULT_STEP_CAP`. The largest run sketched in target.md, three hundred tasks that each take an activation, a model call, an activation for the answer and one to be judged, is about 1,500 steps, so ten thousand clears honest work several times over. A loop that only sends to itself reaches it in ten thousand log writes, and a run in which half the steps are model calls stops at five thousand calls.
-2. **A node cannot move another node between funders directly.** The decisions give change funder one use for a node, the hand-over. A request that asks for a move outright is refused; the host may do it.
-3. **The host cannot add a new node under another funder.** "For a new node the funder is the requester" is read literally. The host can add the node under itself and then move it, which charges the new funder in the open.
-4. **How the outcome message is typed.** The request names two types, one for committed and one for refused, as an effect request names its result and error types.
-5. **What a run's status reads while a request is unsettled.** `WaitingEffect`, the nearest existing status.
-6. **An effect in flight when its run is stopped, after a crash.** It is recorded as indeterminate and not called again, whatever its replay rule.
-7. **Markup.** How `.grx` states what an edge carries, who funds a node and its budget is not decided. `Structure::from_ir` reads an edge's `filter` attribute, the list the old runtime used for the same purpose, and otherwise takes what both ends share; every node is funded by the host with no budget.
-8. **Accept by rule names one component.** The decision says "optionally naming the other component". A node that would accept from two components cannot say so.
+Stand as built:
+
+- **The default cap is 10,000 steps.** The reasoning is beside `DEFAULT_STEP_CAP`: the largest run sketched in target.md is about 1,500 steps, a loop that only sends to itself reaches the cap in ten thousand log writes, and a run in which half the steps are model calls stops at five thousand calls.
+- **A node cannot move another node between funders directly.** A node's request moves a funder only through a hand-over. The host may move any node.
+- **The host cannot add a new node under another funder.** It can add the node under itself and then move it, which charges the new funder in the open.
+- **Markup.** `Structure::from_ir` reads an edge's `filter` attribute as the types it carries, and otherwise takes what both ends share. Every node from markup is funded by the host with no budget.
+- **The outcome message's types are named by the request,** one for committed and one for refused, as an effect request names its result and error types.
+- **An effect in flight when its run is stopped, then interrupted by a crash,** is recorded as indeterminate and not called again, whatever its replay rule.
+- **A run waiting on an unsettled request reads `WaitingEffect`.** The name is slightly wrong and is to change, but only together with a log format change; see below.
+
+Changed, and built:
+
+- **Accept by rule takes a list of components,** where it took one.
 
 ## Decided, not built
 
 - **The "ask me" handshake.** A contract may say it. An edge that depends on it is refused with a reason that says the handshake is not built. `ActivationCommit.edge_responses` and `ConsentGround::Acceptance` are in format 3 for it and are never written.
 - **Anyone but the host restoring a removed node.** Only the public handle can revert.
+- **Renaming the `WaitingEffect` status.** To be done at the next log format change, not on its own. Neither of the fixes since needed one, so it has not been done. The new name has not been given.
 
 ## Consent, against `graphreact-core`
 
@@ -206,8 +218,8 @@ How this was checked: the six CLI tests for the hooks pass (silence means yes, a
 | --- | --- | --- |
 | Silence | Means yes. A node that installed no predicate gets the edge, and its code is never asked. | Means no. "Accept by rule" gives the old behaviour back for the types where it is chosen. |
 | A declared answer | A channel policy lists the types accepted from a sender. It is checked at every delivery, and has no say in whether an edge is made. | A contract entry per type and per end. It is checked once, when the edge is added. |
-| Naming the other side | By node id, or a wildcard. | By component, or anyone. |
-| An answer in code | The predicate: yes to one source and no to another, on the spot, with no messages. | "Ask me", a handshake across two activations. |
+| Naming the other side | By node id, or a wildcard. | By a list of components, or anyone. |
+| An answer in code | The predicate: yes to one source and no to another, on the spot, with no messages. | "Ask me", a handshake across two activations. Decided, not built. |
 | Asking without doing | The predicate answers "would you accept?" for the CLI's Tier 3 graph queries. | The declared part can be read from contracts with no messages. An "ask me" answer is unknown until asked. |
 | What an edge carries | Whatever the target accepts. An edge can have a `filter` attribute that lists types, but an edge made by `use_accept_edge` has none. | Exactly the types it lists. |
 | Whose policy, and for how long | Each node's own, installed afresh every time its body renders. It can change from one render to the next. | The component's, in the contract, in the structure and its digest. Nothing changes it. |
@@ -225,8 +237,8 @@ How this was checked: the six CLI tests for the hooks pass (silence means yes, a
 - **One lock.** One lock guards the model and the scheduling flags, and every record is synced to disk under it. Handlers and adapters run outside it, so a slow node or a slow effect delays nobody else, but total throughput is bounded by the disk sync.
 - **The door's reach.** A change holds every node it touches, and a cascade touches every node it removes and their neighbours. A large cascade waits on all of them under one timeout.
 - **Requests queue.** Node requests are submitted one at a time. One that waits at the door, up to the timeout, delays those behind it.
-- **A request has no base version.** It is planned against whatever version is current when the kernel submits it, which may not be the one its activation saw.
-- **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The kernel cannot stop host code from passing its handle into a handler.
+- **Staleness is by what a request touches, not by everything it relied on.** A request that touches nothing a later change touched goes ahead, even if the node's reasons for it no longer hold. Two requests from one activation that touch the same thing are submitted in turn, and the second is stale.
+- **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The door refuses a call made on a thread that is running a handler, which catches a handle captured by accident. It does not catch a handler that starts its own thread, and it cannot stop host code from offering the handle to a node as a tool or a host function. Keeping it out of reach is the host's job.
 - **The cap bounds a run, not the system,** as described above. An effect that never returns stays pending in memory for as long as the process lives.
 - **Cancelling is best effort.** Most adapters will not implement it.
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
@@ -292,4 +304,4 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Policy rules such as "nothing ships without passing a review".
 - Log growth: snapshots and trimming, without losing old fork points.
 - What a run is once work is split and joined (the task id in target.md).
-- The eight readings listed under "Built on a reading the decisions do not state".
+- The new name for the `WaitingEffect` status, for when the log format next changes.
