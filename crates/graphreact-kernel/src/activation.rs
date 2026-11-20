@@ -10,10 +10,11 @@ use std::time::Duration;
 use graphreact_persistence::{
     BlockedEmit, ChangeRequest, ChangeRequestId, CorrelationId, DurableMessage,
     EffectAdapterRegistry, EffectId, EffectIntent, FullAsk, Judge, Measure, MessageId,
-    RefusedScore, RunId, Score, ScoreRefusal, ScoreSubject, SEND_UNDELIVERED,
+    RefusedScore, ReplayPolicy, RunId, Score, ScoreRefusal, ScoreSubject, SEND_UNDELIVERED,
 };
 
 use crate::changeset::Changeset;
+use crate::kernel::CLOCK;
 use crate::structure::{EmitDenied, NodeSpec, Structure};
 
 /// What a handler returns when it cannot handle a message.
@@ -187,6 +188,8 @@ pub(crate) struct ActivationOutput {
     pub released: Vec<MessageId>,
     /// Asks to be told when a queue the node funds has stayed full.
     pub full_asks: Vec<FullAsk>,
+    /// Timers the handler asked to cancel, by the id of their effect.
+    pub cancelled_timers: Vec<EffectId>,
     pub effects: Vec<EffectIntent>,
     pub blocked: Vec<BlockedEmit>,
     pub change_requests: Vec<ChangeRequest>,
@@ -509,6 +512,108 @@ impl<'a> ActivationCtx<'a> {
             intent.deadline_ms = Some(u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX));
         }
         Ok(id)
+    }
+
+    /// Ask to be answered after `delay`, by a message of `message_type`
+    /// from the kernel's own clock. The delay is counted from the moment
+    /// this activation commits.
+    ///
+    /// A timer is an effect: it keeps the item's seat and its run open
+    /// until it fires, and its firing is recorded, so a replay reuses
+    /// it without waiting. Time with no process running counts toward
+    /// it: one that came due while the kernel was down fires when the
+    /// kernel next starts. It has no deadline, since when it is due is
+    /// its bound. The id it returns cancels it: see [`Self::cancel_timer`].
+    ///
+    /// A handler cannot read a clock and stay the same on a replay, so
+    /// it asks for a delay, not for a time of day.
+    pub fn timer_after(
+        &mut self,
+        key: impl Into<String>,
+        delay: Duration,
+        message_type: impl Into<String>,
+    ) -> Result<EffectId, EffectRequestError> {
+        let delay = u64::try_from(delay.as_millis()).unwrap_or(u64::MAX);
+        self.timer(
+            key.into(),
+            "after",
+            serde_json::json!({ "after_ms": delay }),
+            message_type.into(),
+        )
+    }
+
+    /// Ask to be answered at a time, in milliseconds since 1970: for a
+    /// handler that was given one in its message or keeps one in its
+    /// state. A time already past fires at once. See [`Self::timer_after`].
+    pub fn timer_at(
+        &mut self,
+        key: impl Into<String>,
+        at_unix_ms: u64,
+        message_type: impl Into<String>,
+    ) -> Result<EffectId, EffectRequestError> {
+        self.timer(
+            key.into(),
+            "at",
+            serde_json::json!({ "at_ms": at_unix_ms }),
+            message_type.into(),
+        )
+    }
+
+    fn timer(
+        &mut self,
+        key: String,
+        operation: &str,
+        input: serde_json::Value,
+        message_type: String,
+    ) -> Result<EffectId, EffectRequestError> {
+        if key.trim().is_empty() {
+            return Err(EffectRequestError::EmptyKey);
+        }
+        if !self.node.contract.accepts.contains(&message_type) {
+            return Err(EffectRequestError::ResultNotAccepted {
+                node: self.node.id.clone(),
+                message_type,
+            });
+        }
+        if !self.effect_keys.insert(key.clone()) {
+            return Err(EffectRequestError::DuplicateKey(key));
+        }
+        let id = EffectId::derived(
+            "effect",
+            &[
+                self.input.id.as_str(),
+                &self.output.effects.len().to_string(),
+            ],
+        );
+        self.output.effects.push(EffectIntent {
+            // When it is due is its bound.
+            deadline_ms: None,
+            id: id.clone(),
+            key,
+            run_id: self.input.run_id.clone(),
+            attempt_id: self.input.attempt_id.clone(),
+            node_id: self.node.id.clone(),
+            adapter: CLOCK.to_owned(),
+            operation: operation.to_owned(),
+            input,
+            result_type: message_type.clone(),
+            // A timer has no failure of its own to report.
+            error_type: message_type,
+            replay_policy: ReplayPolicy::Idempotent,
+        });
+        Ok(id)
+    }
+
+    /// Cancel a timer of this node that has not fired, by the id it was
+    /// given when asked for. A cancelled timer never fires, and its item
+    /// gives up its seat if nothing else is outstanding on it.
+    ///
+    /// Whether the cancel came in time is settled when this activation
+    /// commits. A cancel of a timer that has already fired, or of
+    /// anything that is not a timer of this node, is recorded as refused
+    /// and changes nothing.
+    pub fn cancel_timer(&mut self, timer: EffectId) {
+        self.output.cancelled_timers.push(timer);
     }
 
     /// Ask for outside work. The handler does not wait: the request is

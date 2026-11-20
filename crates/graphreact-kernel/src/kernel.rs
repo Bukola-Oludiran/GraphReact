@@ -34,8 +34,8 @@ use crate::activation::{
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
 use crate::model::{
-    told_of, Applied, DeadLetter, ItemRef, Model, ModelError, NodeMeter, RefusedScoreEntry,
-    RetiredMeter, RunSteps, UndeliveredWhy, VersionEntry,
+    is_timer, told_of, Applied, DeadLetter, ItemRef, Model, ModelError, NodeMeter,
+    RefusedScoreEntry, RetiredMeter, RunSteps, UndeliveredWhy, VersionEntry,
 };
 use crate::replay::{
     run_of, FollowReport, Outside, RecordedResult, Recording, RecordingError, ReplayError,
@@ -93,6 +93,10 @@ pub const DOOR: &str = "__door__";
 /// The sender of what the kernel says about flow: word that a send was
 /// not delivered, and notice that a queue has stayed full.
 pub const FLOW: &str = "__flow__";
+/// The name of the kernel's own clock, which answers timers. It stands
+/// where an adapter's name does in a timer's request. No adapter may be
+/// registered under it. On a branch a host may supply a stand-in for it.
+pub const CLOCK: &str = "__clock__";
 
 thread_local! {
     /// How many handlers this thread is inside. Above nought only while a
@@ -385,6 +389,8 @@ pub enum KernelError {
     Model(#[from] ModelError),
     #[error("structure cannot run: {}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     InvalidStructure(Vec<PlanError>),
+    #[error("`{0}` is the kernel's own clock: no adapter may be registered under that name")]
+    ReservedAdapter(String),
     #[error("{0} already holds a store; recover it instead of creating a new one")]
     AlreadyExists(PathBuf),
     #[error("the store has a snapshot, which this kernel does not read yet")]
@@ -585,12 +591,15 @@ enum Settle {
     Reuse(RecordedResult),
     /// Call nothing, and tell the node the call is not available here.
     NotAvailable,
+    /// A timer: nothing is called. The kernel's clock answers it when
+    /// it is due.
+    Clock,
 }
 
 impl Settle {
     fn source(&self) -> EffectSource {
         match self {
-            Self::Call(_) => EffectSource::Called,
+            Self::Call(_) | Self::Clock => EffectSource::Called,
             Self::StandIn(_) => EffectSource::StandIn,
             Self::Reuse(_) => EffectSource::Reused,
             Self::NotAvailable => EffectSource::NotAvailable,
@@ -860,6 +869,7 @@ impl Shared {
                     hold: output.hold,
                     released: std::mem::take(&mut output.released),
                     full_asks: std::mem::take(&mut output.full_asks),
+                    cancelled_timers: std::mem::take(&mut output.cancelled_timers),
                 };
                 let flow = self.flow_of(&inner.model, &job, asks, sends.flow, sends.waiting, asked);
                 // Messages that went somewhere or wait to, and word of
@@ -890,8 +900,21 @@ impl Shared {
                             .is_some_and(|seat| seat.run_id == run_id)
                     })
                     .count();
+                // A cancelled timer of this run is one thing less it is
+                // waiting on.
+                let cancelled_here = flow
+                    .cancelled_timers
+                    .iter()
+                    .filter(|id| {
+                        inner
+                            .model
+                            .pending_effects()
+                            .get(*id)
+                            .is_some_and(|pending| pending.intent.run_id == run_id)
+                    })
+                    .count();
                 let effects = i64::try_from(asked + usize::from(newly_held)).unwrap_or(i64::MAX)
-                    - i64::try_from(released_here).unwrap_or(i64::MAX);
+                    - i64::try_from(released_here + cancelled_here).unwrap_or(i64::MAX);
                 output.emitted = sends.emitted;
                 RuntimeRecordV1::ActivationCommitted(ActivationCommit {
                     flow,
@@ -1012,6 +1035,20 @@ impl Shared {
     ) -> ActivationFlow {
         flow.committed_at_ms = unix_time_ms();
         flow.full_asks = asks.full_asks;
+        // Only a timer of this node that has not fired can be cancelled,
+        // and only once.
+        for id in asks.cancelled_timers {
+            let cancellable = model.pending_effects().get(&id).is_some_and(|pending| {
+                is_timer(&pending.intent)
+                    && pending.intent.node_id == job.node.id
+                    && pending.orphaned_in.is_none()
+            });
+            if cancellable && !flow.cancelled_timers.contains(&id) {
+                flow.cancelled_timers.push(id);
+            } else {
+                flow.refused_cancels.push(id);
+            }
+        }
         // Only an item this node is holding can be released.
         for id in &asks.released {
             let held = ItemRef {
@@ -1177,6 +1214,44 @@ impl Shared {
         Ok(())
     }
 
+    /// Answer a timer that is due: one completion record, like any
+    /// result, which carries the message the node asked to be sent.
+    fn fire_timer(
+        &self,
+        inner: &mut Inner,
+        intent: &EffectIntent,
+        due_at_ms: u64,
+    ) -> Result<(), KernelError> {
+        let payload = timer_payload(intent, due_at_ms);
+        let now = unix_time_ms();
+        let message = DurableMessage {
+            id: MessageId::derived("result", &[intent.id.as_str()]),
+            run_id: intent.run_id.clone(),
+            attempt_id: intent.attempt_id.clone(),
+            correlation_id: correlation_for(&intent.run_id),
+            from: EFFECT.to_owned(),
+            to: intent.node_id.clone(),
+            message_type: intent.result_type.clone(),
+            payload: payload.clone(),
+            ttl: 0,
+            created_at_ms: now,
+            direct: false,
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::EffectCompleted {
+                effect_id: intent.id.clone(),
+                outcome: EffectOutcome::Succeeded(payload),
+                result_message: Some(message.clone()),
+                completed_at_ms: now,
+                counters: BTreeMap::new(),
+                source: EffectSource::Called,
+            },
+        )?;
+        self.dead_letter_if_undeliverable(inner, &message)?;
+        Ok(())
+    }
+
     /// Tell a node that a queue it funds has stayed full. The notice
     /// starts a run of its own, as a message from outside does: a queue
     /// that stays full is the work of the clock and of many runs, and
@@ -1251,6 +1326,25 @@ impl Shared {
                 self.give_up_send(inner, &id)?;
             } else {
                 sooner(due);
+            }
+        }
+        // Timers. Time with no process running counts toward a timer:
+        // one that came due while the kernel was down fires now. A timer
+        // a stand-in or a recording answers is not the clock's to fire.
+        let timers: Vec<(EffectIntent, u64)> = inner
+            .model
+            .pending_effects()
+            .values()
+            .filter(|pending| pending.dispatched && pending.source == Some(EffectSource::Called))
+            .filter_map(|pending| Some((pending.intent.clone(), pending.due_at_ms?)))
+            .collect();
+        for (intent, due) in timers {
+            if due > now {
+                sooner(due);
+            } else if inner.may_complete(&intent) {
+                // While a recording is being followed, a timer waits its
+                // turn like any other result.
+                self.fire_timer(inner, &intent, due)?;
             }
         }
         // Calls this process made that have a deadline.
@@ -1331,6 +1425,11 @@ impl Shared {
                     if inner.shutdown {
                         return None;
                     }
+                    // A timer that was cancelled, or went with its
+                    // stopped run, before it was dispatched.
+                    if !inner.model.pending_effects().contains_key(&intent.id) {
+                        return None;
+                    }
                     if inner.may_dispatch(&intent) {
                         break;
                     }
@@ -1371,11 +1470,22 @@ impl Shared {
                     inner.in_flight.insert(intent.id.clone(), dispatched_at_ms);
                     shared.changed.notify_all();
                 }
-                dispatched.ok().map(|_| settle)
+                let due = inner
+                    .model
+                    .pending_effects()
+                    .get(&intent.id)
+                    .and_then(|pending| pending.due_at_ms);
+                dispatched.ok().map(|_| (settle, due))
             });
-            let Some(settle) = settle else {
+            let Some((settle, timer_due)) = settle else {
                 return;
             };
+            // A timer is armed by its dispatch record. The kernel's clock
+            // answers it when it is due, from the log, in this process or
+            // the next: there is nothing here to wait for.
+            if matches!(settle, Settle::Clock) {
+                return;
+            }
             // While the call is out, this task keeps only a way back to
             // the kernel. A kernel that is stopped abandons the calls
             // that are still out. One that never returned would
@@ -1400,6 +1510,7 @@ impl Shared {
                     },
                     BTreeMap::new(),
                 ),
+                Settle::Clock => return,
                 Settle::Call(adapter) | Settle::StandIn(adapter) => {
                     let report = match adapter {
                         Some(adapter) => {
@@ -1417,6 +1528,14 @@ impl Shared {
                             code: "adapter_error".into(),
                             message: error.to_string(),
                         },
+                    };
+                    // A stand-in for the clock says when; what the node
+                    // is told is the same as when the clock itself fires.
+                    let outcome = match (outcome, timer_due) {
+                        (EffectOutcome::Succeeded(_), Some(due)) => {
+                            EffectOutcome::Succeeded(timer_payload(&intent, due))
+                        }
+                        (outcome, _) => outcome,
                     };
                     // Whatever the adapter counted, on success or failure.
                     (outcome, report.counters)
@@ -1480,6 +1599,25 @@ impl Shared {
     /// last rule holds on any store that is a branch, however the kernel
     /// on it was started.
     fn how_to_settle(&self, inner: &Inner, intent: &EffectIntent) -> Settle {
+        // A timer is answered by the kernel's own clock. On a branch a
+        // recorded firing is reused, and the host may put a stand-in in
+        // the clock's place so that a new timer does not really wait.
+        if is_timer(intent) {
+            if let Some(replay) = inner.replay.as_ref().filter(|_| inner.model.is_branch()) {
+                let ordinal = inner
+                    .model
+                    .pending_effects()
+                    .get(&intent.id)
+                    .map_or(0, |pending| pending.ordinal);
+                if let Some(recorded) = replay.reusable(intent, ordinal) {
+                    return Settle::Reuse(recorded);
+                }
+                if let Some(stand_in) = replay.stand_in(CLOCK) {
+                    return Settle::StandIn(Some(stand_in));
+                }
+            }
+            return Settle::Clock;
+        }
         let registered = self.adapters.get(&intent.adapter);
         if !inner.model.is_branch() {
             return Settle::Call(registered);
@@ -1710,11 +1848,43 @@ fn request_loop(shared: &Arc<Shared>) {
     }
 }
 
+/// What a node is told when a timer of its fires: the key it gave the
+/// timer, and when it was due.
+fn timer_payload(intent: &EffectIntent, due_at_ms: u64) -> serde_json::Value {
+    serde_json::json!({ "key": intent.key, "due_at_ms": due_at_ms })
+}
+
+/// A stand-in for the kernel's clock that answers at once. Given to a
+/// branch under the name [`CLOCK`], it lets a timer that the recording
+/// does not have fire without the replay waiting for it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ClockAtOnce;
+
+impl DurableEffectAdapter for ClockAtOnce {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        _operation: &'a str,
+        _input: &'a serde_json::Value,
+    ) -> graphreact_persistence::ReportFuture<'a> {
+        Box::pin(async { EffectReport::ok(serde_json::Value::Null) })
+    }
+
+    fn safe_on_branch(&self) -> bool {
+        true
+    }
+}
+
 /// What a handler asked for about seats, apart from its sends.
 struct FlowAsks {
     hold: bool,
     released: Vec<MessageId>,
     full_asks: Vec<FullAsk>,
+    cancelled_timers: Vec<EffectId>,
 }
 
 /// What became of the messages one activation sent.
@@ -1875,6 +2045,9 @@ impl Kernel {
         model: Model,
         replay: Option<ReplayState>,
     ) -> Result<Self, KernelError> {
+        if adapters.get(CLOCK).is_some() {
+            return Err(KernelError::ReservedAdapter(CLOCK.to_owned()));
+        }
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("grx-kernel-effects")
@@ -2502,6 +2675,15 @@ impl Shared {
             // An effect left in flight by a stopped run is not called
             // again, whatever its replay rule. Whether it happened is not
             // known.
+            // A timer the clock is to answer was armed by its dispatch
+            // record. It is armed again from the log, with nothing
+            // called and no new record.
+            if is_timer(&effect.intent)
+                && effect.dispatched
+                && effect.source == Some(EffectSource::Called)
+            {
+                continue;
+            }
             let run_stopped = inner.model.is_stopped(&effect.intent.run_id);
             // A dispatch that reused a result, or held the call back,
             // called nothing, so settling it again risks nothing.

@@ -23,6 +23,7 @@ use graphreact_persistence::{
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
+use crate::kernel::CLOCK;
 use crate::replay::call_key;
 use crate::structure::Structure;
 
@@ -73,6 +74,29 @@ pub struct PendingEffect {
     /// and input its run had already asked for. The k-th such call here
     /// matches the k-th in the recording. Always nought off a branch.
     pub ordinal: u64,
+    /// For a timer, when it is due: the time it named, or the stamp of
+    /// the commit that asked for it and the delay it named. `None` for
+    /// any other effect.
+    pub due_at_ms: Option<u64>,
+}
+
+/// Whether an effect is a timer: one the kernel's own clock answers.
+#[must_use]
+pub fn is_timer(intent: &EffectIntent) -> bool {
+    intent.adapter == CLOCK
+}
+
+/// When a timer is due, given the stamp of the commit that asked for it.
+fn timer_due_at(intent: &EffectIntent, asked_at_ms: u64) -> Option<u64> {
+    if !is_timer(intent) {
+        return None;
+    }
+    let named = |field: &str| intent.input.get(field).and_then(serde_json::Value::as_u64);
+    Some(match (named("at_ms"), named("after_ms")) {
+        (Some(at), _) => at,
+        (None, Some(after)) => asked_at_ms.saturating_add(after),
+        (None, None) => asked_at_ms,
+    })
 }
 
 /// A score a node tried to give that was not accepted.
@@ -814,8 +838,17 @@ impl Model {
                 self.refill_and_settle(&removed.message.to, applied);
             }
         }
-        self.effects
-            .retain(|_, pending| pending.dispatched || pending.intent.run_id != *run);
+        // A call that is out stays, to be recorded when it comes back.
+        // A timer is nothing that is out: the run's timers go with it.
+        let flow = &mut self.flow;
+        self.effects.retain(|id, pending| {
+            let stays =
+                (pending.dispatched && !is_timer(&pending.intent)) || pending.intent.run_id != *run;
+            if !stays {
+                flow.effect_items.remove(id);
+            }
+            stays
+        });
         // Whatever the run had in hand is in hand no longer, even where
         // an effect of it is still in flight.
         self.clear_seats_of_run(run, applied);
@@ -1007,6 +1040,7 @@ impl Model {
                             orphaned_in: None,
                             source: None,
                             ordinal,
+                            due_at_ms: timer_due_at(intent, commit.flow.committed_at_ms),
                         },
                     );
                     applied.new_effects.push(intent.clone());
@@ -1066,6 +1100,22 @@ impl Model {
                             to_settle.push(held);
                         }
                     }
+                }
+                // A cancelled timer never fires. It is finished with by
+                // this record: one thing less on the item that asked
+                // for it, which may be another item of this node, in
+                // another run.
+                for id in &commit.flow.cancelled_timers {
+                    let pending = self
+                        .effects
+                        .remove(id)
+                        .ok_or_else(|| ModelError::UnknownEffect(id.clone()))?;
+                    let asked_on = self.flow.effect_items.remove(id);
+                    self.one_less(asked_on.as_ref());
+                    let run = self.run_mut(&pending.intent.run_id);
+                    run.effects = run.effects.saturating_sub(1);
+                    released_runs.push(pending.intent.run_id);
+                    to_settle.extend(asked_on);
                 }
                 // An ask to be told of a full queue stands apart from
                 // the item that made it, until it is asked again.

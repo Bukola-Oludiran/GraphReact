@@ -41,12 +41,12 @@ pub use compare::{
 };
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
-    read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,
-    DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DOOR,
-    EFFECT, FLOW, INGRESS,
+    read_model, ClockAtOnce, Component, Components, Kernel, KernelConfig, KernelError, SendError,
+    CLOCK, DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP,
+    DOOR, EFFECT, FLOW, INGRESS,
 };
 pub use model::{
-    DeadLetter, FullSince, Interruption, ItemRef, Model, ModelError, NodeMeter, Passage,
+    is_timer, DeadLetter, FullSince, Interruption, ItemRef, Model, ModelError, NodeMeter, Passage,
     PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps, Seat, Undelivered,
     UndeliveredWhy, VersionEntry, WaitingSend, Watch, GENESIS_VERSION,
 };
