@@ -255,7 +255,7 @@ fn test_3_the_reviewer_change_replayed_five_times_shows_the_expected_difference(
     let comparison = compare(&stores).unwrap();
     let (before, after) = (
         comparison.original().unwrap(),
-        comparison.labelled("with a reviewer").unwrap(),
+        comparison.one_labelled("with a reviewer").unwrap(),
     );
     assert_eq!((before.runs, after.runs, after.stores), (1, 5, 5));
 
@@ -783,8 +783,8 @@ fn test_8_a_second_change_from_the_first_branch_matches_both_changes_together() 
     // The same figures from the comparison module for the replayed run.
     let comparison = compare([&original, &edited, &stepwise, &together]).unwrap();
     let (by_steps, at_once) = (
-        comparison.labelled("then a proofreader").unwrap(),
-        comparison.labelled("both at once").unwrap(),
+        comparison.one_labelled("then a proofreader").unwrap(),
+        comparison.one_labelled("both at once").unwrap(),
     );
     assert_eq!(by_steps.measures, at_once.measures);
     assert_eq!(by_steps.steps, at_once.steps);

@@ -4,21 +4,28 @@
 //! original recording and the branches that replayed its runs. It groups
 //! runs by what was tested, which a branch's origin record states as a
 //! label the caller supplied and the digest of the changeset. Branches
-//! with the same label are repeats of one test and make one group. A
-//! store that is not a branch is the original recording, in a group of
-//! its own.
+//! with the same label and the same changeset are repeats of one test and
+//! make one group; the same label over a different changeset is a
+//! different group. A store that is not a branch is the original
+//! recording, in a group of its own.
 //!
 //! For each group it gives, across the group's runs: each measure's
-//! average and range, steps, calls, each counter with the reused part
-//! shown, how many runs were stopped at their cap, the digest lists the
-//! runs ran under, and the judge's own spread where one subject has
-//! several scores from the same judge in one store.
+//! average and range, steps, calls, how many calls ran fresh and how many
+//! were reused, each counter with the reused part shown, how many runs
+//! were stopped at their cap, the digest lists the runs ran under, and the
+//! judge's own spread where one subject has several scores from the same
+//! judge in one store.
+//!
+//! It also says what should make a reader doubt a group's figures: a
+//! replay that was interrupted, a replay that never finished, and a group
+//! in which no repeat made any call afresh, whose range then says nothing
+//! about how much a result varies.
 //!
 //! Nothing here says whether a difference means anything. Five repeats
 //! give an average and a range, not a test of significance.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use graphreact_persistence::{
     DeploymentDigest, Judge, PersistenceError, RunId, RunStatus, Score, ScoreSubject, StoreReader,
@@ -32,15 +39,49 @@ use crate::model::Model;
 pub enum Tested {
     /// The original recording: a store that is not a branch.
     Original,
-    /// A change, by the label the caller gave the branches that tested it.
-    Change { label: String },
+    /// A change: the label the caller gave the branches that tested it,
+    /// and the digest of the changeset they applied. Both, so that one
+    /// label used for two different changes is two groups.
+    Change { label: String, changeset: [u8; 32] },
+}
+
+impl Tested {
+    /// A change, by its label and the digest of its changeset.
+    #[must_use]
+    pub fn change(label: impl Into<String>, changeset: DeploymentDigest) -> Self {
+        Self::Change {
+            label: label.into(),
+            changeset: changeset.0,
+        }
+    }
+
+    /// The caller's label, for a change.
+    #[must_use]
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Self::Original => None,
+            Self::Change { label, .. } => Some(label),
+        }
+    }
+
+    /// The digest of the changeset, for a change.
+    #[must_use]
+    pub fn changeset(&self) -> Option<DeploymentDigest> {
+        match self {
+            Self::Original => None,
+            Self::Change { changeset, .. } => Some(DeploymentDigest(*changeset)),
+        }
+    }
 }
 
 impl std::fmt::Display for Tested {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Original => f.write_str("the original recording"),
-            Self::Change { label } => write!(f, "{label}"),
+            Self::Change { label, changeset } => {
+                let digest = DeploymentDigest(*changeset).hex();
+                write!(f, "{label} (changeset {})", &digest[..12])
+            }
         }
     }
 }
@@ -94,6 +135,28 @@ pub struct CounterSpread {
     pub reused: Spread,
 }
 
+/// How a group's calls were settled, counted over all its runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallCounts {
+    /// Calls that were made here: by the registered adapter or by a
+    /// stand-in. Only these can differ from one repeat to the next.
+    pub fresh: u64,
+    /// Calls settled with a result the recording already had. Nothing was
+    /// called, and every repeat gets the same result.
+    pub reused: u64,
+    /// Calls that were not made because the store is a branch and the
+    /// adapter may change the outside world.
+    pub not_made: u64,
+}
+
+impl CallCounts {
+    fn add(&mut self, other: Self) {
+        self.fresh += other.fresh;
+        self.reused += other.reused;
+        self.not_made += other.not_made;
+    }
+}
+
 /// One judge's scores of one subject, where it scored it more than once
 /// in one store: how far apart they were.
 #[derive(Debug, Clone, PartialEq)]
@@ -107,13 +170,61 @@ pub struct JudgeSpread {
     pub most: f64,
 }
 
+/// Something about a group that should make a reader doubt its figures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Warning {
+    /// No repeat in the group made any call afresh: every result it got
+    /// from outside was one the recording already had. The repeats are
+    /// then the same by construction, and the range across them says
+    /// nothing about how much a result varies.
+    EveryRepeatReused,
+    /// The replay in this store was interrupted, as its log records: it
+    /// gave up waiting, or a kernel found it part-way on opening the
+    /// store. What it wrote is not one unbroken replay, even where it
+    /// went on to finish.
+    ReplayInterrupted {
+        store: PathBuf,
+        /// How many times the log says so.
+        times: usize,
+    },
+    /// The replay in this store had not finished when it was read: some
+    /// chosen runs were never sent, or had begun and not ended. Runs that
+    /// were never sent are not in the group's figures at all.
+    ReplayIncomplete {
+        store: PathBuf,
+        unsent: usize,
+        unfinished: usize,
+    },
+}
+
+impl std::fmt::Display for Warning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::EveryRepeatReused => f.write_str(
+                "no repeat made any call afresh, so the range across repeats says nothing about variance",
+            ),
+            Self::ReplayInterrupted { store, times } => write!(
+                f,
+                "the replay in {} was interrupted {times} time(s); it is not one unbroken replay",
+                store.display()
+            ),
+            Self::ReplayIncomplete {
+                store,
+                unsent,
+                unfinished,
+            } => write!(
+                f,
+                "the replay in {} did not finish: {unsent} run(s) never sent, {unfinished} begun and not ended",
+                store.display()
+            ),
+        }
+    }
+}
+
 /// The runs that tested one thing, and what they came to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     pub tested: Tested,
-    /// The digests of the changesets tested under this label. More than
-    /// one means the label was used for different changes.
-    pub changesets: Vec<DeploymentDigest>,
     /// How many stores the group's runs came from: the repeats.
     pub stores: usize,
     pub runs: usize,
@@ -126,8 +237,11 @@ pub struct Group {
     pub steps: Spread,
     /// Calls per run: every effect dispatch, however it was settled.
     pub calls: Spread,
-    /// Of those, the ones settled by reusing a recorded result.
+    /// Of those, per run, the ones settled by reusing a recorded result.
     pub reused_calls: Spread,
+    /// How many calls ran fresh, were reused, or were not made, over all
+    /// the group's runs.
+    pub call_counts: CallCounts,
     /// Each counter per run.
     pub counters: BTreeMap<String, CounterSpread>,
     pub stopped_at_cap: usize,
@@ -135,10 +249,12 @@ pub struct Group {
     /// Runs that had not ended when the store was read.
     pub unfinished: usize,
     pub judge_spread: Vec<JudgeSpread>,
+    /// What should make a reader doubt these figures.
+    pub warnings: Vec<Warning>,
 }
 
 /// What a set of stores came to, group by group. The original recording
-/// comes first, then each label in the order it was first met.
+/// comes first, then each test in the order it was first met.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comparison {
     pub groups: Vec<Group>,
@@ -153,12 +269,23 @@ impl Comparison {
             .find(|group| group.tested == Tested::Original)
     }
 
-    /// The group of branches that share a label.
+    /// Every group whose branches carry this label. More than one means
+    /// the label was used for different changesets.
     #[must_use]
-    pub fn labelled(&self, label: &str) -> Option<&Group> {
-        self.groups.iter().find(
-            |group| matches!(&group.tested, Tested::Change { label: found } if found == label),
-        )
+    pub fn labelled(&self, label: &str) -> Vec<&Group> {
+        self.groups
+            .iter()
+            .filter(|group| group.tested.label() == Some(label))
+            .collect()
+    }
+
+    /// The group with this label, if exactly one group has it.
+    #[must_use]
+    pub fn one_labelled(&self, label: &str) -> Option<&Group> {
+        match self.labelled(label).as_slice() {
+            [only] => Some(only),
+            _ => None,
+        }
     }
 }
 
@@ -170,14 +297,18 @@ impl std::fmt::Display for Comparison {
                 "{}: {} run(s) from {} store(s)",
                 group.tested, group.runs, group.stores
             )?;
+            for warning in &group.warnings {
+                writeln!(f, "  warning: {warning}")?;
+            }
             for (name, spread) in &group.measures {
                 writeln!(f, "  measure {name}: {spread}")?;
             }
             writeln!(f, "  steps: {}", group.steps)?;
+            writeln!(f, "  calls: {}", group.calls)?;
             writeln!(
                 f,
-                "  calls: {} of which reused {}",
-                group.calls, group.reused_calls
+                "  calls in all: {} ran fresh, {} were reused, {} were not made",
+                group.call_counts.fresh, group.call_counts.reused, group.call_counts.not_made
             )?;
             for (name, counter) in &group.counters {
                 writeln!(
@@ -224,17 +355,21 @@ struct RunFigures {
     steps: f64,
     calls: f64,
     reused_calls: f64,
+    call_counts: CallCounts,
     counters: BTreeMap<String, (f64, f64)>,
     digests: Vec<DeploymentDigest>,
 }
 
 #[derive(Default)]
 struct Collected {
-    changesets: Vec<DeploymentDigest>,
     stores: usize,
     runs: Vec<RunFigures>,
     measures: BTreeMap<String, Vec<f64>>,
     judge_spread: Vec<JudgeSpread>,
+    warnings: Vec<Warning>,
+    /// Whether every store so far made no call afresh and reused at
+    /// least one result.
+    every_repeat_reused: bool,
 }
 
 #[allow(clippy::cast_precision_loss)]
@@ -249,6 +384,16 @@ fn figures(model: &Model, run: &RunId) -> RunFigures {
         steps: as_figure(model.run_steps(run).map_or(0, |steps| steps.steps)),
         calls: as_figure(meter.calls),
         reused_calls: as_figure(meter.reused_calls),
+        call_counts: CallCounts {
+            // Whatever was neither reused nor held back was made here,
+            // by the registered adapter or by a stand-in.
+            fresh: meter
+                .calls
+                .saturating_sub(meter.reused_calls)
+                .saturating_sub(meter.unavailable_calls),
+            reused: meter.reused_calls,
+            not_made: meter.unavailable_calls,
+        },
         counters: meter
             .counters
             .iter()
@@ -331,62 +476,95 @@ pub fn compare<P: AsRef<Path>>(
         let reader = StoreReader::open(root.as_ref())?;
         let log = reader.read_log()?;
         let model = read_model_from(&reader, &log.records)?;
-        read.push((reader.deployment_id().clone(), model));
+        read.push((
+            root.as_ref().to_owned(),
+            reader.deployment_id().clone(),
+            model,
+        ));
     }
 
     let mut order: Vec<Tested> = Vec::new();
     let mut collected: BTreeMap<Tested, Collected> = BTreeMap::new();
-    for (store, model) in &read {
-        let (tested, changeset, runs): (Tested, Option<DeploymentDigest>, Vec<RunId>) =
-            match model.origin() {
-                Some(origin) => (
-                    Tested::Change {
-                        label: origin.label.clone(),
-                    },
-                    Some(origin.changeset_digest),
-                    origin.chosen.clone(),
-                ),
-                None => {
-                    // The runs that the given branches of this store chose.
-                    let mut chosen: Vec<RunId> = Vec::new();
-                    for (_, other) in &read {
-                        let Some(origin) = other.origin().filter(|origin| origin.parent == *store)
-                        else {
-                            continue;
-                        };
-                        for run in &origin.chosen {
-                            if !chosen.contains(run) {
-                                chosen.push(run.clone());
-                            }
+    for (root, store, model) in &read {
+        let (tested, chosen): (Tested, Vec<RunId>) = match model.origin() {
+            Some(origin) => (
+                Tested::change(origin.label.clone(), origin.changeset_digest),
+                origin.chosen.clone(),
+            ),
+            None => {
+                // The runs that the given branches of this store chose.
+                let mut chosen: Vec<RunId> = Vec::new();
+                for (_, _, other) in &read {
+                    let Some(origin) = other.origin().filter(|origin| origin.parent == *store)
+                    else {
+                        continue;
+                    };
+                    for run in &origin.chosen {
+                        if !chosen.contains(run) {
+                            chosen.push(run.clone());
                         }
                     }
-                    if chosen.is_empty() {
-                        chosen = model.known_runs().to_vec();
-                    }
-                    (Tested::Original, None, chosen)
                 }
-            };
+                if chosen.is_empty() {
+                    chosen = model.known_runs().to_vec();
+                }
+                (Tested::Original, chosen)
+            }
+        };
         // Only runs that began here: a chosen run a replay never got to
         // send has no record in the branch.
-        let runs: Vec<RunId> = runs
-            .into_iter()
+        let runs: Vec<RunId> = chosen
+            .iter()
             .filter(|run| model.run_status(run).is_some())
+            .cloned()
             .collect();
         let run_set: HashSet<RunId> = runs.iter().cloned().collect();
+        let run_figures: Vec<RunFigures> = runs.iter().map(|run| figures(model, run)).collect();
 
         if !order.contains(&tested) {
             order.push(tested.clone());
         }
-        let group = collected.entry(tested).or_default();
+        let is_branch = model.is_branch();
+        let group = collected.entry(tested).or_insert_with(|| Collected {
+            every_repeat_reused: true,
+            ..Collected::default()
+        });
         group.stores += 1;
-        if let Some(digest) = changeset {
-            if !group.changesets.contains(&digest) {
-                group.changesets.push(digest);
+
+        // A repeat that made no call afresh, and reused at least one
+        // result, cannot differ from another such repeat.
+        let mut of_this_store = CallCounts::default();
+        for run in &run_figures {
+            of_this_store.add(run.call_counts);
+        }
+        group.every_repeat_reused &=
+            is_branch && of_this_store.fresh == 0 && of_this_store.reused > 0;
+
+        if is_branch {
+            // What the log itself says about the replay, and what can be
+            // seen of it: runs never sent, and runs not ended.
+            let times = model.replay_interruptions().len();
+            if times > 0 {
+                group.warnings.push(Warning::ReplayInterrupted {
+                    store: root.clone(),
+                    times,
+                });
+            }
+            let unsent = chosen.len() - runs.len();
+            let unfinished = run_figures
+                .iter()
+                .filter(|run| !run.status.is_some_and(RunStatus::is_terminal))
+                .count();
+            if unsent > 0 || unfinished > 0 {
+                group.warnings.push(Warning::ReplayIncomplete {
+                    store: root.clone(),
+                    unsent,
+                    unfinished,
+                });
             }
         }
-        group
-            .runs
-            .extend(runs.iter().map(|run| figures(model, run)));
+
+        group.runs.extend(run_figures);
         for score in scores_of(model, &run_set) {
             for (name, measure) in &score.measures {
                 group
@@ -399,7 +577,7 @@ pub fn compare<P: AsRef<Path>>(
         group.judge_spread.extend(judge_spread(model, &run_set));
     }
 
-    // The original recording first, then each label as first met.
+    // The original recording first, then each test as first met.
     order.sort_by_key(|tested| *tested != Tested::Original);
     let groups = order
         .into_iter()
@@ -443,10 +621,12 @@ fn summarise(tested: Tested, group: Collected) -> Group {
         })
         .collect();
     let mut digest_lists: Vec<Vec<DeploymentDigest>> = Vec::new();
+    let mut call_counts = CallCounts::default();
     for run in &group.runs {
         if !digest_lists.contains(&run.digests) {
             digest_lists.push(run.digests.clone());
         }
+        call_counts.add(run.call_counts);
     }
     let ended_as = |status: RunStatus| {
         group
@@ -455,9 +635,15 @@ fn summarise(tested: Tested, group: Collected) -> Group {
             .filter(|run| run.status == Some(status))
             .count()
     };
+    // The warning about the group as a whole comes before those about
+    // single stores.
+    let mut warnings = Vec::new();
+    if group.every_repeat_reused && !group.runs.is_empty() {
+        warnings.push(Warning::EveryRepeatReused);
+    }
+    warnings.extend(group.warnings.iter().cloned());
     Group {
         tested,
-        changesets: group.changesets.clone(),
         stores: group.stores,
         runs: group.runs.len(),
         digest_lists,
@@ -469,6 +655,7 @@ fn summarise(tested: Tested, group: Collected) -> Group {
         steps: across(|run| run.steps),
         calls: across(|run| run.calls),
         reused_calls: across(|run| run.reused_calls),
+        call_counts,
         counters,
         stopped_at_cap: ended_as(RunStatus::StoppedAtCap),
         failed: ended_as(RunStatus::Failed),
@@ -478,6 +665,7 @@ fn summarise(tested: Tested, group: Collected) -> Group {
             .filter(|run| !run.status.is_some_and(RunStatus::is_terminal))
             .count(),
         judge_spread: group.judge_spread,
+        warnings,
     }
 }
 
@@ -497,5 +685,20 @@ mod tests {
         assert!(spread
             .to_string()
             .starts_with("0.780 (0.700 to 0.900, n=5)"));
+    }
+
+    #[test]
+    fn one_label_over_two_changesets_is_two_things_tested() {
+        let (one, two) = (DeploymentDigest::of(b"one"), DeploymentDigest::of(b"two"));
+        assert_ne!(Tested::change("a try", one), Tested::change("a try", two));
+        assert_eq!(Tested::change("a try", one), Tested::change("a try", one));
+        assert_ne!(Tested::change("a try", one), Tested::change("another", one));
+        assert_eq!(Tested::change("a try", one).label(), Some("a try"));
+        assert_eq!(Tested::change("a try", two).changeset(), Some(two));
+        assert_eq!(Tested::Original.label(), None);
+        assert_eq!(Tested::Original.changeset(), None);
+        assert!(Tested::change("a try", one)
+            .to_string()
+            .starts_with("a try (changeset "));
     }
 }

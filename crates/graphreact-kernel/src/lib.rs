@@ -35,7 +35,8 @@ pub use authority::{authorize, Refusal};
 pub use branch::{changeset_digest, Branch, BranchError, BranchPlan};
 pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError, Touched};
 pub use compare::{
-    compare, CompareError, Comparison, CounterSpread, Group, JudgeSpread, Spread, Tested,
+    compare, CallCounts, CompareError, Comparison, CounterSpread, Group, JudgeSpread, Spread,
+    Tested, Warning,
 };
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{

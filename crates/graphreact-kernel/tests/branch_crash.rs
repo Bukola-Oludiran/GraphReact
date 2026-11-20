@@ -8,8 +8,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use graphreact_kernel::{
-    read_model, ActivationCtx, Branch, BranchPlan, Components, Contract, EffectRequest,
-    HandlerError, Incoming, Kernel, KernelConfig, Structure,
+    compare, read_model, ActivationCtx, Branch, BranchPlan, Components, Contract, EffectRequest,
+    HandlerError, Incoming, Kernel, KernelConfig, Structure, Warning,
 };
 use graphreact_persistence::{
     DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectOutcome, EffectReport,
@@ -273,4 +273,20 @@ fn a_crash_between_a_reused_dispatch_and_its_result_is_settled_again_without_a_c
         .unwrap()
         .replay_interruptions()
         .is_empty());
+
+    // The comparison flags the one that was. Nothing else about that
+    // store gives it away: both its runs ended well, as in the other.
+    let comparison = compare([&parent_root, &branch_root, &crashed_root]).unwrap();
+    let group = comparison.one_labelled("no change").unwrap();
+    assert_eq!((group.stores, group.runs, group.unfinished), (2, 4, 0));
+    assert_eq!(
+        group.warnings,
+        vec![
+            Warning::EveryRepeatReused,
+            Warning::ReplayInterrupted {
+                store: crashed_root.clone(),
+                times: 1
+            }
+        ]
+    );
 }

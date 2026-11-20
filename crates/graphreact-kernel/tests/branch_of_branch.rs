@@ -214,8 +214,8 @@ fn a_second_change_from_the_first_branch_matches_both_changes_made_together() {
     // And the same figures from the comparison module for the run.
     let comparison = compare([&first, &edited, &step_by_step, &together]).unwrap();
     let (stepwise, at_once) = (
-        comparison.labelled("then a proofreader").unwrap(),
-        comparison.labelled("editor and proofreader").unwrap(),
+        comparison.one_labelled("then a proofreader").unwrap(),
+        comparison.one_labelled("editor and proofreader").unwrap(),
     );
     assert_eq!(stepwise.measures, at_once.measures);
     assert_eq!(stepwise.steps, at_once.steps);

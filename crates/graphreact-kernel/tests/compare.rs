@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use graphreact_kernel::{
-    changeset_digest, compare, Branch, BranchPlan, Changeset, Kernel, KernelConfig, Tested,
+    changeset_digest, compare, Branch, BranchPlan, CallCounts, Changeset, Kernel, KernelConfig,
+    Tested, Warning,
 };
 use graphreact_persistence::{
     DurableEffectAdapter, EffectAdapterRegistry, Judge, Measure, RunId, ScoreSubject,
@@ -96,20 +97,18 @@ fn runs_are_grouped_by_what_was_tested_and_each_group_shows_what_its_runs_came_t
     assert_eq!(before, after, "comparing changed a store");
 
     // The original recording first, then each label as first met.
-    let labels: Vec<String> = comparison
+    let labels: Vec<Option<&str>> = comparison
         .groups
         .iter()
-        .map(|group| group.tested.to_string())
+        .map(|group| group.tested.label())
         .collect();
-    assert_eq!(
-        labels,
-        ["the original recording", "with an editor", "no change"]
-    );
+    assert_eq!(labels, [None, Some("with an editor"), Some("no change")]);
 
     // The original: the one run the branches chose, not the earlier one.
     let original = comparison.original().unwrap();
     assert_eq!((original.stores, original.runs), (1, 1));
-    assert!(original.changesets.is_empty());
+    assert_eq!(original.tested, Tested::Original);
+    assert_eq!(original.tested.changeset(), None);
     assert!(close(original.measures["quality"].average, DRAFT_QUALITY));
     assert!(close(original.measures["good"].average, 0.0));
     assert!(close(original.steps.average, 5.0));
@@ -122,9 +121,12 @@ fn runs_are_grouped_by_what_was_tested_and_each_group_shows_what_its_runs_came_t
     assert_eq!(original.digest_lists, vec![vec![first_structure]]);
 
     // With an editor: five repeats as one group.
-    let edited = comparison.labelled("with an editor").unwrap();
+    let edited = comparison.one_labelled("with an editor").unwrap();
     assert_eq!((edited.stores, edited.runs), (5, 5));
-    assert_eq!(edited.changesets, vec![changeset_digest(&change)]);
+    assert_eq!(
+        edited.tested,
+        Tested::change("with an editor", changeset_digest(&change))
+    );
     let quality = edited.measures["quality"];
     assert_eq!(quality.count, 5);
     assert!(close(quality.average, 0.78));
@@ -151,18 +153,46 @@ fn runs_are_grouped_by_what_was_tested_and_each_group_shows_what_its_runs_came_t
     );
 
     // No change: the same as the original, with its one call reused.
-    let plain = comparison.labelled("no change").unwrap();
+    let plain = comparison.one_labelled("no change").unwrap();
     assert_eq!((plain.stores, plain.runs), (2, 2));
-    assert_eq!(plain.changesets, vec![changeset_digest(&Changeset::new())]);
+    assert_eq!(
+        plain.tested.changeset(),
+        Some(changeset_digest(&Changeset::new()))
+    );
     assert!(close(plain.measures["quality"].average, DRAFT_QUALITY));
     assert!(close(plain.steps.average, original.steps.average));
     assert!(close(plain.reused_calls.average, 1.0));
     assert!(close(plain.counters["tokens"].reused.average, write));
     assert_eq!(plain.digest_lists, original.digest_lists);
 
+    // How the calls were settled, in all. In the original every call was
+    // made. With an editor, each of the five repeats reused the writer's
+    // call and made the review afresh. With no change, nothing was made
+    // afresh at all.
+    let counts = |fresh, reused| CallCounts {
+        fresh,
+        reused,
+        not_made: 0,
+    };
+    assert_eq!(original.call_counts, counts(1, 0));
+    assert_eq!(edited.call_counts, counts(5, 5));
+    assert_eq!(plain.call_counts, counts(0, 2));
+    // So the two repeats with no change are the same by construction,
+    // and the comparison says their range means nothing. The repeats
+    // with an editor each made a call of their own, and the original is
+    // not a replay; neither is warned about.
+    assert_eq!(plain.warnings, vec![Warning::EveryRepeatReused]);
+    assert!(edited.warnings.is_empty());
+    assert!(original.warnings.is_empty());
+
     let shown = comparison.to_string();
-    assert!(shown.contains("with an editor: 5 run(s) from 5 store(s)"));
+    assert!(shown.contains("with an editor (changeset "));
+    assert!(shown.contains("5 run(s) from 5 store(s)"));
     assert!(shown.contains("measure quality: 0.780 (0.700 to 0.900, n=5)"));
+    assert!(shown.contains("calls in all: 5 ran fresh, 5 were reused, 0 were not made"));
+    assert!(shown.contains(
+        "warning: no repeat made any call afresh, so the range across repeats says nothing about variance"
+    ));
 }
 
 #[test]
@@ -251,12 +281,128 @@ fn runs_stopped_at_the_cap_are_counted_and_a_label_used_for_two_changes_shows_bo
     assert!(close(original.steps.average, 3.0));
     assert!(original.measures.is_empty(), "the critic was never reached");
 
+    // One label over two changesets is two groups, not one: they tested
+    // different things.
+    assert_eq!(comparison.groups.len(), 3);
+    assert_eq!(comparison.groups[0].tested, Tested::Original);
+    assert!(comparison.one_labelled("a try").is_none());
+    let tried = comparison.labelled("a try");
+    assert_eq!(tried.len(), 2);
+    assert_eq!(
+        tried[0].tested,
+        Tested::change("a try", changeset_digest(&Changeset::new()))
+    );
+    assert_eq!(
+        tried[1].tested,
+        Tested::change("a try", changeset_digest(&add_editor(&studio())))
+    );
     // The replays stop at the same cap. A reused call is a step, so the
     // replay with no change stops exactly where the recording did.
-    let tried = comparison.labelled("a try").unwrap();
-    assert_eq!((tried.stores, tried.runs, tried.stopped_at_cap), (2, 2, 2));
-    assert!(close(tried.steps.least, 3.0) && close(tried.steps.most, 3.0));
-    assert_eq!(tried.changesets.len(), 2);
-    assert_eq!(comparison.groups.len(), 2);
-    assert_eq!(comparison.groups[0].tested, Tested::Original);
+    for group in tried {
+        assert_eq!((group.stores, group.runs, group.stopped_at_cap), (1, 1, 1));
+        assert!(close(group.steps.average, 3.0));
+    }
+}
+
+/// A model that never answers.
+#[derive(Debug)]
+struct SilentModel;
+
+impl DurableEffectAdapter for SilentModel {
+    fn replay_policy(&self) -> graphreact_persistence::ReplayPolicy {
+        graphreact_persistence::ReplayPolicy::Idempotent
+    }
+
+    fn safe_on_branch(&self) -> bool {
+        true
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a graphreact_persistence::EffectId,
+        _operation: &'a str,
+        _input: &'a serde_json::Value,
+    ) -> graphreact_persistence::ReportFuture<'a> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[test]
+fn a_replay_that_was_interrupted_or_never_finished_is_flagged() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let parent = studio_at(&parent_root, Arc::new(FakeModel::default()));
+    // The second brief arrived after the first run had ended, so a
+    // replay does not send it until the first has ended there too.
+    let first = parent
+        .send("writer", "brief", json!({"topic": "a"}))
+        .unwrap();
+    assert!(parent.wait_idle(PATIENCE));
+    let second = parent
+        .send("writer", "brief", json!({"topic": "b"}))
+        .unwrap();
+    assert!(parent.wait_idle(PATIENCE));
+    parent.shutdown();
+
+    // A sound replay of both, for comparison.
+    let sound = dir.path().join("sound");
+    replayed(
+        &parent_root,
+        &sound,
+        &BranchPlan::new("no change", [first.clone(), second.clone()]),
+        Arc::new(FakeModel::default()),
+    );
+
+    // A replay that makes every call afresh, against a model that never
+    // answers. The first run never ends, the wait runs out, and the
+    // replay gives up with the second run unsent.
+    let stuck = dir.path().join("stuck");
+    Branch::create(
+        &parent_root,
+        &stuck,
+        &BranchPlan::new("afresh", [first.clone(), second.clone()])
+            .without_reuse()
+            .with_wait(std::time::Duration::from_millis(300)),
+    )
+    .unwrap();
+    let kernel = Branch::open(
+        &KernelConfig::new(&stuck),
+        &parent_root,
+        studio(),
+        models(Arc::new(SilentModel)),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    assert!(kernel.replay().is_err());
+    kernel.shutdown();
+
+    let comparison = compare([&parent_root, &sound, &stuck]).unwrap();
+    // The sound replay is not flagged for interruption.
+    let sound_group = comparison.one_labelled("no change").unwrap();
+    assert_eq!(sound_group.warnings, vec![Warning::EveryRepeatReused]);
+    assert_eq!(sound_group.runs, 2);
+
+    // The stuck one is, twice over: its log says the replay gave up, and
+    // it can be seen that one run was never sent and one never ended.
+    let stuck_group = comparison.one_labelled("afresh").unwrap();
+    assert_eq!(
+        stuck_group.warnings,
+        vec![
+            Warning::ReplayInterrupted {
+                store: stuck.clone(),
+                times: 1
+            },
+            Warning::ReplayIncomplete {
+                store: stuck.clone(),
+                unsent: 1,
+                unfinished: 1
+            },
+        ]
+    );
+    // Its figures cover only the run that began.
+    assert_eq!((stuck_group.runs, stuck_group.unfinished), (1, 1));
+    assert_eq!(stuck_group.call_counts.fresh, 1);
+    let shown = comparison.to_string();
+    assert!(shown.contains("was interrupted 1 time(s); it is not one unbroken replay"));
+    assert!(shown.contains("did not finish: 1 run(s) never sent, 1 begun and not ended"));
 }
