@@ -1,0 +1,192 @@
+//! Views of flow: who has what in hand, what is queued, and what is
+//! waiting to leave, by node and by run.
+//!
+//! A view is read from a store and nothing else. It opens nothing for
+//! writing and takes no lock, so it never changes the store and can be
+//! taken while a kernel is running on it. It says how things stood at
+//! the last record it read.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use graphreact_persistence::{MessageId, RunId};
+
+use crate::kernel::{read_model, KernelError};
+use crate::model::Model;
+
+/// How one node stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NodeFlow {
+    /// Messages waiting in its queue for a seat.
+    pub queue_depth: usize,
+    pub queue_limit: u32,
+    /// Work it has in hand.
+    pub seats_in_use: usize,
+    pub capacity: u32,
+    /// Of the seats in use, those the node is holding with nothing
+    /// outstanding.
+    pub held: usize,
+    /// Messages it has sent that are still waiting to get into their
+    /// target's queue.
+    pub sends_waiting: usize,
+    /// How many messages have been given a seat here. The two waits are
+    /// taken over these.
+    pub seated: u64,
+    /// The average time from a message arriving here to its getting a
+    /// seat, over the messages that have got one.
+    pub average_wait_ms: Option<u64>,
+    /// The longest such wait.
+    pub longest_wait_ms: Option<u64>,
+}
+
+/// Where a message of a run is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// In a node's queue, waiting for a seat.
+    Queued,
+    /// In a node's hand: seated, whether or not it has been handled yet.
+    InHand,
+    /// Still with its sender, waiting for room in its target's queue.
+    WaitingToBeSent,
+}
+
+/// One message of a run that is not finished with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageStanding {
+    pub message_id: MessageId,
+    /// The node it is at: the node whose queue or hand it is in, or the
+    /// sender it has not yet left.
+    pub at: String,
+    /// The node it is for. The same as `at` unless it is waiting to be
+    /// sent.
+    pub to: String,
+    pub standing: Standing,
+    /// Since when it has stood there: the stamp of the record that put
+    /// it there.
+    pub since_ms: u64,
+    /// For a message in hand, whether its node is holding it.
+    pub held: bool,
+}
+
+/// How a store's flow stood at its last record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowView {
+    /// The stamp of the last record read.
+    pub as_of_ms: u64,
+    pub nodes: BTreeMap<String, NodeFlow>,
+    /// Every message queued, in hand or waiting to be sent, by run. A
+    /// run with none is not listed.
+    pub runs: BTreeMap<RunId, Vec<MessageStanding>>,
+}
+
+impl FlowView {
+    /// The view of a model that has already been read.
+    #[must_use]
+    pub fn of(model: &Model) -> Self {
+        let structure = model.structure();
+        let mut nodes: BTreeMap<String, NodeFlow> = structure
+            .nodes
+            .iter()
+            .map(|(id, spec)| {
+                let seats = model.seats(id);
+                (
+                    id.clone(),
+                    NodeFlow {
+                        queue_depth: model.queue(id).count(),
+                        queue_limit: spec.queue_limit,
+                        seats_in_use: seats.len(),
+                        capacity: spec.capacity,
+                        held: seats.iter().filter(|seat| seat.held).count(),
+                        sends_waiting: 0,
+                        seated: 0,
+                        average_wait_ms: None,
+                        longest_wait_ms: None,
+                    },
+                )
+            })
+            .collect();
+        for sent in model.waiting_sends() {
+            if let Some(node) = nodes.get_mut(&sent.message.from) {
+                node.sends_waiting += 1;
+            }
+        }
+        // The wait of every message that has got a seat at a node that
+        // is still there.
+        let mut waits: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+        for passage in model.passages().values() {
+            if let (Some(arrived), Some(seated)) = (passage.arrived_at_ms, passage.seated_at_ms) {
+                waits
+                    .entry(passage.node.as_str())
+                    .or_default()
+                    .push(seated.saturating_sub(arrived));
+            }
+        }
+        for (node, waits) in waits {
+            let Some(view) = nodes.get_mut(node) else {
+                continue;
+            };
+            let count = waits.len() as u64;
+            view.seated = count;
+            view.average_wait_ms = Some(waits.iter().sum::<u64>() / count.max(1));
+            view.longest_wait_ms = waits.iter().max().copied();
+        }
+
+        let mut runs: BTreeMap<RunId, Vec<MessageStanding>> = BTreeMap::new();
+        for id in structure.nodes.keys() {
+            for seat in model.seats(id) {
+                runs.entry(seat.run_id.clone())
+                    .or_default()
+                    .push(MessageStanding {
+                        message_id: seat.item.clone(),
+                        at: id.clone(),
+                        to: id.clone(),
+                        standing: Standing::InHand,
+                        since_ms: seat.seated_at_ms,
+                        held: seat.held,
+                    });
+            }
+            for message in model.queue(id) {
+                let since_ms = model
+                    .passage(&message.id)
+                    .and_then(|passage| passage.arrived_at_ms)
+                    .unwrap_or_default();
+                runs.entry(message.run_id.clone())
+                    .or_default()
+                    .push(MessageStanding {
+                        message_id: message.id.clone(),
+                        at: id.clone(),
+                        to: id.clone(),
+                        standing: Standing::Queued,
+                        since_ms,
+                        held: false,
+                    });
+            }
+        }
+        for sent in model.waiting_sends() {
+            runs.entry(sent.message.run_id.clone())
+                .or_default()
+                .push(MessageStanding {
+                    message_id: sent.message.id.clone(),
+                    at: sent.message.from.clone(),
+                    to: sent.message.to.clone(),
+                    standing: Standing::WaitingToBeSent,
+                    since_ms: sent.since_ms,
+                    held: false,
+                });
+        }
+        for standing in runs.values_mut() {
+            standing.sort_by(|a, b| (a.since_ms, &a.message_id).cmp(&(b.since_ms, &b.message_id)));
+        }
+        Self {
+            as_of_ms: model.now_ms(),
+            nodes,
+            runs,
+        }
+    }
+}
+
+/// Read a store and say how its flow stands. The store is not changed,
+/// and a kernel may be running on it.
+pub fn flow_view(root: impl AsRef<Path>) -> Result<FlowView, KernelError> {
+    Ok(FlowView::of(&read_model(root)?))
+}

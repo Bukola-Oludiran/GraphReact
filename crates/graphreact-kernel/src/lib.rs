@@ -26,6 +26,7 @@ pub mod kernel;
 pub mod model;
 pub mod replay;
 pub mod structure;
+pub mod views;
 
 pub use activation::{
     ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, FullAskError,
@@ -57,3 +58,4 @@ pub use structure::{
     ValidationError, ValidationWarning, DEFAULT_CAPACITY, DEFAULT_COMPONENT_VERSION,
     DEFAULT_QUEUE_LIMIT,
 };
+pub use views::{flow_view, FlowView, MessageStanding, NodeFlow, Standing};
