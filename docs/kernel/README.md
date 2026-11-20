@@ -9,7 +9,7 @@ The first draft came from reading the code, not running it. It was then checked 
 1. `pictures.md`: three diagrams of the scheduler, one activation, and a structural change.
 2. `target.md`: requirements, principles, the twelve parts, walkthroughs, costs.
 3. `comparison.md`: the target against the current crates, known issues, and the thinnest slice.
-4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with its rulings and what was settled while building it, and the limits.
+4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with its rulings and what was settled while building it, the designs of time, failure and lasting for months with the points raised before building them, and the limits.
 
 ## Where things stand
 
@@ -756,6 +756,140 @@ After the rulings of 20 November:
 18. The replay's wait is an idle wait.
 19. A notice dead-lettered because its node is full does not count for its spell.
 
+## Time, failure and lasting for months
+
+Given on 20 November as the rest of gap 3: three slices, to be built in this order, each on a branch off the one before.
+
+| Slice | Branch | State |
+| --- | --- | --- |
+| Time | `kernel/slice-5`, off `kernel/slice-4` | Design recorded. Not built |
+| Failure | `kernel/slice-6` | Design recorded. Not built |
+| Lasting for months | `kernel/slice-7` | Design recorded. Not built |
+
+This section keeps the three designs as they were given, and the points raised from reading them against the code, each other and themselves. None of those points is ruled on, and nothing here is built. After the rulings the fifth slice is built and reported, Bukola rules on what was settled while building it, the sixth is built, and the same for the seventh.
+
+Three statements elsewhere in this file are overturned by these designs as given, and will be changed when the slice that overturns them is built: that there are no timers a node can set, that an effect with no deadline is waited for without limit, and that there is no operation to move a node to another version of its component.
+
+### Time
+
+- A timer is an effect answered by a built-in clock: "answer me at this time". It can be cancelled. It keeps its item's seat and its run open like any outstanding effect. Its firing is recorded, so a replay reuses it.
+- Schedules are part of the structure: send this message to this node every interval. Each firing is an outside message with its own run. Adding, changing and removing a schedule go through the door.
+- Firings missed while the process was down: one firing on restart.
+- Downtime counts for timers and schedules. It still does not for deadlines.
+- Every hold has a deadline, with a default to be proposed. Past it the item is released and the node told.
+- An effect given no deadline takes its adapter's declared default, or else a kernel-wide fallback to be proposed. No effect waits for ever.
+
+Tests:
+
+1. A timer fires, is recorded, and a replay reuses it without waiting.
+2. A cancelled timer never fires.
+3. A schedule fires each interval with its own run, and once after downtime spanning three slots.
+4. A timer due during downtime fires on restart.
+5. A hold past its deadline is released, the node told, and the run can end.
+6. An effect with no deadline takes the default and times out.
+7. A schedule change makes a new version.
+
+### Failure
+
+- Retries are declared on an effect request: attempts, and the wait between them. Only for effects safe to repeat. Each attempt is metered and is a step.
+- A failed handler is not retried; its input is set aside as now.
+- A node that fails a set number of times in a row, to be proposed, is suspended: it takes no more work, so its queue fills. Its funder is told by a message its contract must accept. The funder may replace it through the door or ask for it to be resumed.
+- Host controls, all recorded: pause, resume and drain a node; cancel a run; send a set-aside message again.
+- Pause and suspend are operating state in the log, not a structural change.
+
+Tests:
+
+1. An effect failing twice then succeeding, with three attempts, reaches the node as one success with three dispatches metered.
+2. An effect not safe to repeat is never retried.
+3. When attempts run out the node gets the failure.
+4. A node failing the set number of times is suspended, takes no work, and its funder is told while back-pressure builds.
+5. The funder replaces it and work resumes.
+6. Pause, resume, drain, cancel and re-send behave as described.
+7. All of it survives a crash.
+8. A recorded run with retries replays to identical records.
+
+### Lasting for months
+
+- Snapshots: the full state at a log position, written beside the log by the read-only reader. Start-up loads the latest and replays what follows.
+- The log is split into segments. Segments older than a snapshot can be archived; the kernel no longer needs them. Nothing is deleted by the kernel.
+- Anything a branch was made from, and any judged run, stays readable from the archive.
+- From this slice on, every log or bundle format change ships with a migration and a stored sample of the old format to test it. A store is migrated by copying, never in place. No migration for earlier formats.
+- A new operation: change a node's component version. The node keeps its id, state, mail and seats; the new behaviour applies from its next activation. Old state is passed as it is unless the host supplied a converter.
+
+Tests:
+
+1. Start-up from a snapshot plus what follows equals replaying the whole log, including queues, seats, waiting sends, timers and balances.
+2. A snapshot written while the kernel runs does not hold it up.
+3. The kernel starts with old segments archived.
+4. A branch can be made and replayed from an archived point, and a judged run's participants worked out.
+5. A stored sample of the previous format is migrated by copy, the original untouched, and starts in the same state.
+6. A version change keeps state, mail and seats; the next activation is the new behaviour; the result of an effect the old version asked for is handled by the new one; and a converter is applied.
+7. A version change whose contract breaks an existing edge is refused.
+8. A kill during a snapshot write or a migration leaves a usable store.
+
+### Out of scope for the three
+
+Detecting locked loops, priorities, a host wait for room, CLI and observer work, throughput, more than one machine.
+
+### Rules for the three
+
+- One log format change per slice.
+- In these slices, crash tests kill a real process. Copying the store is allowed only in addition.
+- Something unstated that comes up while building is settled the narrowest way and listed for a ruling. None of it is recorded as decided.
+- Each new check is broken once to confirm its test fails without it.
+- This file is kept current, and each slice ends with an honest list of limits.
+
+### Raised before building, not ruled on
+
+Thirty-three points came from reading the three designs against the code, each other and themselves on 20 November. Each has a proposal. None is decided.
+
+Time:
+
+1. **A handler cannot say "at this time" without reading a clock.** Handlers must be deterministic, and nothing gives a handler the time. A time worked out in a handler would differ on every replay. Proposal: a timer is asked for as a delay, "after this long". The kernel works the due time out from the stamp of the commit that asked, and the record holds the delay. An absolute time is also taken, for a handler that was given one in its message or its state.
+2. **As an effect like any other, a timer would be dispatched again at every restart,** each a step of its run and a metered attempt, because the log counts attempts. A month-long timer across thirty restarts would spend thirty steps. Proposal: the built-in clock is the kernel's clock thread, not an adapter. A timer has one dispatch record, written when it is asked for, which is one step. After a restart it is armed again from the log with no new record. The name of the clock is reserved, and a host cannot register an adapter under it.
+3. **"No effect waits for ever" would time a long timer out.** A timer is an effect, and one due later than the fallback deadline would be timed out before it fired. Deadlines also leave downtime out, and timers count it. Proposal: a timer has no deadline. Its due time is its bound.
+4. **No effect can be cancelled by a node today, and a cancel can lose the race with the firing.** Proposal: cancelling is for timers only. A timer is named by the id it was given when asked for. The cancel is an output of an activation of the same node, recorded in its commit, and settled by the order of the log: a cancel of a timer that has fired, or is not that node's, is recorded as refused and changes nothing. A cancelled timer ends with no message, and its item's seat is freed as for any finished effect.
+5. **A scheduled firing for a node that is full.** A message from outside to a full node is refused to the host and nothing is written, and a schedule has no host to refuse. Proposal: the firing waits for room, as a notice does. At most one firing waits for each schedule, and slots that come due meanwhile are folded into it, which is the rule already given for downtime. The record of a firing says which slot it is for and how many it covers.
+6. **Schedules cost nothing and make work without end.** Budget is the enforced limit on what a node can add, and the cap bounds a run, not the system. Proposal: a schedule belongs to its target node and goes when the node goes. It costs one unit, charged and refunded as a seat is. Its message type must be one the target accepts from outside. A node may ask for one only where it has authority over the target. The interval is at least one second, and slots are counted from the stamp of the change that added or last changed the schedule.
+7. **Schedules on a branch.** Fired by the clock, they would start runs the recording does not have on every branch. Every schedule would fire the moment an old branch was opened, as a firing missed while down. And their records would keep a replay's idle wait from ever running out. Proposal: on a branch no schedule fires by the clock. A recorded firing whose run is chosen is sent again as recorded, as a notice is.
+8. **A timer that is new on a branch outlasts the replay.** A recorded timer is reused without waiting. One that the change under test adds really waits, and an hour's timer outlasts an eleven-minute idle wait. Proposal: a host may give a branch a stand-in for the clock, which answers at once, as it may for any adapter. Without one the timer waits, and that is a limit.
+9. **The hold deadline.** Three things. The node can be told only by a type its contract accepts: proposed is a fixed type, `hold.expired`, on a system route, and a node whose contract does not accept it cannot hold, the hold being refused at commit and recorded, as refuse-at-once needs `send.undelivered`. The word is an answer on the item, so the item keeps its seat until the word is handled; otherwise it would be the first message handled with no seat behind it. And the refusal of a hold that would strand its node stays: such a hold could now end only by expiring. Proposed default: ten minutes, a guess. Time down does not count, and on a replay that is following, a hold expires where the recording expired it.
+10. **The default deadline for an effect.** The deadline that applied has to be in the record, as a send's is, or a replay under a changed default would differ with nothing to show why. Proposal: it is worked out when the effect is asked for, the adapter's own or else the kernel's, and recorded in the commit. Proposed fallback: ten minutes, a guess. With it every call can time out, so a call that is not safe to repeat can always end as "timed out, and not known whether it happened". That is a limit now and becomes the ordinary case.
+
+Failure:
+
+11. **Attempts, and the rule that an effect completes once.** A failed attempt needs a record of its own, since what it counted must be metered. And an attempt that timed out can come back while the next is out, where today it would be taken for the result, because a late return is told from a result only by whether the effect is still pending. Proposal: one new record for a failed attempt that will be tried again, with what it counted and when the next is due. Attempts are numbered, and a return from an attempt that timed out is late and discarded whatever is out by then. A time-out counts as a failed attempt.
+12. **A retry asked for on an effect that is not safe to repeat.** A handler cannot know what its adapter declares. Proposal: the request is taken, recorded as one attempt, and never retried.
+13. **The wait between attempts is neither a timer nor a deadline.** Proposal: it is a wait like a timer's, so downtime counts toward it. Each attempt has the effect's deadline to itself. On a replay the recorded attempts are reused in order, without waiting.
+14. **"Set aside", and sending again.** The code says dead letter; the two are taken as one, and every dead letter is set aside. Three things follow. The model does not keep the body of a dead letter and the log does, but the seventh slice lets old segments go: proposed is that the model keeps the body of every set-aside message, so a snapshot carries them, at the cost of memory. A set-aside message's run has usually ended, and the model cannot reopen a run: proposed is that sending again starts a new run, by a record that carries the message and names the first, and the old run stays as it ended. And a message sent again is work, needing a seat or room in the queue even if it was first an answer, because the item it answered is gone. It is refused, with nothing written, if its node is gone, no longer takes the type, or is full.
+15. **Suspension has to be in the record that causes it.** How many failures suspend a node is a setting, not in the log, so the model cannot work it out. A separate record after the last failure could be lost to a crash. Proposal: the dead-letter record of the failure that reaches the number itself says the node is suspended. Proposed number: three in a row. Only a failed handler counts, and any activation that commits starts the count again.
+16. **"Its funder is told by a message its contract must accept."** Most nodes are funded by the host, and there is no node to tell. And if every node that funds another had to accept the type, every structure there is with such a node would be invalid. Proposal: the word is a fixed type, `node.suspended`. A funder is told if its contract accepts it. A structure in which a funder could not be told gets a warning, not an error. For a node the host funds, the record and a view say so. The word starts a run of its own and waits for room at the funder, as a notice does.
+17. **How a funder asks for a node to be resumed.** It is not a structural change, so it is not a change request. Proposal: it is an output of an activation, allowed to the node's direct funder, recorded in the commit, and refused there if the node is not suspended or not its to resume. The host can resume any node.
+18. **Drain is not described,** and the test says "behave as described". Proposal: a paused node handles nothing and still takes mail into its queue until it is full. A draining node handles what it has in hand and in its queue and takes in nothing new, as if it were full; when it is empty it stays closed until it is resumed. Pause and drain are the host's. Suspension is kept apart from them, and a node works only if it is neither paused nor suspended.
+19. **Cancelling a run.** The mechanics exist as stopping at the cap. Proposal: the same, by one record, with the status `Cancelled`, which the format already has: the run's mail is set aside by id, calls in flight are asked to stop, its timers are cancelled and its seats freed.
+20. **Host controls and replay.** What the host does is not replayed: its changes are not, and its scores are not. Proposal: nor are its pauses, resumes, drains and cancels, and the reproduction check counts them. A message sent again starts a run and carries its message, so if that run is chosen it is replayed as a message from outside is. At a branch point, suspension and the count of failures are kept, because runs caused them, and the host's pauses and drains are cleared.
+
+Lasting for months:
+
+21. **"Written by the read-only reader."** Today the reader opens nothing for writing and creates nothing, and tests check a store byte for byte after a read. Proposal: a snapshot is taken by a caller that holds no lock and only reads the log. It adds one file under the store's snapshot directory, written to one side, synced and renamed, and changes nothing else. The views still write nothing.
+22. **The store already has a snapshot of another kind:** the old runtime's, written by the holder of the lock, with a pointer file. The kernel refuses any store that has one. Proposal: the kernel's snapshot is a file kind of its own, holding the kernel's whole model with its log position and a checksum. The old kind is left to the old runtime, and the kernel goes on refusing a store that has one.
+23. **A snapshot is as big as everything that ever happened.** The model keeps something for every run and every message the log has seen. Archiving segments bounds the log the kernel reads and not the state it loads, so start-up time and memory still grow without limit. Proposal: nothing is trimmed in this slice. A test reports how a snapshot grows with runs, and it is a limit. What the model may forget is a design of its own, since scoring and comparing read it.
+24. **Which snapshot lets a segment be archived.** If the latest snapshot cannot be read and the segments before it are gone, the store cannot start. Proposal: a segment may be archived only once a snapshot after it has been read back and checked. Start-up uses the newest snapshot it can read whose later segments are all there, and otherwise says what is missing. Archiving moves segments into an archive directory in the store, by an explicit call. The host may move that directory away, and has to give its place to the reader to branch from an old point.
+25. **A branch is tied to its parent's bytes.** It is a copy of the parent's records up to the branch point, checked by a hash of those bytes each time it is opened, and its recording is read from the parent's whole log. A migration changes the bytes. Proposal: migration is the same for the same input, a store and its branches are migrated together, and the hash in a branch's origin is made again over the migrated records. A branch and a parent in different formats cannot be replayed, and the error says so. A branch from an old point still copies everything before it, which is a limit.
+26. **The migration test needs a store in the sixth slice's format,** and the seventh changes the format. Proposal: the last step of the sixth slice writes a sample store with its own code, with mail queued, seats taken, sends waiting, timers, schedules, a paused and a suspended node, set-aside messages and balances, and commits it with the tests. The seventh migrates it. From then on every format change adds a sample of the format it replaces.
+27. **The operation has to carry the new contract.** The structure holds each node's contract, start-up requires it to equal the registered component's, and the model has no registry to look one up in. Proposal: the operation carries the version, its contract and whether it is a judge. The edges are validated against the new contract, which gives the refusal the test asks for.
+28. **Mail and results of a type the new version does not take.** The node keeps its mail, and today a result its node does not accept is dead-lettered when it arrives. Proposal: the change is refused while anything in the node's hand or queue, waiting to get in, or still to come back to it is of a type the new contract does not accept, and the refusal names it.
+29. **A converter is code, and recovery has none.** The model must reach the same state without calling it. Proposal: the door calls the converter once, as the change is committed, with the node held, and the change record carries the state that results. A converter that fails refuses the change. Converters are registered with a component version by the host, from one version to another, so that a change a node asks for can use one. Taking a version change back is a version change the other way, with the state passed as it is unless a converter is registered for that direction.
+30. **`Changeset::between` moves a node to another version by replacing it,** and a test asserts that its state starts empty. Proposal: `between` goes on replacing, and the new operation is asked for by name. It may be asked for by the host and by a node with authority over the node, not by the node itself, and costs nothing. A version change of a suspended node ends the suspension and starts its count again.
+
+Across the three, and the rules:
+
+31. **Formats.** The rules allow one log format change in each slice and say nothing of the bundle. The fifth slice needs a bundle change for schedules. Proposal: log format 6 and bundle format 6 in the fifth, log format 7 in the sixth, log format 8 in the seventh with the first migration, from 7. Each in one step. The log's layout in segments is part of the seventh's one change, and the old runtime, which shares the store's code, reads and writes segments too. The format already has record kinds for a timer fired, a timer cancelled, a cancellation asked for and a snapshot installed, left from the old runtime; they stay unused.
+32. **Killing a process during a write.** A kill from outside cannot be aimed at a moment inside a write. Proposal: for the snapshot and for the migration, a child process writes in a loop while the test kills it at times of its choosing, twenty times over, and after each kill the store must start and equal a replay of its whole log. In addition, a snapshot file is cut short at every length and start-up is checked to pass over it.
+33. **The replay's wait and the effect fallback.** With a fallback of ten minutes a call that never returns is timed out a minute before an eleven-minute idle wait runs out, so a replay no longer gives up on one. A longer fallback would bring that back. Proposal: the replay's default wait is the longer of the send deadline and the effect fallback, plus the margin.
+
+Still open from the fourth slice: the six points under "Read into those two rulings, not ruled on". Two of them bear on these designs: which sends can outlast a replay, which points 7, 8 and 33 add to, and whether a notice whose handler failed is ever sent again, which sending a set-aside message again would allow.
+
 ## Consent, against `graphreact-core`
 
 The decision is closer to core's channel policies than to its edge acceptance hooks, so both are compared. In core the hook names mislead: `use_accept_edge` is called by the node that wants the edge, and `use_edge_accept_handler` installs a yes-or-no predicate on the node at the other end. A channel policy is an entry in a node's manifest that lists the types it accepts from one named sender, or from any.
@@ -910,7 +1044,7 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Supervision: where a new node sits in the supervision tree, and what removing a supervisor does. The kernel has no supervision.
 - Author of a change: it stays a free-text label, and the payer is set by the kernel. Whether the label becomes the identity behind the bearer token is open.
 - Policy rules such as "nothing ships without passing a review".
-- Log growth: snapshots and trimming, without losing old fork points.
+- Log growth: snapshots and trimming, without losing old fork points. The seventh slice's design takes this up; what the model itself may forget is still open.
 - What a run is once work is split and joined (the task id in target.md).
 - What makes a difference between two groups of replays mean something: how many repeats, and how many calls made afresh. The comparison warns when there are none of the second and says nothing about the first.
 - Whether a branch should carry its recording with it, so that it can be replayed and checked without its parent.
