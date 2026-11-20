@@ -324,7 +324,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - An effect request may carry a deadline, with `effect_within`. It is measured from each dispatch. There is no default: an effect with no deadline is waited for without limit.
 - Past the deadline the kernel settles the effect as timed out: one `EffectCompleted` record like any other, a failure with the kind `timed_out`, delivered by the request's error type. The run is none the worse for it. The adapter is asked to cancel the call.
 - A call that comes back after that is discarded as a result. One `EffectReturnedLate` record says that it came back, and what it counted is metered, marked late.
-- Only a call this process made is timed. One cut off by a crash is made again on recovery, if its adapter allows that, and is timed from the new dispatch. So time down does not count. This is as built, not as ruled.
+- Only a call this process made is timed. One cut off by a crash is made again on recovery, if its adapter allows that, and is timed from the new dispatch. So time down does not count.
 - There are no timers a node can set.
 
 ### Holding an item
@@ -598,21 +598,22 @@ Ruled differently:
 9. **A hold on a node's only seat.** As proposed: a hold and a release are outputs of an activation, any later activation of the same node releases a held message by its id, and a held item keeps its run open. Added: a hold is refused at commit, and recorded, when it would take the node's last free seat while nothing of that node is outstanding. The proposal had been to detect nothing.
 13. **The send deadline is ten minutes by default,** not the 60 seconds proposed, and time while the process is down does not count toward it. The figure is a guess until real work has run.
 
-Asked for with the rulings: before settling whether time down counts toward an effect's deadline, say which and why. The answer given was that it should not. A process that stops takes its calls with it, so the call has to be made again and has had no time at all; counting time down would turn every restart longer than the deadline into time-outs the adapter never caused. It is built that way and is point 1 of the list below. It is not ruled on.
+Asked for with the rulings: before settling whether time down counts toward an effect's deadline, say which and why. The answer given was that it should not. A process that stops takes its calls with it, so the call has to be made again and has had no time at all; counting time down would turn every restart longer than the deadline into time-outs the adapter never caused. It was built that way, and Bukola agreed it afterwards: it is decided, and is point 1 of the rulings below.
 
 ### Tests changed for the one-seat default
 
 Five unit tests wrote a log by hand in which the builder handled a second message while something it had asked for on the first was still out. They were given a builder with two seats: four in `src/replay.rs` and one in `src/model.rs`. One test in `tests/door.rs` read a node's mailbox to count its waiting mail; it now counts all the node's mail, queued included. No other test from the first three slices changed.
 
-### Settled while building, not ruled on
+### Rulings on what was settled while building
 
-These came up while building and were settled the narrowest way. They are listed to be ruled on. None is decided.
+Twenty-two points came up while building and were settled the narrowest way, without asking. Bukola ruled on them on 20 November: eighteen stand as built, and four were changed. All are decided.
+
+Stand as built.
 
 Deadlines and time down:
 
-1. **Time down and an effect's deadline.** The deadline is measured from each dispatch, and only a call this process made is timed. A call cut off by a crash is made again and timed from then.
+1. **Time down does not count toward an effect's deadline.** The deadline is measured from each dispatch, and only a call this process made is timed. A call cut off by a crash is made again and timed from then.
 2. **How time down is known.** A kernel that starts on a store with a send waiting, or a watched queue full, writes a `Resumed` record. The time between the last record before it and the restart is taken as time down. A process cannot say when it stopped, so quiet time before a stop is left out as well: a send can wait longer than its deadline by that much, never less. `Resumed` is one of the four new kinds of record.
-3. **A time-out is recorded as the dispatch was:** called, or by a stand-in. It can be reused like any failure the node saw. The deadline is not part of what makes two calls identical. An effect of a run that has been stopped is still timed out, and its result dead-lettered.
 4. **A late return is always recorded,** even if it counted nothing. If the node that asked has been removed, it goes to that node's retired meter. On a branch a reused time-out writes its late count where the recording has it, marked reused, and the kernel is not idle until it has.
 
 Seats and queues:
@@ -627,7 +628,6 @@ Sends:
 
 10. **Word of an undelivered send carries the message's payload,** with its id, target, type and why. The office test's router uses it to send the draft elsewhere.
 11. **A send asked to be refused at once that finds room** goes in like any other, and its commit says it would not have waited.
-12. **A send waiting for a node that is removed** is dead-lettered in the change record, and its sender is not told, as for the node's other mail. **A send whose sender is removed** goes on waiting; if it is given up there is nobody to tell and its run fails. **A send whose edge is removed while it waits** is still delivered, as queued mail is.
 13. **The kernel is not idle while a send is waiting.** It is idle while an item is held, and while a notice is not yet due.
 
 Holds:
@@ -642,11 +642,18 @@ The notice:
 
 Views and the rest:
 
-18. **Waits are from arriving to getting a seat,** over messages that have got one, for the whole log. Time spent waiting to leave a sender is not in them. A message waiting to be sent is shown at its sender. An item is shown in hand for as long as it has a seat, handled or not.
 19. **Markup cannot set seats or a queue limit.** Every node from markup has the defaults.
 20. **`Changeset::between` resizes a node** whose seats or queue limit alone differ, and keeps its mail and state.
 21. **`Model::mailbox` and `Kernel::mailbox_len` changed meaning.** The first is what a node may handle now; work waiting for a seat is in `Model::queue`. The second counts both.
-22. **A replay's wait is now shorter than the send deadline.** A replay waits five minutes for a run by default, and a send ten. On a branch that is not following, two nodes waiting on each other outlast the replay's wait, and the replay gives up first. A branch plan can be given a longer wait, or the kernel a shorter deadline.
+
+Changed:
+
+3. **A recorded time-out is reused only where the deadline is the same.** As built, the deadline was no part of what made two calls the same, so a time-out was reused whatever deadline the call had on the branch. The rest of the point stands: a time-out is recorded as the dispatch was, called or by a stand-in, and an effect of a run that has been stopped is still timed out, and its result dead-lettered.
+12. **A sender whose waiting send is dropped because the target was removed is told,** as for a send given up, when its contract accepts that type. As built it was not told, and the send was dead-lettered with the node's other mail. The rest of the point stands: a send whose sender is removed goes on waiting, and if it is given up there is nobody to tell and its run fails; a send whose edge is removed while it waits is still delivered, as queued mail is.
+18. **The by-node view also gives how long sends spent waiting to leave that node,** average and longest, beside the queue wait. As built the view had the queue wait alone. The rest of the point stands: the queue wait is from arriving to getting a seat, over messages that have got one, for the whole log; a message waiting to be sent is shown at its sender; an item is shown in hand for as long as it has a seat, handled or not.
+22. **A replay's default wait is derived from the send deadline plus a margin,** so a jam is parted by the deadline before the replay gives up. As built a replay waited five minutes for a run and a send ten, so two nodes waiting on each other outlasted the replay.
+
+Asked for with these rulings: a test for each of the seven paths listed as not tested. The two rules that no log the kernel writes can reach are left as they are.
 
 ### Build order, as built
 
