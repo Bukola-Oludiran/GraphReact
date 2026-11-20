@@ -45,7 +45,7 @@ Three slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/
 | Scores, from a judge node and from the host, and what a subject ran under | `src/activation.rs`, `src/kernel.rs`, `src/model.rs` | `tests/scores.rs` |
 | Recordings, following the recorded order, and the reproduction check | `src/replay.rs`, `src/kernel.rs` | `tests/replay.rs`, unit tests in `src/replay.rs` |
 | Branches: making one, and opening a kernel on one | `src/branch.rs` | `tests/branch.rs`, `tests/branch_of_branch.rs` |
-| Calls on a branch: reuse, stand-ins, safe calls, calls not made | `src/kernel.rs`, `src/replay.rs` | `tests/branch_calls.rs` |
+| Calls on a branch: reuse, stand-ins, safe calls, calls not made, and a crash part-way through one | `src/kernel.rs`, `src/replay.rs` | `tests/branch_calls.rs`, `tests/branch_crash.rs` |
 | The comparison module | `src/compare.rs` | `tests/compare.rs` |
 | Slice 3 acceptance: tests 1 to 8 under "Judging and replay" | | `tests/acceptance_slice3.rs` |
 
@@ -73,7 +73,8 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 - The log is format 4. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 4, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step, for judging and replay.
 - A commit of several records is not atomic on this log: a crash can keep a prefix. So anything that must happen together is one record.
-- The kernel writes ten kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded` and `BranchStarted`.
+- The kernel writes eleven kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded`, `BranchStarted` and `ReplayInterrupted`.
+- `ReplayInterrupted` was added after format 4, as one more kind at the end of the list. That leaves the encoding of every earlier record as it was, so a log written before it reads the same and the format number did not change. A test pins where the kinds sit.
 
 ### Ids
 
@@ -200,6 +201,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 
 - A handler that returns an error or panics commits nothing. Its input is dead-lettered with a `MessageDeadLettered` record whose cause says so. There are no restart strategies.
 - "Finished effect" means `EffectCompleted` is in the log. An idempotent effect interrupted before that is called again after recovery with the same effect id. A non-replayable one that had been dispatched is recorded as indeterminate and not called again.
+- Mail still waiting at a crash is delivered after recovery. On start the kernel dead-letters only what its node no longer takes, and it judges each message by the route it came by: one from outside by the types the node accepts from outside, any other by the types it accepts.
 
 ### The store
 
@@ -233,7 +235,8 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A replay that reaches the end of the recording with no difference has reproduced it. That is the reproduction check. `Kernel::followed` gives it from the kernel that ran the replay; `Recording::compare` and `Branch::check_reproduction` give it from two logs, running nothing.
 - **Handlers must be deterministic.** What a handler does may depend only on its node's state and the message it is given. A handler that reads a clock, a random number or anything else from outside writes a different record on replay, and the check says at which activation.
 - Without following, outside messages are still sent in their original order, and each waits until every chosen run that had ended before it in the recording has ended here. Runs that overlapped in the recording may overlap.
-- Each wait is bounded. A run that keeps taking steps ends at its cap, and a reused call returns at once; what can hold a run open without a step is a call that never returns. So a replay waits a set time, five minutes unless the branch says otherwise, for the runs it is waiting on. When that passes it sends nothing further, stops following, and returns an error that names them. Chosen runs that were never sent have no record in the store.
+- Each wait is bounded. A run that keeps taking steps ends at its cap, and a reused call returns at once; what can hold a run open without a step is a call that never returns. So a replay waits a set time, five minutes unless the branch says otherwise, for the runs it is waiting on. When that passes it records that it gave up, sends nothing further, stops following, and returns an error that names them. Chosen runs that were never sent have no record in the store.
+- A replay that was interrupted says so in its log. `ReplayInterrupted` is written when a replay gives up, and when a kernel opens a branch and finds a replay begun and not finished, whichever way it opens it. The record lists the chosen runs that were unsent and unfinished at that moment. A branch whose replay had finished is not interrupted by being opened again.
 - A change the host made during the recording is not replayed. Changes that nodes asked for are, because the nodes ask again. The check reports how many host changes the recording has.
 
 ### Branches
@@ -246,6 +249,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - The parent is only read, through `StoreReader`. It is never written to, and a kernel may be running on it.
 - Opening a branch checks that the store given as the parent is the one the branch was taken from, by its identity and by a hash of the records the branch copied. It then applies the changeset through the change door as the host, if that has not been done, and is ready to replay.
 - Reuse and following are on unless switched off. With reuse off, following is off too.
+- A branch opened part-way through its replay does not follow: there is no beginning to follow from. It sends the outside messages not yet sent and lets the scheduler run.
 - A branch can itself be branched. Its log then holds each origin record in turn, and what it wrote for a run is the recording its own branches replay.
 - A branch is a store like any other and can be recovered like one. The rule about calls below still holds then.
 
@@ -260,14 +264,17 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - The fourth rule comes from the store, not from how the kernel on it was started. Any kernel on a store whose log has an origin record keeps to it.
 - Every effect takes one dispatch step however it is settled, so a replay stops at its cap where the recording did. The dispatch record and the completion record both say how the effect was settled.
 - A reused result carries the counters of the call it came from.
+- A crash between the dispatch that said a result would be reused and the result itself loses nothing. On recovery the effect is settled again, by reuse again, with no call, even for an adapter that must never be called twice: that first dispatch called nothing. The same holds for a call that was held back.
 - What can be reused is a success or a failure the node saw, whether it was called, reused or from a stand-in in the recording. A call that was held back, and an effect that ended indeterminate, cannot.
 
 ### Comparing
 
 - `compare` is given stores and only reads them: the original recording and the branches that replayed its runs.
-- It groups runs by what was tested. A branch's group is its label, so repeats with one label are one group. A store that is not a branch is the original recording, a group of its own.
+- It groups runs by what was tested: a branch's label and the digest of its changeset, together. Repeats with one label and one changeset are one group. One label over two different changesets is two groups. A store that is not a branch is the original recording, a group of its own.
 - From a branch it takes the runs the branch replayed. From the original it takes the runs those branches chose from it, or every run it holds if none of the given branches was taken from it.
-- For each group, across its runs, it gives each measure's average and range; steps; calls and how many were reused; each counter with its reused part; how many runs were stopped at the cap, failed, or had not finished; the digests of the changesets tested under the label; the distinct digest lists the runs ran under; and the judge's own spread, where one judge scored one subject more than once in one store.
+- For each group, across its runs, it gives each measure's average and range; steps; calls; how many calls in all ran fresh, were reused, or were not made; each counter with its reused part; how many runs were stopped at the cap, failed, or had not finished; the distinct digest lists the runs ran under; and the judge's own spread, where one judge scored one subject more than once in one store.
+- A call ran fresh if it was made here, by the registered adapter or by a stand-in. Only those can differ from one repeat to the next.
+- Each group carries warnings, of three kinds. No repeat in it made any call afresh, so its repeats are the same by construction and their range says nothing about variance. The log of one of its stores records that the replay was interrupted. Or the replay in one of its stores can be seen not to have finished: chosen runs were never sent, which are then not in the figures at all, or had begun and not ended.
 - One branch is one replay. Five repeats are five branches from one parent with one changeset and one label.
 
 ## Rulings on what the decisions did not state
@@ -405,6 +412,24 @@ Added with these rulings:
 - The comparison shows, per group, how many calls ran fresh and how many were reused. It warns when every repeat in a group was fully reused, since the group's range then says nothing about variance.
 - A test for a crash between a reused dispatch and its result on a branch.
 
+All four are built.
+
+### Read into those rulings, not ruled on
+
+Building them took these readings. They are listed to be ruled on; none is decided.
+
+1. **Giving up is an interruption too.** A replay that waits as long as it may and gives up writes the record, as well as one found part-way when its store is opened.
+2. **However the branch is opened.** A replay found part-way is recorded by `Kernel::recover` as it is by `Branch::open`. Otherwise a branch recovered like any other store would finish its runs with nothing to show it had been interrupted.
+3. **A replay that can be seen not to have finished is flagged too,** with no record needed: chosen runs never sent, or begun and not ended. A process that dies writes nothing, so a branch that crashed and was never opened again can be told only this way.
+4. **Flagged, not left out.** The runs of an interrupted or unfinished branch stay in its group's figures.
+5. **"Fully reused"** is read as: the repeat made no call afresh, and reused at least one result. A call that was not made at all is not a fresh one, so a repeat of reused results and held-back calls is warned about as well.
+6. **"Ran fresh"** counts calls made here by the registered adapter or by a stand-in. Calls not made are shown as a third figure, so the three add up to the calls.
+7. **No new log format number.** `ReplayInterrupted` was added as one more kind at the end of the list, as the `Stale` refusal kind was.
+
+### Found while building the crash test
+
+The test for a crash on a branch failed at first for a reason that had nothing to do with branches. On recovery the kernel dead-lettered every outside message that had still been waiting at the crash, where its type was one the node takes only from outside. The fault is older than this slice. It is fixed, and `tests/recovery.rs` has a test for it that uses no branch.
+
 ## Consent, against `graphreact-core`
 
 The decision is closer to core's channel policies than to its edge acceptance hooks, so both are compared. In core the hook names mislead: `use_accept_edge` is called by the node that wants the edge, and `use_edge_accept_handler` installs a yes-or-no predicate on the node at the other end. A channel policy is an entry in a node's manifest that lists the types it accepts from one named sender, or from any.
@@ -443,6 +468,7 @@ The kernel as a whole:
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
 - **Refusals grow the log.** A node that keeps asking for what it will not get writes a record each time. The per-run cap bounds how often within one run.
 - **Recovery reads the whole log.** There are no snapshots, timers, artifacts or supervision.
+- **Two crash tests copy the store instead of killing a process.** They hold the kernel still at the moment wanted and copy the directory. That is what a crash would leave only because every record is synced to disk as it is written. The earlier crash tests kill a child process outright.
 - **The model keeps something for every run and every message the log has seen:** when each began and ended, which run a message belonged to, what each run spent. That is what scoring and comparing read, and it grows with the log.
 - **Replacing a node loses its mail and state.** There is no operation to change props, code or a contract. `Changeset::between` removes and adds. Moving a node to another version of its component is such a replacement.
 - **An id no longer says when it was made.** Ids below the outside message are derived, not taken from a clock, so they do not sort by time.
@@ -463,19 +489,20 @@ Replay:
 - **A change the host made during a recorded run is not replayed.** Changes that nodes asked for are. A recording with a host change in it does not reproduce, and the check says how many it has.
 - **Runs not chosen are not replayed,** so a chosen run that depended on what an unchosen run wrote to a shared node will differ.
 - **Following holds everything to one record at a time.** A slow call made for real delays every step behind it in the recorded order.
-- **Following cannot be resumed.** A branch whose replay was interrupted, and is opened again, runs the rest without following.
-- **A replay that gives up leaves the branch part-way.** It is not undone. The call that never returned is still pending in that kernel.
+- **Following cannot be resumed.** A branch whose replay was interrupted, and is opened again, runs the rest without following. The log records the interruption and the comparison flags the branch.
+- **A replay that gives up leaves the branch part-way.** It is not undone, though the log records that it gave up. The call that never returned is still pending in that kernel.
+- **An interruption is recorded when the store is next opened, not when it happens.** A process that dies cannot write. A branch that crashed and was never opened again has no record; the comparison flags it only by the runs left unsent or unfinished.
 - **Reuse is by exact match.** A change that alters one input upstream makes every call downstream of it new. A node replaced under the same id reuses the old node's results wherever the call is the same.
 - **"Safe on a branch" is the adapter's word.** The kernel cannot check it.
 - **Stand-ins are code, not data.** They are given when a branch is opened and the origin record does not name them. A branch opened later without them settles new calls differently. Each completion says whether a stand-in answered.
 - **A branch is a full copy** of the parent's records up to the branch point and of the bundles they name. Nothing is shared.
 - **A branch needs its parent to replay.** The recording is read from the parent each time the branch is opened. With the parent gone, a branch can be read and compared but not replayed or checked.
-- **A crash between a reused dispatch and its result** is settled again on recovery. That path is written and not tested.
 
 Comparing:
 
 - **It gives averages and ranges and nothing more.** It does not say whether a difference means anything.
-- **Repeats that reuse everything are identical by construction.** Their range says nothing about how much a result varies. Only calls made afresh vary between repeats.
+- **Repeats that reuse everything are identical by construction.** Their range says nothing about how much a result varies. Only calls made afresh vary between repeats. The comparison warns of a group in which no repeat made a call afresh. It does not say how many fresh calls are enough.
+- **An interrupted or unfinished branch is flagged, not left out.** Its runs are in its group's figures.
 - **The original recording is one sample,** unless it is replayed with reuse off against safe adapters.
 - **The figures are read from stores, one model in memory per store.**
 
@@ -532,6 +559,6 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Policy rules such as "nothing ships without passing a review".
 - Log growth: snapshots and trimming, without losing old fork points.
 - What a run is once work is split and joined (the task id in target.md).
-- What makes a difference between two groups of replays mean something: how many repeats, and what to do when repeats reuse everything and so cannot differ.
+- What makes a difference between two groups of replays mean something: how many repeats, and how many calls made afresh. The comparison warns when there are none of the second and says nothing about the first.
 - Whether a branch should carry its recording with it, so that it can be replayed and checked without its parent.
 - How a judge's own calls are kept from reaching the judged, now that the graph no longer lets it send to them.
