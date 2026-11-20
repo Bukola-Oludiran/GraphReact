@@ -28,7 +28,7 @@ The working tree had an uncommitted scheduler split when this was written: `crat
 
 ## What is built
 
-Four slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3` and the fourth on `kernel/slice-4`, each continuing from the one before. None is pushed.
+Five slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4` and the fifth on `kernel/slice-5`, each continuing from the one before. None is pushed.
 
 | Part | Where | Tests |
 | --- | --- | --- |
@@ -58,6 +58,12 @@ Four slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/s
 | The funder notice | `src/kernel.rs`, `src/model/flow.rs` | `tests/notice.rs` |
 | The views | `src/views.rs` | `tests/views.rs` |
 | Slice 4 acceptance: tests 1 to 10 under "Capacity and flow" | | `tests/acceptance_slice4.rs` |
+| Schedules in the structure, the two operations that set them, what they cost and who may ask | `src/structure.rs`, `src/changeset.rs`, `src/authority.rs` | unit tests in those files |
+| A deadline for every effect: the handler's, the adapter's or the kernel's | `src/activation.rs` | `tests/deadlines.rs` |
+| Timers, and cancelling one | `src/activation.rs`, `src/kernel.rs`, `src/model.rs` | `tests/timers.rs` |
+| A deadline on every hold | `src/kernel.rs`, `src/model.rs`, `src/model/flow.rs` | `tests/holds.rs`, a unit test in `src/model.rs` |
+| Schedules firing | `src/kernel.rs`, `src/model.rs`, `src/replay.rs` | `tests/schedules.rs` |
+| Slice 5 acceptance: tests 1 to 7 under "Time" | | `tests/acceptance_slice5.rs` |
 
 The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
@@ -70,10 +76,10 @@ The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
 Supporting changes outside the kernel crate:
 
-- `graphreact-persistence`: log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
+- `graphreact-persistence`: log format 6, with the two records and the fields that time added, and a method by which an adapter says how long its calls may take; before that, log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
 - `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged.
 
-Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. What has no test is listed under "Limits".
+Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. What has no test is listed under "Limits".
 
 ## How the kernel behaves
 
@@ -81,9 +87,9 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 ### Records
 
-- The log is format 5. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 5, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step for judging and replay, and each went to 5 in one step for capacity and flow.
+- The log is format 6. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 6, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step for judging and replay, each went to 5 in one step for capacity and flow, and each went to 6 in one step for time.
 - A commit of several records is not atomic on this log: a crash can keep a prefix. So anything that must happen together is one record.
-- The kernel writes fifteen kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded`, `BranchStarted`, `ReplayInterrupted`, `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate` and `Resumed`.
+- The kernel writes seventeen kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded`, `BranchStarted`, `ReplayInterrupted`, `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate`, `Resumed`, `HoldExpired` and `ScheduleFired`. The format also has kinds left from the old runtime, for a timer fired, a timer cancelled, a cancellation asked for and a snapshot installed. The kernel writes none of them: a timer is an effect, and its firing is an `EffectCompleted`.
 - An activation's commit carries a clock stamp since format 5, and what the activation did about flow: what each send does if its target is full, sends refused at once, a hold, releases, and asks to be told of a full queue.
 - `ReplayInterrupted` was added after format 4, as one more kind at the end of the list. That leaves the encoding of every earlier record as it was, so a log written before it reads the same and the format number did not change. A test pins where the kinds sit.
 
@@ -101,6 +107,7 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 - An effect's result is durable by the `EffectCompleted` record that carries it.
 - The outcome of a node's change request is durable by the record that settles the request: the `StructureChanged`, or the `ChangeRefused`.
 - Word that a send was not delivered is durable by the record that says so: the sender's `ActivationCommit` for a send refused at once, or the `SendGivenUp`. A notice that a queue has stayed full is durable by its `QueueFullNoticed` record.
+- A timer's message is durable by the `EffectCompleted` record of its firing, word that a hold ran out by its `HoldExpired` record, and a schedule's message by its `ScheduleFired` record.
 - **One message is in no record.** Word that a send was dropped because its target was removed is not written anywhere. The `StructureChanged` record lists the dropped send by id and carries no message for its sender. The model works the word out from that send and the record's stamp, and works out the same message every time the log is read, so it is as durable as the record. Every other message has its body in a record. Someone reading the raw log sees the activation that handled this one, and never the message itself.
 - A message is finished with by the `ActivationCommit` that names it as input, by a dead letter, which is a `MessageDeadLettered` record or a listing by id inside a `StructureChanged`, a `RunStopped` or a `BranchStarted`, or by a `SendGivenUp`.
 - No record says that a message arrived, got a seat or gave it up. See "Seats and queues".
@@ -148,7 +155,7 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 - One call, `ChangeDoor::submit`, for every change. `revert` builds a submission from a stored inverse and goes through `submit`.
 - The door plans the change, validates it, checks authority and consent, holds the mailboxes of the nodes the change touches, waits for their current activation to finish, appends one `StructureChanged` record, and releases them. The wait has a timeout; on timeout nothing is changed.
 - A structure version is a number plus a digest. The first structure is version 1 and has no change record; its digest is the store's identity.
-- Seven operations: add node, remove node, add edge, remove edge, change funder, set capacity, set queue limit. The last two keep the node's mail and state, and hold the node while they are made. Changing props, code or a contract is not an operation.
+- Nine operations: add node, remove node, add edge, remove edge, change funder, set capacity, set queue limit, set schedule, remove schedule. The last four keep the node's mail and state, and hold the node while they are made. Changing props, code or a contract is not an operation.
 - The change record says who asked, the request behind it if a node asked, who paid what, and on what ground each end of each added edge was allowed.
 
 ### Node change requests
@@ -165,7 +172,7 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 
 ### Structure budget (enforced)
 
-- A unit is a seat. A node costs its funder one unit for each of its seats, plus the node's starting budget. With one seat, the default, that is what a node cost before seats.
+- A unit is a seat or a schedule. A node costs its funder one unit for each of its seats and one for each of its schedules, plus the node's starting budget. With one seat, the default, that is what a node cost before seats.
 - More seats are charged to the node's funder, a unit each, and fewer are refunded, inside the change record. A change that would leave the funder unable to pay is refused.
 - For a new node the funder is the requester. For a node restored by a revert it is the funder recorded for it, and the change is refused if that funder cannot pay. Only the host can revert.
 - The first structure may declare a funder per node. The host funds the top. Each node declares its starting budget, and the first structure must be affordable.
@@ -206,7 +213,7 @@ A first structure is closed to its own nodes unless its contracts open it: a nod
 - A change request whose run was stopped is refused and not answered.
 - The cap replaces the hop limit. `DurableMessage.ttl` stays, because other crates share the type, and the kernel does not use it.
 - Stopping a run frees the seats of its items at once, even where an effect of one is still in flight, and dead-letters its sends that were waiting to leave with the rest of its mail.
-- The cap does not bound three things. An effect with no deadline that never returns takes no steps, so a run waiting on one never reaches the cap. Nor does an item that is held. Work that leaves and comes back in from outside, such as an adapter that sends a message into the kernel, starts a new run with a fresh count. The cap bounds a run, not the system.
+- The cap does not bound three things. A timer takes no steps while it waits, so a run waiting on one never reaches the cap before it fires; a call that is out is bounded by its deadline and a held item by its hold's. Nor does the cap bound a schedule, each of whose firings is a run of its own. Work that leaves and comes back in from outside, such as an adapter that sends a message into the kernel, starts a new run with a fresh count. The cap bounds a run, not the system.
 
 There are no token budgets, no rates and no per-node caps on work. This narrows target.md: requirement R14 and the Budgets part describe limits on tokens, time and context, per node and per group. Spend is metered but not capped, and the only enforced limits are on node count and on steps per run.
 
@@ -309,7 +316,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A node has a capacity: how many work messages it may have in hand at once. Each is a seat. The default is one. Handlers still run one at a time per node.
 - Work that arrives when a seat is free takes it. Otherwise it waits in the node's queue, oldest first, up to the queue's limit, which is 100 unless the structure says otherwise. That figure is a guess.
 - A node is full when every seat is taken and its queue is at its limit.
-- An item keeps its seat until nothing the node asked for on it is outstanding: its own message until that is handled, each effect until its result is handled, each change request until its outcome is handled, each send that is waiting to leave, and word of an undelivered send until that is handled. Then the seat is freed, and the oldest message in the queue takes it.
+- An item keeps its seat until nothing the node asked for on it is outstanding: its own message until that is handled, each effect until its result is handled, each change request until its outcome is handled, each send that is waiting to leave, and word of an undelivered send until that is handled. A timer is an effect and keeps the seat until it has fired and the node has handled its message, or until it is cancelled. Word that a hold ran out keeps it until that is handled. Then the seat is freed, and the oldest message in the queue takes it.
 - Results of the node's own effects, outcomes of its change requests, and word of its undelivered sends need no seat and no room in the queue. A full node still gets them.
 - So with one seat a node takes no other work while an effect of its item is out. Before seats it took its next message.
 - None of this has a record of its own. When a message arrived, when it got a seat and when the seat was freed are worked out from the log in order, the same way every time, as run status is. The time of each is the stamp of the record that caused it: the sender's commit, or the record that freed the seat or made the room. The model keeps the three times for every work message.
@@ -328,18 +335,43 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 
 ### Deadlines on effects
 
-- An effect request may carry a deadline, with `effect_within`. It is measured from each dispatch. There is no default: an effect with no deadline is waited for without limit.
+- Every effect has a deadline, measured from each dispatch. A handler gives one with `effect_within`. An effect given none takes the one its adapter declares, and failing that the kernel's, which is ten minutes unless the kernel is set otherwise. Ten minutes is a guess. No effect waits for ever.
+- Which deadline applies is settled when the effect is asked for, and it is recorded with the request in the activation's commit. A replay under other defaults differs at that record, where it can be seen.
 - Past the deadline the kernel settles the effect as timed out: one `EffectCompleted` record like any other, a failure with the kind `timed_out`, delivered by the request's error type. The run is none the worse for it. The adapter is asked to cancel the call.
 - A call that comes back after that is discarded as a result. One `EffectReturnedLate` record says that it came back, and what it counted is metered, marked late.
 - Only a call this process made is timed. One cut off by a crash is made again on recovery, if its adapter allows that, and is timed from the new dispatch. So time down does not count.
 - An effect of a run that has been stopped at its cap is still timed out when its deadline passes. Its result is dead-lettered, as any result for a stopped run is, and a call that comes back after that is still metered as late.
-- There are no timers a node can set.
+- A timer is the one effect with no deadline. When it is due is its bound.
 
 ### Holding an item
 
 - A handler holds the item its activation is part of with `ctx.hold`. The item keeps its seat with nothing outstanding, and keeps its run open, until a later activation of the same node releases it with `ctx.release`, by the id of its message. `ctx.item` gives that id.
 - A hold is refused when the activation commits, and the refusal recorded in that commit, when it would take the node's last free seat while nothing of the node is outstanding. Nothing could then run the node again to release it.
 - A release of something the node is not holding is recorded and changes nothing.
+- Every hold has a deadline: the kernel's, ten minutes unless set otherwise, or the handler's own with `ctx.hold_for`. It is recorded in the commit that holds. Ten minutes is a guess. Time with no process running does not count toward it.
+- Past the deadline the clock writes one `HoldExpired` record. The item is held no longer and its run is no longer kept open by the hold. The node is told by a message of the fixed type `hold.expired`, from `__flow__`, which names the item and how long the hold was for.
+- That word is an answer on the item. The item keeps its seat until the node has handled the word, and is freed by that commit if nothing else is outstanding on it. The handler may hold it again there, which is a new hold with a deadline of its own.
+- A node whose contract does not accept `hold.expired` cannot hold. Its hold is refused when the activation commits, and the commit says why.
+
+### Timers
+
+- A handler asks the kernel's own clock to answer it with `ctx.timer_after`: after this long, by a message of this type. The delay is counted from the stamp of the commit that asked. A handler cannot read a clock and stay the same on a replay, so it asks for a delay. `ctx.timer_at` takes a time instead, for a handler that was given one in its message or its state; a time already past fires at once.
+- A timer is an effect. It keeps its item's seat and its run open until it fires, and its dispatch is a step. Its request names the clock, `__clock__`, where another effect names its adapter. No adapter may be registered under that name: a kernel given one does not start.
+- The clock is the kernel's clock thread. A timer has one `EffectDispatched` record, written when it is asked for. That arms it. When it is due the clock writes one `EffectCompleted` record that carries the message, and the node is told the key it gave the timer and when the timer was due.
+- Time with no process running counts toward a timer. After a restart a timer is armed again from the log, with nothing called and no new record, so it costs its run no further step however many restarts it spans. One that came due while the kernel was down fires when the kernel next starts.
+- A timer of the node's own can be cancelled before it fires, with `ctx.cancel_timer` and the id it was given when asked for. The cancel is an output of an activation, in its commit, and may come from any activation of the same node, in any run. A cancelled timer never fires and sends no message. It is one thing less on the item that asked for it, which gives up its seat if nothing else is outstanding.
+- Whether a cancel came in time is settled by the order of the log, when the cancelling activation commits. A cancel of a timer that has fired, of a timer of another node, or of an effect that is not a timer is recorded as refused and changes nothing.
+- A run stopped at its cap takes its timers with it, by the record that stops it. A call that is out is kept, since it may still come back; a timer is nothing that is out.
+
+### Schedules
+
+- A schedule is part of the structure: a message type, a payload and an interval, under a name on the node the message is for. The type must be one the node accepts from outside, and the interval is at least a second.
+- A schedule belongs to its node and goes when the node goes. It costs the node's funder one unit, as a seat does, and the unit comes back when it is removed.
+- `SetSchedule` gives a node a schedule or changes the one it has, and `RemoveSchedule` takes one away. Both go through the door and make a new version. A node may not give itself a schedule, since its funder pays; changing or removing one needs ordinary authority.
+- Slots are counted from the stamp of the change that gave the schedule or last changed it: slot one is due one interval after that. A schedule of the first structure, which no change gave, counts from the kernel's first start on the store, which is recorded.
+- A firing is one `ScheduleFired` record. It starts a run of its own, as a message from outside does, with the kernel's default cap. The message comes from `__ingress__`, like the host's. The record says which slot the firing is for and how many slots it stands for.
+- Time with no process running counts. Slots that passed while the kernel was down are due when it starts, and one firing stands for all of them. The next firing is for the next slot.
+- A firing for a node that is full waits for room, as a notice does, and nothing is written meanwhile. At most one firing waits for a schedule, and it stands for every slot that came due while it waited.
 
 ### The funder notice
 
@@ -358,10 +390,13 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - Such a notice does not count as the one for that spell of fullness. Once the recording is no longer followed, the clock tells the node when it has room, if the queue is still full then. That is a notice of the clock's own, with new ids, in a run the recording does not have. How long the queue has been full is still counted from when it first filled.
 - A recorded time-out is reused only by a call with the same deadline. It says the call did not answer within the deadline it had, and nothing about the same call under another deadline, or under none. Any other result is the call's own answer and is reused whatever deadline the call has. The deadline is no part of what makes two calls the same, so calls still line up one for one with the recording's.
 - A time-out that is not reused is settled like any call the recording has no result for: by a stand-in, by the adapter if it is safe on a branch, or not at all. With a time-out that is reused comes what the recorded call counted when it came back late, written where the recording has it and marked reused.
-- A replay gives up only when nothing has been written on the branch for its wait. By default that is as long as a send may wait for room by default, and a minute more. Giving a send up is a record. So on a branch that is not following, nodes waiting on each other are parted by a send's deadline before the replay gives up on them, however late they came to wait. That holds where the sends may wait no longer than the replay does. Both figures are guesses.
+- A replay gives up only when nothing has been written on the branch for its wait. By default that is the longer of the two default deadlines, a send's wait for room and an effect's, and a minute more. Giving a send up is a record. So on a branch that is not following, nodes waiting on each other are parted by a send's deadline before the replay gives up on them, however late they came to wait. That holds where the sends may wait no longer than the replay does. Both figures are guesses.
 - A replay stops following, and says where, when the recording's next step cannot be taken here and no record would ever show it: the step handles a message that is still queued or waiting to leave, or gives up a send that is not waiting. A branch that changes seats or queue limits would otherwise stand still until its wait ran out.
 - A message from outside that a replay sends to a node that is full here is recorded and then dead-lettered, so its run is seen on the branch, and seen to have failed.
 - With following ended or off, deadlines and notices run by the clock.
+- A recorded timer is reused like any result: it fires in its turn with no waiting, and the node is told what it was told in the recording. A timer the recording does not have really waits, unless the host gave the branch a stand-in under the clock's name. A stand-in says when; what the node is told is in the same form as when the clock fires. `ClockAtOnce` is a stand-in that answers at once.
+- A hold runs out where the recording let it run out, and nowhere else, while the recording is followed. If the recording's next step lets a hold run out that is not a hold here, following ends there.
+- No schedule fires by the clock on a branch, or in any other replay. A recorded firing whose run is among the chosen is sent again as it was recorded, with the messages from outside.
 
 ### Views
 
@@ -762,13 +797,13 @@ Given on 20 November as the rest of gap 3: three slices, to be built in this ord
 
 | Slice | Branch | State |
 | --- | --- | --- |
-| Time | `kernel/slice-5`, off `kernel/slice-4` | Ruled on. Being built |
+| Time | `kernel/slice-5`, off `kernel/slice-4` | Built. What was settled while building is not ruled on |
 | Failure | `kernel/slice-6` | Ruled on. Not built |
 | Lasting for months | `kernel/slice-7` | Ruled on. Not built |
 
 This section keeps the three designs as they were given, and the rulings on the points raised from reading them against the code, each other and themselves. Those rulings are part of the designs. After the rulings the fifth slice is built and reported, Bukola rules on what was settled while building it, the sixth is built, and the same for the seventh.
 
-Three statements elsewhere in this file are overturned by these designs as given, and will be changed when the slice that overturns them is built: that there are no timers a node can set, that an effect with no deadline is waited for without limit, and that there is no operation to move a node to another version of its component.
+Three statements elsewhere in this file are overturned by these designs as given. Two went with the fifth slice: that there are no timers a node can set, and that an effect with no deadline is waited for without limit. The third stands until the seventh is built: that there is no operation to move a node to another version of its component.
 
 ### Time
 
@@ -788,6 +823,58 @@ Tests:
 5. A hold past its deadline is released, the node told, and the run can end.
 6. An effect with no deadline takes the default and times out.
 7. A schedule change makes a new version.
+
+### Time: as built
+
+All seven tests pass, in `tests/acceptance_slice5.rs`. How the kernel behaves is under "How the kernel behaves": "Timers", "Schedules", and what was added to "Deadlines on effects", "Holding an item" and "Flow on a replay and a branch".
+
+Built in eight steps:
+
+1. Log format 6, in one step.
+2. Bundle format 6 in one step: schedules in the structure, the two operations, what a schedule costs and who may ask.
+3. A deadline for every effect, and the replay's default wait worked out from the longer of two deadlines.
+4. Timers, and cancelling one.
+5. A deadline on every hold.
+6. Schedules firing.
+7. The seven acceptance tests.
+8. This file.
+
+Three tests kill a real process: a schedule after three slots down, a timer that comes due while down, and time down against a hold. A child process runs the kernel until it says it is ready, and the test kills it outright.
+
+Tests from before that changed: the three test components that hold an item had `hold.expired` added to what they accept, since a node that could not be told can no longer hold. No assertion of an earlier test changed.
+
+### Time: settled while building, not ruled on
+
+These came up while building and were settled the narrowest way. They are listed to be ruled on. None is decided.
+
+Timers:
+
+1. **What a node is told when a timer fires** is the key it gave the timer and when the timer was due. A timer carries no payload of the handler's own, and answers by one type: it has no failure to report. Its message comes from `__effect__`, as any result does.
+2. **Who may cancel, and when it is too late.** Any activation of the same node may cancel, in any run. A second cancel of one timer in one activation is refused, and so is a cancel of a timer asked for in that same activation, which is not yet in the log.
+3. **A run stopped at its cap takes its timers with it,** though it keeps its calls that are out.
+4. **A timer of a node that is removed stays,** like any effect of a removed node. It fires when it is due, its message is dead-lettered, and its run is open until then.
+5. **A stand-in for the clock is asked when, and no more.** What the node is told is made by the kernel either way, with the time the timer was due by the clock.
+6. **On a branch with nothing recorded and no stand-in, a timer waits** as it would anywhere.
+
+Schedules:
+
+7. **A firing's ids are fresh,** like those of a notice, and its run has the kernel's default cap. A schedule cannot name a cap.
+8. **A schedule of the first structure counts from the kernel's first start on the store.** That start is recorded by a `Resumed` record that says the store was not down before it. The first structure has no change record to count from, and no other record carries a stamp before the first message.
+9. **Slots are a fixed grid** from where the schedule counts. A firing is for the latest slot that is due and stands for every slot since the last firing. The next is for the next slot on the grid, not an interval after the last firing.
+10. **A node added with a schedule** counts its slots from the change that added the node. A change that is taken back and made again counts afresh.
+11. **Who may ask.** A node may not give itself a schedule, as it may not give itself a seat. Changing or removing one it has needs ordinary authority, its own included.
+12. **Changing a schedule costs nothing and still writes one budget entry,** of nought, so that the entries of a change line up one for one with its operations.
+13. **The diff of two structures** sets and removes schedules where they alone differ, and the node keeps its mail and state. The node is held while a schedule of its is set, as it is while it is resized.
+14. **No schedule fires in any replay,** on a branch or not. A branch does not record its start for a schedule to count from.
+15. **A firing that waits for room has no deadline.** It waits for as long as the node is full.
+
+Holds and deadlines:
+
+16. **What a node is told when a hold runs out** is the item and how long the hold was for. The word's ids come from the item and from how many of its holds have run out, so a replay writes the same record.
+17. **Holding an item that is already held does not move its deadline.** Holding it again after a hold ran out is a new hold.
+18. **The kernel is still idle while an item is held,** as ruled for the fourth slice, though the hold will run out and write a record.
+19. **The adapter's default is read when the effect is asked for,** by the handler's context. A deadline stays optional in the format, and only a timer has none.
+20. **The kernel has two new settings,** for the default deadline of an effect and of a hold, beside the one for a send.
 
 ### Failure
 
@@ -922,7 +1009,7 @@ The kernel as a whole:
 - **Requests queue.** Node requests are submitted one at a time. One that waits at the door, up to the timeout, delays those behind it.
 - **Staleness is by what a request touches, not by everything it relied on.** A request that touches nothing a later change touched goes ahead, even if the node's reasons for it no longer hold.
 - **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The door refuses a call made on a thread that is running a handler, which catches a handle captured by accident. It does not catch a handler that starts its own thread, and it cannot stop host code from offering the handle to a node as a tool or a host function. Keeping it out of reach is the host's job. The host's way of scoring has the same guard and the same gap.
-- **The cap bounds a run, not the system,** as described above. An effect with no deadline that never returns stays pending in memory for as long as the process lives, and its item keeps its seat.
+- **The cap bounds a run, not the system,** as described above. A schedule makes runs for as long as it is in the structure.
 - **Cancelling is best effort.** Most adapters will not implement it.
 - **A stopped kernel lets go of its store when the last handle to it is dropped.** A call that is out no longer holds it. An effect task that is inside the kernel at the instant it stops lets go a moment later, and a door handle the host has kept holds the store until the host drops it.
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
@@ -939,15 +1026,14 @@ The kernel as a whole:
 
 Capacity and flow:
 
-- **The defaults are guesses.** One seat, a queue of 100, ten minutes for a waiting send, and no deadline at all for an effect. None has been tried against real work. At thirty seconds an item, a queue of 100 is fifty minutes of backlog.
+- **The defaults are guesses.** One seat, a queue of 100, and ten minutes each for a waiting send, an effect and a hold. None has been tried against real work. At thirty seconds an item, a queue of 100 is fifty minutes of backlog.
 - **With one seat a node works on one item at a time,** however long its effect takes. A structure that wants a node to overlap its work has to give it seats, and pay for them.
 - **A full node refuses the host.** `send` returns "full" and nothing is written. The host cannot wait for room; it has to try again.
 - **Nothing detects nodes locked in a loop.** Each waits on the next until a send's deadline passes, ten minutes by default. The deadline parts them one send at a time.
 - **A send that is given up is lost,** unless its sender does something with the word it gets. There are no retries. A sender that cannot be told loses the message and fails its run. The same goes for a send dropped because its target was removed.
 - **Word of a send dropped with its target is in no record.** The model works it out from the change record. Someone reading the raw log sees the activation that handled it, and not the message. The change record's list of dropped messages is still named `dead_lettered`, though the sends whose senders are told are not dead letters.
-- **A hold can still get stuck.** The check is made once, when the activation that holds commits. A hold allowed because something was still out can leave the node with every seat held when that comes back. A held item keeps its run open with no step taken, so the cap never ends it.
+- **A hold can still stall its node, until it runs out.** The check for a hold that would strand its node is made once, when the activation that holds commits. A hold allowed because something was still out can leave the node with every seat held when that comes back. The node then does nothing until a hold's deadline passes, ten minutes by default.
 - **A timed-out call may still be running.** Cancelling is best effort. For a call that must not be made twice, the node is told only that it timed out, not whether it happened.
-- **An effect with no deadline can wait for ever,** as before, and now keeps its seat while it does.
 - **Time down is an estimate.** A process cannot write when it dies, so the time of the last record is taken for when it stopped. Quiet time before the stop is left out of every wait as well. A wait can come out longer than its deadline, never shorter.
 - **Deadlines go by the machine's clock,** in milliseconds since 1970. A clock that is set back or forward moves them.
 - **One thread watches the clock.** It is woken by every record and looks at every waiting send, every call with a deadline and every ask. That is untried beyond a few hundred of each.
@@ -962,6 +1048,21 @@ Capacity and flow:
 - **On a branch that is not following, asks made before the branch point still raise notices** by the clock. Those start runs the recording does not have.
 - **The views read the whole log each time,** one model in memory for each call. They say how things stood at the last record, not now. Both waits go by record stamps, so time with no process running is in them. The figures are kept by node id: a node added under the id of one that was removed is shown with the old node's waits.
 - **Not tested.** A kernel recovered on a store that stopped between a change record and the handling of the word it gave a sender: the fold that recovery uses is tested to work the same word out, and no kernel is run on such a store. The word to a sender while a recording is followed. A recorded time-out on a branch of a branch, and against the same call with no deadline beyond a unit test. The default wait of eleven minutes itself: the test of a replay and a jam uses shorter figures, and the default is checked as a number. A replay kept waiting by records of runs it is not waiting on. The moment in which an effect task is inside a kernel that is stopping. Three rules have no test because no log the kernel writes can reach them: that a new message never gets ahead of sends already waiting for the same node, the part of the stuck-hold check that looks at other mail ready at the node, and a hold refused because the node has no seat for the item.
+
+Time:
+
+- **Every call can time out, so a call that is not safe to repeat can always end unknown.** The node is told it timed out, and not whether it happened. Before the default deadline that took a deadline the handler chose.
+- **A timer keeps its seat.** A node with one seat that sets a timer takes no other work until the timer fires or is cancelled.
+- **Only a timer can be cancelled by a node.** A call that is out cannot.
+- **A timer that is new on a branch waits,** unless the host gives the branch a stand-in for the clock. An hour's timer outlasts a replay's wait.
+- **Timers and schedules go by the machine's clock.** A clock set forward fires them early, and one set back holds them up. A timer's time is worked out from the stamp of the commit that asked, so a replay that does not reuse it has it due at another time.
+- **A handler is still not given the time.** A timer's message says when the timer was due, which is recorded and so the same on a replay. Nothing else tells a handler what time it is.
+- **A schedule's message does not say how many slots it stands for.** Its payload is the schedule's own. Only the record says.
+- **A schedule cannot be stopped without removing it,** and its firing waits for room for as long as its node is full, with no deadline.
+- **A change under test that adds a schedule cannot be tried by a replay.** No schedule fires on a branch.
+- **A node that holds must accept `hold.expired`.** A hold, a word that it ran out and a hold again can go round for as long as the run's cap allows, since handling the word is a step.
+- **Three crash tests kill a real process.** The other restart test in this slice shuts the kernel down cleanly, and the crash tests of the fourth slice still copy the store.
+- **Not tested.** A cancel that arrives before its timer's dispatch record. A timer of a node that is then removed. A timer for a time, on a replay. The end of following where the recording lets a hold run out that is not a hold here. A recorded firing sent again to a node that is full on the branch. A schedule changed while a firing of its waits for room. What a schedule does when the machine's clock is set back.
 
 Judging:
 
@@ -1048,7 +1149,9 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - What makes a difference between two groups of replays mean something: how many repeats, and how many calls made afresh. The comparison warns when there are none of the second and says nothing about the first.
 - Whether a branch should carry its recording with it, so that it can be replayed and checked without its parent.
 - How a judge's own calls are kept from reaching the judged, now that the graph no longer lets it send to them. A full judge's queue reaches them too.
-- What the defaults should be once real work has run: one seat, a queue of 100, ten minutes for a waiting send, no deadline for an effect.
+- What the defaults should be once real work has run: one seat, a queue of 100, and ten minutes each for a waiting send, an effect and a hold.
+- Whether a handler should be given the time, recorded so that a replay gives the same.
+- Whether a firing that waits for room should have a deadline, and whether a schedule should be able to be stopped without being removed.
 - Whether the host should be able to wait for room, where now it is refused.
 - Whether a hold that gets stuck after it was allowed, or nodes locked in a loop, should be detected. Both are out of scope for now.
 - Whether a replay's default wait should follow the send deadline a kernel is given, or the longest wait any send was given, now that only such sends can outlast it. The first needs a branch's origin to record that no wait was given.
