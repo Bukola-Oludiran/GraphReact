@@ -9,7 +9,7 @@ The first draft came from reading the code, not running it. It was then checked 
 1. `pictures.md`: three diagrams of the scheduler, one activation, and a structural change.
 2. `target.md`: requirements, principles, the twelve parts, walkthroughs, costs.
 3. `comparison.md`: the target against the current crates, known issues, and the thinnest slice.
-4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, and the limits.
+4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with the points raised before building it, and the limits.
 
 ## Where things stand
 
@@ -429,6 +429,115 @@ Building them took these readings. They are listed to be ruled on; none is decid
 ### Found while building the crash test
 
 The test for a crash on a branch failed at first for a reason that had nothing to do with branches. On recovery the kernel dead-lettered every outside message that had still been waiting at the crash, where its type was one the node takes only from outside. The fault is older than this slice. It is fixed, and `tests/recovery.rs` has a test for it that uses no branch.
+
+## Capacity and flow
+
+Given on 19 November as the first theme of gap 3, for branch `kernel/slice-4`, which continues from `kernel/slice-3`. **Nothing in this section is built.** It keeps the design as it was given. Reading it against the code raised thirteen points, listed below with a proposal each. None of them is decided, and nothing is built on them.
+
+### Seats
+
+- Each node has a capacity: the number of work messages it may have in hand. The default is 1. Handlers still run one at a time per node.
+- A work message takes a seat when accepted and keeps it until nothing the node asked for on that item is outstanding. A handler may hold an item explicitly and release it later.
+- Results of the node's own effects, and outcomes of its change requests, never need a seat or a queue slot.
+
+### Queue
+
+- Mail arriving when every seat is taken waits in the node's queue, which has a limit set in the structure. The default is to be proposed. Oldest first.
+- The log records when a message arrived, when it got a seat, and when the seat was freed.
+
+### Back-pressure
+
+- A send to a full queue waits for room, and the sender keeps its seat for that item until the send goes through. A handler may ask for refuse-at-once instead.
+- When room appears, waiting sends go in oldest first across all senders.
+- Every waiting send has a deadline, with a kernel default to be proposed. Past it the send is given up and recorded, the sender is told, and the seat is freed.
+- An outside message to a full queue is refused to the host as "full".
+
+### Deadlines on effects
+
+- An effect request may carry a deadline. Past it the kernel settles it as timed out, recorded like any result, so replay reuses it. No timers a node can set.
+
+### Funder notice
+
+- A node may ask to be told when a queue it funds has stayed full for a set time. The notice is an ordinary message its contract must accept.
+
+### Structure and budget
+
+- Two new operations: set capacity and set queue limit.
+- A node costs its seats in units plus its starting budget. Raising capacity is charged to the funder; lowering it is refunded.
+
+### Views
+
+- A module that only reads a store, usable on a running system.
+- By node: queue depth against limit, seats in use against capacity, sends waiting to leave, average and longest wait.
+- By run: every message queued, in hand or waiting to be sent, at which node and since when.
+
+### Acceptance tests
+
+1. A reviewer with two seats given five drafts never has more than two in hand, and the waits are recorded.
+2. A node with a full queue still receives the results of its own effects.
+3. A full reviewer makes the builder's sends wait, the builder fills, and the host's send is refused as full. When a seat frees, work resumes in order with nothing lost or repeated.
+4. Builder and reviewer, both full and each waiting on the other: the deadline passes, the send is given up and recorded, the sender is told, work moves.
+5. Raising seats through the door makes a new version charged to the funder; a funder that cannot pay is refused.
+6. An effect that never returns is settled as timed out, its seat is freed, and its run ends.
+7. A kill with mail queued, seats held and sends waiting recovers exactly, and nothing is delivered twice.
+8. The views match a staged situation and leave the store byte for byte unchanged.
+9. A recorded run with queues and waiting sends replays to identical records.
+10. A lead told its reviewer is full asks for a second reviewer, pays for it, and the backlog falls.
+
+### Out of scope
+
+Timers, scheduled work, snapshots, trimming, reading old log formats, upgrading a component in place, retries, priorities, detecting a locked loop, throughput, and CLI and observer work.
+
+### Rules for the build
+
+- One log format change and one bundle format change, each in a single step.
+- Something unstated that comes up while building is settled the narrowest way and listed for a ruling. None of it is recorded as decided.
+- Each new check is broken once to confirm its test fails without it.
+- This file is kept current and ends with an honest list of limits.
+
+### Raised before building, not ruled on
+
+Thirteen points from reading the design against the code on 19 November: eight where it disagrees with the code, three where it disagrees with itself, and the two defaults it asks for. Each has a proposal. None is decided.
+
+Where the design disagrees with the code:
+
+1. **One seat by default changes what every node does now.** Today a node has one mailbox, holding work and results alike, and takes its next message while an effect of the last one is still out. With one seat it would take no other work until that item is finished. Proposal: the default stays 1, as designed. An existing test that is about one node overlapping its work gets the seats it needs, and the tests changed are listed.
+2. **The log has no record of a message arriving, getting a seat or giving it up,** and this file says no second record follows a commit. An activation's commit has no clock stamp either. Proposal: no new record per message. Each of the three moments is caused by a record that is already written: the sender's commit, or the record that freed the seat or made the room. The model works them out from the log in order, the same way every time, as it does run status, and the time is that record's stamp. `ActivationCommitted` gains a stamp. Only what the clock causes gets a record of its own: a send given up, and a notice. The reasons: every record is a disk sync under the one lock, so three more per message would cut throughput to about a quarter; and a seat record apart from the commit that freed the seat could be lost in a crash between the two.
+3. **A handler cannot be told anything at once.** It runs outside the lock, and what it does may depend only on its state and its message. Whether a queue is full is known only when its activation commits. Proposal: refuse-at-once is decided when the activation commits, and the refused send is listed in that commit. Refused at once or given up at the deadline, the sender is told by a message on a system route, which needs no seat or queue slot, as a result does not. The message has one fixed type, `send.undelivered`, and says which message, to whom and why. A node whose contract does not accept that type cannot ask for refuse-at-once. Its plain send that is given up is still recorded, and with nobody told its run ends `Failed`, as for a dead letter. Where the sender is told, the run is none the worse, as with a refused change request.
+4. **A notice belongs to no run.** There is one run per message from outside, and every message carries its run. A queue that stays full is the clock's doing and many runs'. Proposal: a notice starts a run of its own, with the kernel's default cap, by one record, as an outside message does. It arrives on a system route. "Ordinary" is read as: it needs a seat or a queue slot like any work. If the funder is itself full, the notice is sent when the funder has room, if the queue is still full then.
+5. **Deadlines are by the clock, and a replay must give identical records.** Proposal: while a replay is following the recorded order, the clock is not consulted for waiting sends or notices. A send is given up where the recording gave it up. A notice is sent again as recorded if its run is among the chosen, as an outside message is. An effect that timed out is a result like any other and is reused. Once following has ended, or where it is off, deadlines run by the clock.
+6. **Following waits for a step that a change to seats can make impossible.** A branch that lowers a node's seats may find that the recording's next step is to handle a message that is still queued here. No record would ever differ, so the replay would stand still until its wait ran out. Proposal: that is a difference. Where the recording's next step handles a message that is queued or waiting to leave here, or gives up a send that is not waiting here, following ends there and says so.
+7. **A node could raise its own seats at its funder's cost.** A node has authority over itself, and raising capacity is charged to the funder. Every charge today falls on whoever asked, or is the host's doing. Proposal: raising a node's capacity needs authority over it other than its own: its funder, anything above, or the host. Lowering it, and setting the queue limit, which costs nothing, need ordinary authority.
+8. **A call that returns after its effect was timed out would stop the kernel.** Cancelling is best effort, so the call may still return. A second completion for one effect is refused by the model, after it is already in the log. Proposal: the late result is discarded. Nothing is recorded, and what the call counted is not metered. An effect that timed out is a failure with the kind `timed_out`, as "not available on a branch" is. The time is measured from each dispatch. There is no default: an effect with no deadline can still wait for ever.
+
+Where it disagrees with itself:
+
+9. **A hold on a node's only seat can never be released.** Only a result or an outcome of that item, or work in another seat, runs the node, and there are no timers. Proposal: a hold and a release are outputs of an activation. Any later activation of the same node releases a held message by its id. A held item keeps its run open, reading `Waiting`. A node that holds every seat with nothing outstanding stays that way: locked loops are out of scope, so nothing detects it. That is recorded as a limit, and the views show held seats.
+10. **An ask to be told never stops being outstanding.** A seat is kept until nothing the node asked for on that item is outstanding, and the ask stands for as long as the queue does. Proposal: the ask is an output of an activation, recorded in its commit, and stands apart from the item that made it. It lasts until the node asks again about the same queue, or stops funding it. It is the one place a node names a length of time; "no timers a node can set" is read as not ruling that out.
+11. **A full judge slows the judged.** A judge may not send to a worker. With back-pressure, a judge whose queue is full makes a worker's send wait and holds the worker's seat. Proposal: accepted, and recorded as a limit.
+
+The two defaults the design asks for:
+
+12. **Queue limit: 100.** A burst the host sends in a loop should not be refused by a node that is keeping up, and the existing tests send 50 at a time. A node 100 behind is plainly behind: at a second an item that is over a minute and a half of backlog, and at thirty seconds a model call it is fifty minutes, so a structure whose nodes make model calls should set less. It bounds what a node holds in memory at 100 messages and its seats.
+13. **Send deadline: 60 seconds.** Longer than the 30 seconds for which the change door can hold a node's queue still, so a send does not give up merely because the door held its target. Shorter than a replay's five-minute wait, so two nodes waiting on each other on a branch are parted by the deadline before the replay gives up. It is recorded with each send as a length of time, as the cap is with its run. The kernel setting changes the default and a handler may give its own. The wait starts at the commit that made the send, and time while the process is down counts.
+
+Points 2, 3, 4, 8, 9 and 10 decide what goes into the one log format change, which is why they are raised before it is made.
+
+### Build order, proposed
+
+The design gives none. This is the order intended, once the points above are ruled on.
+
+1. Log format 5 and bundle format 5, in one step.
+2. Capacity and queue limit in the structure, the two operations, what a node costs, and who may set them.
+3. Seats and the queue in the model and the scheduler, and "full" for a message from outside.
+4. Sends that wait, refuse-at-once, the deadline, and telling the sender.
+5. Deadlines on effects.
+6. Hold and release.
+7. Recovery with mail queued, seats held and sends waiting.
+8. Replay and branches with queues and waiting sends.
+9. The funder notice.
+10. The views.
+11. The ten acceptance tests.
 
 ## Consent, against `graphreact-core`
 
