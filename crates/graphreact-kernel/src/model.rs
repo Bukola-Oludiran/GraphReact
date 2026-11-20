@@ -9,11 +9,12 @@ use std::sync::Arc;
 
 use graphreact_persistence::{
     AttemptId, BranchOrigin, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest,
-    DurableMessage, EffectId, EffectIntent, EffectOutcome, MessageId, Party, RefusedScore, RunId,
-    RunStatus, RuntimeRecordV1, Score, ScoreSubject, StructureChange,
+    DurableMessage, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId, Party,
+    RefusedScore, RunId, RunStatus, RuntimeRecordV1, Score, ScoreSubject, StructureChange,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
+use crate::replay::call_key;
 use crate::structure::Structure;
 
 /// The first structure is version 1. It has no change record.
@@ -55,6 +56,14 @@ pub struct PendingEffect {
     /// one has. What the effect goes on to count belongs to that node, not
     /// to a later one with the same id.
     pub orphaned_in: Option<u64>,
+    /// How the effect was last dispatched, if it has been. `Called` and
+    /// `StandIn` mean an adapter may have been called; the other two mean
+    /// none was.
+    pub source: Option<EffectSource>,
+    /// On a branch: how many calls with the same node, adapter, operation
+    /// and input its run had already asked for. The k-th such call here
+    /// matches the k-th in the recording. Always nought off a branch.
+    pub ordinal: u64,
 }
 
 /// A score a node tried to give that was not accepted.
@@ -85,7 +94,19 @@ pub struct NodeMeter {
     /// dispatched again and counts again.
     pub effect_dispatches: u64,
     /// Named counts reported by adapters, summed. Not interpreted.
+    /// Counts carried over with reused results are included.
     pub counters: BTreeMap<String, u64>,
+    /// Of the dispatches, those settled by reusing a recorded result.
+    /// Nothing was called for these.
+    pub reused_calls: u64,
+    /// Of the dispatches, those that went to a stand-in.
+    pub stand_in_calls: u64,
+    /// Of the dispatches, those not made because the adapter may change
+    /// the outside world and this is a branch.
+    pub unavailable_calls: u64,
+    /// The part of `counters` that came with reused results: what those
+    /// calls counted when they were made, in the recording.
+    pub reused_counters: BTreeMap<String, u64>,
 }
 
 /// The meter of a node that has been removed.
@@ -246,6 +267,9 @@ pub struct Model {
     /// Whether the host has changed the structure since the last origin
     /// record: that is, whether the branch's changeset has been applied.
     host_changed_since_origin: bool,
+    /// On a branch: how many calls of each kind have been asked for since
+    /// the origin record, by what identifies a call for reuse.
+    call_counts: HashMap<[u8; 32], u64>,
 }
 
 impl Model {
@@ -295,6 +319,7 @@ impl Model {
             message_runs: HashMap::new(),
             origins: Vec::new(),
             host_changed_since_origin: false,
+            call_counts: HashMap::new(),
         }
     }
 
@@ -776,12 +801,22 @@ impl Model {
                 }
                 for intent in &commit.effect_intents {
                     self.run_mut(&intent.run_id).effects += 1;
+                    let ordinal = if self.is_branch() {
+                        let count = self.call_counts.entry(call_key(intent)).or_default();
+                        let ordinal = *count;
+                        *count += 1;
+                        ordinal
+                    } else {
+                        0
+                    };
                     self.effects.insert(
                         intent.id.clone(),
                         PendingEffect {
                             intent: intent.clone(),
                             dispatched: false,
                             orphaned_in: None,
+                            source: None,
+                            ordinal,
                         },
                     );
                     applied.new_effects.push(intent.clone());
@@ -809,13 +844,23 @@ impl Model {
                 }
                 self.settle(&input.run_id);
             }
-            RuntimeRecordV1::EffectDispatched { effect_id, .. } => {
-                self.effects
+            RuntimeRecordV1::EffectDispatched {
+                effect_id, source, ..
+            } => {
+                let pending = self
+                    .effects
                     .get_mut(effect_id)
-                    .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?
-                    .dispatched = true;
+                    .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
+                pending.dispatched = true;
+                pending.source = Some(*source);
                 if let Some(meter) = self.meter_for_effect(effect_id) {
                     meter.effect_dispatches += 1;
+                    match source {
+                        EffectSource::Called => {}
+                        EffectSource::Reused => meter.reused_calls += 1,
+                        EffectSource::StandIn => meter.stand_in_calls += 1,
+                        EffectSource::NotAvailable => meter.unavailable_calls += 1,
+                    }
                 }
                 // So is each dispatch of an effect, a repeat included.
                 if let Some(run) = self
@@ -831,12 +876,19 @@ impl Model {
                 outcome,
                 result_message,
                 counters,
+                source,
                 ..
             } => {
                 if let Some(meter) = self.meter_for_effect(effect_id) {
                     for (name, count) in counters {
                         let total = meter.counters.entry(name.clone()).or_default();
                         *total = total.saturating_add(*count);
+                        // What a reused result counted is metered like
+                        // any other, and also kept apart.
+                        if *source == EffectSource::Reused {
+                            let reused = meter.reused_counters.entry(name.clone()).or_default();
+                            *reused = reused.saturating_add(*count);
+                        }
                     }
                 }
                 let pending = self
@@ -955,6 +1007,9 @@ impl Model {
         }
         self.origins.push(origin.clone());
         self.host_changed_since_origin = false;
+        // Calls are matched against the recording of the nearest parent,
+        // so the count starts again here.
+        self.call_counts.clear();
         Ok(())
     }
 

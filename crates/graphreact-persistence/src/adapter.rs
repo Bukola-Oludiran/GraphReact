@@ -82,6 +82,19 @@ pub trait DurableEffectAdapter: std::fmt::Debug + Send + Sync {
         input: &'a serde_json::Value,
     ) -> ReportFuture<'a>;
 
+    /// Whether a call to this adapter is safe to make on a branch: it
+    /// only reads the outside world, or only computes, and changes nothing
+    /// out there.
+    ///
+    /// A branch replays work that has already happened once. An adapter
+    /// that says nothing is taken to change the outside world, and is
+    /// never called on a branch. This is a different question from
+    /// [`Self::replay_policy`]: a payment that is safe to retry under one
+    /// key still moves money.
+    fn safe_on_branch(&self) -> bool {
+        false
+    }
+
     /// Best-effort cooperative cancellation. It cannot roll back an external
     /// side effect that already completed.
     fn cancel<'a>(&'a self, _effect_id: &'a EffectId) -> AdapterFuture<'a, ()> {
@@ -120,6 +133,11 @@ mod tests {
 
     #[derive(Debug)]
     struct Echo;
+
+    #[test]
+    fn an_adapter_that_says_nothing_is_not_safe_on_a_branch() {
+        assert!(!Echo.safe_on_branch());
+    }
 
     impl DurableEffectAdapter for Echo {
         fn replay_policy(&self) -> ReplayPolicy {

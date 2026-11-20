@@ -302,11 +302,19 @@ impl Branch {
     /// is to replay. If the branch's changeset has not been applied yet,
     /// it is applied now, through the change door, as the host. Then call
     /// [`Kernel::replay`].
+    ///
+    /// `stand_ins` are adapters the host supplies for use on this branch
+    /// in place of the registered ones of the same name. A call that is
+    /// not reused goes to the stand-in if there is one. Otherwise it is
+    /// made for real only if the registered adapter says that is safe on
+    /// a branch, and if it does not, the node is told the call is not
+    /// available here.
     pub fn open(
         config: &KernelConfig,
         parent: impl AsRef<Path>,
         components: Components,
         adapters: EffectAdapterRegistry,
+        stand_ins: EffectAdapterRegistry,
     ) -> Result<Kernel, BranchError> {
         let store = LocalConfig::discover(&config.root)?;
         let fencing = store.fencing_token;
@@ -331,7 +339,8 @@ impl Branch {
         };
         let apply_changeset =
             !model.host_changed_since_origin() && origin.changeset != serde_json::json!([]);
-        let replay = ReplayState::new(recording, &options);
+        let replay =
+            ReplayState::new(recording, &options).on_branch(origin.settings.reuse, stand_ins);
         let kernel = Kernel::start(
             config,
             engine,

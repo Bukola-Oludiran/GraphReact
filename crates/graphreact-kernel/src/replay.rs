@@ -16,12 +16,15 @@
 //! that reads a clock, a random number or anything else from outside
 //! writes a different record on replay, and the check says so.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use graphreact_persistence::{
-    DurableMessage, EffectId, EffectIntent, EffectSource, RunId, RunStatus, RuntimeRecordV1,
+    canonical_json_bytes, DurableEffectAdapter, DurableMessage, EffectAdapterRegistry, EffectId,
+    EffectIntent, EffectOutcome, EffectSource, RunId, RunStatus, RuntimeRecordV1,
 };
+use sha2::{Digest, Sha256};
 
 use crate::kernel::KernelError;
 use crate::model::{Model, ModelError, PendingRequest};
@@ -35,6 +38,33 @@ use crate::structure::Structure;
 /// that never returns, and nothing stops such a call. This bounds how
 /// long a replay waits for one.
 pub const DEFAULT_REPLAY_WAIT: Duration = Duration::from_secs(300);
+
+/// What identifies a call for reuse: the run, the node, the adapter, the
+/// operation and the input. Two calls with the same key are the same call
+/// as far as a replay is concerned; the k-th on a branch matches the k-th
+/// in the recording.
+pub(crate) fn call_key(intent: &EffectIntent) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    for part in [
+        intent.run_id.as_str(),
+        intent.node_id.as_str(),
+        intent.adapter.as_str(),
+        intent.operation.as_str(),
+    ] {
+        hasher.update((part.len() as u64).to_be_bytes());
+        hasher.update(part.as_bytes());
+    }
+    hasher.update(canonical_json_bytes(&intent.input));
+    hasher.finalize().into()
+}
+
+/// The result of a call as the recording has it: what the node saw, and
+/// what the call counted.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RecordedResult {
+    pub outcome: EffectOutcome,
+    pub counters: BTreeMap<String, u64>,
+}
 
 /// The run a record belongs to, if it belongs to one. `run_of_effect`
 /// answers for the two records that name only an effect.
@@ -156,6 +186,9 @@ pub struct Recording {
     normalised: Vec<RuntimeRecordV1>,
     outside: Vec<Outside>,
     host_changes: usize,
+    /// The results a replay may reuse, by what identifies the call and
+    /// which of the calls so identified it was.
+    results: HashMap<([u8; 32], u64), RecordedResult>,
 }
 
 impl Recording {
@@ -178,6 +211,11 @@ impl Recording {
         // many of those came before the last record of a chosen run.
         let mut host_changes_seen = 0;
         let mut host_changes = 0;
+        // The chosen runs' calls: which call each effect was, and the
+        // result of each that a replay may reuse.
+        let mut counts: HashMap<[u8; 32], u64> = HashMap::new();
+        let mut calls: HashMap<EffectId, ([u8; 32], u64)> = HashMap::new();
+        let mut results = HashMap::new();
         for (index, record) in log.iter().enumerate() {
             let run = run_of(record, |effect| {
                 model
@@ -203,6 +241,40 @@ impl Recording {
                         step_cap: *step_cap,
                         after,
                     });
+                }
+                match record {
+                    RuntimeRecordV1::ActivationCommitted(commit) => {
+                        for intent in &commit.effect_intents {
+                            let key = call_key(intent);
+                            let count = counts.entry(key).or_default();
+                            calls.insert(intent.id.clone(), (key, *count));
+                            *count += 1;
+                        }
+                    }
+                    // A result the node saw can be reused, however it was
+                    // come by: a success or a failure, whether called,
+                    // reused or from a stand-in. One that was held back
+                    // as not available is no result, and an indeterminate
+                    // one was never seen.
+                    RuntimeRecordV1::EffectCompleted {
+                        effect_id,
+                        outcome:
+                            outcome @ (EffectOutcome::Succeeded(_) | EffectOutcome::Failed { .. }),
+                        counters,
+                        source,
+                        ..
+                    } if *source != EffectSource::NotAvailable => {
+                        if let Some(call) = calls.get(effect_id) {
+                            results.insert(
+                                *call,
+                                RecordedResult {
+                                    outcome: outcome.clone(),
+                                    counters: counters.clone(),
+                                },
+                            );
+                        }
+                    }
+                    _ => {}
                 }
                 records.push(record.clone());
                 host_changes = host_changes_seen;
@@ -230,7 +302,15 @@ impl Recording {
             records,
             outside,
             host_changes,
+            results,
         })
+    }
+
+    /// How many of the chosen runs' calls have a result a replay may
+    /// reuse.
+    #[must_use]
+    pub fn reusable_results(&self) -> usize {
+        self.results.len()
     }
 
     /// The chosen runs, in the order their outside messages arrived.
@@ -423,6 +503,11 @@ pub(crate) struct ReplayState {
     following: bool,
     difference: Option<Difference>,
     pub wait: Duration,
+    /// Whether a call the recording completed reuses that result.
+    reuse: bool,
+    /// Adapters the host supplied for use on this branch in place of the
+    /// registered ones.
+    stand_ins: EffectAdapterRegistry,
 }
 
 impl ReplayState {
@@ -434,7 +519,36 @@ impl ReplayState {
             following: options.follow,
             difference: None,
             wait: options.wait,
+            reuse: false,
+            stand_ins: EffectAdapterRegistry::default(),
         }
+    }
+
+    /// Replay on a branch: say whether recorded results are reused, and
+    /// give the stand-ins the host supplied.
+    #[must_use]
+    pub fn on_branch(mut self, reuse: bool, stand_ins: EffectAdapterRegistry) -> Self {
+        self.reuse = reuse;
+        self.stand_ins = stand_ins;
+        self
+    }
+
+    /// The recorded result this call reuses, if reuse is on and the
+    /// recording completed the same call: the same run, node, adapter,
+    /// operation and input, and the same place among such calls.
+    pub fn reusable(&self, intent: &EffectIntent, ordinal: u64) -> Option<RecordedResult> {
+        if !self.reuse {
+            return None;
+        }
+        self.recording
+            .results
+            .get(&(call_key(intent), ordinal))
+            .cloned()
+    }
+
+    /// The stand-in the host supplied for an adapter, if it supplied one.
+    pub fn stand_in(&self, adapter: &str) -> Option<Arc<dyn DurableEffectAdapter>> {
+        self.stand_ins.get(adapter)
     }
 
     pub fn recording(&self) -> &Recording {
@@ -843,5 +957,55 @@ mod tests {
         let extra = whole.report().difference.unwrap();
         assert_eq!(extra.position, scene.log.len());
         assert_eq!(extra.expected, None);
+    }
+
+    #[test]
+    fn only_a_result_the_node_saw_can_be_reused() {
+        let scene = scene();
+        let reusable = |log: &[RuntimeRecordV1]| {
+            Recording::of(&pipeline(), log, &scene.runs)
+                .unwrap()
+                .reusable_results()
+        };
+        // Both runs' calls came back with a result.
+        assert_eq!(reusable(&scene.log), 2);
+
+        // A call held back as not available on a branch gave the node no
+        // result of the call, so a branch of that branch has nothing to
+        // reuse for it. A stand-in's answer, or a reused one, is a result.
+        let mut log = scene.log.clone();
+        for (index, how, expected) in [
+            (7, EffectSource::NotAvailable, 1),
+            (7, EffectSource::StandIn, 2),
+            (7, EffectSource::Reused, 2),
+        ] {
+            if let RuntimeRecordV1::EffectCompleted { source, .. } = &mut log[index] {
+                *source = how;
+            }
+            assert_eq!(reusable(&log), expected, "{how:?}");
+        }
+
+        // An effect that ended indeterminate was never seen by the node.
+        let mut log = scene.log.clone();
+        log[6] = RuntimeRecordV1::EffectCompleted {
+            effect_id: scene.effects[1].id.clone(),
+            outcome: EffectOutcome::Indeterminate,
+            result_message: None,
+            completed_at_ms: 9,
+            counters: BTreeMap::new(),
+            source: EffectSource::Called,
+        };
+        log.truncate(8);
+        assert_eq!(reusable(&log), 1);
+
+        // The same call in two runs is two calls: each run reuses its own.
+        let key_of = |index: usize| call_key(&scene.effects[index]);
+        assert_ne!(key_of(0), key_of(1));
+        let mut same_run = scene.effects[1].clone();
+        same_run.run_id = scene.effects[0].run_id.clone();
+        assert_eq!(call_key(&same_run), key_of(0));
+        let mut other_input = scene.effects[0].clone();
+        other_input.input = serde_json::json!({"n": 2});
+        assert_ne!(call_key(&other_input), key_of(0));
     }
 }

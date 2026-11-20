@@ -41,7 +41,14 @@ fn parent_shop(root: &Path, tool: Arc<dyn DurableEffectAdapter>) -> Kernel {
 }
 
 fn open_branch(root: &Path, parent: &Path, tool: Arc<dyn DurableEffectAdapter>) -> Kernel {
-    Branch::open(&KernelConfig::new(root), parent, the_shop(), registry(tool)).unwrap()
+    Branch::open(
+        &KernelConfig::new(root),
+        parent,
+        the_shop(),
+        registry(tool),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap()
 }
 
 fn records_of(root: &Path) -> Vec<RuntimeRecordV1> {
@@ -216,6 +223,7 @@ fn work_in_progress_at_the_branch_point_is_dropped_by_the_origin_record_and_neve
         &parent_root,
         unheld.clone(),
         registry(tool.clone()),
+        EffectAdapterRegistry::default(),
     )
     .unwrap();
     let report = branch.replay().unwrap();
@@ -371,6 +379,7 @@ fn a_branch_is_only_opened_against_the_store_it_was_taken_from() {
         &strayed_root,
         the_shop(),
         registry(Arc::new(RecordingAdapter::default())),
+        EffectAdapterRegistry::default(),
     );
     match opened {
         Err(BranchError::ParentMismatch(why)) => {
@@ -392,6 +401,7 @@ fn a_branch_is_only_opened_against_the_store_it_was_taken_from() {
         &other_root,
         the_shop(),
         registry(Arc::new(RecordingAdapter::default())),
+        EffectAdapterRegistry::default(),
     );
     assert!(matches!(opened, Err(BranchError::ParentMismatch(_))));
     assert!(matches!(
@@ -404,6 +414,7 @@ fn a_branch_is_only_opened_against_the_store_it_was_taken_from() {
         &KernelConfig::new(&other_root),
         &parent_root,
         the_shop(),
+        EffectAdapterRegistry::default(),
         EffectAdapterRegistry::default(),
     );
     assert!(not_a_branch.is_err());

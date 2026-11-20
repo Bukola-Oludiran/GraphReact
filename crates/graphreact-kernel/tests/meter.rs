@@ -152,6 +152,9 @@ fn activations_failures_effect_calls_and_adapter_counters_are_counted_per_node()
             effect_dispatches: 3,
             // Two calls that succeeded at 40 tokens, one that failed at 5.
             counters: BTreeMap::from([("calls".to_owned(), 2), ("tokens".to_owned(), 85)]),
+            // Off a branch every call is made: nothing is reused, nothing
+            // goes to a stand-in, nothing is held back.
+            ..NodeMeter::default()
         }
     );
     assert_eq!(

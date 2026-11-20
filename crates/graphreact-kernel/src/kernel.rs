@@ -17,11 +17,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
-    ActivationCommit, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId, DurableMessage,
-    DurableStateWrite, EffectAdapterError, EffectAdapterRegistry, EffectIntent, EffectOutcome,
-    EffectReport, EffectSource, Judge, LocalConfig, LocalPersistence, Measure, MessageId,
-    PersistenceEngine, PersistenceError, RefusedScore, ReplayPolicy, RunId, RunStatus,
-    RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader,
+    ActivationCommit, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId,
+    DurableEffectAdapter, DurableMessage, DurableStateWrite, EffectAdapterError,
+    EffectAdapterRegistry, EffectIntent, EffectOutcome, EffectReport, EffectSource, Judge,
+    LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine, PersistenceError,
+    RefusedScore, ReplayPolicy, RunId, RunStatus, RuntimeRecordV1, Score, ScoreRefusal,
+    ScoreSubject, StoreReader, NOT_AVAILABLE_ON_BRANCH,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -36,8 +37,8 @@ use crate::model::{
     VersionEntry,
 };
 use crate::replay::{
-    run_of, FollowReport, Outside, Recording, RecordingError, ReplayError, ReplayOptions,
-    ReplayReport, ReplayState,
+    run_of, FollowReport, Outside, RecordedResult, Recording, RecordingError, ReplayError,
+    ReplayOptions, ReplayReport, ReplayState,
 };
 use crate::structure::{
     Contract, Declared, NodeSpec, Structure, StructureError, DEFAULT_COMPONENT_VERSION,
@@ -467,6 +468,29 @@ impl Inner {
     }
 }
 
+/// How one effect is to be settled. See [`Shared::how_to_settle`].
+enum Settle {
+    /// Call the registered adapter. `None` if nothing is registered.
+    Call(Option<Arc<dyn DurableEffectAdapter>>),
+    /// Call the stand-in the host supplied.
+    StandIn(Option<Arc<dyn DurableEffectAdapter>>),
+    /// Use the result the recording has for this call. Call nothing.
+    Reuse(RecordedResult),
+    /// Call nothing, and tell the node the call is not available here.
+    NotAvailable,
+}
+
+impl Settle {
+    fn source(&self) -> EffectSource {
+        match self {
+            Self::Call(_) => EffectSource::Called,
+            Self::StandIn(_) => EffectSource::StandIn,
+            Self::Reuse(_) => EffectSource::Reused,
+            Self::NotAvailable => EffectSource::NotAvailable,
+        }
+    }
+}
+
 struct Job {
     node: NodeSpec,
     structure: Arc<Structure>,
@@ -781,13 +805,13 @@ impl Shared {
     fn spawn_effect(self: &Arc<Self>, intent: EffectIntent) {
         let shared = Arc::clone(self);
         self.effects.spawn(async move {
-            let recorded = tokio::task::block_in_place(|| {
+            let settle = tokio::task::block_in_place(|| {
                 let mut inner = shared.inner.lock();
                 // While a recording is being followed, wait for the
                 // place in it where this effect was dispatched.
                 loop {
                     if inner.shutdown {
-                        return false;
+                        return None;
                     }
                     if inner.may_dispatch(&intent) {
                         break;
@@ -797,55 +821,131 @@ impl Shared {
                 // A dispatch is a step. A stopped run takes none, and a
                 // run at its cap is stopped rather than take this one.
                 if inner.model.is_stopped(&intent.run_id) {
-                    return false;
+                    return None;
                 }
                 if inner.model.at_cap(&intent.run_id) {
                     let _ = shared.stop_run(&mut inner, &intent.run_id);
-                    return false;
+                    return None;
                 }
+                // How the effect will be settled is decided, and written
+                // down, before anything is called. On a branch that is a
+                // step like any other, whichever way it goes, so a replay
+                // stops at its cap where the recording did.
+                let settle = shared.how_to_settle(&inner, &intent);
                 shared
                     .commit(
                         &mut inner,
                         RuntimeRecordV1::EffectDispatched {
                             effect_id: intent.id.clone(),
                             dispatched_at_ms: unix_time_ms(),
-                            source: EffectSource::Called,
+                            source: settle.source(),
                         },
                     )
-                    .is_ok()
+                    .ok()
+                    .map(|_| settle)
             });
-            if !recorded {
+            let Some(settle) = settle else {
                 return;
-            }
-            let report = match shared.adapters.get(&intent.adapter) {
-                Some(adapter) => {
-                    adapter
-                        .execute(&intent.id, &intent.operation, &intent.input)
-                        .await
-                }
-                None => {
-                    EffectReport::err(EffectAdapterError::NotRegistered(intent.adapter.clone()))
+            };
+            let source = settle.source();
+            let (outcome, counters) = match settle {
+                Settle::Reuse(recorded) => (recorded.outcome, recorded.counters),
+                Settle::NotAvailable => (
+                    EffectOutcome::Failed {
+                        code: NOT_AVAILABLE_ON_BRANCH.into(),
+                        message: format!(
+                            "adapter `{}` may change the outside world, so it is not called on a branch",
+                            intent.adapter
+                        ),
+                    },
+                    BTreeMap::new(),
+                ),
+                Settle::Call(adapter) | Settle::StandIn(adapter) => {
+                    let report = match adapter {
+                        Some(adapter) => {
+                            adapter
+                                .execute(&intent.id, &intent.operation, &intent.input)
+                                .await
+                        }
+                        None => EffectReport::err(EffectAdapterError::NotRegistered(
+                            intent.adapter.clone(),
+                        )),
+                    };
+                    let outcome = match report.result {
+                        Ok(value) => EffectOutcome::Succeeded(value),
+                        Err(error) => EffectOutcome::Failed {
+                            code: "adapter_error".into(),
+                            message: error.to_string(),
+                        },
+                    };
+                    // Whatever the adapter counted, on success or failure.
+                    (outcome, report.counters)
                 }
             };
-            tokio::task::block_in_place(|| shared.complete_effect(&intent, report));
+            tokio::task::block_in_place(|| {
+                shared.complete_effect(&intent, outcome, counters, source);
+            });
         });
     }
 
-    fn complete_effect(&self, intent: &EffectIntent, report: EffectReport) {
-        let (outcome, message_type, payload) = match report.result {
-            Ok(value) => (
-                EffectOutcome::Succeeded(value.clone()),
-                intent.result_type.clone(),
-                value,
-            ),
-            Err(error) => (
-                EffectOutcome::Failed {
-                    code: "adapter_error".into(),
-                    message: error.to_string(),
-                },
+    /// How an effect is to be settled.
+    ///
+    /// Off a branch, the registered adapter is called. On a branch, in
+    /// this order: a call the recording completed reuses that result,
+    /// with nothing called; a stand-in is called if the host supplied one
+    /// for the adapter; the registered adapter is called if it says it is
+    /// safe on a branch; and otherwise the call is not made at all. That
+    /// last rule holds on any store that is a branch, however the kernel
+    /// on it was started.
+    fn how_to_settle(&self, inner: &Inner, intent: &EffectIntent) -> Settle {
+        let registered = self.adapters.get(&intent.adapter);
+        if !inner.model.is_branch() {
+            return Settle::Call(registered);
+        }
+        if let Some(replay) = &inner.replay {
+            let ordinal = inner
+                .model
+                .pending_effects()
+                .get(&intent.id)
+                .map_or(0, |pending| pending.ordinal);
+            if let Some(recorded) = replay.reusable(intent, ordinal) {
+                return Settle::Reuse(recorded);
+            }
+            if let Some(stand_in) = replay.stand_in(&intent.adapter) {
+                return Settle::StandIn(Some(stand_in));
+            }
+        }
+        match registered {
+            Some(adapter) if adapter.safe_on_branch() => Settle::Call(Some(adapter)),
+            Some(_) => Settle::NotAvailable,
+            // Nothing is registered, so nothing can be called: the node
+            // is told so, as it would be anywhere.
+            None => Settle::Call(None),
+        }
+    }
+
+    /// Record an effect's result and deliver it to the node that asked.
+    fn complete_effect(
+        &self,
+        intent: &EffectIntent,
+        outcome: EffectOutcome,
+        counters: BTreeMap<String, u64>,
+        source: EffectSource,
+    ) {
+        let (message_type, payload) = match &outcome {
+            EffectOutcome::Succeeded(value) => (intent.result_type.clone(), value.clone()),
+            // The node can tell "not available on a branch" from an
+            // adapter's own failure by the kind.
+            EffectOutcome::Failed { code, message } if code == NOT_AVAILABLE_ON_BRANCH => (
                 intent.error_type.clone(),
-                serde_json::json!({ "error": error.to_string() }),
+                serde_json::json!({ "error": message, "kind": code }),
             ),
+            EffectOutcome::Failed { message, .. } => (
+                intent.error_type.clone(),
+                serde_json::json!({ "error": message }),
+            ),
+            // Neither is a result. Recovery records these itself.
+            EffectOutcome::Indeterminate | EffectOutcome::Cancelled => return,
         };
         // The result travels on a system route: no edge, but the node must
         // still accept the type.
@@ -882,9 +982,8 @@ impl Shared {
                 outcome,
                 result_message: Some(message.clone()),
                 completed_at_ms: unix_time_ms(),
-                // Whatever the adapter counted, on success or failure.
-                counters: report.counters,
-                source: EffectSource::Called,
+                counters,
+                source,
             },
         );
         if completed.is_ok() {
@@ -1651,8 +1750,16 @@ impl Shared {
             // again, whatever its replay rule. Whether it happened is not
             // known.
             let run_stopped = inner.model.is_stopped(&effect.intent.run_id);
+            // A dispatch that reused a result, or held the call back,
+            // called nothing, so settling it again risks nothing.
+            let may_have_been_called = effect.dispatched
+                && !matches!(
+                    effect.source,
+                    Some(EffectSource::Reused | EffectSource::NotAvailable)
+                );
             if run_stopped
-                || (effect.dispatched && effect.intent.replay_policy == ReplayPolicy::NonReplayable)
+                || (may_have_been_called
+                    && effect.intent.replay_policy == ReplayPolicy::NonReplayable)
             {
                 self.commit(
                     &mut inner,
