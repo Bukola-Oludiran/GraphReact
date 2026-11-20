@@ -10,10 +10,12 @@ use graphreact_kernel::{
     ActivationCtx, Branch, BranchPlan, Changeset, Components, Contract, EdgeSpec, EffectRequest,
     HandlerError, Incoming, Kernel, KernelConfig, Structure, Submission, FLOW,
 };
-use graphreact_persistence::{EffectAdapterRegistry, RunId, RunStatus, RuntimeRecordV1};
+use graphreact_persistence::{
+    DeadLetterCause, EffectAdapterRegistry, MessageId, RunId, RunStatus, RuntimeRecordV1,
+};
 use serde_json::{json, Value};
 use support::{
-    desk_registry, eventually, noted, office, office_floor, AnswerOnDrop, Desk, PATIENCE,
+    copy_dir, desk_registry, eventually, noted, office, office_floor, AnswerOnDrop, Desk, PATIENCE,
 };
 
 /// An office whose reviewer has one seat and room for one to wait, and
@@ -376,4 +378,168 @@ fn a_recorded_notice_is_sent_again_and_the_clock_raises_none_while_following() {
     assert!(branch.followed().unwrap().reproduced());
     assert_eq!(noticed_records(&branch).len(), 0);
     assert_eq!(notices(&branch), Vec::<Value>::new());
+}
+
+#[test]
+fn time_with_no_process_running_does_not_count_toward_how_long_a_queue_has_been_full() {
+    let dir = tempfile::tempdir().unwrap();
+    let (root, crashed_root) = (dir.path().join("first"), dir.path().join("crashed"));
+    let (kernel, desk, _guard) = start_at(&root, (1, 100));
+    // The lead is to be told when the reviewer's queue has been full
+    // for 600 ms.
+    watch(&kernel, 600);
+    draft(&kernel, "d1");
+    draft(&kernel, "d2");
+    assert!(desk.wait_asked("d1"));
+    // The reviewer is full, and that is being timed.
+    let mut since_ms = None;
+    assert!(eventually(|| {
+        kernel.wait_until(Duration::ZERO, |model| {
+            since_ms = model.full_since("reviewer").map(|since| since.since_ms);
+            true
+        });
+        since_ms.is_some()
+    }));
+    let since_ms = since_ms.unwrap();
+
+    // The crash: the store as it is on disk at this moment. Then down
+    // for longer than the whole 600 ms.
+    copy_dir(&root, &crashed_root);
+    std::thread::sleep(Duration::from_millis(800));
+    let second_desk = Desk::default();
+    let recovered = Kernel::recover(
+        &KernelConfig::new(&crashed_root),
+        office(),
+        desk_registry(&second_desk),
+    )
+    .unwrap();
+    let _second_guard = AnswerOnDrop(second_desk.clone());
+
+    // The restart is in the log, with how long the store was down. No
+    // send was waiting: a watched queue being full is reason enough.
+    let resumed: Vec<(u64, u64)> = recovered
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::Resumed {
+                stopped_at_ms,
+                resumed_at_ms,
+            } => Some((stopped_at_ms, resumed_at_ms)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(resumed.len(), 1);
+    let down_ms = resumed[0].1 - resumed[0].0;
+    assert!(down_ms >= 800, "{resumed:?}");
+
+    // The reviewer's call is made again and not answered, so its queue
+    // stays full, and in the end the lead is told.
+    assert!(second_desk.wait_asked("d1"));
+    assert!(eventually(|| notices(&recovered).len() == 1));
+    let (message, queue, full_for_ms) = noticed_records(&recovered).remove(0);
+    assert_eq!(queue, "reviewer");
+    // By the clock, the queue had been full for the 600 ms and for all
+    // the time down as well before the lead was told. Had time down
+    // counted, the lead would have been told the moment the store was
+    // opened again.
+    let by_the_clock = message.created_at_ms - since_ms;
+    assert!(
+        by_the_clock >= 600 + down_ms,
+        "told {by_the_clock} ms after the queue filled, having been down {down_ms} ms"
+    );
+    // And the notice says how long the queue was full with a process
+    // running, which leaves the time down out.
+    assert!(full_for_ms >= 600);
+    assert!(
+        full_for_ms + down_ms <= by_the_clock,
+        "said {full_for_ms} ms, down {down_ms} ms, {by_the_clock} ms by the clock"
+    );
+}
+
+#[test]
+fn a_recorded_notice_for_a_node_that_is_full_on_the_branch_is_recorded_and_dead_lettered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+
+    // The recording. The lead's one seat is taken when the notice
+    // comes, and the notice waits in the lead's queue for it.
+    let (parent, desk, _guard) = start_at(&parent_root, (1, 100));
+    let mut runs = vec![watch(&parent, 60)];
+    runs.push(
+        parent
+            .send("lead", "busy", json!({ "name": "lead-busy" }))
+            .unwrap(),
+    );
+    assert!(desk.wait_asked("lead-busy"));
+    runs.push(draft(&parent, "d1"));
+    runs.push(draft(&parent, "d2"));
+    assert!(desk.wait_asked("d1"));
+    assert!(eventually(|| noticed_records(&parent).len() == 1));
+    let notice = noticed_records(&parent).remove(0).0;
+    assert_eq!(
+        notices(&parent),
+        Vec::<Value>::new(),
+        "written, and waiting for the lead's seat"
+    );
+    desk.answer("lead-busy");
+    assert!(eventually(|| notices(&parent).len() == 1));
+    desk.answer_everyone();
+    assert!(parent.wait_idle(PATIENCE));
+    parent.shutdown();
+    runs.push(notice.run_id.clone());
+
+    // On the branch the lead has no room for anything to wait.
+    let plan_for = BranchPlan::new("no room at the lead", runs.clone())
+        .with_changeset(Changeset::new().set_queue_limit("lead", 0));
+    Branch::create(&parent_root, &branch_root, &plan_for).unwrap();
+    let branch_desk = Desk::default();
+    branch_desk.answer_everyone();
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        office(),
+        desk_registry(&branch_desk),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    branch.replay().unwrap();
+    assert!(branch.wait_idle(PATIENCE));
+
+    // The notice is sent again in its turn, the same message as was
+    // recorded. Here it finds the lead full: its seat taken, and no
+    // room to wait. A replay records it all the same and then
+    // dead-letters it, so that its run is seen, and seen to have failed.
+    let again = noticed_records(&branch);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].0.id, notice.id);
+    let dead: Vec<(MessageId, DeadLetterCause)> = branch
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::MessageDeadLettered {
+                message_id, cause, ..
+            } => Some((message_id, cause)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dead, [(notice.id.clone(), DeadLetterCause::Full)]);
+    assert_eq!(branch.run_status(&notice.run_id), Some(RunStatus::Failed));
+    // The lead was never told.
+    assert_eq!(notices(&branch), Vec::<Value>::new());
+    // The replay stopped following there, and says so.
+    let followed = branch.followed().unwrap();
+    assert!(!followed.reproduced());
+    assert!(matches!(
+        followed.difference.unwrap().found,
+        Some(RuntimeRecordV1::MessageDeadLettered {
+            cause: DeadLetterCause::Full,
+            ..
+        })
+    ));
+    // The other runs ended as they did in the recording.
+    for run in &runs[..4] {
+        assert_eq!(branch.run_status(run), Some(RunStatus::Succeeded));
+    }
 }
