@@ -295,7 +295,7 @@ Changed, and built:
 
 ## Judging and replay
 
-Decided on 19 November and built on branch `kernel/slice-3`, which continues from `kernel/slice-2`. This section keeps the design as it was given, the rulings made before building, and the points settled while building that have not been ruled on. How the kernel behaves as built is under "How the kernel behaves", from "Components and versions" on. All eight steps are built and all eight acceptance tests pass, in `tests/acceptance_slice3.rs`.
+Decided on 19 November and built on branch `kernel/slice-3`, which continues from `kernel/slice-2`. This section keeps the design as it was given, the rulings made before building, and the rulings on what was settled while building. How the kernel behaves as built is under "How the kernel behaves", from "Components and versions" on. All eight steps are built and all eight acceptance tests pass, in `tests/acceptance_slice3.rs`.
 
 ### Judge
 
@@ -378,22 +378,32 @@ Two things Bukola asked to have stated:
 - **What bounds the wait in point 12.** A run that keeps taking steps ends at its cap, and a reused call returns at once. What can hold a run open without a step is a real call, or a stand-in, that never returns, and nothing stops such a call. So a bound is added: a replay waits a set time, recorded in the origin's settings, for the runs it is waiting on. When that passes it sends nothing further and returns an error that names them. The branch is left as it is, and the chosen runs that were never sent have no record in it.
 - **The limit from point 5, plainly:** a change the host made during a recorded run is not replayed. Changes that nodes asked for are.
 
-### Settled while building, not ruled on
+### Rulings on what was settled while building
 
-These came up after the rulings, while building. Each was settled the narrowest way that kept to the design, and the build went on without asking. They are listed so they can be ruled on; none is decided.
+Twelve points came up after the first rulings, while building, and were settled without asking. Bukola ruled on them afterwards: ten stand as built, and two were changed.
 
-1. **An outside message for a node the change removed.** A replay still records the message and then dead-letters it, so the run is seen to have failed on the branch. The alternative is to refuse the branch.
-2. **The bound on waiting.** It is five minutes unless the branch plan says otherwise, it applies to each wait and not to the replay as a whole, and when it passes the kernel also stops following.
-3. **Reuse is per run.** A call matches a recorded call of the same run only, read from "a call completed in the recorded run". The same call in another chosen run is another call.
-4. **Opening a branch whose replay was interrupted.** It does not follow, since there is no beginning to follow from. It sends the outside messages not yet sent and lets the scheduler run.
-5. **Which of the original's runs are compared.** The ones the given branches chose from it, so that like is compared with like, or all of them if no given branch was taken from it.
-6. **A label used for two different changes** is one group, which lists both changeset digests. It is not an error.
-7. **The host's score is refused from inside a handler,** as the change door is, and with the same gap: a handler that starts its own thread is not caught.
+Stand as built:
+
+1. **An outside message for a node the change removed** is still recorded on a replay and then dead-lettered, so the run is seen to have failed on the branch.
+2. **The bound on waiting** is five minutes unless the branch plan says otherwise. It applies to each wait, not to the replay as a whole, and when it passes the kernel also stops following.
+3. **Reuse is per run.** A call matches a recorded call of the same run only.
+5. **The original's runs that are compared** are the ones the given branches chose from it, or all of them if no given branch was taken from it.
+7. **The host's score is refused from inside a handler,** as the change door is, and with the same gap.
 8. **A score with no measure, or a number that is not finite,** is an error to the caller and is not recorded.
-9. **The dispatch record says how the effect is about to be settled,** as well as the completion. A crash between the two can then tell a call that may have been made from one that never was.
-10. **`Components::with` registers at version `1`, not a judge.** Markup cannot name a version, so a component registered at several versions cannot be used from markup.
-11. **What test 8 sets aside.** As well as the version number, how much was reused differs by construction: the second branch can reuse a result the first branch had to obtain.
-12. **A stand-in does not remove the need for a registered adapter.** A node cannot ask for an effect at all unless something is registered under the adapter's name.
+9. **The dispatch record says how the effect is about to be settled,** as well as the completion.
+10. **`Components::with` registers at version `1`, not a judge.** Markup cannot name a version.
+11. **Test 8 sets aside how much was reused,** as well as the version number.
+12. **A stand-in does not remove the need for a registered adapter.**
+
+Changed:
+
+4. **A replay that was interrupted.** The behaviour stands: a branch opened again part-way through its replay does not follow, sends the outside messages not yet sent and lets the scheduler run. But the interruption is recorded, and the comparison flags any such branch.
+6. **A label used for two different changes** is two groups. The comparison groups by label and changeset digest together.
+
+Added with these rulings:
+
+- The comparison shows, per group, how many calls ran fresh and how many were reused. It warns when every repeat in a group was fully reused, since the group's range then says nothing about variance.
+- A test for a crash between a reused dispatch and its result on a branch.
 
 ## Consent, against `graphreact-core`
 
