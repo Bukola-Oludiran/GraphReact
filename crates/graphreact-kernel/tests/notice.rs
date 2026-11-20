@@ -457,13 +457,29 @@ fn time_with_no_process_running_does_not_count_toward_how_long_a_queue_has_been_
     );
 }
 
+fn dead_letters_of(kernel: &Kernel) -> Vec<(MessageId, DeadLetterCause)> {
+    kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::MessageDeadLettered {
+                message_id, cause, ..
+            } => Some((message_id, cause)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
-fn a_recorded_notice_for_a_node_that_is_full_on_the_branch_is_recorded_and_dead_lettered() {
+fn a_recorded_notice_for_a_node_that_is_full_on_the_branch_is_dead_lettered_and_does_not_count() {
     let dir = tempfile::tempdir().unwrap();
     let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
 
     // The recording. The lead's one seat is taken when the notice
-    // comes, and the notice waits in the lead's queue for it.
+    // comes, and the notice waits in the lead's queue for it. Nothing
+    // at the desk is answered: the recording ends with the lead's call,
+    // the reviewer's call and the notice all still out.
     let (parent, desk, _guard) = start_at(&parent_root, (1, 100));
     let mut runs = vec![watch(&parent, 60)];
     runs.push(
@@ -482,51 +498,48 @@ fn a_recorded_notice_for_a_node_that_is_full_on_the_branch_is_recorded_and_dead_
         Vec::<Value>::new(),
         "written, and waiting for the lead's seat"
     );
-    desk.answer("lead-busy");
-    assert!(eventually(|| notices(&parent).len() == 1));
-    desk.answer_everyone();
-    assert!(parent.wait_idle(PATIENCE));
     parent.shutdown();
     runs.push(notice.run_id.clone());
 
-    // On the branch the lead has no room for anything to wait.
+    // On the branch the lead has no room for anything to wait. The
+    // recording has no answer for either call, so both are made here,
+    // at a stand-in desk the test sits behind.
     let plan_for = BranchPlan::new("no room at the lead", runs.clone())
         .with_changeset(Changeset::new().set_queue_limit("lead", 0));
     Branch::create(&parent_root, &branch_root, &plan_for).unwrap();
     let branch_desk = Desk::default();
-    branch_desk.answer_everyone();
-    let branch = Branch::open(
-        &KernelConfig::new(&branch_root),
-        &parent_root,
-        office(),
-        desk_registry(&branch_desk),
-        EffectAdapterRegistry::default(),
-    )
-    .unwrap();
-    branch.replay().unwrap();
-    assert!(branch.wait_idle(PATIENCE));
+    let branch = std::sync::Arc::new(
+        Branch::open(
+            &KernelConfig::new(&branch_root),
+            &parent_root,
+            office(),
+            desk_registry(&Desk::default()),
+            desk_registry(&branch_desk),
+        )
+        .unwrap(),
+    );
+    let _branch_guard = AnswerOnDrop(branch_desk.clone());
+    // The replay waits for its runs, so it is run aside.
+    let replaying = {
+        let branch = std::sync::Arc::clone(&branch);
+        std::thread::spawn(move || branch.replay().is_ok())
+    };
+    assert!(branch_desk.wait_asked("lead-busy"));
+    assert!(branch_desk.wait_asked("d1"));
 
     // The notice is sent again in its turn, the same message as was
     // recorded. Here it finds the lead full: its seat taken, and no
     // room to wait. A replay records it all the same and then
     // dead-letters it, so that its run is seen, and seen to have failed.
+    assert!(eventually(|| dead_letters_of(&branch).len() == 1));
     let again = noticed_records(&branch);
     assert_eq!(again.len(), 1);
     assert_eq!(again[0].0.id, notice.id);
-    let dead: Vec<(MessageId, DeadLetterCause)> = branch
-        .log()
-        .unwrap()
-        .into_iter()
-        .filter_map(|record| match record {
-            RuntimeRecordV1::MessageDeadLettered {
-                message_id, cause, ..
-            } => Some((message_id, cause)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(dead, [(notice.id.clone(), DeadLetterCause::Full)]);
+    assert_eq!(
+        dead_letters_of(&branch),
+        [(notice.id.clone(), DeadLetterCause::Full)]
+    );
     assert_eq!(branch.run_status(&notice.run_id), Some(RunStatus::Failed));
-    // The lead was never told.
     assert_eq!(notices(&branch), Vec::<Value>::new());
     // The replay stopped following there, and says so.
     let followed = branch.followed().unwrap();
@@ -538,8 +551,76 @@ fn a_recorded_notice_for_a_node_that_is_full_on_the_branch_is_recorded_and_dead_
             ..
         })
     ));
-    // The other runs ended as they did in the recording.
+
+    // That notice does not count as the one for this spell of fullness:
+    // the lead was never able to take it. The lead is still full, so
+    // nothing more comes yet, though the reviewer's queue has been full
+    // far longer than the 60 ms the lead set.
+    std::thread::sleep(Duration::from_millis(250));
+    assert_eq!(noticed_records(&branch).len(), 1);
+
+    // The lead gets room. The reviewer's queue is still full, so now
+    // the lead is told, by a notice of the clock's own: a new message,
+    // in a run the recording does not have.
+    branch_desk.answer("lead-busy");
+    assert!(eventually(|| notices(&branch).len() == 1));
+    let raised = noticed_records(&branch);
+    assert_eq!(raised.len(), 2);
+    let (message, queue, full_for_ms) = &raised[1];
+    assert_ne!(message.id, notice.id);
+    assert!(!runs.contains(&message.run_id));
+    assert_eq!(queue, "reviewer");
+    assert!(*full_for_ms >= 250, "full for {full_for_ms} ms");
+    assert_eq!(notices(&branch)[0]["queue"], "reviewer");
+    // One for the spell: no third comes.
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(noticed_records(&branch).len(), 2);
+
+    // The rest of the replay ends as it should.
+    branch_desk.answer_everyone();
+    assert!(replaying.join().unwrap(), "the replay came to its end");
+    assert!(branch.wait_idle(PATIENCE));
     for run in &runs[..4] {
         assert_eq!(branch.run_status(run), Some(RunStatus::Succeeded));
     }
+    assert_eq!(
+        branch.run_status(&message.run_id),
+        Some(RunStatus::Succeeded)
+    );
+    assert_eq!(dead_letters_of(&branch).len(), 1);
+}
+
+#[test]
+fn a_notice_whose_handler_failed_still_counts_as_the_notice_for_its_spell() {
+    let (_dir, kernel, desk, _guard) = start((1, 100));
+    // This lead fails on every notice it is given.
+    let asking = kernel
+        .send(
+            "lead",
+            "watch",
+            json!({ "queue": "reviewer", "after_ms": 60, "fail": true }),
+        )
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&asking) == Some(RunStatus::Succeeded)
+    }));
+    draft(&kernel, "d1");
+    draft(&kernel, "d2");
+    assert!(desk.wait_asked("d1"));
+
+    // The lead is told, its handler fails, and the notice is a dead
+    // letter.
+    assert!(eventually(|| dead_letters_of(&kernel).len() == 1));
+    let notice = noticed_records(&kernel).remove(0).0;
+    assert_eq!(
+        dead_letters_of(&kernel),
+        [(notice.id.clone(), DeadLetterCause::HandlerFailed)]
+    );
+    // The lead was handed that notice, so it is the one for this spell.
+    // Were it not to count, another would be raised at once and fail
+    // the same way, and so on for as long as the queue stayed full.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(noticed_records(&kernel).len(), 1);
+    assert_eq!(dead_letters_of(&kernel).len(), 1);
+    assert_eq!(notices(&kernel), Vec::<Value>::new());
 }

@@ -866,6 +866,9 @@ pub fn office() -> Components {
                     if message.payload["grow"] == true {
                         ctx.set_state("grow", json!(true));
                     }
+                    if message.payload["fail"] == true {
+                        ctx.set_state("fail", json!(true));
+                    }
                 }
                 "stop" => ctx.stop_telling_me("reviewer"),
                 // Keeps the lead's one seat taken until the desk answers.
@@ -880,6 +883,10 @@ pub fn office() -> Components {
                     })?;
                 }
                 "queue.full" => {
+                    // A lead that was told to fails on every notice.
+                    if ctx.state("fail") == Some(&json!(true)) {
+                        return Err(String::from("the lead will not hear of it").into());
+                    }
                     note(ctx, "notices", message.payload.clone());
                     // Told its reviewer is full, a lead that was asked
                     // to grow pays for a second one.

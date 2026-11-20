@@ -926,9 +926,9 @@ impl Model {
             } => {
                 self.run_mut(&message.run_id).cap = *step_cap;
                 self.arrive(message, None, &mut applied);
-                self.flow
-                    .noticed
-                    .insert((message.to.clone(), queue.clone()));
+                let ask = (message.to.clone(), queue.clone());
+                self.flow.noticed.insert(ask.clone());
+                self.flow.notice_of.insert(message.id.clone(), ask);
             }
             RuntimeRecordV1::MessageEnqueued(message) => self.arrive(message, None, &mut applied),
             RuntimeRecordV1::RunStopped {
@@ -1266,12 +1266,25 @@ impl Model {
                 cause,
                 ..
             } => {
+                let notice_of = self.flow.notice_of.get(message_id).cloned();
                 self.dead_letter(message_id, reason, &mut applied)?;
                 if *cause == DeadLetterCause::HandlerFailed {
                     self.meters
                         .entry(node_id.clone())
                         .or_default()
                         .failed_activations += 1;
+                }
+                // A notice that found its node full was never the node's
+                // to take. It does not count as the notice for this
+                // spell of fullness: the node is still to be told, when
+                // it has room, if the queue is still full then. A notice
+                // the node was handed counts whatever became of it. Were
+                // one whose handler failed not to count, another would
+                // be raised at once and fail the same way, for ever.
+                if *cause == DeadLetterCause::Full {
+                    if let Some(ask) = notice_of {
+                        self.flow.noticed.remove(&ask);
+                    }
                 }
             }
             RuntimeRecordV1::StructureChanged(change) => {

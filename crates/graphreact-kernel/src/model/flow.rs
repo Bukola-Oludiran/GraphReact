@@ -209,6 +209,9 @@ pub(super) struct Flow {
     pub full_since: BTreeMap<String, FullSince>,
     /// Asks already answered for the present spell of fullness.
     pub noticed: BTreeSet<(String, String)>,
+    /// Each notice not yet handled, with the ask it answers: the node
+    /// that asked, and the node whose queue it is.
+    pub notice_of: HashMap<MessageId, (String, String)>,
     pub timed_out: HashMap<EffectId, TimedOut>,
     /// The stamp of the latest record applied.
     pub now_ms: u64,
@@ -697,6 +700,7 @@ impl Model {
     pub(super) fn remove_message(&mut self, id: &MessageId) -> Result<Removed, ModelError> {
         let unknown = || ModelError::UnknownMessage(id.clone());
         self.orphan_mail.remove(id);
+        self.flow.notice_of.remove(id);
         let version = self.version();
         if let Some(span) = self.message_spans.get_mut(id) {
             span.last = Some(version);
