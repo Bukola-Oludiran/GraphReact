@@ -172,10 +172,7 @@ fn acceptance_worker() {
         )
         .unwrap();
     assert!(support::eventually(|| calls(&root).len() == 3));
-    assert_eq!(
-        kernel.run_status(&run_three),
-        Some(RunStatus::WaitingEffect)
-    );
+    assert_eq!(kernel.run_status(&run_three), Some(RunStatus::Waiting));
 
     let ready = json!({
         "version": kernel.version(),

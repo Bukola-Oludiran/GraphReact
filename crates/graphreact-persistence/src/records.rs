@@ -15,7 +15,13 @@ use crate::{
 /// `EffectCompleted` and `MessageDeadLettered`, the records `ChangeRefused`,
 /// `RunStopped` and `RunStarted`, and `RunStatus::StoppedAtCap`. Existing
 /// records changed encoding each time, so older logs are refused on open.
-pub const FORMAT_VERSION: u16 = 3;
+/// Version 4 added, in one step, what judging and replay need: scores and
+/// refused scores on `ActivationCommit`, the records `ScoreRecorded` and
+/// `BranchStarted`, how an effect was settled on `EffectDispatched` and
+/// `EffectCompleted`, `RunStatus::Dropped`, and a refusal kind for a judge
+/// that asks for a structural change. It also renamed
+/// `RunStatus::Waiting` to `Waiting`.
+pub const FORMAT_VERSION: u16 = 4;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -168,7 +174,9 @@ mod bundle_tests {
 pub enum RunStatus {
     Queued,
     Running,
-    WaitingEffect,
+    /// Nothing of the run is in a mailbox, and something it asked for is
+    /// not settled: an effect, or a change request.
+    Waiting,
     Cancelling,
     Succeeded,
     Failed,
@@ -176,6 +184,9 @@ pub enum RunStatus {
     Indeterminate,
     /// The run reached its cap on steps and was stopped.
     StoppedAtCap,
+    /// The run was unfinished at the point a branch was taken, and was
+    /// left behind on the branch. It goes on in the parent store.
+    Dropped,
 }
 
 impl RunStatus {
@@ -188,6 +199,7 @@ impl RunStatus {
                 | Self::Cancelled
                 | Self::Indeterminate
                 | Self::StoppedAtCap
+                | Self::Dropped
         )
     }
 }
@@ -323,6 +335,112 @@ pub struct EdgeResponse {
     pub accept: bool,
 }
 
+/// What a score is about.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreSubject {
+    Run(RunId),
+    Message(MessageId),
+}
+
+impl std::fmt::Display for ScoreSubject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Run(id) => write!(f, "run {id}"),
+            Self::Message(id) => write!(f, "message {id}"),
+        }
+    }
+}
+
+/// Who gave a score: a judge node, with the component and version it ran,
+/// or the host under a label of its choosing.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Judge {
+    Node {
+        node_id: String,
+        component: String,
+        version: String,
+    },
+    Host {
+        label: String,
+    },
+}
+
+/// One named measure in a score.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Measure {
+    Number(f64),
+    YesNo(bool),
+}
+
+impl Measure {
+    /// The measure as a number. Yes is one and no is nought, so the
+    /// average of a yes/no measure is the share that said yes.
+    #[must_use]
+    pub fn as_number(self) -> f64 {
+        match self {
+            Self::Number(value) => value,
+            Self::YesNo(true) => 1.0,
+            Self::YesNo(false) => 0.0,
+        }
+    }
+}
+
+/// A judge's verdict on a run or on one message.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Score {
+    pub subject: ScoreSubject,
+    pub judge: Judge,
+    pub measures: BTreeMap<String, Measure>,
+    /// Every structure digest the subject ran under, in order. Filled in
+    /// by the runtime, never by the judge.
+    pub digests: Vec<DeploymentDigest>,
+    pub scored_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScoreRefusal {
+    /// The node that tried to score is not a judge.
+    NotAJudge,
+    /// The store knows no such run or message.
+    UnknownSubject,
+}
+
+/// A score that was not accepted. Recorded in the activation that tried.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RefusedScore {
+    pub subject: ScoreSubject,
+    pub measures: BTreeMap<String, Measure>,
+    pub kind: ScoreRefusal,
+    pub reason: String,
+}
+
+/// How an effect a node asked for was settled.
+///
+/// Off a branch every effect is `Called`. On a branch a call may instead
+/// reuse the result of the same call in the recorded run, go to a stand-in
+/// the host supplied, or not be made at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffectSource {
+    /// The adapter was called.
+    Called,
+    /// The result of the same call in the recorded run was used. Nothing
+    /// was called.
+    Reused,
+    /// A stand-in the host supplied for the adapter was called.
+    StandIn,
+    /// The call would change the outside world, so it was not made.
+    NotAvailable,
+}
+
+/// The `code` of a failed outcome that stands for "not available on a
+/// branch". The same word is the `kind` in the message the node receives.
+pub const NOT_AVAILABLE_ON_BRANCH: &str = "not_available_on_branch";
+
 /// One activation: one input message and everything it caused.
 ///
 /// The messages in `emitted_messages` are durable, and will be delivered,
@@ -344,6 +462,11 @@ pub struct ActivationCommit {
     pub change_requests: Vec<ChangeRequest>,
     /// Answers to edge proposals. Always empty until the handshake exists.
     pub edge_responses: Vec<EdgeResponse>,
+    /// Scores the node gave. Only a judge's are accepted.
+    pub scores: Vec<Score>,
+    /// Scores that were refused: the node is not a judge, or the store
+    /// does not know the subject.
+    pub refused_scores: Vec<RefusedScore>,
 }
 
 /// The node request that led to a structural change or a refusal.
@@ -423,8 +546,10 @@ pub enum RefusalKind {
     /// The node that asked no longer exists.
     RequesterGone,
     /// Something the request touches was changed after the node asked.
-    /// Appended last, so the encoding of the kinds before it is unchanged.
     Stale,
+    /// The node that asked is a judge. A judge may not ask for structural
+    /// changes.
+    JudgeMayNotAsk,
 }
 
 /// Why a message will not be delivered.
@@ -475,6 +600,53 @@ pub struct StructureChange {
     pub outcome_message: Option<DurableMessage>,
 }
 
+/// The settings a branch was made with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BranchSettings {
+    /// Whether a call identical to one completed in the recorded run
+    /// reuses that result.
+    pub reuse: bool,
+    /// Whether the replay follows the order of the recorded run until it
+    /// first differs from it.
+    pub follow: bool,
+    /// How long the replay waits for the runs it is waiting on before it
+    /// gives up and sends nothing further.
+    pub wait_ms: u64,
+}
+
+/// Where a branch came from. Written once, as the first record after the
+/// records copied from the parent.
+///
+/// Everything unfinished at the branch point is dropped by this record,
+/// by id, so that dropping it and becoming a branch are one step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BranchOrigin {
+    /// The store this was branched from.
+    pub parent: DeploymentId,
+    /// How many of the parent's records the branch holds. The parent's
+    /// record at this position is the first one not copied: the start of
+    /// the earliest chosen run.
+    pub position: u64,
+    /// SHA-256 of those records as the parent's log holds them.
+    pub prefix_sha256: [u8; 32],
+    /// The change under test, as JSON operations. Applied through the
+    /// change door with host authority before any message is sent.
+    #[serde(with = "json_value")]
+    pub changeset: serde_json::Value,
+    /// Digest of the changeset: the same change has the same digest.
+    pub changeset_digest: DeploymentDigest,
+    /// What the caller calls this test. Repeats with the same label are
+    /// compared as one group.
+    pub label: String,
+    pub settings: BranchSettings,
+    /// The runs to replay, in the order their outside messages arrived.
+    pub chosen: Vec<RunId>,
+    pub dropped_messages: Vec<MessageId>,
+    pub dropped_effects: Vec<EffectId>,
+    pub dropped_requests: Vec<ChangeRequestId>,
+    pub created_at_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RuntimeRecordV1 {
     RunCreated {
@@ -495,6 +667,10 @@ pub enum RuntimeRecordV1 {
     EffectDispatched {
         effect_id: EffectId,
         dispatched_at_ms: u64,
+        /// How the effect is about to be settled. Written before
+        /// anything is called, so `Called` and `StandIn` mean a call may
+        /// have been made, and the other two mean none was.
+        source: EffectSource,
     },
     EffectCompleted {
         effect_id: EffectId,
@@ -504,8 +680,11 @@ pub enum RuntimeRecordV1 {
         result_message: Option<DurableMessage>,
         completed_at_ms: u64,
         /// Named counts the adapter reported, tokens for example. Stored,
-        /// not interpreted.
+        /// not interpreted. For a reused result, the counts of the call
+        /// it was reused from.
         counters: BTreeMap<String, u64>,
+        /// How the effect was settled.
+        source: EffectSource,
     },
     TimerFired {
         timer_id: TimerId,
@@ -575,6 +754,11 @@ pub enum RuntimeRecordV1 {
         message: DurableMessage,
         step_cap: u64,
     },
+    /// A score the host gave. A judge node's scores are in the
+    /// `ActivationCommit` of the activation that gave them.
+    ScoreRecorded(Score),
+    /// This store is a branch of another. See [`BranchOrigin`].
+    BranchStarted(Box<BranchOrigin>),
 }
 
 impl RuntimeRecordV1 {
@@ -583,6 +767,12 @@ impl RuntimeRecordV1 {
     #[must_use]
     pub fn structure_changed(change: StructureChange) -> Self {
         Self::StructureChanged(Box::new(change))
+    }
+
+    /// The record that makes a store a branch.
+    #[must_use]
+    pub fn branch_started(origin: BranchOrigin) -> Self {
+        Self::BranchStarted(Box::new(origin))
     }
 }
 
@@ -605,4 +795,141 @@ pub struct RuntimeSnapshotV1 {
     pub artifacts: Vec<ArtifactMetadata>,
     #[serde(with = "json_value")]
     pub runs: serde_json::Value,
+}
+
+#[cfg(test)]
+mod format_4_tests {
+    use super::*;
+    use crate::{decode_local_frame, decode_runtime_record, encode_local_frame, PersistenceError};
+
+    fn round_trip(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
+        let bytes = postcard::to_stdvec(record).unwrap();
+        decode_runtime_record(&bytes).unwrap()
+    }
+
+    fn score(judge: Judge) -> Score {
+        Score {
+            subject: ScoreSubject::Run(RunId::new()),
+            judge,
+            measures: BTreeMap::from([
+                ("quality".to_owned(), Measure::Number(0.75)),
+                ("shipped".to_owned(), Measure::YesNo(true)),
+            ]),
+            digests: vec![DeploymentDigest::of(b"one"), DeploymentDigest::of(b"two")],
+            scored_at_ms: 7,
+        }
+    }
+
+    #[test]
+    fn the_records_judging_and_replay_add_survive_the_log_encoding() {
+        let host = RuntimeRecordV1::ScoreRecorded(score(Judge::Host {
+            label: "by hand".into(),
+        }));
+        assert_eq!(round_trip(&host), host);
+
+        let origin = RuntimeRecordV1::branch_started(BranchOrigin {
+            parent: DeploymentId::new(),
+            position: 12,
+            prefix_sha256: [9; 32],
+            changeset: serde_json::json!([{"remove_node": {"id": "a"}}]),
+            changeset_digest: DeploymentDigest::of(b"change"),
+            label: "with a reviewer".into(),
+            settings: BranchSettings {
+                reuse: true,
+                follow: true,
+                wait_ms: 30_000,
+            },
+            chosen: vec![RunId::new(), RunId::new()],
+            dropped_messages: vec![MessageId::new()],
+            dropped_effects: vec![EffectId::new()],
+            dropped_requests: vec![ChangeRequestId::new()],
+            created_at_ms: 3,
+        });
+        assert_eq!(round_trip(&origin), origin);
+
+        for source in [
+            EffectSource::Called,
+            EffectSource::Reused,
+            EffectSource::StandIn,
+            EffectSource::NotAvailable,
+        ] {
+            let dispatched = RuntimeRecordV1::EffectDispatched {
+                effect_id: EffectId::new(),
+                dispatched_at_ms: 1,
+                source,
+            };
+            assert_eq!(round_trip(&dispatched), dispatched);
+            let completed = RuntimeRecordV1::EffectCompleted {
+                effect_id: EffectId::new(),
+                outcome: EffectOutcome::Failed {
+                    code: NOT_AVAILABLE_ON_BRANCH.into(),
+                    message: "not available on a branch".into(),
+                },
+                result_message: None,
+                completed_at_ms: 2,
+                counters: BTreeMap::from([("tokens".to_owned(), 40)]),
+                source,
+            };
+            assert_eq!(round_trip(&completed), completed);
+        }
+
+        let commit = RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+            run_id: RunId::new(),
+            attempt_id: AttemptId::new(),
+            input_message_id: MessageId::new(),
+            state_writes: Vec::new(),
+            emitted_messages: Vec::new(),
+            timers_scheduled: Vec::new(),
+            timers_cancelled: Vec::new(),
+            effect_intents: Vec::new(),
+            artifacts: Vec::new(),
+            resulting_status: RunStatus::Waiting,
+            blocked_emits: Vec::new(),
+            change_requests: Vec::new(),
+            edge_responses: Vec::new(),
+            scores: vec![score(Judge::Node {
+                node_id: "judge".into(),
+                component: "Judge".into(),
+                version: "2".into(),
+            })],
+            refused_scores: vec![RefusedScore {
+                subject: ScoreSubject::Message(MessageId::new()),
+                measures: BTreeMap::from([("quality".to_owned(), Measure::Number(1.0))]),
+                kind: ScoreRefusal::NotAJudge,
+                reason: "node `builder` is not a judge".into(),
+            }],
+        });
+        assert_eq!(round_trip(&commit), commit);
+    }
+
+    #[test]
+    fn a_dropped_run_has_ended_and_a_waiting_one_has_not() {
+        assert!(RunStatus::Dropped.is_terminal());
+        assert!(!RunStatus::Waiting.is_terminal());
+        assert!((Measure::YesNo(true).as_number() - 1.0).abs() < f64::EPSILON);
+        assert!(Measure::YesNo(false).as_number().abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_log_frame_in_the_format_before_this_one_is_refused() {
+        let digest = DeploymentDigest::of(b"store");
+        let payload = postcard::to_stdvec(&RuntimeRecordV1::EffectDispatched {
+            effect_id: EffectId::new(),
+            dispatched_at_ms: 1,
+            source: EffectSource::Called,
+        })
+        .unwrap();
+        let mut frame = encode_local_frame(digest, 1, 0, &payload).unwrap();
+        assert!(decode_local_frame(&frame, digest, 1, 0).is_ok());
+        // The format version is the two bytes after the magic.
+        frame[8..10].copy_from_slice(&(FORMAT_VERSION - 1).to_be_bytes());
+        match decode_local_frame(&frame, digest, 1, 0) {
+            Err(PersistenceError::UnsupportedVersion { found, supported }) => {
+                assert_eq!(found, FORMAT_VERSION - 1);
+                assert_eq!(supported, FORMAT_VERSION);
+            }
+            other => panic!("expected the frame to be refused, got {other:?}"),
+        }
+        assert_eq!(FORMAT_VERSION, 4);
+    }
 }

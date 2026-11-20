@@ -28,6 +28,8 @@ fn hire(lead: &str) -> Changeset {
         .add_node(NodeSpec {
             id: id.clone(),
             component: "Reviewer".into(),
+            version: "1".into(),
+            judge: false,
             contract: reviewer_contract(),
             props: json!({}),
             funder: None,
@@ -42,6 +44,8 @@ fn hire_assistant(lead: &str) -> Changeset {
     Changeset::new().add_node(NodeSpec {
         id: format!("assistant-of-{lead}"),
         component: "Assistant".into(),
+        version: "1".into(),
+        judge: false,
         contract: Contract::new(),
         props: json!({}),
         funder: None,
@@ -157,6 +161,8 @@ fn components(shipper_gate: Gate) -> Components {
                         ctx.request_change(ask(Changeset::new().add_node(NodeSpec {
                             id: "notebook".into(),
                             component: "Notebook".into(),
+                            version: "1".into(),
+                            judge: false,
                             contract: Contract::new().accepts(["note"]),
                             props: json!({}),
                             funder: None,
@@ -339,6 +345,8 @@ fn a_request_is_not_stale_when_what_changed_is_unrelated() {
     let spare = NodeSpec {
         id: "spare".into(),
         component: "Assistant".into(),
+        version: "1".into(),
+        judge: false,
         contract: Contract::new(),
         props: json!({}),
         funder: None,

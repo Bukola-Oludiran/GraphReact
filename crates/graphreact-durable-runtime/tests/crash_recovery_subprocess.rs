@@ -150,10 +150,12 @@ fn activation_with_effect(intent: EffectIntent) -> RuntimeRecordV1 {
         timers_cancelled: Vec::new(),
         effect_intents: vec![intent],
         artifacts: Vec::new(),
-        resulting_status: RunStatus::WaitingEffect,
+        resulting_status: RunStatus::Waiting,
         blocked_emits: Vec::new(),
         change_requests: Vec::new(),
         edge_responses: Vec::new(),
+        scores: Vec::new(),
+        refused_scores: Vec::new(),
     })
 }
 

@@ -109,7 +109,7 @@ fn stop_with_effect_in_flight(
     let kernel = Kernel::create(config, components(), adapters, floor(&components())).unwrap();
     let run = kernel.send("worker", "go", Value::Null).unwrap();
     assert!(support::eventually(|| calls.load(Ordering::SeqCst) == 1));
-    assert_eq!(kernel.run_status(&run), Some(RunStatus::WaitingEffect));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
     kernel.shutdown();
     run
 }
@@ -207,6 +207,7 @@ fn a_result_recorded_for_a_removed_node_just_before_a_crash_is_dead_lettered_on_
                 result_message: Some(result),
                 completed_at_ms: 0,
                 counters: std::collections::BTreeMap::new(),
+                source: graphreact_persistence::EffectSource::Called,
             }],
         ))
         .unwrap();

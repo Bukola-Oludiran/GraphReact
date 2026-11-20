@@ -17,8 +17,12 @@ const BUNDLE_KIND: &str = "graphreact-kernel/structure";
 /// Format 2 added a node's funder and starting budget, the message types
 /// an edge carries, and consent in the contract. Format 3 lets accept by
 /// rule name a list of components where it named one. All of it is in the
-/// digest, and a bundle in an earlier format is refused.
-const BUNDLE_FORMAT_VERSION: u64 = 3;
+/// digest, and a bundle in an earlier format is refused. Format 4 added a
+/// node's component version and whether it is a judge.
+const BUNDLE_FORMAT_VERSION: u64 = 4;
+
+/// The version a component has when it is registered without one.
+pub const DEFAULT_COMPONENT_VERSION: &str = "1";
 
 /// A node's standing answer to an edge that would bring a type in or take
 /// a type out. Given per message type and per end, in the contract.
@@ -153,6 +157,13 @@ pub struct NodeSpec {
     pub id: String,
     /// Name of the registered component that supplies this node's behaviour.
     pub component: String,
+    /// The version of that component. A component's code is named by its
+    /// name and version together, and both are in the structure's digest,
+    /// so a digest says exactly which code every node runs.
+    pub version: String,
+    /// Whether the component is a judge. A judge may score, sends only to
+    /// other judges, and may not ask for structural changes.
+    pub judge: bool,
     pub contract: Contract,
     pub props: serde_json::Value,
     /// The node that paid for this one, or `None` for the host.
@@ -359,6 +370,8 @@ impl Structure {
                 NodeSpec {
                     id: node.id.clone(),
                     component: node.component.clone(),
+                    version: "1".into(),
+                    judge: false,
                     contract: contract.clone(),
                     props: serde_json::Value::Object(node.attrs.clone()),
                     funder: None,
@@ -774,6 +787,8 @@ pub(crate) mod fixtures {
         NodeSpec {
             id: id.into(),
             component: component.into(),
+            version: "1".into(),
+            judge: false,
             contract,
             props: serde_json::json!({}),
             funder: None,

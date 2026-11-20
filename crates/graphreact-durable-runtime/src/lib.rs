@@ -623,6 +623,8 @@ fn activation_records(
         blocked_emits: Vec::new(),
         change_requests: Vec::new(),
         edge_responses: Vec::new(),
+        scores: Vec::new(),
+        refused_scores: Vec::new(),
     }));
     Ok(records)
 }

@@ -397,8 +397,8 @@ fn effects_run_at_the_same_time_and_their_results_come_back_as_messages() {
 
     // Both nodes have asked and are free again while the work is under way.
     assert!(kernel.wait_until(PATIENCE, |model| {
-        model.run_status(&one) == Some(RunStatus::WaitingEffect)
-            && model.run_status(&two) == Some(RunStatus::WaitingEffect)
+        model.run_status(&one) == Some(RunStatus::Waiting)
+            && model.run_status(&two) == Some(RunStatus::Waiting)
     }));
     assert!(!kernel.is_running("builder-1"));
     assert_eq!(counter(&kernel, "builder-1", "built"), 0);

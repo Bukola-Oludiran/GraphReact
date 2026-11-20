@@ -24,6 +24,8 @@ fn helper(id: &str, budget: u64) -> NodeSpec {
     NodeSpec {
         id: id.to_owned(),
         component: "Helper".to_owned(),
+        version: "1".into(),
+        judge: false,
         contract: helper_contract(),
         props: json!({}),
         funder: None,
@@ -188,7 +190,7 @@ fn a_node_asks_for_a_node_pays_for_it_and_is_told_when_it_is_there() {
     assert_eq!(json!(asking.change_requests[0].id.as_str()), asked);
     assert_eq!(
         asking.resulting_status,
-        RunStatus::WaitingEffect,
+        RunStatus::Waiting,
         "the run is not over while the request is unsettled"
     );
     let RuntimeRecordV1::StructureChanged(change) = &log[2] else {

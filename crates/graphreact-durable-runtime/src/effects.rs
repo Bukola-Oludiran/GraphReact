@@ -85,6 +85,7 @@ pub async fn dispatch_pending_effects_observed(
                             result_message: None,
                             completed_at_ms: now,
                             counters: std::collections::BTreeMap::new(),
+                            source: graphreact_persistence::EffectSource::Called,
                         },
                         RuntimeRecordV1::RunStatusChanged {
                             run_id: intent.run_id,
@@ -120,6 +121,7 @@ pub async fn dispatch_pending_effects_observed(
                     &[RuntimeRecordV1::EffectDispatched {
                         effect_id: effect_id.clone(),
                         dispatched_at_ms: unix_time_ms(),
+                        source: graphreact_persistence::EffectSource::Called,
                     }],
                 )
                 .await?;
@@ -166,6 +168,7 @@ pub async fn dispatch_pending_effects_observed(
                     result_message: Some(result_message.clone()),
                     completed_at_ms: unix_time_ms(),
                     counters: std::collections::BTreeMap::new(),
+                    source: graphreact_persistence::EffectSource::Called,
                 }],
             )
             .await?;
@@ -294,10 +297,12 @@ mod tests {
             timers_cancelled: Vec::new(),
             effect_intents: vec![intent],
             artifacts: Vec::new(),
-            resulting_status: RunStatus::WaitingEffect,
+            resulting_status: RunStatus::Waiting,
             blocked_emits: Vec::new(),
             change_requests: Vec::new(),
             edge_responses: Vec::new(),
+            scores: Vec::new(),
+            refused_scores: Vec::new(),
         })
     }
 
@@ -346,6 +351,7 @@ mod tests {
                 RuntimeRecordV1::EffectDispatched {
                     effect_id: intent.id.clone(),
                     dispatched_at_ms: 1,
+                    source: graphreact_persistence::EffectSource::Called,
                 },
             ],
         ))
@@ -407,6 +413,7 @@ mod tests {
                 RuntimeRecordV1::EffectDispatched {
                     effect_id: intent.id.clone(),
                     dispatched_at_ms: 1,
+                    source: graphreact_persistence::EffectSource::Called,
                 },
             ],
         ))

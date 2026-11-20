@@ -1044,6 +1044,7 @@ mod tests {
                 result_message: None,
                 completed_at_ms: 11,
                 counters: std::collections::BTreeMap::from([("tokens".to_owned(), 42_u64)]),
+                source: crate::EffectSource::Called,
             },
         ];
         store.commit(1, &records).await.unwrap();

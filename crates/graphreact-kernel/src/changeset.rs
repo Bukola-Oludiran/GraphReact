@@ -28,6 +28,11 @@ pub enum Funded {
 }
 
 /// One structural operation.
+///
+/// Adding a node carries the whole node, which is far larger than the
+/// other operations. A changeset is a handful of operations that live for
+/// one change, so the node is kept in place, not behind a pointer.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
@@ -188,6 +193,8 @@ impl Changeset {
 fn only_funder_differs(a: &NodeSpec, b: &NodeSpec) -> bool {
     a.funder != b.funder
         && a.component == b.component
+        && a.version == b.version
+        && a.judge == b.judge
         && a.contract == b.contract
         && a.props == b.props
         && a.budget == b.budget

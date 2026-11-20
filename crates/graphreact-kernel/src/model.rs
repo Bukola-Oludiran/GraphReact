@@ -414,7 +414,7 @@ impl Model {
         }
         self.runs.get(run).map(|state| {
             if state.messages == 0 {
-                RunStatus::WaitingEffect
+                RunStatus::Waiting
             } else {
                 RunStatus::Running
             }
@@ -441,7 +441,7 @@ impl Model {
         if messages == 0 && effects == 0 {
             worst
         } else if messages == 0 {
-            RunStatus::WaitingEffect
+            RunStatus::Waiting
         } else {
             RunStatus::Running
         }
@@ -950,6 +950,8 @@ mod tests {
             blocked_emits: Vec::new(),
             change_requests: Vec::new(),
             edge_responses: Vec::new(),
+            scores: Vec::new(),
+            refused_scores: Vec::new(),
         }
     }
 
@@ -1018,12 +1020,13 @@ mod tests {
             .apply(&RuntimeRecordV1::ActivationCommitted(record))
             .unwrap();
         assert_eq!(applied.new_effects, vec![intent.clone()]);
-        assert_eq!(model.run_status(&run), Some(RunStatus::WaitingEffect));
+        assert_eq!(model.run_status(&run), Some(RunStatus::Waiting));
 
         model
             .apply(&RuntimeRecordV1::EffectDispatched {
                 effect_id: intent.id.clone(),
                 dispatched_at_ms: 0,
+                source: graphreact_persistence::EffectSource::Called,
             })
             .unwrap();
         assert!(model.pending_effects()[&intent.id].dispatched);
@@ -1036,6 +1039,7 @@ mod tests {
                 result_message: Some(result.clone()),
                 completed_at_ms: 0,
                 counters: std::collections::BTreeMap::new(),
+                source: graphreact_persistence::EffectSource::Called,
             })
             .unwrap();
         assert!(model.pending_effects().is_empty());

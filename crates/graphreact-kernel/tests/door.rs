@@ -497,7 +497,7 @@ fn an_effect_result_for_a_removed_node_is_dead_lettered_without_holding_up_the_c
 
     let run = kernel.send("worker", "go", Value::Null).unwrap();
     assert!(kernel.wait_until(PATIENCE, |model| {
-        model.run_status(&run) == Some(RunStatus::WaitingEffect)
+        model.run_status(&run) == Some(RunStatus::Waiting)
     }));
 
     // The worker is idle while its effect runs, so the door does not wait.
@@ -514,7 +514,7 @@ fn an_effect_result_for_a_removed_node_is_dead_lettered_without_holding_up_the_c
         .unwrap();
     assert_eq!(receipt.version, 2);
     assert!(receipt.dead_lettered.is_empty());
-    assert_eq!(kernel.run_status(&run), Some(RunStatus::WaitingEffect));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
 
     assert!(kernel.wait_idle(PATIENCE));
     assert_eq!(adapter.call_count(), 1);
@@ -683,6 +683,8 @@ fn spare_node() -> graphreact_kernel::NodeSpec {
     graphreact_kernel::NodeSpec {
         id: "spare".into(),
         component: "Quiet".into(),
+        version: "1".into(),
+        judge: false,
         contract: Contract::new(),
         props: json!({}),
         funder: None,

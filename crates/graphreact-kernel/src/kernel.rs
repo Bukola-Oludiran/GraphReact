@@ -149,6 +149,8 @@ impl Components {
         self.get(component).map(|registered| NodeSpec {
             id: id.into(),
             component: component.to_owned(),
+            version: "1".into(),
+            judge: false,
             contract: registered.contract.clone(),
             props: serde_json::json!({}),
             funder: None,
@@ -558,6 +560,8 @@ impl Shared {
                     blocked_emits: output.blocked,
                     change_requests: output.change_requests,
                     edge_responses: Vec::new(),
+                    scores: Vec::new(),
+                    refused_scores: Vec::new(),
                 })
             }
             // A failed handler commits nothing it did. Its input is
@@ -613,6 +617,7 @@ impl Shared {
                         RuntimeRecordV1::EffectDispatched {
                             effect_id: intent.id.clone(),
                             dispatched_at_ms: unix_time_ms(),
+                            source: graphreact_persistence::EffectSource::Called,
                         },
                     )
                     .is_ok()
@@ -675,6 +680,7 @@ impl Shared {
                 completed_at_ms: unix_time_ms(),
                 // Whatever the adapter counted, on success or failure.
                 counters: report.counters,
+                source: graphreact_persistence::EffectSource::Called,
             },
         );
         if completed.is_ok() {
@@ -1176,6 +1182,7 @@ impl Shared {
                         result_message: None,
                         completed_at_ms: unix_time_ms(),
                         counters: BTreeMap::new(),
+                        source: graphreact_persistence::EffectSource::Called,
                     },
                 )?;
             } else {

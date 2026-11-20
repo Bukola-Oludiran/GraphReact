@@ -53,6 +53,8 @@ fn reviewer(budget: u64) -> NodeSpec {
     NodeSpec {
         id: "reviewer".into(),
         component: "Reviewer".into(),
+        version: "1".into(),
+        judge: false,
         contract: reviewer_contract(),
         props: json!({}),
         funder: None,
@@ -386,6 +388,8 @@ fn d_a_node_that_keeps_asking_for_nodes_stops_at_its_budget() {
                     changeset: Changeset::new().add_node(NodeSpec {
                         id: format!("leaf-{made}"),
                         component: "Leaf".into(),
+                        version: "1".into(),
+                        judge: false,
                         contract: Contract::new(),
                         props: json!({}),
                         funder: None,
@@ -523,6 +527,8 @@ fn managers() -> Components {
                 "add-leaf" => Changeset::new().add_node(NodeSpec {
                     id: leaf,
                     component: "Manager".into(),
+                    version: "1".into(),
+                    judge: false,
                     contract: Contract::new()
                         .accepts_external(["add-leaf", "remove-leaf"])
                         .accepts(["change_committed", "change_refused"]),
