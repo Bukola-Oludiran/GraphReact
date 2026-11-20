@@ -1138,6 +1138,44 @@ impl Shared {
         Ok(())
     }
 
+    /// Tell a node that a queue it funds has stayed full. The notice
+    /// starts a run of its own, as a message from outside does: a queue
+    /// that stays full is the work of the clock and of many runs, and
+    /// belongs to none of them.
+    fn notice(
+        &self,
+        inner: &mut Inner,
+        asker: &str,
+        queue: &str,
+        notice_type: &str,
+        full_for_ms: u64,
+    ) -> Result<(), KernelError> {
+        let run_id = RunId::new();
+        let message = DurableMessage {
+            id: MessageId::new(),
+            run_id: run_id.clone(),
+            attempt_id: AttemptId::new(),
+            correlation_id: correlation_for(&run_id),
+            from: FLOW.to_owned(),
+            to: asker.to_owned(),
+            message_type: notice_type.to_owned(),
+            payload: serde_json::json!({ "queue": queue, "full_for_ms": full_for_ms }),
+            ttl: 0,
+            created_at_ms: unix_time_ms(),
+            direct: false,
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::QueueFullNoticed {
+                message,
+                step_cap: self.default_step_cap,
+                queue: queue.to_owned(),
+                full_for_ms,
+            },
+        )?;
+        Ok(())
+    }
+
     /// Do whatever the clock says is due, and say when the next thing
     /// falls due. Called by the clock thread, with the lock held.
     fn settle_what_is_due(self: &Arc<Self>, inner: &mut Inner) -> Result<Option<u64>, KernelError> {
@@ -1193,6 +1231,44 @@ impl Shared {
                 // While a recording is being followed, even a time-out
                 // waits for its turn.
                 self.time_out(inner, &intent)?;
+            }
+        }
+        // Queues that have stayed full as long as the node that funds
+        // them asked to be told after. While a recording is being
+        // followed the clock raises no notice: a recorded one is sent
+        // again as it was, with the messages from outside.
+        let still_following = inner
+            .replay
+            .as_ref()
+            .is_some_and(ReplayState::still_following);
+        if !still_following {
+            let watches: Vec<_> = inner
+                .model
+                .watches()
+                .iter()
+                .map(|(key, watch)| (key.clone(), watch.clone()))
+                .collect();
+            for ((asker, queue), watch) in watches {
+                let Some(since) = inner.model.full_since(&queue) else {
+                    continue;
+                };
+                // One notice for each spell of fullness.
+                if inner.model.already_noticed(&asker, &queue) {
+                    continue;
+                }
+                let full_for_ms = since.full_for_ms(now, downtime);
+                if full_for_ms < watch.after_ms {
+                    sooner(now.saturating_add(watch.after_ms - full_for_ms));
+                    continue;
+                }
+                // A notice is work like any other and needs a seat or a
+                // place in the queue. If the node to be told is itself
+                // full, it is told when it has room, if the queue is
+                // still full then. Any change wakes this thread to look.
+                if inner.model.is_full(&asker) {
+                    continue;
+                }
+                self.notice(inner, &asker, &queue, &watch.notice_type, full_for_ms)?;
             }
         }
         Ok(next)

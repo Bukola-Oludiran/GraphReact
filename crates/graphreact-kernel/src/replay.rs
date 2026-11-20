@@ -640,6 +640,12 @@ impl ReplayState {
         self.following
     }
 
+    /// Whether the recording is still being followed: it has not been
+    /// differed from, and has not been followed to its end.
+    pub fn still_following(&self) -> bool {
+        self.following && self.cursor < self.recording.records.len()
+    }
+
     /// The record the recording has next, while following.
     fn expecting(&self) -> Option<&RuntimeRecordV1> {
         if self.following {

@@ -825,3 +825,134 @@ pub fn names(
         })
         .collect()
 }
+
+// ---------------------------------------------------------------------
+// The office: the bench, with a lead that funds the reviewer and asks to
+// be told when its queue stays full, and a router that sends a draft on
+// to a second reviewer when the first refuses it.
+// ---------------------------------------------------------------------
+
+/// A second reviewer, funded by the lead, and an edge to it from the
+/// router.
+pub fn second_reviewer(components: &Components) -> graphreact_kernel::Changeset {
+    graphreact_kernel::Changeset::new()
+        .add_node(
+            components
+                .node("reviewer-2", "Reviewer")
+                .unwrap()
+                .funded_by("lead")
+                .with_queue_limit(1),
+        )
+        .add_edge(EdgeSpec::new("router", "reviewer-2", "review").carrying(["draft"]))
+}
+
+pub fn office() -> Components {
+    let with_lead = bench().with(
+        "Lead",
+        Contract::new()
+            .accepts_external(["watch", "stop", "busy"])
+            .accepts(["queue.full", "grown", "not.grown", "answered", "unanswered"]),
+        |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            match message.message_type.as_str() {
+                // Ask to be told when a queue has stayed full so long.
+                "watch" => {
+                    let queue = message.payload["queue"].as_str().unwrap_or("reviewer");
+                    let after =
+                        Duration::from_millis(message.payload["after_ms"].as_u64().unwrap_or(0));
+                    let notice_type = message.payload["as"].as_str().unwrap_or("queue.full");
+                    if let Err(refused) = ctx.tell_me_when_full(queue, after, notice_type) {
+                        note(ctx, "refused", json!(refused.to_string()));
+                    }
+                    if message.payload["grow"] == true {
+                        ctx.set_state("grow", json!(true));
+                    }
+                }
+                "stop" => ctx.stop_telling_me("reviewer"),
+                // Keeps the lead's one seat taken until the desk answers.
+                "busy" => {
+                    ctx.effect(EffectRequest {
+                        key: "busy".into(),
+                        adapter: "desk".into(),
+                        operation: "busy".into(),
+                        input: json!({ "name": message.payload["name"] }),
+                        result_type: "answered".into(),
+                        error_type: "unanswered".into(),
+                    })?;
+                }
+                "queue.full" => {
+                    note(ctx, "notices", message.payload.clone());
+                    // Told its reviewer is full, a lead that was asked
+                    // to grow pays for a second one.
+                    if ctx.state("grow") == Some(&json!(true)) {
+                        let lead_components = office();
+                        ctx.request_change(graphreact_kernel::ChangeAsk {
+                            changeset: second_reviewer(&lead_components),
+                            reason: "the reviewer has stayed full".into(),
+                            committed_type: "grown".into(),
+                            refused_type: "not.grown".into(),
+                        })?;
+                        ctx.set_state("grow", json!(false));
+                    }
+                }
+                other => note(ctx, "outcomes", json!(other)),
+            }
+            Ok(())
+        },
+    );
+    with_lead.with(
+        "Router",
+        Contract::new()
+            .accepts_external(["brief"])
+            .accepts([graphreact_persistence::SEND_UNDELIVERED])
+            .emits(["draft"])
+            // Anyone may be given an edge that takes drafts from it.
+            .consent_to_emit("draft", graphreact_kernel::Consent::accept_any()),
+        |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            if message.message_type == "brief" {
+                // Offer the draft to the first reviewer, and do not wait
+                // if it is full.
+                ctx.emit_to_with("reviewer", "draft", message.payload.clone(), IfFull::Refuse)?;
+            } else {
+                // It was refused. Send it to the second reviewer if
+                // there is one, and otherwise wait for the first.
+                let draft = message.payload["payload"].clone();
+                if ctx.emit_to("reviewer-2", "draft", draft.clone()).is_ok() {
+                    note(ctx, "overflowed", draft["name"].clone());
+                } else {
+                    ctx.emit_to("reviewer", "draft", draft)?;
+                }
+            }
+            Ok(())
+        },
+    )
+}
+
+/// lead funds reviewer; builder -> reviewer; router -> reviewer. The
+/// lead has the budget, seats and queue limit given.
+pub fn office_floor(
+    components: &Components,
+    lead: (u64, u32, u32),
+    reviewer: (u32, u32),
+) -> Structure {
+    Structure::new()
+        .with_node(
+            components
+                .node("lead", "Lead")
+                .unwrap()
+                .with_budget(lead.0)
+                .with_capacity(lead.1)
+                .with_queue_limit(lead.2),
+        )
+        .with_node(components.node("builder", "Builder").unwrap())
+        .with_node(components.node("router", "Router").unwrap())
+        .with_node(
+            components
+                .node("reviewer", "Reviewer")
+                .unwrap()
+                .funded_by("lead")
+                .with_capacity(reviewer.0)
+                .with_queue_limit(reviewer.1),
+        )
+        .with_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"]))
+        .with_edge(EdgeSpec::new("router", "reviewer", "review").carrying(["draft"]))
+}
