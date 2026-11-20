@@ -70,6 +70,15 @@ fn the_views_match_a_staged_situation_and_leave_the_store_as_it_was() {
     assert_eq!(builder.sends_waiting, 1, "its draft d4 has not got in");
     // Four briefs have had the builder's seat, one after another.
     assert_eq!(builder.seated, 4);
+    // Three of its drafts have got in, and none of those had to wait.
+    // The fourth is waiting still, and is not in the figures yet.
+    assert_eq!(builder.sent, 3);
+    assert_eq!(builder.average_send_wait_ms, Some(0));
+    assert_eq!(builder.longest_send_wait_ms, Some(0));
+    // The reviewer sends nothing along an edge.
+    assert_eq!(reviewer.sent, 0);
+    assert_eq!(reviewer.average_send_wait_ms, None);
+    assert_eq!(reviewer.longest_send_wait_ms, None);
 
     // By run: where each run's unfinished message is, and since when.
     let standing = |run: &RunId| {
@@ -142,7 +151,77 @@ fn the_views_match_a_staged_situation_and_leave_the_store_as_it_was() {
         average < longest,
         "average {average} ms, longest {longest} ms"
     );
-    assert_eq!(done.nodes["builder"].sends_waiting, 0);
+    let builder = &done.nodes["builder"];
+    assert_eq!(builder.sends_waiting, 0);
+    // The same delay, seen from the other end: d4 waited to leave the
+    // builder while the test slept, and the other five drafts did not
+    // wait to leave at all.
+    assert_eq!(builder.sent, 6);
+    let (average, longest) = (
+        builder.average_send_wait_ms.unwrap(),
+        builder.longest_send_wait_ms.unwrap(),
+    );
+    assert!(longest >= 40, "longest wait to leave {longest} ms");
+    assert!(
+        average < longest,
+        "average {average} ms, longest {longest} ms"
+    );
+    // The briefs came from outside, and are in no node's figures.
+    assert_eq!(reviewer.sent, 0);
+    assert_eq!(reviewer.longest_send_wait_ms, None);
+}
+
+#[test]
+fn a_send_that_was_given_up_is_in_its_senders_wait_and_one_refused_at_once_is_not() {
+    let desk = Desk::default();
+    let components = bench();
+    let dir = tempfile::tempdir().unwrap();
+    // The reviewer takes one draft and has no room for another to wait.
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components.clone(),
+        desk_registry(&desk),
+        bench_floor(&components, (1, 100), (1, 0)),
+    )
+    .unwrap();
+    let _guard = AnswerOnDrop(desk.clone());
+    kernel
+        .send("builder", "brief", json!({ "name": "d1" }))
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    // The second draft may wait 80 ms, and is given up.
+    let given_up = kernel
+        .send("builder", "brief", json!({ "name": "d2", "wait_ms": 80 }))
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&given_up) == Some(graphreact_persistence::RunStatus::Succeeded)
+    }));
+    let view = flow_view(dir.path()).unwrap();
+    let builder = &view.nodes["builder"];
+    // One draft went straight in. The other waited its 80 ms and never
+    // got in: the time it spent waiting to leave is in the figures all
+    // the same.
+    assert_eq!(builder.sent, 2);
+    assert_eq!(builder.sends_waiting, 0);
+    let longest = builder.longest_send_wait_ms.unwrap();
+    assert!(longest >= 80, "longest wait to leave {longest} ms");
+    assert!(builder.average_send_wait_ms.unwrap() >= 40);
+
+    // A draft that is refused at once spent no time waiting and was
+    // never sent: it is not among them.
+    let refused = kernel
+        .send(
+            "builder",
+            "brief",
+            json!({ "name": "d3", "if_full": "refuse" }),
+        )
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&refused) == Some(graphreact_persistence::RunStatus::Succeeded)
+    }));
+    let view = flow_view(dir.path()).unwrap();
+    assert_eq!(view.nodes["builder"].sent, 2);
+    assert_eq!(view.nodes["builder"].longest_send_wait_ms, Some(longest));
 }
 
 #[test]

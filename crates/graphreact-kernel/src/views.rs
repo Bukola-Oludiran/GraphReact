@@ -37,6 +37,17 @@ pub struct NodeFlow {
     pub average_wait_ms: Option<u64>,
     /// The longest such wait.
     pub longest_wait_ms: Option<u64>,
+    /// How many of the messages it has sent have got into their
+    /// target's queue or a seat, or have stopped waiting to: given up,
+    /// or dropped with their target or their run. The two waits to
+    /// leave are taken over these. A send that is still waiting is in
+    /// `sends_waiting` and not here.
+    pub sent: u64,
+    /// The average time a send spent waiting to leave this node, over
+    /// those sends. One that found room at once waited nought.
+    pub average_send_wait_ms: Option<u64>,
+    /// The longest such wait.
+    pub longest_send_wait_ms: Option<u64>,
 }
 
 /// Where a message of a run is.
@@ -101,6 +112,9 @@ impl FlowView {
                         seated: 0,
                         average_wait_ms: None,
                         longest_wait_ms: None,
+                        sent: 0,
+                        average_send_wait_ms: None,
+                        longest_send_wait_ms: None,
                     },
                 )
             })
@@ -111,14 +125,35 @@ impl FlowView {
             }
         }
         // The wait of every message that has got a seat at a node that
-        // is still there.
+        // is still there, and the wait to leave of every send from one.
         let mut waits: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
+        let mut waits_to_leave: BTreeMap<&str, Vec<u64>> = BTreeMap::new();
         for passage in model.passages().values() {
             if let (Some(arrived), Some(seated)) = (passage.arrived_at_ms, passage.seated_at_ms) {
                 waits
                     .entry(passage.node.as_str())
                     .or_default()
                     .push(seated.saturating_sub(arrived));
+            }
+            let waited_to_leave = match (
+                passage.sent_at_ms,
+                passage.arrived_at_ms,
+                passage.stopped_waiting_at_ms,
+            ) {
+                // It found room at once.
+                (None, Some(_), _) => Some(0),
+                // It waited, and then got in, or stopped waiting.
+                (Some(sent), Some(ended), _) | (Some(sent), None, Some(ended)) => {
+                    Some(ended.saturating_sub(sent))
+                }
+                // It is waiting still, or was for a node that is gone.
+                _ => None,
+            };
+            if let Some(waited) = waited_to_leave {
+                waits_to_leave
+                    .entry(passage.from.as_str())
+                    .or_default()
+                    .push(waited);
             }
         }
         for (node, waits) in waits {
@@ -129,6 +164,17 @@ impl FlowView {
             view.seated = count;
             view.average_wait_ms = Some(waits.iter().sum::<u64>() / count.max(1));
             view.longest_wait_ms = waits.iter().max().copied();
+        }
+        // A message from outside, or a notice, was sent by no node and
+        // is in nobody's figures.
+        for (node, waits) in waits_to_leave {
+            let Some(view) = nodes.get_mut(node) else {
+                continue;
+            };
+            let count = waits.len() as u64;
+            view.sent = count;
+            view.average_send_wait_ms = Some(waits.iter().sum::<u64>() / count.max(1));
+            view.longest_send_wait_ms = waits.iter().max().copied();
         }
 
         let mut runs: BTreeMap<RunId, Vec<MessageStanding>> = BTreeMap::new();

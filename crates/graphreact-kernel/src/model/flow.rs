@@ -70,10 +70,17 @@ pub struct WaitingSend {
 /// the stamp of the record that caused it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passage {
+    /// The node it was for.
     pub node: String,
+    /// Who sent it: a node, or one of the kernel's own names for a
+    /// message from outside or a notice.
+    pub from: String,
     pub run_id: RunId,
     /// When it began waiting to leave its sender, if it had to.
     pub sent_at_ms: Option<u64>,
+    /// When a send that had to wait stopped waiting without getting in:
+    /// it was given up, or dropped with its target or its run.
+    pub stopped_waiting_at_ms: Option<u64>,
     /// When it reached its target: its queue, or a seat at once.
     pub arrived_at_ms: Option<u64>,
     pub seated_at_ms: Option<u64>,
@@ -622,8 +629,10 @@ impl Model {
             message.id.clone(),
             Passage {
                 node: message.to.clone(),
+                from: message.from.clone(),
                 run_id: message.run_id.clone(),
                 sent_at_ms: None,
+                stopped_waiting_at_ms: None,
                 arrived_at_ms: None,
                 seated_at_ms: None,
                 freed_at_ms: None,
@@ -729,6 +738,12 @@ impl Model {
                     .position(|sent| sent.message.id == *id)
                     .ok_or_else(unknown)?;
                 let sent = waiting.remove(position).ok_or_else(unknown)?;
+                // Taken out of the line, it has stopped waiting to
+                // leave, and it never got in.
+                let now = self.flow.now_ms;
+                if let Some(passage) = self.flow.passages.get_mut(id) {
+                    passage.stopped_waiting_at_ms = Some(now);
+                }
                 (sent.message, sent.item)
             }
         };
