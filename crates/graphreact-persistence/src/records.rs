@@ -34,7 +34,7 @@ use crate::{
 /// records `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate` and
 /// `Resumed`, a dead-letter cause for a full queue, and a budget entry
 /// for a change of capacity.
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -466,6 +466,11 @@ pub const TIMED_OUT: &str = "timed_out";
 /// reach its target: it was refused at once, or given up at its deadline.
 pub const SEND_UNDELIVERED: &str = "send.undelivered";
 
+/// The type of the message that tells a node a hold of its has run out
+/// and the item is held no longer. It travels on a system route, like an
+/// effect's result, so a node that holds must accept it.
+pub const HOLD_EXPIRED: &str = "hold.expired";
+
 /// What a send does when its target's queue is full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -521,6 +526,16 @@ pub struct ActivationFlow {
     pub refused_releases: Vec<MessageId>,
     /// Asks to be told when a queue the node funds has stayed full.
     pub full_asks: Vec<FullAsk>,
+    /// How long the hold may last, if this activation holds its item.
+    /// Past that the item is held no longer and the node is told.
+    pub hold_ms: Option<u64>,
+    /// Timers of this node that this activation cancelled, by the id of
+    /// their effect. A cancelled timer never fires and is finished with
+    /// by virtue of this record.
+    pub cancelled_timers: Vec<EffectId>,
+    /// Cancels of something that was not a timer of this node still
+    /// waiting to fire.
+    pub refused_cancels: Vec<EffectId>,
 }
 
 /// One activation: one input message and everything it caused.
@@ -576,6 +591,9 @@ pub enum BudgetEntryKind {
     /// A node's capacity changed: its funder paid for more seats, or got
     /// back the units of the seats given up.
     CapacityChanged,
+    /// A schedule was added to a node or taken from it: its funder paid
+    /// a unit for it, or got the unit back.
+    ScheduleChanged,
 }
 
 /// One movement of structure budget. A balance is the node's starting
@@ -927,6 +945,33 @@ pub enum RuntimeRecordV1 {
         stopped_at_ms: u64,
         resumed_at_ms: u64,
     },
+    /// A hold ran out. The item is held no longer, and the node is told
+    /// by the message this record carries, which is an answer on the
+    /// item: the item keeps its seat until the node has handled it.
+    HoldExpired {
+        /// The item that was held, by the id of its message.
+        message_id: MessageId,
+        run_id: RunId,
+        node_id: String,
+        /// How long it had been held, not counting time with no process
+        /// running.
+        held_ms: u64,
+        told: DurableMessage,
+        expired_at_ms: u64,
+    },
+    /// A schedule came due and its message was sent. Like `RunStarted`
+    /// this starts a run, with a cap on its steps.
+    ScheduleFired {
+        message: DurableMessage,
+        step_cap: u64,
+        /// The schedule's name on the node the message is for.
+        schedule: String,
+        /// Which slot this firing is for, counted from one.
+        slot: u64,
+        /// How many slots it stands for: one, or more where slots came
+        /// due with no process running or with the node full.
+        covers: u64,
+    },
 }
 
 impl RuntimeRecordV1 {
@@ -1152,6 +1197,9 @@ mod format_tests {
                         notice_type: "shipper.full".into(),
                     },
                 ],
+                hold_ms: Some(600_000),
+                cancelled_timers: vec![EffectId::new()],
+                refused_cancels: vec![EffectId::new()],
             },
         });
         assert_eq!(round_trip(&commit), commit);
@@ -1202,6 +1250,50 @@ mod format_tests {
             cause: DeadLetterCause::Full,
         };
         assert_eq!(round_trip(&full), full);
+
+        let word = DurableMessage {
+            id: MessageId::new(),
+            run_id: RunId::new(),
+            attempt_id: AttemptId::new(),
+            correlation_id: CorrelationId::new(),
+            from: "__flow__".into(),
+            to: "pairer".into(),
+            message_type: HOLD_EXPIRED.into(),
+            payload: serde_json::json!({ "held_ms": 600_000 }),
+            ttl: 0,
+            created_at_ms: 17,
+            direct: false,
+        };
+        let expired = RuntimeRecordV1::HoldExpired {
+            message_id: MessageId::new(),
+            run_id: word.run_id.clone(),
+            node_id: "pairer".into(),
+            held_ms: 600_000,
+            told: word.clone(),
+            expired_at_ms: 17,
+        };
+        assert_eq!(round_trip(&expired), expired);
+
+        let fired = RuntimeRecordV1::ScheduleFired {
+            message: word,
+            step_cap: 10_000,
+            schedule: "nightly".into(),
+            slot: 4,
+            covers: 3,
+        };
+        assert_eq!(round_trip(&fired), fired);
+
+        let flow = ActivationFlow {
+            hold_ms: Some(600_000),
+            cancelled_timers: vec![EffectId::new()],
+            refused_cancels: vec![EffectId::new()],
+            ..ActivationFlow::default()
+        };
+        let bytes = postcard::to_stdvec(&flow).unwrap();
+        assert_eq!(
+            postcard::from_bytes::<ActivationFlow>(&bytes).unwrap(),
+            flow
+        );
     }
 
     #[test]
@@ -1232,7 +1324,7 @@ mod format_tests {
             }
             other => panic!("expected the frame to be refused, got {other:?}"),
         }
-        assert_eq!(FORMAT_VERSION, 5);
+        assert_eq!(FORMAT_VERSION, 6);
     }
 
     #[test]
@@ -1288,6 +1380,16 @@ mod format_tests {
                 given_up_at_ms: 0,
             }),
             20
+        );
+        assert_eq!(
+            place(&RuntimeRecordV1::ScheduleFired {
+                message: message(),
+                step_cap: 1,
+                schedule: "daily".into(),
+                slot: 1,
+                covers: 1,
+            }),
+            25
         );
         assert_eq!(
             place(&RuntimeRecordV1::Resumed {

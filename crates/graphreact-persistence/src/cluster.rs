@@ -19,7 +19,7 @@ use crate::{
 
 /// Kept in step with [`crate::FORMAT_VERSION`]: when a record's encoding
 /// changes, blocks written before it are refused instead of misread.
-const CLUSTER_BLOCK_VERSION: u16 = 5;
+const CLUSTER_BLOCK_VERSION: u16 = 6;
 
 #[derive(Clone)]
 pub struct ClusterConfig {

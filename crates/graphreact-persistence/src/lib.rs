@@ -36,7 +36,7 @@ pub use records::{
     DurableStateWrite, EdgeEnd, EdgeGround, EdgeResponse, EffectIntent, EffectOutcome,
     EffectSource, FullAsk, Judge, Measure, Party, RefusalKind, RefusedScore, ReplayInterruption,
     ReplayPolicy, RunStatus, RuntimeRecordV1, RuntimeSnapshotV1, Score, ScoreRefusal, ScoreSubject,
-    StructureChange, TimerIntent, UndeliveredSend, WhenFull, FORMAT_VERSION, MAX_ARTIFACT_BYTES,
-    MAX_RECORD_BYTES, NOT_AVAILABLE_ON_BRANCH, SEGMENT_TARGET_BYTES, SEND_UNDELIVERED,
-    SNAPSHOT_ACTIVATION_INTERVAL, TIMED_OUT,
+    StructureChange, TimerIntent, UndeliveredSend, WhenFull, FORMAT_VERSION, HOLD_EXPIRED,
+    MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, NOT_AVAILABLE_ON_BRANCH, SEGMENT_TARGET_BYTES,
+    SEND_UNDELIVERED, SNAPSHOT_ACTIVATION_INTERVAL, TIMED_OUT,
 };
