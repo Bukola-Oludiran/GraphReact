@@ -19,8 +19,13 @@ use crate::{
 /// refused scores on `ActivationCommit`, the records `ScoreRecorded` and
 /// `BranchStarted`, how an effect was settled on `EffectDispatched` and
 /// `EffectCompleted`, `RunStatus::Dropped`, and a refusal kind for a judge
-/// that asks for a structural change. It also renamed
-/// `RunStatus::Waiting` to `Waiting`.
+/// that asks for a structural change. It also renamed the run status that
+/// was called `WaitingEffect`: it is `Waiting`.
+///
+/// `ReplayInterrupted` was added afterwards as one more kind of record at
+/// the end of the list. That leaves the encoding of every earlier record
+/// as it was, so a log written before it reads the same, and the version
+/// did not change.
 pub const FORMAT_VERSION: u16 = 4;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
@@ -647,6 +652,17 @@ pub struct BranchOrigin {
     pub created_at_ms: u64,
 }
 
+/// How a replay came to be interrupted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplayInterruption {
+    /// The replay waited as long as it may for a run and gave up.
+    GaveUp,
+    /// A kernel opened the store and found a replay begun and not
+    /// finished: the process that was running it had stopped.
+    FoundPartWay,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RuntimeRecordV1 {
     RunCreated {
@@ -759,6 +775,17 @@ pub enum RuntimeRecordV1 {
     ScoreRecorded(Score),
     /// This store is a branch of another. See [`BranchOrigin`].
     BranchStarted(Box<BranchOrigin>),
+    /// The replay on this store was interrupted. What it wrote before and
+    /// what it writes after are not one unbroken replay, and anything
+    /// that compares replays should say so.
+    ReplayInterrupted {
+        kind: ReplayInterruption,
+        /// Chosen runs whose outside messages had not been sent.
+        unsent: Vec<RunId>,
+        /// Chosen runs that had begun and not ended.
+        unfinished: Vec<RunId>,
+        interrupted_at_ms: u64,
+    },
 }
 
 impl RuntimeRecordV1 {
@@ -873,6 +900,16 @@ mod format_4_tests {
             assert_eq!(round_trip(&completed), completed);
         }
 
+        for kind in [ReplayInterruption::GaveUp, ReplayInterruption::FoundPartWay] {
+            let interrupted = RuntimeRecordV1::ReplayInterrupted {
+                kind,
+                unsent: vec![RunId::new()],
+                unfinished: vec![RunId::new(), RunId::new()],
+                interrupted_at_ms: 4,
+            };
+            assert_eq!(round_trip(&interrupted), interrupted);
+        }
+
         let commit = RuntimeRecordV1::ActivationCommitted(ActivationCommit {
             run_id: RunId::new(),
             attempt_id: AttemptId::new(),
@@ -931,5 +968,47 @@ mod format_4_tests {
             other => panic!("expected the frame to be refused, got {other:?}"),
         }
         assert_eq!(FORMAT_VERSION, 4);
+    }
+
+    #[test]
+    fn a_kind_of_record_added_at_the_end_leaves_the_earlier_kinds_where_they_were() {
+        // A record's kind is written as its place in the list. Adding
+        // `ReplayInterrupted` after the others moved none of them, which
+        // is why a log written before it still reads, and why the format
+        // version did not have to change.
+        let place = |record: &RuntimeRecordV1| postcard::to_stdvec(record).unwrap()[0];
+        assert_eq!(
+            place(&RuntimeRecordV1::EffectDispatched {
+                effect_id: EffectId::new(),
+                dispatched_at_ms: 0,
+                source: EffectSource::Called,
+            }),
+            4
+        );
+        assert_eq!(
+            place(&RuntimeRecordV1::RunStopped {
+                run_id: RunId::new(),
+                cap: 1,
+                steps: 1,
+                dead_lettered: Vec::new(),
+                stopped_at_ms: 0,
+            }),
+            15
+        );
+        assert_eq!(
+            place(&RuntimeRecordV1::ScoreRecorded(score(Judge::Host {
+                label: "h".into()
+            }))),
+            17
+        );
+        assert_eq!(
+            place(&RuntimeRecordV1::ReplayInterrupted {
+                kind: ReplayInterruption::GaveUp,
+                unsent: Vec::new(),
+                unfinished: Vec::new(),
+                interrupted_at_ms: 0,
+            }),
+            19
+        );
     }
 }

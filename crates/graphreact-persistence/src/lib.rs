@@ -34,8 +34,8 @@ pub use records::{
     BranchSettings, BudgetEntry, BudgetEntryKind, ChangeCause, ChangeRequest, ConsentGround,
     DeadLetterCause, DeploymentBundle, DeploymentDigest, DurableMessage, DurableStateWrite,
     EdgeEnd, EdgeGround, EdgeResponse, EffectIntent, EffectOutcome, EffectSource, Judge, Measure,
-    Party, RefusalKind, RefusedScore, ReplayPolicy, RunStatus, RuntimeRecordV1, RuntimeSnapshotV1,
-    Score, ScoreRefusal, ScoreSubject, StructureChange, TimerIntent, FORMAT_VERSION,
-    MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, NOT_AVAILABLE_ON_BRANCH, SEGMENT_TARGET_BYTES,
-    SNAPSHOT_ACTIVATION_INTERVAL,
+    Party, RefusalKind, RefusedScore, ReplayInterruption, ReplayPolicy, RunStatus, RuntimeRecordV1,
+    RuntimeSnapshotV1, Score, ScoreRefusal, ScoreSubject, StructureChange, TimerIntent,
+    FORMAT_VERSION, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, NOT_AVAILABLE_ON_BRANCH,
+    SEGMENT_TARGET_BYTES, SNAPSHOT_ACTIVATION_INTERVAL,
 };
