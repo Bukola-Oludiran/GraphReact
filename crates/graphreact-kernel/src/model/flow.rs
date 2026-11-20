@@ -40,8 +40,42 @@ pub struct Seat {
     /// each answer not yet handled, and each send waiting to leave.
     pub outstanding: u32,
     /// Whether the node is holding the item: it keeps its seat, with
-    /// nothing outstanding, until a later activation releases it.
+    /// nothing outstanding, until a later activation releases it or
+    /// the hold runs out.
     pub held: bool,
+    /// While it is held: since when, and for how long it may be.
+    pub hold: Option<HoldTerms>,
+    /// How many holds of this item have run out. It tells one word that
+    /// a hold expired from the next.
+    pub expiries: u32,
+}
+
+/// Since when an item has been held, and how long the hold may last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HoldTerms {
+    pub since_ms: u64,
+    pub for_ms: u64,
+    /// How much time the store had spent with no process running when
+    /// the hold began. Time down does not count toward it.
+    pub(super) downtime_before_ms: u64,
+}
+
+impl HoldTerms {
+    /// How long the item has been held at `now_ms`, not counting time down.
+    #[must_use]
+    pub fn held_ms(&self, now_ms: u64, downtime_ms: u64) -> u64 {
+        now_ms
+            .saturating_sub(self.since_ms)
+            .saturating_sub(downtime_ms.saturating_sub(self.downtime_before_ms))
+    }
+
+    /// The moment the hold runs out, given the time down seen so far.
+    #[must_use]
+    pub fn due_at_ms(&self, downtime_ms: u64) -> u64 {
+        self.since_ms
+            .saturating_add(self.for_ms)
+            .saturating_add(downtime_ms.saturating_sub(self.downtime_before_ms))
+    }
 }
 
 /// An item at a node: what a seat is kept for.
@@ -399,6 +433,22 @@ impl Model {
             .contains(&(asker.to_owned(), queue.to_owned()))
     }
 
+    /// Every item that is held, with the node that holds it.
+    pub fn held_items(&self) -> impl Iterator<Item = (&str, &Seat)> {
+        self.flow.seats.iter().flat_map(|(node, seats)| {
+            seats
+                .iter()
+                .filter(|seat| seat.held)
+                .map(move |seat| (node.as_str(), seat))
+        })
+    }
+
+    /// Whether any hold is running toward its deadline.
+    #[must_use]
+    pub fn any_hold_timed(&self) -> bool {
+        self.held_items().next().is_some()
+    }
+
     /// Whether the kernel settled this effect as timed out.
     #[must_use]
     pub fn timed_out(&self, effect: &EffectId) -> bool {
@@ -593,6 +643,8 @@ impl Model {
                 // Its own message, until that is handled.
                 outstanding: 1,
                 held: false,
+                hold: None,
+                expiries: 0,
             });
         self.make_ready(message, applied);
     }

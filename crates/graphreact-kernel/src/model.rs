@@ -12,7 +12,8 @@ mod flow;
 pub(crate) use flow::told_of;
 use flow::{Flow, Removed, Sender, TimedOut};
 pub use flow::{
-    FullSince, ItemRef, Passage, Place, Seat, Undelivered, UndeliveredWhy, WaitingSend, Watch,
+    FullSince, HoldTerms, ItemRef, Passage, Place, Seat, Undelivered, UndeliveredWhy, WaitingSend,
+    Watch,
 };
 
 use graphreact_persistence::{
@@ -278,6 +279,8 @@ pub enum ModelError {
     NotInHand(MessageId),
     #[error("record gives up the send of message {0}, which is not waiting to leave its sender")]
     NotWaiting(MessageId),
+    #[error("a hold ran out on message {0}, which its node is not holding")]
+    NotHeld(MessageId),
 }
 
 /// When a record was written, by its own stamp.
@@ -306,6 +309,7 @@ fn stamp_of(record: &RuntimeRecordV1) -> Option<u64> {
             interrupted_at_ms, ..
         } => Some(*interrupted_at_ms),
         RuntimeRecordV1::SendGivenUp { given_up_at_ms, .. } => Some(*given_up_at_ms),
+        RuntimeRecordV1::HoldExpired { expired_at_ms, .. } => Some(*expired_at_ms),
         RuntimeRecordV1::EffectReturnedLate { returned_at_ms, .. } => Some(*returned_at_ms),
         RuntimeRecordV1::Resumed { resumed_at_ms, .. } => Some(*resumed_at_ms),
         _ => None,
@@ -1078,7 +1082,14 @@ impl Model {
                     if let Some(seat) = item.as_ref().and_then(|item| self.seat_of(item)) {
                         if !seat.held {
                             let run = seat.run_id.clone();
-                            self.set_held(item.as_ref(), true);
+                            // The hold runs from this record, for as
+                            // long as the record says.
+                            let terms = HoldTerms {
+                                since_ms: self.flow.now_ms,
+                                for_ms: commit.flow.hold_ms.unwrap_or(u64::MAX),
+                                downtime_before_ms: self.flow.downtime_ms,
+                            };
+                            self.set_held(item.as_ref(), Some(terms));
                             self.run_mut(&run).effects += 1;
                         }
                     }
@@ -1093,7 +1104,7 @@ impl Model {
                     if let Some(seat) = self.seat_of(&held) {
                         if seat.held {
                             let run = seat.run_id.clone();
-                            self.set_held(Some(&held), false);
+                            self.set_held(Some(&held), None);
                             let state = self.run_mut(&run);
                             state.effects = state.effects.saturating_sub(1);
                             released_runs.push(run);
@@ -1300,6 +1311,39 @@ impl Model {
                     &mut applied,
                 );
             }
+            // A hold ran out. The item is held no longer, and its run is
+            // no longer kept open by the hold. The word to the node is
+            // an answer on the item, which keeps its seat until the
+            // node has handled it.
+            RuntimeRecordV1::HoldExpired {
+                message_id,
+                node_id,
+                told,
+                ..
+            } => {
+                let held = ItemRef {
+                    node: node_id.clone(),
+                    item: message_id.clone(),
+                };
+                let Some(seat) = self.seat_of(&held).filter(|seat| seat.held) else {
+                    return Err(ModelError::NotHeld(message_id.clone()));
+                };
+                let run_id = seat.run_id.clone();
+                self.set_held(Some(&held), None);
+                if let Some(seat) = self
+                    .flow
+                    .seats
+                    .get_mut(node_id)
+                    .and_then(|seats| seats.iter_mut().find(|seat| seat.item == *message_id))
+                {
+                    seat.expiries += 1;
+                }
+                let run = self.run_mut(&run_id);
+                run.effects = run.effects.saturating_sub(1);
+                self.deliver_reply(told, Some(&held), &mut applied);
+                self.settle_items(vec![held], &mut applied);
+                self.settle(&run_id);
+            }
             RuntimeRecordV1::Resumed {
                 stopped_at_ms,
                 resumed_at_ms,
@@ -1373,7 +1417,7 @@ impl Model {
         Ok(applied)
     }
 
-    fn set_held(&mut self, item: Option<&ItemRef>, held: bool) {
+    fn set_held(&mut self, item: Option<&ItemRef>, hold: Option<HoldTerms>) {
         let Some(item) = item else {
             return;
         };
@@ -1383,7 +1427,8 @@ impl Model {
             .get_mut(&item.node)
             .and_then(|seats| seats.iter_mut().find(|seat| seat.item == item.item))
         {
-            seat.held = held;
+            seat.held = hold.is_some();
+            seat.hold = hold;
         }
     }
 
@@ -2100,6 +2145,69 @@ mod tests {
             .collect();
         assert_eq!(lost.len(), 1);
         assert_eq!(model.run_status(&run), Some(RunStatus::Failed));
+    }
+
+    #[test]
+    fn only_an_item_that_is_held_can_have_its_hold_run_out() {
+        let mut model = Model::genesis(sized(&[("a", 2, 9)]));
+        let run = RunId::new();
+        let work = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &work);
+        let mut word = message(&run, "__flow__", "a");
+        word.message_type = graphreact_persistence::HOLD_EXPIRED.into();
+        let expired = RuntimeRecordV1::HoldExpired {
+            message_id: work.id.clone(),
+            run_id: run.clone(),
+            node_id: "a".into(),
+            held_ms: 1,
+            told: word.clone(),
+            expired_at_ms: 9,
+        };
+        // In hand, but not held.
+        assert!(matches!(
+            model.apply(&expired),
+            Err(ModelError::NotHeld(id)) if id == work.id
+        ));
+
+        // Held by its commit, for 50 ms from that commit's stamp.
+        let mut model = Model::genesis(sized(&[("a", 2, 9)]));
+        enqueue(&mut model, &work);
+        let mut holding = commit(&work, Vec::new());
+        holding.flow.committed_at_ms = 100;
+        holding.flow.held = true;
+        holding.flow.hold_ms = Some(50);
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(holding))
+            .unwrap();
+        let seat = model.seats("a")[0].clone();
+        assert!(seat.held);
+        let terms = seat.hold.unwrap();
+        assert_eq!((terms.since_ms, terms.for_ms), (100, 50));
+        assert_eq!(terms.due_at_ms(model.downtime_ms()), 150);
+        assert!(model.any_hold_timed());
+        assert_eq!(model.run_status(&run), Some(RunStatus::Waiting));
+
+        // Time with no process running does not count toward it.
+        model
+            .apply(&RuntimeRecordV1::Resumed {
+                stopped_at_ms: 110,
+                resumed_at_ms: 1_110,
+            })
+            .unwrap();
+        assert_eq!(terms.due_at_ms(model.downtime_ms()), 1_150);
+        assert_eq!(terms.held_ms(1_130, model.downtime_ms()), 30);
+
+        // It runs out. The item is held no longer and keeps its seat for
+        // the word, and once the word is handled the run has ended.
+        model.apply(&expired).unwrap();
+        let seat = model.seats("a")[0].clone();
+        assert!(!seat.held);
+        assert_eq!((seat.outstanding, seat.expiries), (1, 1));
+        assert!(!model.any_hold_timed());
+        assert_eq!(model.mailbox("a").unwrap().front(), Some(&word));
+        handle(&mut model, &word, Vec::new());
+        assert!(model.seats("a").is_empty());
+        assert_eq!(model.run_status(&run), Some(RunStatus::Succeeded));
     }
 
     #[test]

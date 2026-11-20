@@ -184,6 +184,8 @@ pub(crate) struct ActivationOutput {
     pub if_full: Vec<IfFull>,
     /// Whether the handler asked to hold the item it is working on.
     pub hold: bool,
+    /// How long the handler said the hold may last, if it said.
+    pub hold_ms: Option<u64>,
     /// Held items the handler asked to release.
     pub released: Vec<MessageId>,
     /// Asks to be told when a queue the node funds has stayed full.
@@ -205,6 +207,8 @@ pub(crate) struct Defaults {
     /// How long an effect may take when neither the handler nor the
     /// adapter says.
     pub effect_deadline_ms: u64,
+    /// How long a hold lasts when the handler does not say.
+    pub hold_ms: u64,
 }
 
 pub struct ActivationCtx<'a> {
@@ -420,8 +424,22 @@ impl<'a> ActivationCtx<'a> {
     /// The kernel refuses a hold, and records that it did, when it would
     /// take the node's last free seat while nothing of the node is
     /// outstanding: nothing could then run the node again to release it.
+    ///
+    /// Every hold has a deadline: the kernel's, ten minutes unless set
+    /// otherwise, or the handler's own with [`Self::hold_for`]. Past it
+    /// the item is held no longer and the node is told, by a message of
+    /// the fixed type `hold.expired`. A node whose contract does not
+    /// accept that type cannot hold: its hold is refused when the
+    /// activation commits, and the refusal is recorded.
     pub fn hold(&mut self) {
         self.output.hold = true;
+    }
+
+    /// Hold the item this activation is part of, for at most this long.
+    /// See [`Self::hold`].
+    pub fn hold_for(&mut self, deadline: Duration) {
+        self.output.hold = true;
+        self.output.hold_ms = Some(u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX));
     }
 
     /// Release an item this node is holding, by the id of its message.

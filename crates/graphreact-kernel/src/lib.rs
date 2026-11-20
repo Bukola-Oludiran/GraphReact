@@ -46,9 +46,9 @@ pub use kernel::{
     DOOR, EFFECT, FLOW, INGRESS,
 };
 pub use model::{
-    is_timer, DeadLetter, FullSince, Interruption, ItemRef, Model, ModelError, NodeMeter, Passage,
-    PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps, Seat, Undelivered,
-    UndeliveredWhy, VersionEntry, WaitingSend, Watch, GENESIS_VERSION,
+    is_timer, DeadLetter, FullSince, HoldTerms, Interruption, ItemRef, Model, ModelError,
+    NodeMeter, Passage, PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps,
+    Seat, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch, GENESIS_VERSION,
 };
 pub use replay::{
     normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,

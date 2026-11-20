@@ -9,7 +9,9 @@ use graphreact_kernel::{
     read_model, ActivationCtx, Changeset, Components, Contract, EdgeSpec, EffectRequest,
     HandlerError, Incoming, Kernel, KernelConfig, Structure, Submission,
 };
-use graphreact_persistence::{ActivationFlow, MessageId, RunId, RunStatus, RuntimeRecordV1};
+use graphreact_persistence::{
+    ActivationFlow, DurableMessage, MessageId, RunId, RunStatus, RuntimeRecordV1, HOLD_EXPIRED,
+};
 use serde_json::{json, Value};
 use support::{desk_registry, eventually, note, AnswerOnDrop, Desk, PATIENCE};
 
@@ -21,11 +23,19 @@ fn components() -> Components {
         "Pairer",
         Contract::new()
             .accepts_external(["part", "release", "release.unknown", "swap", "blink"])
-            .accepts(["answered", "unanswered"]),
+            .accepts(["answered", "unanswered", HOLD_EXPIRED]),
         |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
             match message.message_type.as_str() {
                 "part" => {
-                    ctx.hold();
+                    // A part may say how long it is to be held, and
+                    // how many times it is to be held again after that.
+                    match message.payload["hold_ms"].as_u64() {
+                        Some(ms) => ctx.hold_for(Duration::from_millis(ms)),
+                        None => ctx.hold(),
+                    }
+                    if let Some(again) = message.payload["again"].as_u64() {
+                        ctx.set_state("again", json!(again));
+                    }
                     note(ctx, "held", json!(message.id.as_str()));
                     if message.payload["ask"] == true {
                         ctx.effect(EffectRequest {
@@ -75,6 +85,16 @@ fn components() -> Components {
                     ctx.hold();
                     ctx.release(message.id.clone());
                 }
+                // A hold ran out. Note it, and hold the item again if a
+                // part asked for that.
+                HOLD_EXPIRED => {
+                    note(ctx, "expired", message.payload.clone());
+                    let again = ctx.state("again").and_then(Value::as_u64).unwrap_or(0);
+                    if again > 0 {
+                        ctx.hold();
+                        ctx.set_state("again", json!(again - 1));
+                    }
+                }
                 _ => ctx.release(MessageId::new()),
             }
             Ok(())
@@ -83,6 +103,12 @@ fn components() -> Components {
 }
 
 fn start(seats: u32) -> (tempfile::TempDir, Kernel, Desk, AnswerOnDrop) {
+    start_with(seats, graphreact_kernel::DEFAULT_HOLD_DEADLINE)
+}
+
+/// A pairer on a kernel whose holds last this long unless a handler
+/// says otherwise.
+fn start_with(seats: u32, hold: Duration) -> (tempfile::TempDir, Kernel, Desk, AnswerOnDrop) {
     let desk = Desk::default();
     let components = components();
     let structure = Structure::new().with_node(
@@ -93,7 +119,7 @@ fn start(seats: u32) -> (tempfile::TempDir, Kernel, Desk, AnswerOnDrop) {
     );
     let dir = tempfile::tempdir().unwrap();
     let kernel = Kernel::create(
-        &KernelConfig::new(dir.path()),
+        &KernelConfig::new(dir.path()).with_hold_deadline(hold),
         components,
         desk_registry(&desk),
         structure,
@@ -355,7 +381,7 @@ fn keeper_and_wall() -> Components {
             "Keeper",
             Contract::new()
                 .accepts_external(["start", "part", "release"])
-                .accepts(["ball"])
+                .accepts(["ball", HOLD_EXPIRED])
                 .emits(["ball"]),
             |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
                 match message.message_type.as_str() {
@@ -368,6 +394,7 @@ fn keeper_and_wall() -> Components {
                         ctx.emit("ball", json!({}))?;
                     }
                     "part" => note(ctx, "parts", message.payload["name"].clone()),
+                    HOLD_EXPIRED => {}
                     _ => {
                         let held = ctx
                             .state("held")
@@ -468,4 +495,244 @@ fn a_held_item_of_a_run_stopped_at_its_cap_gives_up_its_seat_and_cannot_be_relea
     let model = read_model(dir.path()).unwrap();
     assert!(model.seats("keeper").is_empty());
     assert_eq!(model.run_status(&run), Some(RunStatus::StoppedAtCap));
+}
+
+/// Every hold that has run out: the item, how long it had been held, and
+/// the word its node was sent.
+fn expiries(kernel: &Kernel) -> Vec<(MessageId, u64, DurableMessage)> {
+    kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::HoldExpired {
+                message_id,
+                held_ms,
+                told,
+                ..
+            } => Some((message_id, held_ms, told)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn expired(kernel: &Kernel) -> Vec<Value> {
+    support::noted(kernel, "pairer", "expired")
+}
+
+#[test]
+fn a_hold_past_its_deadline_is_released_the_node_is_told_and_the_run_can_end() {
+    // On this kernel a hold lasts 150 ms.
+    let (dir, kernel, _desk, _guard) = start_with(2, Duration::from_millis(150));
+    let run = part(&kernel, "p1");
+    assert!(eventually(|| held_seats(&kernel) == [true]));
+    // The deadline that applies is in the commit that holds.
+    assert_eq!(flows(&kernel, &run)[0].hold_ms, Some(150));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
+
+    // Nothing releases it. The deadline passes, the item is held no
+    // longer, and with that the run can end.
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(held_seats(&kernel), Vec::<bool>::new());
+    let ran_out = expiries(&kernel);
+    assert_eq!(ran_out.len(), 1);
+    let (item, held_ms, told) = &ran_out[0];
+    assert!(*held_ms >= 150, "held {held_ms} ms");
+    // The node is told, by the fixed type, with the item and how long
+    // the hold was for.
+    assert_eq!(told.message_type, HOLD_EXPIRED);
+    assert_eq!(
+        (told.from.as_str(), told.to.as_str()),
+        (graphreact_kernel::FLOW, "pairer")
+    );
+    assert_eq!(
+        expired(&kernel),
+        [json!({ "item": item.as_str(), "after_ms": 150 })]
+    );
+
+    // The word is an answer on the item: the item kept its seat until
+    // the node had handled the word, and gave it up by that commit.
+    let handled_at = kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) if commit.input_message_id == told.id => {
+                Some(commit.flow.committed_at_ms)
+            }
+            _ => None,
+        })
+        .unwrap();
+    let model = read_model(dir.path()).unwrap();
+    assert_eq!(model.passage(item).unwrap().freed_at_ms, Some(handled_at));
+
+    // A release that comes now names an item that is no longer held.
+    let late = kernel.send("pairer", "release", Value::Null).unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&late) == Some(RunStatus::Succeeded)
+    }));
+    let flow = flows(&kernel, &late).remove(0);
+    assert_eq!(flow.released, Vec::<MessageId>::new());
+    assert_eq!(flow.refused_releases, vec![item.clone()]);
+    assert_eq!(expiries(&kernel).len(), 1);
+}
+
+#[test]
+fn a_handler_may_give_a_hold_its_own_deadline() {
+    // The kernel's own is ten minutes.
+    let (_dir, kernel, _desk, _guard) = start(3);
+    let plain = part(&kernel, "p1");
+    assert!(eventually(|| held_seats(&kernel) == [true]));
+    assert_eq!(flows(&kernel, &plain)[0].hold_ms, Some(600_000));
+
+    // This part asks to be held for 120 ms.
+    let brief = kernel
+        .send("pairer", "part", json!({ "name": "p2", "hold_ms": 120 }))
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&brief) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(flows(&kernel, &brief)[0].hold_ms, Some(120));
+    let ran_out = expiries(&kernel);
+    assert_eq!(ran_out.len(), 1);
+    assert!(ran_out[0].1 >= 120);
+    assert_eq!(expired(&kernel)[0]["after_ms"], 120);
+    // The first is held still.
+    assert_eq!(held_seats(&kernel), [true]);
+    assert_eq!(kernel.run_status(&plain), Some(RunStatus::Waiting));
+}
+
+#[test]
+fn a_node_that_could_not_be_told_cannot_hold() {
+    // This node's contract does not take word that a hold ran out.
+    let components = Components::new().with(
+        "Mute",
+        Contract::new().accepts_external(["part"]),
+        |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+            ctx.hold();
+            Ok(())
+        },
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components.clone(),
+        graphreact_persistence::EffectAdapterRegistry::default(),
+        Structure::new().with_node(components.node("mute", "Mute").unwrap().with_capacity(2)),
+    )
+    .unwrap();
+    let run = kernel.send("mute", "part", json!({})).unwrap();
+    // The hold is refused when the activation commits, and the commit
+    // says why. The item is finished with as usual.
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    let flow = flows(&kernel, &run).remove(0);
+    assert!(!flow.held);
+    assert_eq!(flow.hold_ms, None);
+    assert!(flow.refused_hold.unwrap().contains(HOLD_EXPIRED));
+    let mut seats = usize::MAX;
+    kernel.wait_until(Duration::ZERO, |model| {
+        seats = model.seats("mute").len();
+        true
+    });
+    assert_eq!(seats, 0);
+}
+
+#[test]
+fn an_item_whose_hold_ran_out_can_be_held_again_and_is_told_afresh_each_time() {
+    let (_dir, kernel, _desk, _guard) = start_with(2, Duration::from_millis(100));
+    // Held, and held once more when the first hold runs out.
+    let run = kernel
+        .send("pairer", "part", json!({ "name": "p1", "again": 1 }))
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    let ran_out = expiries(&kernel);
+    assert_eq!(ran_out.len(), 2);
+    assert_eq!(ran_out[0].0, ran_out[1].0, "the same item both times");
+    assert_ne!(ran_out[0].2.id, ran_out[1].2.id, "a new word each time");
+    assert_eq!(expired(&kernel).len(), 2);
+    // The second hold was asked for in the activation that handled the
+    // first word, and ran its own 100 ms from there.
+    let holds: Vec<Option<u64>> = flows(&kernel, &run)
+        .iter()
+        .map(|flow| flow.hold_ms)
+        .collect();
+    assert_eq!(holds, [Some(100), Some(100), None]);
+    assert_eq!(held_seats(&kernel), Vec::<bool>::new());
+}
+
+#[test]
+fn on_a_replay_a_hold_runs_out_where_it_did_in_the_recording_and_not_by_the_clock() {
+    use graphreact_kernel::{Branch, BranchPlan};
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let components = components();
+    let floor = || {
+        Structure::new().with_node(
+            components
+                .node("pairer", "Pairer")
+                .unwrap()
+                .with_capacity(2),
+        )
+    };
+    let parent = Kernel::create(
+        &KernelConfig::new(&parent_root),
+        components.clone(),
+        desk_registry(&Desk::default()),
+        floor(),
+    )
+    .unwrap();
+    // The recording: a part held for two seconds, whose hold runs out.
+    let run = parent
+        .send("pairer", "part", json!({ "name": "p1", "hold_ms": 2_000 }))
+        .unwrap();
+    assert!(parent.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(expiries(&parent).len(), 1);
+    parent.shutdown();
+
+    Branch::create(
+        &parent_root,
+        &branch_root,
+        &BranchPlan::new("no change", [run.clone()]),
+    )
+    .unwrap();
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        components.clone(),
+        desk_registry(&Desk::default()),
+        graphreact_persistence::EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    let began = std::time::Instant::now();
+    branch.replay().unwrap();
+    let took = began.elapsed();
+    // The recording lets the hold run out next, so it runs out next:
+    // the replay does not sit out the two seconds.
+    assert!(
+        took < Duration::from_millis(1_500),
+        "the replay took {took:?}"
+    );
+    let followed = branch.followed().unwrap();
+    assert!(followed.reproduced(), "{followed}");
+    assert_eq!(expiries(&branch).len(), 1);
+    assert_eq!(expired(&branch), expired_in(&parent_root));
+}
+
+/// What the pairer in a store that is not running noted of holds that
+/// ran out.
+fn expired_in(root: &std::path::Path) -> Vec<Value> {
+    read_model(root)
+        .unwrap()
+        .node_state("pairer")
+        .get("expired")
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
 }

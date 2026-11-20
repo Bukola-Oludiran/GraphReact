@@ -232,7 +232,9 @@ fn a_view_shows_a_seat_that_is_held() {
     use graphreact_persistence::EffectAdapterRegistry;
     let components = Components::new().with(
         "Keeper",
-        Contract::new().accepts_external(["part"]),
+        Contract::new()
+            .accepts_external(["part"])
+            .accepts([graphreact_persistence::HOLD_EXPIRED]),
         |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
             ctx.hold();
             Ok(())

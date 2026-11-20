@@ -146,6 +146,7 @@ pub(crate) fn run_of(
         | RuntimeRecordV1::ChangeRefused { run_id, .. }
         | RuntimeRecordV1::RunStopped { run_id, .. }
         | RuntimeRecordV1::SendGivenUp { run_id, .. }
+        | RuntimeRecordV1::HoldExpired { run_id, .. }
         | RuntimeRecordV1::EffectReturnedLate { run_id, .. } => Some(run_id.clone()),
         // A change a node asked for belongs to the run that asked. One the
         // host made belongs to no run.
@@ -200,6 +201,17 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
         } => {
             unstamp(message);
             *full_for_ms = 0;
+        }
+        // How long an item had been held is read off the clock.
+        RuntimeRecordV1::HoldExpired {
+            held_ms,
+            told,
+            expired_at_ms,
+            ..
+        } => {
+            *held_ms = 0;
+            *expired_at_ms = 0;
+            unstamp(told);
         }
         RuntimeRecordV1::EffectReturnedLate {
             source,
@@ -815,6 +827,16 @@ impl ReplayState {
         )
     }
 
+    /// Whether the recording lets the hold on this item run out next.
+    /// While a recording is followed a hold expires there, and nowhere
+    /// else: the clock is not consulted.
+    pub fn expects_hold_expiry(&self, item: &MessageId) -> bool {
+        matches!(
+            self.expecting(),
+            Some(RuntimeRecordV1::HoldExpired { message_id, .. }) if message_id == item
+        )
+    }
+
     /// Whether word that a timed-out call came back late may be written
     /// now.
     pub fn may_note_late(&self, intent: &EffectIntent) -> bool {
@@ -855,6 +877,15 @@ impl ReplayState {
             Some(RuntimeRecordV1::SendGivenUp { message_id, .. }) => {
                 !matches!(model.place_of(message_id), Some((_, Place::WaitingToLeave)))
             }
+            // The recording lets a hold run out that is not a hold here.
+            Some(RuntimeRecordV1::HoldExpired {
+                message_id,
+                node_id,
+                ..
+            }) => !model
+                .seats(node_id)
+                .iter()
+                .any(|seat| seat.item == *message_id && seat.held),
             _ => false,
         }
     }

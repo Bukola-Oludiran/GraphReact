@@ -23,7 +23,7 @@ use graphreact_persistence::{
     FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine,
     PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus,
     RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend, WhenFull,
-    NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
+    HOLD_EXPIRED, NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -867,6 +867,7 @@ impl Shared {
                 let sends = self.sort_sends(&inner.model, sent, &output.if_full);
                 let asks = FlowAsks {
                     hold: output.hold,
+                    hold_ms: output.hold_ms,
                     released: std::mem::take(&mut output.released),
                     full_asks: std::mem::take(&mut output.full_asks),
                     cancelled_timers: std::mem::take(&mut output.cancelled_timers),
@@ -1070,6 +1071,14 @@ impl Shared {
                 None => {
                     flow.refused_hold = Some("the node has no seat for this item".to_owned());
                 }
+                // Every hold runs out, and the node is told when it
+                // does. A node that could not be told cannot hold.
+                Some(_) if !job.node.contract.accepts.contains(HOLD_EXPIRED) => {
+                    flow.refused_hold = Some(format!(
+                        "node `{}` does not accept `{HOLD_EXPIRED}`, so it could not be told when the hold ran out",
+                        job.node.id
+                    ));
+                }
                 Some((item, seat)) => {
                     // What the item will have outstanding once this
                     // commits: what it had, less this message, plus what
@@ -1099,11 +1108,65 @@ impl Shared {
                         );
                     } else {
                         flow.held = true;
+                        flow.hold_ms = Some(asks.hold_ms.unwrap_or(self.defaults.hold_ms));
                     }
                 }
             }
         }
         flow
+    }
+
+    /// Let a hold that has lasted as long as it may run out. The item
+    /// is held no longer, and the node is told by a message that is an
+    /// answer on the item.
+    fn expire_hold(
+        &self,
+        inner: &mut Inner,
+        node: &str,
+        item: &MessageId,
+    ) -> Result<(), KernelError> {
+        let Some(seat) = inner
+            .model
+            .seats(node)
+            .iter()
+            .find(|seat| seat.item == *item && seat.held)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let Some(terms) = seat.hold else {
+            return Ok(());
+        };
+        let now = unix_time_ms();
+        // Nothing in the message is read off the clock but its stamp,
+        // so a replay that lets the hold run out where the recording
+        // did writes the same record.
+        let turn = seat.expiries.to_string();
+        let told = DurableMessage {
+            id: MessageId::derived("hold.expired", &[item.as_str(), &turn]),
+            run_id: seat.run_id.clone(),
+            attempt_id: AttemptId::derived("hold.expired", &[item.as_str(), &turn]),
+            correlation_id: correlation_for(&seat.run_id),
+            from: FLOW.to_owned(),
+            to: node.to_owned(),
+            message_type: HOLD_EXPIRED.to_owned(),
+            payload: serde_json::json!({ "item": item.as_str(), "after_ms": terms.for_ms }),
+            ttl: 0,
+            created_at_ms: now,
+            direct: false,
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::HoldExpired {
+                message_id: item.clone(),
+                run_id: seat.run_id,
+                node_id: node.to_owned(),
+                held_ms: terms.held_ms(now, inner.model.downtime_ms()),
+                told,
+                expired_at_ms: now,
+            },
+        )?;
+        Ok(())
     }
 
     /// Give up a send that has waited for room as long as it may. The
@@ -1324,6 +1387,38 @@ impl Shared {
             }
             if due <= now {
                 self.give_up_send(inner, &id)?;
+            } else {
+                sooner(due);
+            }
+        }
+        // Holds. Time down does not count toward one, and while a
+        // recording is being followed a hold runs out where the
+        // recording let it, not by the clock.
+        let holds: Vec<(String, MessageId, RunId, u64)> = inner
+            .model
+            .held_items()
+            .filter_map(|(node, seat)| {
+                Some((
+                    node.to_owned(),
+                    seat.item.clone(),
+                    seat.run_id.clone(),
+                    seat.hold?.due_at_ms(downtime),
+                ))
+            })
+            .collect();
+        for (node, item, run, due) in holds {
+            if inner.follows(&run) {
+                let its_turn = inner
+                    .replay
+                    .as_ref()
+                    .is_some_and(|replay| replay.expects_hold_expiry(&item));
+                if its_turn {
+                    self.expire_hold(inner, &node, &item)?;
+                }
+                continue;
+            }
+            if due <= now {
+                self.expire_hold(inner, &node, &item)?;
             } else {
                 sooner(due);
             }
@@ -1882,6 +1977,7 @@ impl DurableEffectAdapter for ClockAtOnce {
 /// What a handler asked for about seats, apart from its sends.
 struct FlowAsks {
     hold: bool,
+    hold_ms: Option<u64>,
     released: Vec<MessageId>,
     full_asks: Vec<FullAsk>,
     cancelled_timers: Vec<EffectId>,
@@ -2080,6 +2176,8 @@ impl Kernel {
                 .unwrap_or(u64::MAX),
             defaults: Defaults {
                 effect_deadline_ms: u64::try_from(config.default_effect_deadline.as_millis())
+                    .unwrap_or(u64::MAX),
+                hold_ms: u64::try_from(config.default_hold_deadline.as_millis())
                     .unwrap_or(u64::MAX),
             },
             effects: runtime.handle().clone(),
@@ -2652,7 +2750,10 @@ impl Shared {
         // a send, or toward how long a queue has been full. The process
         // cannot have said when it stopped, so the last record's time is
         // taken for that.
-        if inner.model.has_waiting_sends() || inner.model.any_queue_timed() {
+        if inner.model.has_waiting_sends()
+            || inner.model.any_queue_timed()
+            || inner.model.any_hold_timed()
+        {
             let stopped_at_ms = inner.model.now_ms();
             self.commit(
                 &mut inner,
