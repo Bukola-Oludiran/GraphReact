@@ -214,7 +214,8 @@ fn outcome_message(
     payload: serde_json::Value,
 ) -> DurableMessage {
     DurableMessage {
-        id: MessageId::new(),
+        // A request has one outcome, so the request's id gives its id.
+        id: MessageId::derived("outcome", &[pending.request.id.as_str()]),
         run_id: pending.run_id.clone(),
         attempt_id: pending.attempt_id.clone(),
         correlation_id: correlation_for(&pending.run_id),

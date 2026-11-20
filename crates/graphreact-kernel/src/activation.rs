@@ -222,7 +222,16 @@ impl<'a> ActivationCtx<'a> {
         payload: serde_json::Value,
     ) -> DurableMessage {
         DurableMessage {
-            id: MessageId::new(),
+            // Worked out from the message being handled and how many this
+            // activation has already sent, so the same activation gives
+            // its messages the same ids wherever it is replayed.
+            id: MessageId::derived(
+                "message",
+                &[
+                    self.input.id.as_str(),
+                    &self.output.emitted.len().to_string(),
+                ],
+            ),
             run_id: self.input.run_id.clone(),
             attempt_id: self.input.attempt_id.clone(),
             correlation_id: self.input.correlation_id.clone(),
@@ -299,7 +308,13 @@ impl<'a> ActivationCtx<'a> {
         if !self.effect_keys.insert(request.key.clone()) {
             return Err(EffectRequestError::DuplicateKey(request.key));
         }
-        let id = EffectId::new();
+        let id = EffectId::derived(
+            "effect",
+            &[
+                self.input.id.as_str(),
+                &self.output.effects.len().to_string(),
+            ],
+        );
         self.output.effects.push(EffectIntent {
             id: id.clone(),
             key: request.key,
@@ -328,7 +343,13 @@ impl ActivationCtx<'_> {
                 });
             }
         }
-        let id = ChangeRequestId::new();
+        let id = ChangeRequestId::derived(
+            "request",
+            &[
+                self.input.id.as_str(),
+                &self.output.change_requests.len().to_string(),
+            ],
+        );
         self.output.change_requests.push(ChangeRequest {
             id: id.clone(),
             changeset: serde_json::to_value(&ask.changeset.ops).expect("operations are valid JSON"),

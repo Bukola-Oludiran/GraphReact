@@ -765,7 +765,8 @@ impl Shared {
         // The result travels on a system route: no edge, but the node must
         // still accept the type.
         let message = DurableMessage {
-            id: MessageId::new(),
+            // An effect has one result, so the effect's id gives its id.
+            id: MessageId::derived("result", &[intent.id.as_str()]),
             run_id: intent.run_id.clone(),
             attempt_id: intent.attempt_id.clone(),
             correlation_id: correlation_for(&intent.run_id),
