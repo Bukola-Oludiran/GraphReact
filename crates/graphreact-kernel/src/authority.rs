@@ -44,19 +44,31 @@ fn consent(
     let mut refusals = Vec::new();
     for message_type in &edge.carries {
         match declared.get(message_type).unwrap_or(&Consent::Refuse) {
-            Consent::Accept { component: None } => {}
+            Consent::Accept { components: None } => {}
             Consent::Accept {
-                component: Some(component),
-            } if *component == other.component => {}
+                components: Some(named),
+            } if named.contains(&other.component) => {}
             Consent::Accept {
-                component: Some(component),
-            } => refusals.push(Refusal::new(
-                RefusalKind::ConsentRefused,
-                format!(
-                    "`{}` consents to {doing} `{message_type}` only with component `{component}`; `{}` is a `{}`",
-                    end.id, other.id, other.component
-                ),
-            )),
+                components: Some(named),
+            } => {
+                let listed = named
+                    .iter()
+                    .map(|component| format!("`{component}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let only_with = match named.len() {
+                    0 => "with no component at all".to_owned(),
+                    1 => format!("only with component {listed}"),
+                    _ => format!("only with components {listed}"),
+                };
+                refusals.push(Refusal::new(
+                    RefusalKind::ConsentRefused,
+                    format!(
+                        "`{}` consents to {doing} `{message_type}` {only_with}; `{}` is a `{}`",
+                        end.id, other.id, other.component
+                    ),
+                ));
+            }
             Consent::AskMe => refusals.push(Refusal::new(
                 RefusalKind::NeedsHandshake,
                 format!(
@@ -258,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_builder_inserts_a_reviewer_when_the_shipper_accepts_drafts_by_rule() {
-        let base = shop(shipper_consenting(Consent::Accept { component: None }));
+        let base = shop(shipper_consenting(Consent::accept_any()));
         let grounds = check(&base, &insert_reviewer(), &node_party("builder")).unwrap();
         let ground_of = |source: &str, end: EdgeEnd| {
             grounds
@@ -288,9 +300,7 @@ mod tests {
 
     #[test]
     fn a_rule_that_names_a_component_admits_only_that_component() {
-        let only_reviewers = shipper_consenting(Consent::Accept {
-            component: Some("Reviewer".into()),
-        });
+        let only_reviewers = shipper_consenting(Consent::accept_from(["Reviewer"]));
         // The reviewer may be wired to it.
         let base = shop(only_reviewers.clone());
         assert!(check(&base, &insert_reviewer(), &node_party("builder")).is_ok());
@@ -308,6 +318,49 @@ mod tests {
         assert_eq!(
             refused[0].detail,
             "`shipper` consents to accepting `draft` only with component `Reviewer`; `builder` is a `Builder`"
+        );
+    }
+
+    #[test]
+    fn a_rule_can_name_several_components() {
+        // A shipper that takes drafts from reviewers and from editors, a
+        // feeder that keeps it supplied, and three would-be sources.
+        let shipper = shipper_consenting(Consent::accept_from(["Reviewer", "Editor"]));
+        let source =
+            |id: &str, component: &str| node(id, component, Contract::new().emits(["draft"]));
+        let base = Structure::new()
+            .with_node(source("feeder", "Feeder"))
+            .with_node(source("reviewer", "Reviewer"))
+            .with_node(source("editor", "Editor"))
+            .with_node(source("intern", "Intern"))
+            .with_node(shipper)
+            .with_edge(drafts("feeder", "shipper", "handoff"));
+        let wire = |from: &str| Changeset::new().add_edge(drafts(from, "shipper", "direct"));
+
+        for allowed in ["reviewer", "editor"] {
+            let grounds = check(&base, &wire(allowed), &node_party(allowed)).unwrap();
+            assert_eq!(grounds[1].ground, ConsentGround::Rule, "{allowed}");
+        }
+        let refused = check(&base, &wire("intern"), &node_party("intern")).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::ConsentRefused);
+        assert_eq!(
+            refused[0].detail,
+            "`shipper` consents to accepting `draft` only with components `Editor`, `Reviewer`; `intern` is a `Intern`"
+        );
+
+        // A rule that names nobody admits nobody.
+        let nobody = Structure::new()
+            .with_node(source("feeder", "Feeder"))
+            .with_node(source("reviewer", "Reviewer"))
+            .with_node(shipper_consenting(Consent::accept_from(
+                Vec::<String>::new(),
+            )))
+            .with_edge(drafts("feeder", "shipper", "handoff"));
+        let refused = check(&nobody, &wire("reviewer"), &node_party("reviewer")).unwrap_err();
+        assert!(
+            refused[0].detail.contains("with no component at all"),
+            "{}",
+            refused[0].detail
         );
     }
 
@@ -339,7 +392,7 @@ mod tests {
 
     #[test]
     fn every_type_an_edge_carries_needs_consent() {
-        let mut shipper = shipper_consenting(Consent::Accept { component: None });
+        let mut shipper = shipper_consenting(Consent::accept_any());
         shipper.contract.accepts.insert("memo".into());
         let mut builder = builder();
         builder.contract.emits.insert("memo".into());
@@ -381,7 +434,7 @@ mod tests {
         let mut open_builder = builder();
         open_builder.contract = open_builder
             .contract
-            .consent_to_emit("draft", Consent::Accept { component: None });
+            .consent_to_emit("draft", Consent::accept_any());
         let open = Structure::new()
             .with_node(open_builder)
             .with_node(shipper())

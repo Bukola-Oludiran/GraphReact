@@ -15,22 +15,50 @@ use serde::{Deserialize, Serialize};
 
 const BUNDLE_KIND: &str = "graphreact-kernel/structure";
 /// Format 2 added a node's funder and starting budget, the message types
-/// an edge carries, and consent in the contract. All are in the digest.
-const BUNDLE_FORMAT_VERSION: u64 = 2;
+/// an edge carries, and consent in the contract. Format 3 lets accept by
+/// rule name a list of components where it named one. All of it is in the
+/// digest, and a bundle in an earlier format is refused.
+const BUNDLE_FORMAT_VERSION: u64 = 3;
 
 /// A node's standing answer to an edge that would bring a type in or take
 /// a type out. Given per message type and per end, in the contract.
+///
+/// A field this version does not know is an error, not something to skip:
+/// a rule read with its restriction dropped would accept more than it says.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Consent {
     /// No such edge without authority over this node. The default.
     #[default]
     Refuse,
     /// Decide case by case, in a live handshake.
     AskMe,
-    /// Accept by rule, with no messages. If a component is named, only
-    /// when the node at the other end is of that component.
-    Accept { component: Option<String> },
+    /// Accept by rule, with no messages. If components are named, only
+    /// when the node at the other end is of one of them.
+    Accept {
+        components: Option<BTreeSet<String>>,
+    },
+}
+
+impl Consent {
+    /// Accept by rule, whatever is at the other end.
+    #[must_use]
+    pub fn accept_any() -> Self {
+        Self::Accept { components: None }
+    }
+
+    /// Accept by rule, only when the node at the other end is of one of
+    /// these components.
+    #[must_use]
+    pub fn accept_from<I, S>(components: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self::Accept {
+            components: Some(components.into_iter().map(Into::into).collect()),
+        }
+    }
 }
 
 /// The message types a node deals in.
@@ -834,14 +862,39 @@ mod tests {
         );
         assert!(Structure::from_bundle(&foreign).is_err());
 
-        // A bundle written in the first format is refused, not misread.
-        let old = DeploymentBundle::new(
-            DeploymentId::new(),
-            serde_json::json!({"kind": BUNDLE_KIND, "format_version": 1}),
-            bundle.payload.clone(),
+        // A bundle written in an earlier format is refused, not misread.
+        for earlier in [1, 2] {
+            let old = DeploymentBundle::new(
+                DeploymentId::new(),
+                serde_json::json!({"kind": BUNDLE_KIND, "format_version": earlier}),
+                bundle.payload.clone(),
+            );
+            let error = Structure::from_bundle(&old).unwrap_err().to_string();
+            assert!(
+                error.contains(&format!("format {earlier} is not supported")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_consent_rule_in_the_earlier_shape_is_an_error_not_a_wider_rule() {
+        // Format 2 wrote one component under `component`. Skipping that
+        // field would turn "only reviewers" into "anyone".
+        let earlier = serde_json::json!({"accept": {"component": "Reviewer"}});
+        assert!(serde_json::from_value::<Consent>(earlier).is_err());
+
+        let listed = Consent::accept_from(["Reviewer", "Editor"]);
+        let json = serde_json::to_value(&listed).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"accept": {"components": ["Editor", "Reviewer"]}})
         );
-        let error = Structure::from_bundle(&old).unwrap_err().to_string();
-        assert!(error.contains("format 1 is not supported"), "{error}");
+        assert_eq!(serde_json::from_value::<Consent>(json).unwrap(), listed);
+        assert_eq!(
+            serde_json::to_value(Consent::accept_any()).unwrap(),
+            serde_json::json!({"accept": {"components": null}})
+        );
     }
 
     #[test]
@@ -858,7 +911,7 @@ mod tests {
         let mut consenting = base.clone();
         consenting.nodes.get_mut("shipper").unwrap().contract = shipper()
             .contract
-            .consent_to_accept("draft", Consent::Accept { component: None });
+            .consent_to_accept("draft", Consent::accept_any());
         let digests: BTreeSet<_> = [&base, &funded, &budgeted, &untyped, &consenting]
             .iter()
             .map(|structure| structure.digest().0)

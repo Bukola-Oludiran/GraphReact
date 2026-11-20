@@ -122,12 +122,9 @@ fn shop(shipper_gate: Gate) -> Components {
         )
         .with(
             "Shipper",
-            Contract::new().requires(["draft"]).consent_to_accept(
-                "draft",
-                Consent::Accept {
-                    component: Some("Reviewer".into()),
-                },
-            ),
+            Contract::new()
+                .requires(["draft"])
+                .consent_to_accept("draft", Consent::accept_from(["Reviewer"])),
             move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
                 shipper_gate.pass();
                 let mut list = ctx
