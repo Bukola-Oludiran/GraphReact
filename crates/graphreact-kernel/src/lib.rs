@@ -36,6 +36,6 @@ pub use model::{
     GENESIS_VERSION,
 };
 pub use structure::{
-    Consent, Contract, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError, ValidationError,
-    ValidationWarning,
+    Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError,
+    ValidationError, ValidationWarning, DEFAULT_COMPONENT_VERSION,
 };

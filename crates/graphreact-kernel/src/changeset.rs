@@ -220,6 +220,14 @@ pub enum PlanError {
     UnknownComponent { node: String, component: String },
     #[error("node `{node}` declares a contract that differs from component `{component}`")]
     ContractMismatch { node: String, component: String },
+    #[error("node `{node}` uses version `{version}` of component `{component}`, which is not registered")]
+    UnknownVersion {
+        node: String,
+        component: String,
+        version: String,
+    },
+    #[error("node `{node}` and component `{component}` disagree about whether it is a judge")]
+    JudgeMismatch { node: String, component: String },
     #[error(transparent)]
     Invalid(#[from] ValidationError),
 }

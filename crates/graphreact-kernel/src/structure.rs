@@ -152,6 +152,36 @@ impl Contract {
     }
 }
 
+/// What a component declares about itself: everything about it that goes
+/// into a node, and so into the structure and its digest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declared {
+    pub version: String,
+    pub judge: bool,
+    pub contract: Contract,
+}
+
+impl Declared {
+    pub(crate) fn of(component: &crate::kernel::Component) -> Self {
+        Self {
+            version: component.version.clone(),
+            judge: component.judge,
+            contract: component.contract.clone(),
+        }
+    }
+}
+
+/// A contract alone declares the default version and no judge.
+impl From<Contract> for Declared {
+    fn from(contract: Contract) -> Self {
+        Self {
+            version: DEFAULT_COMPONENT_VERSION.to_owned(),
+            judge: false,
+            contract,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeSpec {
     pub id: String,
@@ -283,6 +313,14 @@ pub enum ValidationError {
     FunderCycle { node: String },
     #[error("node `{node}` cannot pay for the nodes it funds: it is short by {short_by}")]
     CannotPay { node: String, short_by: u64 },
+    #[error(
+        "edge {source_id} -> {target} ({kind}) leads from a judge to a node that is not a judge"
+    )]
+    JudgeFeedsWorker {
+        source_id: String,
+        target: String,
+        kind: String,
+    },
 }
 
 /// Something a structure allows that is probably not wanted. A warning
@@ -342,7 +380,9 @@ impl Structure {
 
     /// Build a structure from parsed `.grx` markup.
     ///
-    /// Contracts come from `catalog`, keyed by component name. An edge's
+    /// What each component declares comes from `catalog`, keyed by
+    /// component name: its contract, its version, and whether it is a
+    /// judge. Markup cannot name a version. An edge's
     /// kind is its `kind` attribute, or `structural` for nesting and
     /// `explicit` for an `<edge>` tag without one. Direction is as written:
     /// source to target, and parent to child for nesting.
@@ -354,11 +394,11 @@ impl Structure {
     /// its target accepts; every node is funded by the host with no budget.
     pub fn from_ir(
         ir: &GrxIr,
-        catalog: &BTreeMap<String, Contract>,
+        catalog: &BTreeMap<String, Declared>,
     ) -> Result<Self, StructureError> {
         let mut structure = Self::new();
         for node in &ir.nodes {
-            let contract =
+            let declared =
                 catalog
                     .get(&node.component)
                     .ok_or_else(|| StructureError::UnknownComponent {
@@ -370,9 +410,9 @@ impl Structure {
                 NodeSpec {
                     id: node.id.clone(),
                     component: node.component.clone(),
-                    version: "1".into(),
-                    judge: false,
-                    contract: contract.clone(),
+                    version: declared.version.clone(),
+                    judge: declared.judge,
+                    contract: declared.contract.clone(),
                     props: serde_json::Value::Object(node.attrs.clone()),
                     funder: None,
                     budget: 0,
@@ -674,6 +714,15 @@ impl Structure {
             let (Some(source), Some(target_node)) = (source, target_node) else {
                 continue;
             };
+            // What a judge says must not reach the nodes it judges. A
+            // judge sends only to other judges.
+            if source.judge && !target_node.judge {
+                errors.push(ValidationError::JudgeFeedsWorker {
+                    source_id: source_id.clone(),
+                    target: target.clone(),
+                    kind: kind.clone(),
+                });
+            }
             for message_type in &edge.carries {
                 if !source.contract.emits.contains(message_type) {
                     errors.push(ValidationError::CarriesNotEmitted {
@@ -1121,8 +1170,8 @@ mod tests {
         )
         .unwrap();
         let catalog = BTreeMap::from([
-            ("Builder".to_owned(), builder().contract),
-            ("Shipper".to_owned(), shipper().contract),
+            ("Builder".to_owned(), builder().contract.into()),
+            ("Shipper".to_owned(), shipper().contract.into()),
         ]);
         let structure = Structure::from_ir(&ir, &catalog).unwrap();
         // With no list in the markup the edge carries what both ends share.
@@ -1134,7 +1183,7 @@ mod tests {
         assert_eq!(structure.nodes["builder"].funder, None);
         assert_eq!(structure.validate(), Vec::new());
 
-        let missing = Structure::from_ir(&ir, &BTreeMap::new());
+        let missing = Structure::from_ir(&ir, &BTreeMap::<String, Declared>::new());
         assert!(matches!(
             missing,
             Err(StructureError::UnknownComponent { .. })
@@ -1156,8 +1205,8 @@ mod tests {
         let mut memo_shipper = Contract::new().accepts(["draft", "memo"]);
         memo_shipper.requires.clear();
         let catalog = BTreeMap::from([
-            ("Builder".to_owned(), memo_builder),
-            ("Shipper".to_owned(), memo_shipper),
+            ("Builder".to_owned(), memo_builder.into()),
+            ("Shipper".to_owned(), memo_shipper.into()),
         ]);
         let structure = Structure::from_ir(&ir, &catalog).unwrap();
         assert_eq!(
@@ -1252,5 +1301,69 @@ mod tests {
         assert!(selfish
             .validate()
             .contains(&ValidationError::FunderCycle { node: "a".into() }));
+    }
+
+    fn judge(id: &str) -> NodeSpec {
+        let mut judge = node(
+            id,
+            "Judge",
+            Contract::new()
+                .accepts(["draft", "verdict"])
+                .emits(["verdict"]),
+        );
+        judge.judge = true;
+        judge
+    }
+
+    #[test]
+    fn a_judge_sends_only_to_other_judges() {
+        let worker = node(
+            "worker",
+            "Worker",
+            Contract::new().accepts(["verdict"]).emits(["draft"]),
+        );
+        // A worker may send to a judge, and a judge to another judge.
+        let court = Structure::new()
+            .with_node(judge("first"))
+            .with_node(judge("second"))
+            .with_node(worker)
+            .with_edge(EdgeSpec::new("worker", "first", "work").carrying(["draft"]))
+            .with_edge(EdgeSpec::new("first", "second", "appeal").carrying(["verdict"]));
+        assert_eq!(court.validate(), vec![]);
+
+        // A judge may not send back to a worker, even where the worker
+        // would accept what it sends.
+        let leaking =
+            court.with_edge(EdgeSpec::new("second", "worker", "feedback").carrying(["verdict"]));
+        assert_eq!(
+            leaking.validate(),
+            vec![ValidationError::JudgeFeedsWorker {
+                source_id: "second".into(),
+                target: "worker".into(),
+                kind: "feedback".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_components_version_and_whether_it_is_a_judge_are_in_the_digest() {
+        let base = Structure::new().with_node(plain("a"));
+        let mut newer = plain("a");
+        newer.version = "2".into();
+        let newer = Structure::new().with_node(newer);
+        let mut judging = plain("a");
+        judging.judge = true;
+        let judging = Structure::new().with_node(judging);
+
+        assert_eq!(plain("a").version, DEFAULT_COMPONENT_VERSION);
+        assert_ne!(base.digest(), newer.digest());
+        assert_ne!(base.digest(), judging.digest());
+        assert_ne!(newer.digest(), judging.digest());
+
+        // Both survive the bundle that stores the structure.
+        for structure in [newer, judging] {
+            let bundle = structure.to_bundle(DeploymentId::new());
+            assert_eq!(Structure::from_bundle(&bundle).unwrap(), structure);
+        }
     }
 }

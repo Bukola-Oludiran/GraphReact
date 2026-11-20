@@ -143,6 +143,8 @@ pub enum ChangeError {
     Unreadable(String),
     #[error("the run that asked for this change was stopped at its cap")]
     RunStopped,
+    #[error("node `{0}` is a judge, and a judge may not ask for structural changes")]
+    JudgeMayNotAsk(String),
     #[error(
         "the change door was called from inside a node's handler; a door is the host's authority and a handler must never hold one: a node asks with `request_change` and the kernel submits for it"
     )]
@@ -195,6 +197,7 @@ fn refusal_kind(error: &ChangeError) -> RefusalKind {
         ChangeError::RequesterGone(_) => RefusalKind::RequesterGone,
         ChangeError::RunStopped => RefusalKind::RunStopped,
         ChangeError::Stale { .. } => RefusalKind::Stale,
+        ChangeError::JudgeMayNotAsk(_) => RefusalKind::JudgeMayNotAsk,
         ChangeError::StaleBase { .. }
         | ChangeError::CalledFromHandler
         | ChangeError::NotRevertible(_)
@@ -345,11 +348,16 @@ impl ChangeDoor {
         let mut inner = self.shared.inner.lock();
         inner.check_alive()?;
         if let Some(pending) = asked_by {
-            if !inner.model.structure().nodes.contains_key(&pending.node_id) {
+            let Some(asking) = inner.model.structure().nodes.get(&pending.node_id) else {
                 return Err(ChangeError::RequesterGone(pending.node_id.clone()));
-            }
+            };
             if inner.model.is_stopped(&pending.run_id) {
                 return Err(ChangeError::RunStopped);
+            }
+            // A judge decides nothing about the structure it judges, so
+            // whatever it asks for is refused before it is looked at.
+            if asking.judge {
+                return Err(ChangeError::JudgeMayNotAsk(pending.node_id.clone()));
             }
         }
 

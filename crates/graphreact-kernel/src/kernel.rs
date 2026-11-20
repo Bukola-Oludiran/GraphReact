@@ -30,7 +30,9 @@ use crate::door::ChangeDoor;
 use crate::model::{
     Applied, DeadLetter, Model, ModelError, NodeMeter, RetiredMeter, RunSteps, VersionEntry,
 };
-use crate::structure::{Contract, NodeSpec, Structure, StructureError};
+use crate::structure::{
+    Contract, Declared, NodeSpec, Structure, StructureError, DEFAULT_COMPONENT_VERSION,
+};
 
 /// How many steps one outside message may cause, unless the host says
 /// otherwise for the kernel or for that message. A step is a committed
@@ -93,17 +95,51 @@ pub(crate) fn unix_time_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// A registered component: the contract its nodes have and the code they run.
+/// A registered component: the contract its nodes have, the code they
+/// run, the version of that code, and whether it is a judge.
 #[derive(Clone)]
 pub struct Component {
+    pub version: String,
+    pub judge: bool,
     pub contract: Contract,
     pub behavior: Arc<dyn NodeBehavior>,
 }
 
-/// The components a kernel can run, by name.
+impl Component {
+    /// A component at the default version that is not a judge.
+    pub fn new(contract: Contract, behavior: impl NodeBehavior) -> Self {
+        Self {
+            version: DEFAULT_COMPONENT_VERSION.to_owned(),
+            judge: false,
+            contract,
+            behavior: Arc::new(behavior),
+        }
+    }
+
+    /// Declare the version of this component's code. Change it whenever
+    /// the code changes what the component does: the version is in the
+    /// structure's digest, so a score can be traced to the code it judged.
+    #[must_use]
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
+    }
+
+    /// Declare this component a judge. Its nodes may score. They may send
+    /// only to other judges, and may not ask for structural changes.
+    #[must_use]
+    pub fn judge(mut self) -> Self {
+        self.judge = true;
+        self
+    }
+}
+
+/// The components a kernel can run, by name and version. Several versions
+/// of one component can be registered side by side, so that a structure
+/// can be replayed with a node moved from one to another.
 #[derive(Clone, Default)]
 pub struct Components {
-    map: BTreeMap<String, Component>,
+    map: BTreeMap<String, BTreeMap<String, Component>>,
 }
 
 impl Components {
@@ -112,58 +148,89 @@ impl Components {
         Self::default()
     }
 
+    /// Register a component at the default version, not a judge.
     #[must_use]
     pub fn with(
-        mut self,
+        self,
         name: impl Into<String>,
         contract: Contract,
         behavior: impl NodeBehavior,
     ) -> Self {
-        self.map.insert(
-            name.into(),
-            Component {
-                contract,
-                behavior: Arc::new(behavior),
-            },
-        );
+        self.register(name, Component::new(contract, behavior))
+    }
+
+    /// Register a component under its name and the version it declares.
+    #[must_use]
+    pub fn register(mut self, name: impl Into<String>, component: Component) -> Self {
+        self.map
+            .entry(name.into())
+            .or_default()
+            .insert(component.version.clone(), component);
         self
     }
 
     #[must_use]
-    pub fn get(&self, name: &str) -> Option<&Component> {
-        self.map.get(name)
+    pub fn get(&self, name: &str, version: &str) -> Option<&Component> {
+        self.map.get(name)?.get(version)
     }
 
-    /// Contracts by component name, for [`Structure::from_ir`].
+    /// The one registered version of a component, if there is exactly one.
+    fn only(&self, name: &str) -> Option<&Component> {
+        let versions = self.map.get(name)?;
+        if versions.len() == 1 {
+            versions.values().next()
+        } else {
+            None
+        }
+    }
+
+    /// What each component declares, by name, for [`Structure::from_ir`].
+    /// Markup cannot name a version, so a component registered at several
+    /// versions is left out.
     #[must_use]
-    pub fn catalog(&self) -> BTreeMap<String, Contract> {
+    pub fn catalog(&self) -> BTreeMap<String, Declared> {
         self.map
-            .iter()
-            .map(|(name, component)| (name.clone(), component.contract.clone()))
+            .keys()
+            .filter_map(|name| {
+                self.only(name)
+                    .map(|component| (name.clone(), Declared::of(component)))
+            })
             .collect()
     }
 
-    /// A node of the named component, with the component's contract.
+    /// A node of the named component, as the component declares it. For a
+    /// component registered at several versions, use [`Self::node_at`].
     #[must_use]
     pub fn node(&self, id: impl Into<String>, component: &str) -> Option<NodeSpec> {
-        self.get(component).map(|registered| NodeSpec {
-            id: id.into(),
-            component: component.to_owned(),
-            version: "1".into(),
-            judge: false,
-            contract: registered.contract.clone(),
-            props: serde_json::json!({}),
-            funder: None,
-            budget: 0,
-        })
+        self.only(component)
+            .map(|registered| spec(id.into(), component, registered))
+    }
+
+    /// A node of the named component at the named version.
+    #[must_use]
+    pub fn node_at(
+        &self,
+        id: impl Into<String>,
+        component: &str,
+        version: &str,
+    ) -> Option<NodeSpec> {
+        self.get(component, version)
+            .map(|registered| spec(id.into(), component, registered))
     }
 
     /// Why this node cannot run here, if it cannot.
     pub(crate) fn check(&self, node: &NodeSpec) -> Option<PlanError> {
-        match self.get(&node.component) {
-            None => Some(PlanError::UnknownComponent {
+        let Some(versions) = self.map.get(&node.component) else {
+            return Some(PlanError::UnknownComponent {
                 node: node.id.clone(),
                 component: node.component.clone(),
+            });
+        };
+        match versions.get(&node.version) {
+            None => Some(PlanError::UnknownVersion {
+                node: node.id.clone(),
+                component: node.component.clone(),
+                version: node.version.clone(),
             }),
             Some(registered) if registered.contract != node.contract => {
                 Some(PlanError::ContractMismatch {
@@ -171,8 +238,25 @@ impl Components {
                     component: node.component.clone(),
                 })
             }
+            Some(registered) if registered.judge != node.judge => Some(PlanError::JudgeMismatch {
+                node: node.id.clone(),
+                component: node.component.clone(),
+            }),
             Some(_) => None,
         }
+    }
+}
+
+fn spec(id: String, component: &str, registered: &Component) -> NodeSpec {
+    NodeSpec {
+        id,
+        component: component.to_owned(),
+        version: registered.version.clone(),
+        judge: registered.judge,
+        contract: registered.contract.clone(),
+        props: serde_json::json!({}),
+        funder: None,
+        budget: 0,
     }
 }
 
@@ -452,7 +536,7 @@ impl Shared {
         let state = inner.model.node_state(&node_id);
         let behavior = self
             .components
-            .get(&node.component)
+            .get(&node.component, &node.version)
             .map(|component| Arc::clone(&component.behavior));
         inner.running.insert(node_id);
         Some(Job {
@@ -467,8 +551,8 @@ impl Shared {
     fn run_handler(&self, job: &Job) -> Result<ActivationOutput, String> {
         let Some(behavior) = &job.behavior else {
             return Err(format!(
-                "component `{}` is not registered",
-                job.node.component
+                "component `{}` version `{}` is not registered",
+                job.node.component, job.node.version
             ));
         };
         let incoming = Incoming {
