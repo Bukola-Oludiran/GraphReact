@@ -13,11 +13,14 @@
 //! - [`door`]: the one way the structure changes.
 //! - [`replay`]: replaying recorded runs, and checking that they reproduce.
 //! - [`branch`]: a new store that replays a parent's runs under a change.
+//! - [`compare`]: what replays under different changes came to, read from
+//!   their stores.
 
 pub mod activation;
 pub mod authority;
 pub mod branch;
 pub mod changeset;
+pub mod compare;
 pub mod door;
 pub mod kernel;
 pub mod model;
@@ -31,6 +34,9 @@ pub use activation::{
 pub use authority::{authorize, Refusal};
 pub use branch::{changeset_digest, Branch, BranchError, BranchPlan};
 pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError, Touched};
+pub use compare::{
+    compare, CompareError, Comparison, CounterSpread, Group, JudgeSpread, Spread, Tested,
+};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
     read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,
@@ -38,7 +44,7 @@ pub use kernel::{
 };
 pub use model::{
     DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RefusedScoreEntry, RetiredMeter,
-    RunSteps, VersionEntry, GENESIS_VERSION,
+    RunMeter, RunSteps, VersionEntry, GENESIS_VERSION,
 };
 pub use replay::{
     normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,

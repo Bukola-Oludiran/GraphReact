@@ -109,6 +109,24 @@ pub struct NodeMeter {
     pub reused_counters: BTreeMap<String, u64>,
 }
 
+/// What one run has spent on outside work, counted from the log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunMeter {
+    /// Effect dispatches: every call the run asked for, each time it was
+    /// dispatched, however it was settled.
+    pub calls: u64,
+    /// Of those, the ones settled by reusing a recorded result.
+    pub reused_calls: u64,
+    /// Of those, the ones that went to a stand-in.
+    pub stand_in_calls: u64,
+    /// Of those, the ones not made because this is a branch.
+    pub unavailable_calls: u64,
+    /// Named counts reported by adapters, summed, reused ones included.
+    pub counters: BTreeMap<String, u64>,
+    /// The part of `counters` that came with reused results.
+    pub reused_counters: BTreeMap<String, u64>,
+}
+
 /// The meter of a node that has been removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetiredMeter {
@@ -270,6 +288,10 @@ pub struct Model {
     /// On a branch: how many calls of each kind have been asked for since
     /// the origin record, by what identifies a call for reuse.
     call_counts: HashMap<[u8; 32], u64>,
+    /// What each run has spent on outside work.
+    run_meters: HashMap<RunId, RunMeter>,
+    /// Every run the log has seen, in the order they began.
+    run_order: Vec<RunId>,
 }
 
 impl Model {
@@ -320,6 +342,8 @@ impl Model {
             origins: Vec::new(),
             host_changed_since_origin: false,
             call_counts: HashMap::new(),
+            run_meters: HashMap::new(),
+            run_order: Vec::new(),
         }
     }
 
@@ -437,6 +461,18 @@ impl Model {
                 .map(|entry| entry.digest)
                 .collect(),
         )
+    }
+
+    /// Every run the log has seen, in the order they began.
+    #[must_use]
+    pub fn known_runs(&self) -> &[RunId] {
+        &self.run_order
+    }
+
+    /// What a run has spent on outside work. `None` if it asked for none.
+    #[must_use]
+    pub fn run_meter(&self, run: &RunId) -> Option<&RunMeter> {
+        self.run_meters.get(run)
     }
 
     /// The run a message belongs to, for any message the log has seen.
@@ -715,7 +751,10 @@ impl Model {
         self.message_spans.insert(message.id.clone(), span);
         self.message_runs
             .insert(message.id.clone(), message.run_id.clone());
-        self.run_spans.entry(message.run_id.clone()).or_insert(span);
+        if !self.run_spans.contains_key(&message.run_id) {
+            self.run_spans.insert(message.run_id.clone(), span);
+            self.run_order.push(message.run_id.clone());
+        }
         self.run_mut(&message.run_id).messages += 1;
         self.location.insert(message.id.clone(), message.to.clone());
         self.mailboxes
@@ -853,6 +892,17 @@ impl Model {
                     .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
                 pending.dispatched = true;
                 pending.source = Some(*source);
+                let run_meter = self
+                    .run_meters
+                    .entry(pending.intent.run_id.clone())
+                    .or_default();
+                run_meter.calls += 1;
+                match source {
+                    EffectSource::Called => {}
+                    EffectSource::Reused => run_meter.reused_calls += 1,
+                    EffectSource::StandIn => run_meter.stand_in_calls += 1,
+                    EffectSource::NotAvailable => run_meter.unavailable_calls += 1,
+                }
                 if let Some(meter) = self.meter_for_effect(effect_id) {
                     meter.effect_dispatches += 1;
                     match source {
@@ -896,6 +946,15 @@ impl Model {
                     .remove(effect_id)
                     .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
                 let run_id = pending.intent.run_id;
+                let run_meter = self.run_meters.entry(run_id.clone()).or_default();
+                for (name, count) in counters {
+                    let total = run_meter.counters.entry(name.clone()).or_default();
+                    *total = total.saturating_add(*count);
+                    if *source == EffectSource::Reused {
+                        let reused = run_meter.reused_counters.entry(name.clone()).or_default();
+                        *reused = reused.saturating_add(*count);
+                    }
+                }
                 let run = self.run_mut(&run_id);
                 run.effects = run.effects.saturating_sub(1);
                 if matches!(outcome, EffectOutcome::Indeterminate) {

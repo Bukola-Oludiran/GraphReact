@@ -360,3 +360,214 @@ pub fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
         }
     }
 }
+
+// ---------------------------------------------------------------------
+// The studio: a writer, a publisher and a critic, with an editor that a
+// change can put between the first two. Used to judge and compare runs.
+// ---------------------------------------------------------------------
+
+/// What an editor's review gives a draft, review after review. The fake
+/// model goes through this list in order and starts again at the end.
+pub const REVIEW_QUALITIES: [f64; 5] = [0.7, 0.8, 0.9, 0.8, 0.7];
+/// What the fake model gives a first draft.
+pub const DRAFT_QUALITY: f64 = 0.5;
+pub const WRITE_TOKENS: u64 = 100;
+pub const REVIEW_TOKENS: u64 = 40;
+
+/// A language model that is not one, with known behaviour: `write` always
+/// gives a draft of the same quality, and `review` gives the next quality
+/// from a fixed list. Each costs a fixed number of tokens. It only
+/// computes, so it says it is safe on a branch.
+#[derive(Debug, Default)]
+pub struct FakeModel {
+    pub writes: AtomicUsize,
+    pub reviews: AtomicUsize,
+}
+
+impl DurableEffectAdapter for FakeModel {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn safe_on_branch(&self) -> bool {
+        true
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        operation: &'a str,
+        input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            match operation {
+                "write" => {
+                    self.writes.fetch_add(1, Ordering::SeqCst);
+                    EffectReport::ok(json!({
+                        "text": format!("a draft about {}", input["topic"]),
+                        "quality": DRAFT_QUALITY,
+                    }))
+                    .with_counter("tokens", WRITE_TOKENS)
+                }
+                "review" => {
+                    let review = self.reviews.fetch_add(1, Ordering::SeqCst);
+                    EffectReport::ok(json!({
+                        "text": input["text"],
+                        "quality": REVIEW_QUALITIES[review % REVIEW_QUALITIES.len()],
+                    }))
+                    .with_counter("tokens", REVIEW_TOKENS)
+                }
+                other => EffectReport::err(graphreact_persistence::EffectAdapterError::Operation {
+                    operation: other.to_owned(),
+                    message: "the fake model does not do that".into(),
+                }),
+            }
+        })
+    }
+}
+
+pub fn models(model: Arc<dyn DurableEffectAdapter>) -> EffectAdapterRegistry {
+    let mut registry = EffectAdapterRegistry::default();
+    registry.register("model", model);
+    registry
+}
+
+fn ask_the_model(
+    ctx: &mut ActivationCtx<'_>,
+    operation: &str,
+    input: Value,
+    result_type: &str,
+) -> Result<(), HandlerError> {
+    ctx.effect(EffectRequest {
+        key: operation.to_owned(),
+        adapter: "model".into(),
+        operation: operation.to_owned(),
+        input,
+        result_type: result_type.to_owned(),
+        error_type: "model_failed".into(),
+    })?;
+    Ok(())
+}
+
+/// - Writer: a brief asks the model to write; the draft that comes back
+///   is sent on.
+/// - Editor: a draft asks the model to review it; the reviewed draft is
+///   sent on with the quality the review gave it.
+/// - Publisher: keeps the quality of each draft it publishes, and says so.
+/// - Critic: a judge. It scores the run by the quality of what was
+///   published, and whether that was good enough.
+pub fn studio() -> Components {
+    use graphreact_kernel::Component;
+    use graphreact_persistence::{Measure, ScoreSubject};
+    Components::new()
+        .with(
+            "Writer",
+            Contract::new()
+                .accepts_external(["brief"])
+                .accepts(["written", "model_failed"])
+                .emits(["draft"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                match message.message_type.as_str() {
+                    "brief" => ask_the_model(
+                        ctx,
+                        "write",
+                        json!({ "topic": message.payload["topic"] }),
+                        "written",
+                    ),
+                    "written" => {
+                        ctx.emit("draft", message.payload.clone())?;
+                        Ok(())
+                    }
+                    other => Err(format!("writer cannot handle `{other}`").into()),
+                }
+            },
+        )
+        .with(
+            "Editor",
+            Contract::new()
+                .requires(["draft"])
+                .accepts(["reviewed", "model_failed"])
+                .emits(["draft"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                match message.message_type.as_str() {
+                    "draft" => ask_the_model(
+                        ctx,
+                        "review",
+                        json!({ "text": message.payload["text"] }),
+                        "reviewed",
+                    ),
+                    "reviewed" => {
+                        bump(ctx, "reviewed");
+                        ctx.emit("draft", message.payload.clone())?;
+                        Ok(())
+                    }
+                    other => Err(format!("editor cannot handle `{other}`").into()),
+                }
+            },
+        )
+        .with(
+            "Publisher",
+            Contract::new().requires(["draft"]).emits(["published"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                let mut published = ctx
+                    .state("published")
+                    .and_then(|value| value.as_array().cloned())
+                    .unwrap_or_default();
+                published.push(message.payload["quality"].clone());
+                ctx.set_state("published", Value::Array(published));
+                ctx.emit(
+                    "published",
+                    json!({ "quality": message.payload["quality"] }),
+                )?;
+                Ok(())
+            },
+        )
+        .register(
+            "Critic",
+            Component::new(
+                Contract::new().accepts(["published"]),
+                |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                    let quality = message.payload["quality"].as_f64().unwrap_or(0.0);
+                    ctx.score(
+                        ScoreSubject::Run(message.run_id.clone()),
+                        [
+                            ("quality", Measure::Number(quality)),
+                            ("good", Measure::YesNo(quality >= 0.7)),
+                        ],
+                    )?;
+                    Ok(())
+                },
+            )
+            .judge(),
+        )
+}
+
+/// writer -> publisher -> critic.
+pub fn studio_floor(components: &Components) -> Structure {
+    Structure::new()
+        .with_node(components.node("writer", "Writer").unwrap())
+        .with_node(components.node("publisher", "Publisher").unwrap())
+        .with_node(components.node("critic", "Critic").unwrap())
+        .with_edge(EdgeSpec::new("writer", "publisher", "handoff").carrying(["draft"]))
+        .with_edge(EdgeSpec::new("publisher", "critic", "verdict").carrying(["published"]))
+}
+
+/// The change under test: put an editor between writer and publisher.
+pub fn add_editor(components: &Components) -> graphreact_kernel::Changeset {
+    graphreact_kernel::Changeset::new()
+        .add_node(components.node("editor", "Editor").unwrap())
+        .remove_edge(EdgeSpec::new("writer", "publisher", "handoff"))
+        .add_edge(EdgeSpec::new("writer", "editor", "review").carrying(["draft"]))
+        .add_edge(EdgeSpec::new("editor", "publisher", "handoff").carrying(["draft"]))
+}
+
+/// What the publisher has published, by quality.
+pub fn published(kernel: &Kernel) -> Vec<f64> {
+    kernel
+        .state("publisher", "published")
+        .and_then(|value| value.as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_f64)
+        .collect()
+}
