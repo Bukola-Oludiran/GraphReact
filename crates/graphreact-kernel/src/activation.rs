@@ -5,11 +5,12 @@
 //! node until the kernel commits the whole activation as one record.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 use graphreact_persistence::{
     BlockedEmit, ChangeRequest, ChangeRequestId, CorrelationId, DurableMessage,
-    EffectAdapterRegistry, EffectId, EffectIntent, Judge, Measure, MessageId, RefusedScore, RunId,
-    Score, ScoreRefusal, ScoreSubject,
+    EffectAdapterRegistry, EffectId, EffectIntent, FullAsk, Judge, Measure, MessageId,
+    RefusedScore, RunId, Score, ScoreRefusal, ScoreSubject, SEND_UNDELIVERED,
 };
 
 use crate::changeset::Changeset;
@@ -69,6 +70,43 @@ pub enum EffectRequestError {
         "node `{node}` does not accept `{message_type}`, so the result could not be delivered"
     )]
     ResultNotAccepted { node: String, message_type: String },
+}
+
+/// What a send does if its target is full when the activation commits:
+/// every seat taken and the queue at its limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IfFull {
+    /// Wait for room, for as long as the kernel allows by default. The
+    /// item being worked on keeps its seat until the send goes through.
+    #[default]
+    Wait,
+    /// Wait for room, for at most this long.
+    WaitFor(Duration),
+    /// Do not wait. The send is refused when the activation commits, and
+    /// the node is told by a `send.undelivered` message.
+    Refuse,
+}
+
+/// Why a send could not be made.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SendDenied {
+    #[error(transparent)]
+    Emit(#[from] EmitDenied),
+    #[error(
+        "node `{node}` does not accept `send.undelivered`, so it could not be told that a send was refused"
+    )]
+    CannotBeTold { node: String },
+}
+
+/// Why an ask to be told of a full queue was not taken.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum FullAskError {
+    #[error(
+        "node `{node}` does not accept `{message_type}`, so the notice could not be delivered"
+    )]
+    NoticeNotAccepted { node: String, message_type: String },
+    #[error("node `{node}` does not fund `{queue}`, and a node is told only of queues it funds")]
+    NotFunded { node: String, queue: String },
 }
 
 /// A structural change a node asks for. The handler does not wait: the
@@ -140,6 +178,15 @@ where
 pub(crate) struct ActivationOutput {
     pub state_writes: BTreeMap<String, serde_json::Value>,
     pub emitted: Vec<DurableMessage>,
+    /// What each emitted message does if its target is full, in the same
+    /// order as `emitted`.
+    pub if_full: Vec<IfFull>,
+    /// Whether the handler asked to hold the item it is working on.
+    pub hold: bool,
+    /// Held items the handler asked to release.
+    pub released: Vec<MessageId>,
+    /// Asks to be told when a queue the node funds has stayed full.
+    pub full_asks: Vec<FullAsk>,
     pub effects: Vec<EffectIntent>,
     pub blocked: Vec<BlockedEmit>,
     pub change_requests: Vec<ChangeRequest>,
@@ -154,6 +201,9 @@ pub struct ActivationCtx<'a> {
     structure: &'a Structure,
     adapters: &'a EffectAdapterRegistry,
     input: &'a DurableMessage,
+    /// The work message this activation is part of: its input, or the
+    /// item whose answer its input is.
+    item: Option<MessageId>,
     state: BTreeMap<String, serde_json::Value>,
     effect_keys: BTreeSet<String>,
     output: ActivationOutput,
@@ -165,6 +215,7 @@ impl<'a> ActivationCtx<'a> {
         structure: &'a Structure,
         adapters: &'a EffectAdapterRegistry,
         input: &'a DurableMessage,
+        item: Option<MessageId>,
         state: BTreeMap<String, serde_json::Value>,
     ) -> Self {
         Self {
@@ -172,6 +223,7 @@ impl<'a> ActivationCtx<'a> {
             structure,
             adapters,
             input,
+            item,
             state,
             effect_keys: BTreeSet::new(),
             output: ActivationOutput::default(),
@@ -251,6 +303,8 @@ impl<'a> ActivationCtx<'a> {
     /// accepts the type. Returns how many nodes it went to.
     ///
     /// A blocked emit returns an error and is recorded in the activation.
+    /// A recipient that is full makes the send wait for room: see
+    /// [`ActivationCtx::emit_with`].
     pub fn emit(
         &mut self,
         message_type: &str,
@@ -262,10 +316,153 @@ impl<'a> ActivationCtx<'a> {
         };
         let count = recipients.len();
         for to in recipients {
-            let message = self.outgoing(to, message_type, payload.clone());
-            self.output.emitted.push(message);
+            self.send(to, message_type, payload.clone(), IfFull::Wait);
         }
         Ok(count)
+    }
+
+    fn send(
+        &mut self,
+        to: String,
+        message_type: &str,
+        payload: serde_json::Value,
+        if_full: IfFull,
+    ) -> MessageId {
+        let message = self.outgoing(to, message_type, payload);
+        let id = message.id.clone();
+        self.output.emitted.push(message);
+        self.output.if_full.push(if_full);
+        id
+    }
+
+    /// Asking to be refused at once only makes sense for a node that can
+    /// be told it was.
+    fn check_can_be_told(&self, if_full: IfFull) -> Result<(), SendDenied> {
+        if if_full == IfFull::Refuse && !self.node.contract.accepts.contains(SEND_UNDELIVERED) {
+            return Err(SendDenied::CannotBeTold {
+                node: self.node.id.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Like [`ActivationCtx::emit`], saying what each send does if its
+    /// recipient is full when this activation commits.
+    ///
+    /// The handler is not told here whether a recipient is full: that is
+    /// known only when the activation commits. A send that is refused at
+    /// once, or given up after waiting, comes back as a
+    /// `send.undelivered` message.
+    pub fn emit_with(
+        &mut self,
+        message_type: &str,
+        payload: serde_json::Value,
+        if_full: IfFull,
+    ) -> Result<usize, SendDenied> {
+        self.check_can_be_told(if_full)?;
+        let recipients = match self.structure.recipients(&self.node.id, message_type) {
+            Ok(recipients) => recipients,
+            Err(denied) => return Err(self.block(None, message_type, denied).into()),
+        };
+        let count = recipients.len();
+        for to in recipients {
+            self.send(to, message_type, payload.clone(), if_full);
+        }
+        Ok(count)
+    }
+
+    /// Like [`ActivationCtx::emit_to`], saying what the send does if its
+    /// target is full. Returns the id the message has, which is the id a
+    /// `send.undelivered` message names.
+    pub fn emit_to_with(
+        &mut self,
+        target: &str,
+        message_type: &str,
+        payload: serde_json::Value,
+        if_full: IfFull,
+    ) -> Result<MessageId, SendDenied> {
+        self.check_can_be_told(if_full)?;
+        if let Err(denied) = self
+            .structure
+            .check_emit_to(&self.node.id, target, message_type)
+        {
+            return Err(self.block(Some(target), message_type, denied).into());
+        }
+        Ok(self.send(target.to_owned(), message_type, payload, if_full))
+    }
+
+    /// The work message this activation is part of: the message being
+    /// handled, or the one whose effect or request this message answers.
+    /// `None` where the node has no seat for it any more.
+    #[must_use]
+    pub fn item(&self) -> Option<&MessageId> {
+        self.item.as_ref()
+    }
+
+    /// Hold the item this activation is part of. It keeps its seat, with
+    /// nothing outstanding, until a later activation of this node
+    /// releases it by id, and its run stays open meanwhile.
+    ///
+    /// The kernel refuses a hold, and records that it did, when it would
+    /// take the node's last free seat while nothing of the node is
+    /// outstanding: nothing could then run the node again to release it.
+    pub fn hold(&mut self) {
+        self.output.hold = true;
+    }
+
+    /// Release an item this node is holding, by the id of its message.
+    pub fn release(&mut self, item: MessageId) {
+        self.output.released.push(item);
+    }
+
+    /// Ask to be told when the queue of a node this one funds has stayed
+    /// full for `after`. The notice is a message of `notice_type`, which
+    /// starts a run of its own. The ask stands until this node asks again
+    /// about the same queue, or stops funding it.
+    pub fn tell_me_when_full(
+        &mut self,
+        queue: &str,
+        after: Duration,
+        notice_type: &str,
+    ) -> Result<(), FullAskError> {
+        if !self.node.contract.accepts.contains(notice_type) {
+            return Err(FullAskError::NoticeNotAccepted {
+                node: self.node.id.clone(),
+                message_type: notice_type.to_owned(),
+            });
+        }
+        self.check_funds(queue)?;
+        self.output.full_asks.push(FullAsk {
+            queue: queue.to_owned(),
+            after_ms: Some(u64::try_from(after.as_millis()).unwrap_or(u64::MAX)),
+            notice_type: notice_type.to_owned(),
+        });
+        Ok(())
+    }
+
+    /// Withdraw an ask made with [`ActivationCtx::tell_me_when_full`].
+    pub fn stop_telling_me(&mut self, queue: &str) {
+        self.output.full_asks.push(FullAsk {
+            queue: queue.to_owned(),
+            after_ms: None,
+            notice_type: String::new(),
+        });
+    }
+
+    fn check_funds(&self, queue: &str) -> Result<(), FullAskError> {
+        let funds = self
+            .structure
+            .nodes
+            .get(queue)
+            .is_some_and(|spec| spec.funder.as_deref() == Some(self.node.id.as_str()));
+        if funds {
+            Ok(())
+        } else {
+            Err(FullAskError::NotFunded {
+                node: self.node.id.clone(),
+                queue: queue.to_owned(),
+            })
+        }
     }
 
     /// Send a message to one named node. There must be an edge to it and
@@ -282,9 +479,25 @@ impl<'a> ActivationCtx<'a> {
         {
             return Err(self.block(Some(target), message_type, denied));
         }
-        let message = self.outgoing(target.to_owned(), message_type, payload);
-        self.output.emitted.push(message);
+        self.send(target.to_owned(), message_type, payload, IfFull::Wait);
         Ok(())
+    }
+
+    /// Ask for outside work that must come back within `deadline`. Past
+    /// that, measured from when the call is dispatched, the kernel
+    /// settles the effect as timed out: the node receives the request's
+    /// error type with the kind `timed_out`, and whatever the call
+    /// returns later is discarded.
+    pub fn effect_within(
+        &mut self,
+        request: EffectRequest,
+        deadline: Duration,
+    ) -> Result<EffectId, EffectRequestError> {
+        let id = self.effect(request)?;
+        if let Some(intent) = self.output.effects.last_mut() {
+            intent.deadline_ms = Some(u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX));
+        }
+        Ok(id)
     }
 
     /// Ask for outside work. The handler does not wait: the request is

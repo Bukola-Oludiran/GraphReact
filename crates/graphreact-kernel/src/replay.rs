@@ -618,6 +618,11 @@ impl ReplayState {
         !self.following || self.cursor >= self.recording.records.len() || !self.chosen.contains(run)
     }
 
+    /// Whether a run's steps are being held to the recording just now.
+    pub fn follows(&self, run: &RunId) -> bool {
+        !self.free(run)
+    }
+
     /// Whether the activation that would handle `message` may start now.
     pub fn may_start(&self, message: &DurableMessage) -> bool {
         if self.free(&message.run_id) {

@@ -1695,6 +1695,148 @@ mod tests {
         assert_eq!(model.seats("builder")[0].item, second.id);
     }
 
+    /// Nodes with the seats and queue limit given, and no edges: the
+    /// model does not check a message against the edges.
+    fn sized(nodes: &[(&str, u32, u32)]) -> Structure {
+        nodes
+            .iter()
+            .fold(Structure::new(), |structure, (id, seats, queue)| {
+                structure.with_node(plain(id).with_capacity(*seats).with_queue_limit(*queue))
+            })
+    }
+
+    fn enqueue(model: &mut Model, message: &DurableMessage) {
+        model
+            .apply(&RuntimeRecordV1::MessageEnqueued(message.clone()))
+            .unwrap();
+    }
+
+    fn handle(model: &mut Model, input: &DurableMessage, emitted: Vec<DurableMessage>) -> Applied {
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(commit(
+                input, emitted,
+            )))
+            .unwrap()
+    }
+
+    #[test]
+    fn sends_waiting_for_one_node_go_in_oldest_first_across_all_senders() {
+        // The reviewer takes one item and has no room to wait. Two
+        // senders, each able to work on two items at once.
+        let mut model = Model::genesis(sized(&[("a", 2, 9), ("b", 2, 9), ("r", 1, 0)]));
+        let run = RunId::new();
+        let busy = message(&run, "__ingress__", "r");
+        enqueue(&mut model, &busy);
+        let (a1, a2) = (
+            message(&run, "__ingress__", "a"),
+            message(&run, "__ingress__", "a"),
+        );
+        let b1 = message(&run, "__ingress__", "b");
+        for work in [&a1, &a2, &b1] {
+            enqueue(&mut model, work);
+        }
+        // a sends first, then b, then a again.
+        let (x1, y1, x2) = (
+            message(&run, "a", "r"),
+            message(&run, "b", "r"),
+            message(&run, "a", "r"),
+        );
+        handle(&mut model, &a1, vec![x1.clone()]);
+        handle(&mut model, &b1, vec![y1.clone()]);
+        handle(&mut model, &a2, vec![x2.clone()]);
+        let waiting: Vec<MessageId> = model
+            .waiting_sends()
+            .map(|sent| sent.message.id.clone())
+            .collect();
+        assert_eq!(waiting, [x1.id.clone(), y1.id.clone(), x2.id.clone()]);
+        // Each sender keeps the seats of the items whose sends wait.
+        assert_eq!(model.seats("a").len(), 2);
+        assert_eq!(model.seats("b").len(), 1);
+        assert!(model.is_full("r"));
+
+        // The reviewer finishes. The oldest waiting send takes the seat,
+        // and only its item gives up a seat at its sender.
+        let applied = handle(&mut model, &busy, Vec::new());
+        assert_eq!(applied.delivered_to, vec!["r".to_owned()]);
+        assert_eq!(model.place_of(&x1.id), Some(("r", Place::Ready)));
+        assert_eq!(model.place_of(&y1.id), Some(("r", Place::WaitingToLeave)));
+        assert_eq!(model.seats("a").len(), 1);
+        assert_eq!(model.seats("a")[0].item, a2.id);
+        assert_eq!(model.seats("b").len(), 1);
+
+        // Then b's, though a's second send has waited too.
+        handle(&mut model, &x1, Vec::new());
+        assert_eq!(model.place_of(&y1.id), Some(("r", Place::Ready)));
+        assert_eq!(model.place_of(&x2.id), Some(("r", Place::WaitingToLeave)));
+        assert_eq!(model.seats("b").len(), 0);
+        handle(&mut model, &y1, Vec::new());
+        handle(&mut model, &x2, Vec::new());
+        assert!(!model.has_waiting_sends());
+        assert_eq!(model.run_status(&run), Some(RunStatus::Succeeded));
+    }
+
+    #[test]
+    fn one_seat_freed_at_the_end_of_a_line_lets_the_whole_line_move_by_the_same_record() {
+        // a -> b -> c, each with one seat and no room to wait.
+        let mut model = Model::genesis(sized(&[("a", 1, 0), ("b", 1, 0), ("c", 1, 0)]));
+        let run = RunId::new();
+        let at_c = message(&run, "__ingress__", "c");
+        let at_b = message(&run, "__ingress__", "b");
+        let at_a = message(&run, "__ingress__", "a");
+        for work in [&at_c, &at_b, &at_a] {
+            enqueue(&mut model, work);
+        }
+        // b's item sends to c, which is busy, so b stays full. a's item
+        // sends to b, so a stays full too.
+        let (to_c, to_b) = (message(&run, "b", "c"), message(&run, "a", "b"));
+        handle(&mut model, &at_b, vec![to_c.clone()]);
+        handle(&mut model, &at_a, vec![to_b.clone()]);
+        assert!(model.is_full("a") && model.is_full("b") && model.is_full("c"));
+        assert_eq!(model.waiting_sends().count(), 2);
+
+        // c finishes. b's send takes c's seat, which frees b's seat,
+        // which a's send takes, which frees a's seat.
+        let applied = handle(&mut model, &at_c, Vec::new());
+        assert_eq!(model.place_of(&to_c.id), Some(("c", Place::Ready)));
+        assert_eq!(model.place_of(&to_b.id), Some(("b", Place::Ready)));
+        assert!(model.seats("a").is_empty());
+        assert!(!model.has_waiting_sends());
+        assert!(applied.delivered_to.contains(&"c".to_owned()));
+        assert!(applied.delivered_to.contains(&"b".to_owned()));
+        // Every passage carries the stamp of the record that caused it.
+        let passage = model.passage(&to_b.id).unwrap();
+        assert!(passage.sent_at_ms.is_some());
+        assert_eq!(passage.arrived_at_ms, passage.seated_at_ms);
+    }
+
+    #[test]
+    fn only_a_send_that_is_waiting_to_leave_can_be_given_up() {
+        let mut model = Model::genesis(sized(&[("a", 1, 9), ("r", 1, 9)]));
+        let run = RunId::new();
+        let busy = message(&run, "__ingress__", "r");
+        enqueue(&mut model, &busy);
+        let work = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &work);
+        // The reviewer has room in its queue, so this send goes in.
+        let sent = message(&run, "a", "r");
+        handle(&mut model, &work, vec![sent.clone()]);
+        assert_eq!(model.place_of(&sent.id), Some(("r", Place::Queued)));
+        let given_up = RuntimeRecordV1::SendGivenUp {
+            message_id: sent.id.clone(),
+            run_id: run.clone(),
+            from: "a".into(),
+            to: "r".into(),
+            waited_ms: 1,
+            told: None,
+            resulting_status: RunStatus::Failed,
+            given_up_at_ms: 1,
+        };
+        assert!(matches!(
+            model.apply(&given_up),
+            Err(ModelError::NotWaiting(id)) if id == sent.id
+        ));
+    }
+
     #[test]
     fn a_run_ends_when_its_last_message_is_consumed() {
         let mut model = Model::genesis(pipeline());

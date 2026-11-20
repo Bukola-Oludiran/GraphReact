@@ -9,7 +9,7 @@
 //! and applying it happen under that lock, so the order of records in the
 //! log is the order in which they took effect.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,22 +19,23 @@ use std::time::{Duration, Instant};
 use graphreact_persistence::{
     ActivationCommit, ActivationFlow, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId,
     DurableEffectAdapter, DurableMessage, DurableStateWrite, EffectAdapterError,
-    EffectAdapterRegistry, EffectIntent, EffectOutcome, EffectReport, EffectSource, Judge,
+    EffectAdapterRegistry, EffectIntent, EffectOutcome, EffectReport, EffectSource, FullAsk, Judge,
     LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine, PersistenceError,
     RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus, RuntimeRecordV1, Score,
-    ScoreRefusal, ScoreSubject, StoreReader, WhenFull, NOT_AVAILABLE_ON_BRANCH,
+    ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend, WhenFull, NOT_AVAILABLE_ON_BRANCH,
+    SEND_UNDELIVERED,
 };
 use parking_lot::{Condvar, Mutex};
 
 use crate::activation::{
-    correlation_for, measures_of, ActivationCtx, ActivationOutput, Incoming, NodeBehavior,
+    correlation_for, measures_of, ActivationCtx, ActivationOutput, IfFull, Incoming, NodeBehavior,
     ScoreError,
 };
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
 use crate::model::{
-    Applied, DeadLetter, Model, ModelError, NodeMeter, RefusedScoreEntry, RetiredMeter, RunSteps,
-    VersionEntry,
+    Applied, DeadLetter, ItemRef, Model, ModelError, NodeMeter, RefusedScoreEntry, RetiredMeter,
+    RunSteps, UndeliveredWhy, VersionEntry,
 };
 use crate::replay::{
     run_of, FollowReport, Outside, RecordedResult, Recording, RecordingError, ReplayError,
@@ -78,6 +79,9 @@ pub const INGRESS: &str = "__ingress__";
 pub const EFFECT: &str = "__effect__";
 /// Sender of the message that tells a node what became of its change request.
 pub const DOOR: &str = "__door__";
+/// The sender of what the kernel says about flow: word that a send was
+/// not delivered, and notice that a queue has stayed full.
+pub const FLOW: &str = "__flow__";
 
 thread_local! {
     /// How many handlers this thread is inside. Above nought only while a
@@ -416,6 +420,13 @@ impl Inner {
         self.replay.as_ref().is_some_and(ReplayState::is_following)
     }
 
+    /// Whether a run's steps are being held to a recording just now.
+    fn follows(&self, run: &RunId) -> bool {
+        self.replay
+            .as_ref()
+            .is_some_and(|replay| replay.follows(run))
+    }
+
     /// Whether the message at the front of a node's mailbox may be
     /// handled now. Always, unless a recording is being followed and it
     /// is not that message's turn.
@@ -525,6 +536,9 @@ struct Job {
     node: NodeSpec,
     structure: Arc<Structure>,
     input: DurableMessage,
+    /// The item at the node this activation is part of, if the node has
+    /// a seat for it.
+    item: Option<ItemRef>,
     state: BTreeMap<String, serde_json::Value>,
     behavior: Option<Arc<dyn NodeBehavior>>,
 }
@@ -668,6 +682,7 @@ impl Shared {
         let structure = Arc::clone(inner.model.structure());
         let node = structure.nodes.get(&node_id)?.clone();
         let state = inner.model.node_state(&node_id);
+        let item = inner.model.item_of(&node_id, &input.id);
         let behavior = self
             .components
             .get(&node.component, &node.version)
@@ -677,6 +692,7 @@ impl Shared {
             node,
             structure,
             input,
+            item,
             state,
             behavior,
         })
@@ -705,6 +721,7 @@ impl Shared {
                 &job.structure,
                 &self.adapters,
                 &job.input,
+                job.item.as_ref().map(|item| item.item.clone()),
                 job.state.clone(),
             );
             behavior
@@ -748,7 +765,7 @@ impl Shared {
             return;
         }
         let record = match outcome {
-            Ok(output) => {
+            Ok(mut output) => {
                 // What each score's subject ran under comes from the log,
                 // never from the judge. A subject the log does not know
                 // makes the score a refused one.
@@ -767,24 +784,46 @@ impl Shared {
                         });
                     }
                 }
-                // A send whose target is full waits for room, for as long
-                // as the kernel allows.
-                let flow = ActivationFlow {
-                    committed_at_ms: unix_time_ms(),
-                    send_terms: output
-                        .emitted
-                        .iter()
-                        .map(|_| WhenFull::Wait {
-                            for_ms: self.default_send_deadline_ms,
-                        })
-                        .collect(),
-                    ..ActivationFlow::default()
+                let asked = output.effects.len() + output.change_requests.len();
+                let sent = std::mem::take(&mut output.emitted);
+                let sends = self.sort_sends(&inner.model, sent, &output.if_full);
+                let asks = FlowAsks {
+                    hold: output.hold,
+                    released: std::mem::take(&mut output.released),
+                    full_asks: std::mem::take(&mut output.full_asks),
                 };
-                let emitted = i64::try_from(output.emitted.len()).unwrap_or(i64::MAX);
+                let flow = self.flow_of(&inner.model, &job, asks, sends.flow, sends.waiting, asked);
+                // Messages that went somewhere or wait to, and word of
+                // those that were refused, less the input.
+                let emitted =
+                    i64::try_from(sends.emitted.len() + flow.undelivered.len()).unwrap_or(i64::MAX);
                 // A change request is unfinished business for the run,
-                // just as an effect is.
-                let effects = i64::try_from(output.effects.len() + output.change_requests.len())
-                    .unwrap_or(i64::MAX);
+                // just as an effect is, and so is an item that is held.
+                // A hold that was already there, and a release, change
+                // nothing for this run that is counted here.
+                let newly_held = flow.held
+                    && job
+                        .item
+                        .as_ref()
+                        .and_then(|item| inner.model.seat_of(item))
+                        .is_some_and(|seat| !seat.held);
+                let released_here = flow
+                    .released
+                    .iter()
+                    .filter(|id| {
+                        let held = ItemRef {
+                            node: job.node.id.clone(),
+                            item: (*id).clone(),
+                        };
+                        inner
+                            .model
+                            .seat_of(&held)
+                            .is_some_and(|seat| seat.run_id == run_id)
+                    })
+                    .count();
+                let effects = i64::try_from(asked + usize::from(newly_held)).unwrap_or(i64::MAX)
+                    - i64::try_from(released_here).unwrap_or(i64::MAX);
+                output.emitted = sends.emitted;
                 RuntimeRecordV1::ActivationCommitted(ActivationCommit {
                     flow,
                     resulting_status: inner
@@ -838,6 +877,207 @@ impl Shared {
                 self.spawn_effect(intent);
             }
         }
+    }
+
+    /// Decide, as an activation commits, what becomes of each message it
+    /// sent. A message whose target has room goes in. One whose target is
+    /// full waits to leave, unless the handler asked for it to be refused
+    /// at once: then it goes nowhere, and the sender is told.
+    ///
+    /// This is decided here and not in the handler because only here,
+    /// under the lock and at this place in the log, is it known whether
+    /// a target is full. The model decides the same way when it applies
+    /// the record: messages take the room there is in the order they
+    /// were sent.
+    fn sort_sends(&self, model: &Model, sent: Vec<DurableMessage>, if_full: &[IfFull]) -> Sends {
+        let mut taken: HashMap<String, usize> = HashMap::new();
+        let mut sends = Sends {
+            emitted: Vec::with_capacity(sent.len()),
+            flow: ActivationFlow::default(),
+            waiting: 0,
+        };
+        for (index, message) in sent.into_iter().enumerate() {
+            let if_full = if_full.get(index).copied().unwrap_or_default();
+            // A target that is not there has no seats to be full. The
+            // message is dead-lettered once it is in the log.
+            let exists = model.structure().nodes.contains_key(&message.to);
+            let before = taken.entry(message.to.clone()).or_default();
+            let goes_in = !exists || *before < model.room(&message.to);
+            if goes_in {
+                *before += 1;
+            } else if if_full == IfFull::Refuse {
+                let told = told_of(&message, UndeliveredWhy::RefusedFull);
+                sends.flow.undelivered.push(UndeliveredSend {
+                    message,
+                    told: Some(told),
+                });
+                continue;
+            } else {
+                sends.waiting += 1;
+            }
+            sends.flow.send_terms.push(match if_full {
+                IfFull::Wait => WhenFull::Wait {
+                    for_ms: self.default_send_deadline_ms,
+                },
+                IfFull::WaitFor(limit) => WhenFull::Wait {
+                    for_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
+                },
+                IfFull::Refuse => WhenFull::Refuse,
+            });
+            sends.emitted.push(message);
+        }
+        sends
+    }
+
+    /// The rest of what an activation's commit says about flow: its
+    /// stamp, a hold and whether it is refused, releases, and asks to be
+    /// told of a full queue.
+    fn flow_of(
+        &self,
+        model: &Model,
+        job: &Job,
+        asks: FlowAsks,
+        mut flow: ActivationFlow,
+        waiting: usize,
+        asked: usize,
+    ) -> ActivationFlow {
+        flow.committed_at_ms = unix_time_ms();
+        flow.full_asks = asks.full_asks;
+        // Only an item this node is holding can be released.
+        for id in &asks.released {
+            let held = ItemRef {
+                node: job.node.id.clone(),
+                item: id.clone(),
+            };
+            if model.seat_of(&held).is_some_and(|seat| seat.held) {
+                flow.released.push(id.clone());
+            } else {
+                flow.refused_releases.push(id.clone());
+            }
+        }
+        if asks.hold {
+            match job
+                .item
+                .as_ref()
+                .and_then(|item| Some((item, model.seat_of(item)?)))
+            {
+                None => {
+                    flow.refused_hold = Some("the node has no seat for this item".to_owned());
+                }
+                Some((item, seat)) => {
+                    // What the item will have outstanding once this
+                    // commits: what it had, less this message, plus what
+                    // this activation asked for, sends that will wait,
+                    // and word of sends that were refused.
+                    let after = usize::try_from(seat.outstanding)
+                        .unwrap_or(usize::MAX)
+                        .saturating_sub(1)
+                        + asked
+                        + waiting
+                        + flow.undelivered.len();
+                    // A release in this same activation frees a seat.
+                    let frees_another = flow.released.iter().any(|id| {
+                        *id != item.item
+                            && model
+                                .seat_of(&ItemRef {
+                                    node: item.node.clone(),
+                                    item: id.clone(),
+                                })
+                                .is_some_and(|other| other.outstanding == 0)
+                    });
+                    let after = u32::try_from(after).unwrap_or(u32::MAX);
+                    if !seat.held && !frees_another && model.hold_would_strand(item, after) {
+                        flow.refused_hold = Some(
+                            "it would take the node's last free seat while nothing of the node is outstanding, and nothing could then release it"
+                                .to_owned(),
+                        );
+                    } else {
+                        flow.held = true;
+                    }
+                }
+            }
+        }
+        flow
+    }
+
+    /// Give up a send that has waited for room as long as it may. The
+    /// sender is told, if it is still there and takes such word; if not,
+    /// the message is simply lost and its run has failed.
+    fn give_up_send(&self, inner: &mut Inner, id: &MessageId) -> Result<(), KernelError> {
+        let Some(sent) = inner
+            .model
+            .waiting_sends()
+            .find(|sent| sent.message.id == *id)
+            .cloned()
+        else {
+            return Ok(());
+        };
+        let now = unix_time_ms();
+        let sender_can_be_told = sent.item.is_some()
+            && inner
+                .model
+                .structure()
+                .nodes
+                .get(&sent.message.from)
+                .is_some_and(|node| node.contract.accepts.contains(SEND_UNDELIVERED));
+        let told = sender_can_be_told.then(|| told_of(&sent.message, UndeliveredWhy::GaveUp));
+        let (messages, taint) = if told.is_some() {
+            (0, None)
+        } else {
+            (-1, Some(RunStatus::Failed))
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::SendGivenUp {
+                message_id: sent.message.id.clone(),
+                run_id: sent.message.run_id.clone(),
+                from: sent.message.from.clone(),
+                to: sent.message.to.clone(),
+                waited_ms: sent.waited_ms(now, inner.model.downtime_ms()),
+                told,
+                resulting_status: inner.model.status_after(
+                    &sent.message.run_id,
+                    messages,
+                    0,
+                    taint,
+                ),
+                given_up_at_ms: now,
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Do whatever the clock says is due, and say when the next thing
+    /// falls due. Called by the clock thread, with the lock held.
+    fn settle_what_is_due(&self, inner: &mut Inner) -> Result<Option<u64>, KernelError> {
+        let now = unix_time_ms();
+        let mut next: Option<u64> = None;
+        let mut sooner = |due: u64| next = Some(next.map_or(due, |soonest| soonest.min(due)));
+        let downtime = inner.model.downtime_ms();
+        let waiting: Vec<(MessageId, RunId, u64)> = inner
+            .model
+            .waiting_sends()
+            .map(|sent| {
+                (
+                    sent.message.id.clone(),
+                    sent.message.run_id.clone(),
+                    sent.due_at_ms(downtime),
+                )
+            })
+            .collect();
+        for (id, run, due) in waiting {
+            // While a recording is being followed the clock is not
+            // consulted for the runs being replayed.
+            if inner.follows(&run) {
+                continue;
+            }
+            if due <= now {
+                self.give_up_send(inner, &id)?;
+            } else {
+                sooner(due);
+            }
+        }
+        Ok(next)
     }
 
     /// Run one effect off the worker pool. Many run at once; a slow adapter
@@ -1147,6 +1387,72 @@ fn request_loop(shared: &Arc<Shared>) {
     }
 }
 
+/// What a handler asked for about seats, apart from its sends.
+struct FlowAsks {
+    hold: bool,
+    released: Vec<MessageId>,
+    full_asks: Vec<FullAsk>,
+}
+
+/// What became of the messages one activation sent.
+struct Sends {
+    /// Those that are in the log to be delivered: in their target's
+    /// queue or a seat, or waiting to get in.
+    emitted: Vec<DurableMessage>,
+    /// What each of those does if its target is full, and those that
+    /// were refused at once.
+    flow: ActivationFlow,
+    /// How many of `emitted` will wait to leave.
+    waiting: usize,
+}
+
+/// The message that tells a node one of its sends was not delivered. It
+/// travels on a system route, as an effect's result does.
+fn told_of(message: &DurableMessage, why: UndeliveredWhy) -> DurableMessage {
+    DurableMessage {
+        // A send is given up or refused once, so its id gives this one's.
+        id: MessageId::derived("undelivered", &[message.id.as_str()]),
+        run_id: message.run_id.clone(),
+        attempt_id: message.attempt_id.clone(),
+        correlation_id: message.correlation_id.clone(),
+        from: FLOW.to_owned(),
+        to: message.from.clone(),
+        message_type: SEND_UNDELIVERED.to_owned(),
+        payload: serde_json::json!({
+            "message_id": message.id.as_str(),
+            "to": message.to,
+            "message_type": message.message_type,
+            "payload": message.payload,
+            "why": why.as_str(),
+        }),
+        ttl: 0,
+        created_at_ms: unix_time_ms(),
+        direct: false,
+    }
+}
+
+/// Watch the clock for what falls due: a send that has waited as long as
+/// it may. One thread, woken by every change and by the next deadline.
+fn clock_loop(shared: &Arc<Shared>) {
+    let mut inner = shared.inner.lock();
+    loop {
+        if inner.shutdown {
+            return;
+        }
+        // If this fails the kernel has stopped and recorded why.
+        let Ok(next) = shared.settle_what_is_due(&mut inner) else {
+            return;
+        };
+        match next {
+            Some(due) => {
+                let wait = Duration::from_millis(due.saturating_sub(unix_time_ms()).max(1));
+                shared.changed.wait_for(&mut inner, wait);
+            }
+            None => shared.changed.wait(&mut inner),
+        }
+    }
+}
+
 fn worker_loop(shared: &Arc<Shared>) {
     loop {
         let job = {
@@ -1304,6 +1610,13 @@ impl Kernel {
             std::thread::Builder::new()
                 .name("grx-kernel-requests".to_owned())
                 .spawn(move || request_loop(&requests))
+                .map_err(KernelError::Runtime)?,
+        );
+        let clock = Arc::clone(&shared);
+        workers.push(
+            std::thread::Builder::new()
+                .name("grx-kernel-clock".to_owned())
+                .spawn(move || clock_loop(&clock))
                 .map_err(KernelError::Runtime)?,
         );
         Ok(Self {
@@ -1819,6 +2132,21 @@ impl Shared {
 
         // Mail for a node that no longer exists: an effect result that was
         // recorded just before a crash, with its dead letter not yet written.
+        // Time with no process running does not count toward the wait of
+        // a send, or toward how long a queue has been full. The process
+        // cannot have said when it stopped, so the last record's time is
+        // taken for that.
+        if inner.model.has_waiting_sends() || inner.model.any_queue_timed() {
+            let stopped_at_ms = inner.model.now_ms();
+            self.commit(
+                &mut inner,
+                RuntimeRecordV1::Resumed {
+                    stopped_at_ms,
+                    resumed_at_ms: unix_time_ms().max(stopped_at_ms),
+                },
+            )?;
+        }
+
         let stranded: Vec<DurableMessage> = inner.model.undelivered_mail().cloned().collect();
         for message in &stranded {
             self.dead_letter_if_undeliverable(&mut inner, message)?;

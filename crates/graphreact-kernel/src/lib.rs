@@ -28,8 +28,8 @@ pub mod replay;
 pub mod structure;
 
 pub use activation::{
-    ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, HandlerError,
-    Incoming, NodeBehavior, ScoreError,
+    ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, FullAskError,
+    HandlerError, IfFull, Incoming, NodeBehavior, ScoreError, SendDenied,
 };
 pub use authority::{authorize, Refusal};
 pub use branch::{changeset_digest, Branch, BranchError, BranchPlan};
@@ -41,11 +41,12 @@ pub use compare::{
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
     read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,
-    DEFAULT_STEP_CAP, DOOR, EFFECT, INGRESS,
+    DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DOOR, EFFECT, FLOW, INGRESS,
 };
 pub use model::{
-    DeadLetter, Interruption, Model, ModelError, NodeMeter, PendingRequest, RefusedScoreEntry,
-    RetiredMeter, RunMeter, RunSteps, VersionEntry, GENESIS_VERSION,
+    DeadLetter, FullSince, Interruption, ItemRef, Model, ModelError, NodeMeter, Passage,
+    PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps, Seat, Undelivered,
+    UndeliveredWhy, VersionEntry, WaitingSend, Watch, GENESIS_VERSION,
 };
 pub use replay::{
     normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,

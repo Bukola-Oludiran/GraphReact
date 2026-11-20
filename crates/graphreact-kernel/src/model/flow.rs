@@ -335,6 +335,12 @@ impl Model {
         self.flow.full_since.get(queue).copied()
     }
 
+    /// Whether any watched queue is full and being timed.
+    #[must_use]
+    pub fn any_queue_timed(&self) -> bool {
+        !self.flow.full_since.is_empty()
+    }
+
     /// Whether an ask has already been answered for the present spell
     /// of fullness.
     #[must_use]

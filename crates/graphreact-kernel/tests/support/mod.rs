@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use graphreact_kernel::{
-    ActivationCtx, Components, Contract, EdgeSpec, EffectRequest, HandlerError, Incoming, Kernel,
-    Structure,
+    ActivationCtx, Components, Contract, EdgeSpec, EffectRequest, HandlerError, IfFull, Incoming,
+    Kernel, Structure,
 };
 use graphreact_persistence::{
     DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectReport, ReplayPolicy, ReportFuture,
@@ -718,7 +718,19 @@ pub fn bench() -> Components {
                 .emits(["draft"]),
             |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
                 if message.message_type == "brief" {
-                    ctx.emit("draft", message.payload.clone())?;
+                    // A brief may say what its draft does if the
+                    // reviewer is full: be refused at once, or wait so
+                    // many milliseconds. Otherwise it waits as long as
+                    // the kernel allows.
+                    let if_full = match (
+                        message.payload["if_full"].as_str(),
+                        message.payload["wait_ms"].as_u64(),
+                    ) {
+                        (Some("refuse"), _) => IfFull::Refuse,
+                        (_, Some(ms)) => IfFull::WaitFor(Duration::from_millis(ms)),
+                        _ => IfFull::Wait,
+                    };
+                    ctx.emit_with("draft", message.payload.clone(), if_full)?;
                     note(ctx, "sent", message.payload["name"].clone());
                 } else {
                     note(ctx, "undelivered", message.payload.clone());
