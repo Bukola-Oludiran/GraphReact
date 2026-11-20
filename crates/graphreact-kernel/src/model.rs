@@ -1502,6 +1502,14 @@ impl Model {
                         pending.orphaned_in = Some(version);
                     }
                 }
+                // So may a call the kernel has stopped waiting for. If
+                // it comes back, what it counted is this node's, not
+                // that of whatever node has the id by then.
+                for timed_out in self.flow.timed_out.values_mut() {
+                    if timed_out.node == *id && timed_out.orphaned_in.is_none() {
+                        timed_out.orphaned_in = Some(version);
+                    }
+                }
             }
         }
         self.balances = balances;

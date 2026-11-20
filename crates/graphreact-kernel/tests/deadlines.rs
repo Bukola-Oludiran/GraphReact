@@ -5,11 +5,16 @@ mod support;
 
 use std::time::Duration;
 
-use graphreact_kernel::{Kernel, KernelConfig};
-use graphreact_persistence::{EffectOutcome, EffectSource, RunStatus, RuntimeRecordV1, TIMED_OUT};
+use graphreact_kernel::{
+    read_model, ActivationCtx, Changeset, Components, Contract, EdgeSpec, EffectRequest,
+    HandlerError, Incoming, Kernel, KernelConfig, Structure, Submission,
+};
+use graphreact_persistence::{
+    DeadLetterCause, EffectOutcome, EffectSource, RunStatus, RuntimeRecordV1, TIMED_OUT,
+};
 use serde_json::json;
 use support::{
-    bench, bench_floor, desk_registry, eventually, noted, AnswerOnDrop, Desk, PATIENCE,
+    bench, bench_floor, desk_registry, eventually, note, noted, AnswerOnDrop, Desk, PATIENCE,
     REVIEW_TOKENS,
 };
 
@@ -208,4 +213,289 @@ fn a_call_with_no_deadline_is_waited_for_and_one_that_is_in_time_is_not_timed_ou
     assert_eq!(noted(&kernel, "reviewer", "reviewed").len(), 2);
     assert_eq!(kernel.meter("reviewer").unwrap().late_returns, 0);
     assert_eq!(desk.cancelled(), 0);
+}
+
+/// Take the reviewer out, and put another in under the same id.
+fn replace_the_reviewer(kernel: &Kernel) {
+    let components = bench();
+    let door = kernel.door();
+    door.submit(Submission::new(
+        Changeset::new().remove_node("reviewer"),
+        "test",
+        "take the reviewer out",
+    ))
+    .unwrap();
+    door.submit(Submission::new(
+        Changeset::new()
+            .add_node(components.node("reviewer", "Reviewer").unwrap())
+            .add_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"])),
+        "test",
+        "a new reviewer under the old id",
+    ))
+    .unwrap();
+}
+
+/// The late counts the retired reviewer and the present one have:
+/// how many calls came back late, and the tokens those counted.
+fn late_counts(model: &graphreact_kernel::Model) -> ((u64, Option<u64>), (u64, Option<u64>)) {
+    let of = |meter: &graphreact_kernel::NodeMeter| {
+        (
+            meter.late_returns,
+            meter.late_counters.get("tokens").copied(),
+        )
+    };
+    let retired = model
+        .retired_meters()
+        .iter()
+        .find(|retired| retired.node_id == "reviewer")
+        .map_or((0, None), |retired| of(&retired.meter));
+    let present = model.meter("reviewer").map_or((0, None), of);
+    (retired, present)
+}
+
+fn live_late_counts(kernel: &Kernel) -> ((u64, Option<u64>), (u64, Option<u64>)) {
+    let mut counts = ((0, None), (0, None));
+    kernel.wait_until(Duration::ZERO, |model| {
+        counts = late_counts(model);
+        true
+    });
+    counts
+}
+
+#[test]
+fn a_late_return_for_a_node_removed_after_its_call_timed_out_goes_to_its_retired_meter() {
+    let (dir, kernel, desk, _guard) = start();
+    let run = kernel
+        .send(
+            "reviewer",
+            "draft",
+            json!({ "name": "d1", "deadline_ms": 60 }),
+        )
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    // The call times out, and the reviewer is told and finishes.
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+
+    // Then the reviewer is removed, and another put in under its id.
+    replace_the_reviewer(&kernel);
+
+    // The old reviewer's call comes back, and counts its tokens.
+    desk.answer("d1");
+    assert!(eventually(|| live_late_counts(&kernel).0 .0 == 1));
+    // It is metered against the node that asked, which is gone. The
+    // node that has its id now made no call and has nothing to its name.
+    let counts = live_late_counts(&kernel);
+    assert_eq!(counts.0, (1, Some(REVIEW_TOKENS)));
+    assert_eq!(counts.1, (0, None));
+    assert_eq!(
+        kernel
+            .meter("reviewer")
+            .and_then(|meter| meter.counters.get("tokens").copied()),
+        None
+    );
+    assert_eq!(kernel.fault(), None);
+
+    // The same from the log alone.
+    let model = read_model(dir.path()).unwrap();
+    assert_eq!(late_counts(&model), counts);
+    let run_meter = model.run_meter(&run).unwrap();
+    assert_eq!(run_meter.late_returns, 1);
+    assert_eq!(run_meter.late_counters.get("tokens"), Some(&REVIEW_TOKENS));
+}
+
+#[test]
+fn a_call_of_a_removed_node_still_times_out_and_its_late_return_goes_to_the_retired_meter() {
+    let (dir, kernel, desk, _guard) = start();
+    let run = kernel
+        .send(
+            "reviewer",
+            "draft",
+            json!({ "name": "d1", "deadline_ms": 400 }),
+        )
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    // The reviewer is removed while its call is out, well inside the
+    // deadline, and another is put in under its id.
+    replace_the_reviewer(&kernel);
+    assert_eq!(completions(&kernel).len(), 0);
+
+    // The deadline passes. The call is settled as timed out all the
+    // same, and its result is for a node that is gone.
+    assert!(eventually(|| completions(&kernel).len() == 1));
+    let completed = completions(&kernel).remove(0);
+    assert!(matches!(&completed.0, EffectOutcome::Failed { code, .. } if code == TIMED_OUT));
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Failed)
+    }));
+    let dead = kernel.dead_letters();
+    assert_eq!(dead.len(), 1);
+    assert!(dead[0].reason.contains("was removed in version 2"));
+    // The new reviewer was told nothing.
+    assert_eq!(
+        noted(&kernel, "reviewer", "failed"),
+        Vec::<serde_json::Value>::new()
+    );
+    assert!(eventually(|| desk.cancelled() == 1));
+
+    // The call comes back after that.
+    desk.answer("d1");
+    assert!(eventually(|| live_late_counts(&kernel).0 .0 == 1));
+    let counts = live_late_counts(&kernel);
+    assert_eq!(counts.0, (1, Some(REVIEW_TOKENS)));
+    assert_eq!(counts.1, (0, None));
+    assert_eq!(late_counts(&read_model(dir.path()).unwrap()), counts);
+}
+
+/// A worker that, told to start, asks the desk something with a
+/// deadline and sets a ball going round between itself and a wall. The
+/// ball takes the run to its cap while the question is still out.
+fn rally() -> Components {
+    Components::new()
+        .with(
+            "Worker",
+            Contract::new()
+                .accepts_external(["start"])
+                .accepts(["ball", "answered", "unanswered"])
+                .emits(["ball"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                match message.message_type.as_str() {
+                    "start" => {
+                        let request = EffectRequest {
+                            key: "ask".into(),
+                            adapter: "desk".into(),
+                            operation: "ask".into(),
+                            input: json!({ "name": message.payload["name"] }),
+                            result_type: "answered".into(),
+                            error_type: "unanswered".into(),
+                        };
+                        let within = message.payload["deadline_ms"].as_u64().unwrap_or(300);
+                        ctx.effect_within(request, Duration::from_millis(within))?;
+                        ctx.emit("ball", json!({}))?;
+                    }
+                    "ball" => {
+                        ctx.emit("ball", json!({}))?;
+                    }
+                    other => note(ctx, "told", json!(other)),
+                }
+                Ok(())
+            },
+        )
+        .with(
+            "Wall",
+            Contract::new().accepts(["ball"]).emits(["ball"]),
+            |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                ctx.emit("ball", json!({}))?;
+                Ok(())
+            },
+        )
+}
+
+#[test]
+fn a_call_of_a_run_that_has_been_stopped_still_times_out_and_its_result_is_dead_lettered() {
+    let desk = Desk::default();
+    let components = rally();
+    // The worker needs a second seat: the item that asked keeps one
+    // while its question is out, and the ball needs the other.
+    let structure = Structure::new()
+        .with_node(
+            components
+                .node("worker", "Worker")
+                .unwrap()
+                .with_capacity(2),
+        )
+        .with_node(components.node("wall", "Wall").unwrap())
+        .with_edge(EdgeSpec::new("worker", "wall", "serve").carrying(["ball"]))
+        .with_edge(EdgeSpec::new("wall", "worker", "return").carrying(["ball"]));
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components,
+        desk_registry(&desk),
+        structure,
+    )
+    .unwrap();
+    let _guard = AnswerOnDrop(desk.clone());
+    // Twelve steps, and a question that may take 300 ms.
+    let run = kernel
+        .send_with_cap(
+            "worker",
+            "start",
+            json!({ "name": "q1", "deadline_ms": 300 }),
+            12,
+        )
+        .unwrap();
+    assert!(desk.wait_asked("q1"));
+    // The ball takes the run to its cap long before the deadline.
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::StoppedAtCap)
+    }));
+    assert_eq!(
+        completions(&kernel).len(),
+        0,
+        "the question is still out, and not yet late"
+    );
+    // The stopped run has given up its seats, the asking item's too.
+    let mut seats = usize::MAX;
+    kernel.wait_until(Duration::ZERO, |model| {
+        seats = model.seats("worker").len();
+        true
+    });
+    assert_eq!(seats, 0);
+
+    // The deadline passes. The call is settled as timed out, like any
+    // other, after the record that stopped the run.
+    assert!(eventually(|| completions(&kernel).len() == 1));
+    let log = kernel.log().unwrap();
+    let position = |wanted: fn(&RuntimeRecordV1) -> bool| log.iter().position(wanted).unwrap();
+    let stopped = position(|record| matches!(record, RuntimeRecordV1::RunStopped { .. }));
+    let timed_out = position(|record| {
+        matches!(
+            record,
+            RuntimeRecordV1::EffectCompleted {
+                outcome: EffectOutcome::Failed { code, .. },
+                ..
+            } if code == TIMED_OUT
+        )
+    });
+    assert!(timed_out > stopped);
+    // Its result is for a run that is over: it is dead-lettered, and
+    // the worker is never told.
+    assert!(eventually(|| {
+        kernel.log().unwrap().iter().any(|record| {
+            matches!(
+                record,
+                RuntimeRecordV1::MessageDeadLettered {
+                    cause: DeadLetterCause::RunStopped,
+                    run_id,
+                    ..
+                } if *run_id == run
+            )
+        })
+    }));
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(
+        noted(&kernel, "worker", "told"),
+        Vec::<serde_json::Value>::new()
+    );
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::StoppedAtCap));
+    // The desk was asked to stop the call twice: when the run was
+    // stopped, and when the call timed out.
+    assert!(eventually(|| desk.cancelled() == 2));
+
+    // If the call comes back after all, what it counted is metered,
+    // late, against the worker.
+    desk.answer("q1");
+    assert!(eventually(|| kernel
+        .meter("worker")
+        .is_some_and(|meter| meter.late_returns == 1)));
+    assert_eq!(
+        kernel.meter("worker").unwrap().late_counters.get("tokens"),
+        Some(&REVIEW_TOKENS)
+    );
+    assert_eq!(kernel.fault(), None);
+    let model = read_model(dir.path()).unwrap();
+    assert_eq!(model.run_status(&run), Some(RunStatus::StoppedAtCap));
+    assert_eq!(model.meter("worker").unwrap().late_returns, 1);
 }
