@@ -48,10 +48,11 @@ pub use kernel::{
 pub use model::{
     is_timer, DeadLetter, FullSince, HoldTerms, Interruption, ItemRef, Model, ModelError,
     NodeMeter, Passage, PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps,
-    Seat, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch, GENESIS_VERSION,
+    ScheduleState, Seat, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch,
+    GENESIS_VERSION,
 };
 pub use replay::{
-    normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,
+    normalised, Difference, Fired, FollowReport, Outside, Recording, RecordingError, ReplayError,
     ReplayOptions, ReplayReport, DEFAULT_REPLAY_WAIT, REPLAY_WAIT_MARGIN,
 };
 pub use structure::{

@@ -42,7 +42,8 @@ use crate::replay::{
     ReplayOptions, ReplayReport, ReplayState,
 };
 use crate::structure::{
-    Contract, Declared, NodeSpec, Structure, StructureError, DEFAULT_COMPONENT_VERSION,
+    Contract, Declared, NodeSpec, ScheduleSpec, Structure, StructureError,
+    DEFAULT_COMPONENT_VERSION,
 };
 
 /// How many steps one outside message may cause, unless the host says
@@ -1315,6 +1316,45 @@ impl Shared {
         Ok(())
     }
 
+    /// Send a schedule's message: one record, which starts a run of
+    /// its own as a message from outside does, with the kernel's
+    /// default cap.
+    fn fire_schedule(
+        &self,
+        inner: &mut Inner,
+        node: &str,
+        name: &str,
+        schedule: &ScheduleSpec,
+        slot: u64,
+        covers: u64,
+    ) -> Result<(), KernelError> {
+        let run_id = RunId::new();
+        let message = DurableMessage {
+            id: MessageId::new(),
+            run_id: run_id.clone(),
+            attempt_id: AttemptId::new(),
+            correlation_id: correlation_for(&run_id),
+            from: INGRESS.to_owned(),
+            to: node.to_owned(),
+            message_type: schedule.message_type.clone(),
+            payload: schedule.payload.clone(),
+            ttl: 0,
+            created_at_ms: unix_time_ms(),
+            direct: false,
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::ScheduleFired {
+                message,
+                step_cap: self.default_step_cap,
+                schedule: name.to_owned(),
+                slot,
+                covers,
+            },
+        )?;
+        Ok(())
+    }
+
     /// Tell a node that a queue it funds has stayed full. The notice
     /// starts a run of its own, as a message from outside does: a queue
     /// that stays full is the work of the clock and of many runs, and
@@ -1389,6 +1429,44 @@ impl Shared {
                 self.give_up_send(inner, &id)?;
             } else {
                 sooner(due);
+            }
+        }
+        // Schedules. A slot is due by the clock, time down included,
+        // so slots that passed with no process running are due now, and
+        // one firing stands for all of them. A firing waits for room at
+        // its node, as a notice does, and stands for every slot that
+        // came due meanwhile. Nothing fires by the clock on a branch or
+        // in any other replay: a recorded firing is sent again there.
+        if !inner.model.is_branch() && inner.replay.is_none() {
+            let structure = Arc::clone(inner.model.structure());
+            for (node_id, node) in &structure.nodes {
+                for (name, schedule) in &node.schedules {
+                    let Some(state) = inner
+                        .model
+                        .schedule_states()
+                        .get(&(node_id.clone(), name.clone()))
+                        .copied()
+                    else {
+                        continue;
+                    };
+                    let Some(anchor) = state.anchor_ms else {
+                        continue;
+                    };
+                    let every = schedule.every_ms.max(1);
+                    let due_slot = now.saturating_sub(anchor) / every;
+                    let slot_at = |slot: u64| anchor.saturating_add(slot.saturating_mul(every));
+                    if due_slot <= state.last_slot {
+                        sooner(slot_at(state.last_slot + 1));
+                        continue;
+                    }
+                    // Any change wakes this thread to look again.
+                    if inner.model.is_full(node_id) {
+                        continue;
+                    }
+                    let covers = due_slot - state.last_slot;
+                    self.fire_schedule(inner, node_id, name, schedule, due_slot, covers)?;
+                    sooner(slot_at(due_slot + 1));
+                }
             }
         }
         // Holds. Time down does not count toward one, and while a
@@ -2478,16 +2556,23 @@ impl Kernel {
             )),
             Some(_) => None,
         };
-        let began = match &sent.full_queue {
-            None => RuntimeRecordV1::RunStarted {
-                message: message.clone(),
-                step_cap: sent.step_cap,
-            },
-            Some(queue) => RuntimeRecordV1::QueueFullNoticed {
+        let began = match (&sent.full_queue, &sent.fired) {
+            (Some(queue), _) => RuntimeRecordV1::QueueFullNoticed {
                 message: message.clone(),
                 step_cap: sent.step_cap,
                 queue: queue.clone(),
                 full_for_ms: 0,
+            },
+            (None, Some(fired)) => RuntimeRecordV1::ScheduleFired {
+                message: message.clone(),
+                step_cap: sent.step_cap,
+                schedule: fired.schedule.clone(),
+                slot: fired.slot,
+                covers: fired.covers,
+            },
+            (None, None) => RuntimeRecordV1::RunStarted {
+                message: message.clone(),
+                step_cap: sent.step_cap,
             },
         };
         self.shared.commit(inner, began)?;
@@ -2750,16 +2835,24 @@ impl Shared {
         // a send, or toward how long a queue has been full. The process
         // cannot have said when it stopped, so the last record's time is
         // taken for that.
+        // A schedule of the first structure has nothing to count its
+        // slots from until the store has a record with a stamp. This
+        // start is that record. A branch fires no schedules.
+        let starts_a_schedule = inner.model.any_schedule_unanchored() && !inner.model.is_branch();
         if inner.model.has_waiting_sends()
             || inner.model.any_queue_timed()
             || inner.model.any_hold_timed()
+            || starts_a_schedule
         {
-            let stopped_at_ms = inner.model.now_ms();
+            let last = inner.model.now_ms();
+            let now = unix_time_ms().max(last);
+            // A store with no record yet was not down before this.
+            let stopped_at_ms = if last == 0 { now } else { last };
             self.commit(
                 &mut inner,
                 RuntimeRecordV1::Resumed {
                     stopped_at_ms,
-                    resumed_at_ms: unix_time_ms().max(stopped_at_ms),
+                    resumed_at_ms: now,
                 },
             )?;
         }

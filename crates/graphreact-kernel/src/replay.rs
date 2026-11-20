@@ -138,7 +138,8 @@ pub(crate) fn run_of(
 ) -> Option<RunId> {
     match record {
         RuntimeRecordV1::RunStarted { message, .. }
-        | RuntimeRecordV1::QueueFullNoticed { message, .. } => Some(message.run_id.clone()),
+        | RuntimeRecordV1::QueueFullNoticed { message, .. }
+        | RuntimeRecordV1::ScheduleFired { message, .. } => Some(message.run_id.clone()),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.run_id.clone()),
         RuntimeRecordV1::EffectDispatched { effect_id, .. }
         | RuntimeRecordV1::EffectCompleted { effect_id, .. } => run_of_effect(effect_id),
@@ -166,7 +167,8 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
     }
     let mut record = record.clone();
     match &mut record {
-        RuntimeRecordV1::RunStarted { message, .. } => unstamp(message),
+        RuntimeRecordV1::RunStarted { message, .. }
+        | RuntimeRecordV1::ScheduleFired { message, .. } => unstamp(message),
         RuntimeRecordV1::ActivationCommitted(commit) => {
             commit.emitted_messages.iter_mut().for_each(unstamp);
             for score in &mut commit.scores {
@@ -281,10 +283,22 @@ pub struct Outside {
     /// For a notice that a queue had stayed full, the node whose queue
     /// it was. `None` for a message from outside.
     pub full_queue: Option<String>,
+    /// For the firing of a schedule, which schedule and which slot.
+    /// `None` for anything else.
+    pub fired: Option<Fired>,
     /// The chosen runs that had already ended when this message arrived in
     /// the recording. On a replay it is not sent until they have ended
     /// there too.
     pub after: Vec<RunId>,
+}
+
+/// The firing of a schedule, as a recording has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fired {
+    /// The schedule's name on the node the message was for.
+    pub schedule: String,
+    pub slot: u64,
+    pub covers: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -352,17 +366,36 @@ impl Recording {
                 // either again as it was recorded.
                 let began = match record {
                     RuntimeRecordV1::RunStarted { message, step_cap } => {
-                        Some((message, *step_cap, None))
+                        Some((message, *step_cap, None, None))
                     }
                     RuntimeRecordV1::QueueFullNoticed {
                         message,
                         step_cap,
                         queue,
                         ..
-                    } => Some((message, *step_cap, Some(queue.clone()))),
+                    } => Some((message, *step_cap, Some(queue.clone()), None)),
+                    // So does a schedule that came due. On a replay no
+                    // schedule fires by the clock, and a recorded firing
+                    // is sent again as it was.
+                    RuntimeRecordV1::ScheduleFired {
+                        message,
+                        step_cap,
+                        schedule,
+                        slot,
+                        covers,
+                    } => Some((
+                        message,
+                        *step_cap,
+                        None,
+                        Some(Fired {
+                            schedule: schedule.clone(),
+                            slot: *slot,
+                            covers: *covers,
+                        }),
+                    )),
                     _ => None,
                 };
-                if let Some((message, step_cap, full_queue)) = began {
+                if let Some((message, step_cap, full_queue, fired)) = began {
                     position.get_or_insert(index as u64);
                     let after = outside
                         .iter()
@@ -378,6 +411,7 @@ impl Recording {
                         message: message.clone(),
                         step_cap,
                         full_queue,
+                        fired,
                         after,
                     });
                 }
@@ -813,6 +847,7 @@ impl ReplayState {
             Some(
                 RuntimeRecordV1::RunStarted { message, .. }
                 | RuntimeRecordV1::QueueFullNoticed { message, .. }
+                | RuntimeRecordV1::ScheduleFired { message, .. }
             ) if message.run_id == *run
         )
     }

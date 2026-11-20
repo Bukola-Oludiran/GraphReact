@@ -198,6 +198,19 @@ pub struct FullSince {
     pub(super) downtime_before_ms: u64,
 }
 
+/// Where a schedule stands: from when its slots are counted, and the
+/// last slot a firing has covered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScheduleState {
+    /// The stamp its slots are counted from: that of the change that
+    /// added the schedule or last changed it. For a schedule in the
+    /// first structure, which no change added, it is the stamp of the
+    /// store's first record, and `None` until there is one.
+    pub anchor_ms: Option<u64>,
+    /// The last slot fired for, counted from one. Nought before any.
+    pub last_slot: u64,
+}
+
 /// An effect the kernel settled as timed out, kept so that what its call
 /// counts if it comes back late goes to the right meter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -247,6 +260,8 @@ pub(super) struct Flow {
     /// that asked, and the node whose queue it is.
     pub notice_of: HashMap<MessageId, (String, String)>,
     pub timed_out: HashMap<EffectId, TimedOut>,
+    /// Where each schedule stands, by its node and its name.
+    pub schedules: BTreeMap<(String, String), ScheduleState>,
     /// The stamp of the latest record applied.
     pub now_ms: u64,
     /// Time the store has spent with no process running on it, as far
@@ -447,6 +462,21 @@ impl Model {
     #[must_use]
     pub fn any_hold_timed(&self) -> bool {
         self.held_items().next().is_some()
+    }
+
+    /// Where each schedule stands, by its node and its name.
+    #[must_use]
+    pub fn schedule_states(&self) -> &BTreeMap<(String, String), ScheduleState> {
+        &self.flow.schedules
+    }
+
+    /// Whether some schedule has nothing yet to count its slots from.
+    #[must_use]
+    pub fn any_schedule_unanchored(&self) -> bool {
+        self.flow
+            .schedules
+            .values()
+            .any(|state| state.anchor_ms.is_none())
     }
 
     /// Whether the kernel settled this effect as timed out.

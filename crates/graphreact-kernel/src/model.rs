@@ -12,8 +12,8 @@ mod flow;
 pub(crate) use flow::told_of;
 use flow::{Flow, Removed, Sender, TimedOut};
 pub use flow::{
-    FullSince, HoldTerms, ItemRef, Passage, Place, Seat, Undelivered, UndeliveredWhy, WaitingSend,
-    Watch,
+    FullSince, HoldTerms, ItemRef, Passage, Place, ScheduleState, Seat, Undelivered,
+    UndeliveredWhy, WaitingSend, Watch,
 };
 
 use graphreact_persistence::{
@@ -288,6 +288,7 @@ fn stamp_of(record: &RuntimeRecordV1) -> Option<u64> {
     match record {
         RuntimeRecordV1::RunStarted { message, .. }
         | RuntimeRecordV1::QueueFullNoticed { message, .. }
+        | RuntimeRecordV1::ScheduleFired { message, .. }
         | RuntimeRecordV1::MessageEnqueued(message) => Some(message.created_at_ms),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.flow.committed_at_ms),
         RuntimeRecordV1::EffectDispatched {
@@ -407,6 +408,21 @@ impl Model {
                 (id.clone(), u64::try_from(left).unwrap_or(u64::MAX))
             })
             .collect();
+        // A schedule of the first structure has no change record to
+        // count its slots from. It counts them from the first stamp the
+        // store has.
+        let mut flow = Flow::default();
+        for (id, node) in &structure.nodes {
+            for name in node.schedules.keys() {
+                flow.schedules.insert(
+                    (id.clone(), name.clone()),
+                    ScheduleState {
+                        anchor_ms: None,
+                        last_slot: 0,
+                    },
+                );
+            }
+        }
         Self {
             balances,
             orphan_mail: HashMap::new(),
@@ -426,7 +442,7 @@ impl Model {
             }],
             state: HashMap::new(),
             mailboxes: BTreeMap::new(),
-            flow: Flow::default(),
+            flow,
             effects: BTreeMap::new(),
             runs: HashMap::new(),
             ended_runs: HashMap::new(),
@@ -947,6 +963,12 @@ impl Model {
         // Whatever this record causes happened when it was written.
         if let Some(stamp) = stamp_of(record) {
             self.flow.now_ms = self.flow.now_ms.max(stamp);
+            // A schedule of the first structure counts its slots from
+            // the first stamp the store has.
+            let now = self.flow.now_ms;
+            for state in self.flow.schedules.values_mut() {
+                state.anchor_ms.get_or_insert(now);
+            }
         }
         match record {
             // Outside mail starts a run, and says how many steps it may take.
@@ -966,6 +988,24 @@ impl Model {
                 let ask = (message.to.clone(), queue.clone());
                 self.flow.noticed.insert(ask.clone());
                 self.flow.notice_of.insert(message.id.clone(), ask);
+            }
+            // And so does a schedule that has come due.
+            RuntimeRecordV1::ScheduleFired {
+                message,
+                step_cap,
+                schedule,
+                slot,
+                ..
+            } => {
+                self.run_mut(&message.run_id).cap = *step_cap;
+                self.arrive(message, None, &mut applied);
+                if let Some(state) = self
+                    .flow
+                    .schedules
+                    .get_mut(&(message.to.clone(), schedule.clone()))
+                {
+                    state.last_slot = state.last_slot.max(*slot);
+                }
             }
             RuntimeRecordV1::MessageEnqueued(message) => self.arrive(message, None, &mut applied),
             RuntimeRecordV1::RunStopped {
@@ -1680,6 +1720,37 @@ impl Model {
                 _ => {}
             }
         }
+        // A schedule that this change gave or changed counts its slots
+        // afresh from the change. One that is gone, with its node or by
+        // itself, is forgotten.
+        let fresh = ScheduleState {
+            anchor_ms: Some(change.committed_at_ms),
+            last_slot: 0,
+        };
+        for op in &ops {
+            match op {
+                Op::SetSchedule { id, name, .. } => {
+                    self.flow
+                        .schedules
+                        .insert((id.clone(), name.clone()), fresh);
+                }
+                Op::AddNode { node } => {
+                    for name in node.schedules.keys() {
+                        self.flow
+                            .schedules
+                            .insert((node.id.clone(), name.clone()), fresh);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let structure = Arc::clone(&self.structure);
+        self.flow.schedules.retain(|(node, name), _| {
+            structure
+                .nodes
+                .get(node)
+                .is_some_and(|spec| spec.schedules.contains_key(name))
+        });
         self.drop_watches_that_no_longer_hold();
         self.history.push(VersionEntry {
             version,
