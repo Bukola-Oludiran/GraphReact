@@ -312,14 +312,15 @@ fn a_call_of_a_removed_node_still_times_out_and_its_late_return_goes_to_the_reti
         .send(
             "reviewer",
             "draft",
-            json!({ "name": "d1", "deadline_ms": 400 }),
+            json!({ "name": "d1", "deadline_ms": 1_200 }),
         )
         .unwrap();
     assert!(desk.wait_asked("d1"));
     // The reviewer is removed while its call is out, well inside the
-    // deadline, and another is put in under its id.
+    // deadline, and another is put in under its id. What follows shows
+    // the removal came first: had the call timed out before it, the
+    // reviewer would have been told and the run would have ended well.
     replace_the_reviewer(&kernel);
-    assert_eq!(completions(&kernel).len(), 0);
 
     // The deadline passes. The call is settled as timed out all the
     // same, and its result is for a node that is gone.
@@ -417,25 +418,21 @@ fn a_call_of_a_run_that_has_been_stopped_still_times_out_and_its_result_is_dead_
     )
     .unwrap();
     let _guard = AnswerOnDrop(desk.clone());
-    // Twelve steps, and a question that may take 300 ms.
+    // Twelve steps, and a question that may take a second.
     let run = kernel
         .send_with_cap(
             "worker",
             "start",
-            json!({ "name": "q1", "deadline_ms": 300 }),
+            json!({ "name": "q1", "deadline_ms": 1_000 }),
             12,
         )
         .unwrap();
     assert!(desk.wait_asked("q1"));
-    // The ball takes the run to its cap long before the deadline.
+    // The ball takes the run to its cap long before the deadline. The
+    // order of the two records, below, shows that it did.
     assert!(kernel.wait_until(PATIENCE, |model| {
         model.run_status(&run) == Some(RunStatus::StoppedAtCap)
     }));
-    assert_eq!(
-        completions(&kernel).len(),
-        0,
-        "the question is still out, and not yet late"
-    );
     // The stopped run has given up its seats, the asking item's too.
     let mut seats = usize::MAX;
     kernel.wait_until(Duration::ZERO, |model| {

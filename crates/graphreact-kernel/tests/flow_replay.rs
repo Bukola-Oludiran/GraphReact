@@ -884,11 +884,11 @@ fn a_replay_that_is_slow_but_moving_is_not_given_up() {
         floor,
     )
     .unwrap();
-    // Two runs, one after the other. Each is ten passes of 50 ms: half
-    // a second, with a record written at every pass.
+    // Two runs, one after the other. Each is fourteen passes of 50 ms:
+    // 700 ms, with a record written at every pass.
     let mut runs = Vec::new();
     for _ in 0..2 {
-        let run = parent.send("near", "serve", json!({ "left": 9 })).unwrap();
+        let run = parent.send("near", "serve", json!({ "left": 13 })).unwrap();
         assert!(parent.wait_until(PATIENCE, |model| {
             model.run_status(&run) == Some(RunStatus::Succeeded)
         }));
@@ -896,11 +896,11 @@ fn a_replay_that_is_slow_but_moving_is_not_given_up() {
     }
     parent.shutdown();
 
-    // The replay may wait 400 ms. Each run takes longer than that, and
+    // The replay may wait 600 ms. Each run takes longer than that, and
     // the second is not sent until the first has ended, so the replay
-    // waits more than its 400 ms twice over. It is never idle for 400 ms,
+    // waits more than its 600 ms twice over. It is never idle for 600 ms,
     // though, and that is what the wait is for.
-    let plan_for = BranchPlan::new("slow", runs.clone()).with_wait(Duration::from_millis(400));
+    let plan_for = BranchPlan::new("slow", runs.clone()).with_wait(Duration::from_millis(600));
     Branch::create(&parent_root, &branch_root, &plan_for).unwrap();
     let branch = Branch::open(
         &KernelConfig::new(&branch_root),
@@ -913,7 +913,7 @@ fn a_replay_that_is_slow_but_moving_is_not_given_up() {
     let began = Instant::now();
     let report = branch.replay().unwrap();
     assert!(
-        began.elapsed() >= Duration::from_millis(900),
+        began.elapsed() >= Duration::from_millis(1_300),
         "the replay took {:?}",
         began.elapsed()
     );

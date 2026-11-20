@@ -386,8 +386,8 @@ fn time_with_no_process_running_does_not_count_toward_how_long_a_queue_has_been_
     let (root, crashed_root) = (dir.path().join("first"), dir.path().join("crashed"));
     let (kernel, desk, _guard) = start_at(&root, (1, 100));
     // The lead is to be told when the reviewer's queue has been full
-    // for 600 ms.
-    watch(&kernel, 600);
+    // for a second.
+    watch(&kernel, 1_000);
     draft(&kernel, "d1");
     draft(&kernel, "d2");
     assert!(desk.wait_asked("d1"));
@@ -403,9 +403,9 @@ fn time_with_no_process_running_does_not_count_toward_how_long_a_queue_has_been_
     let since_ms = since_ms.unwrap();
 
     // The crash: the store as it is on disk at this moment. Then down
-    // for longer than the whole 600 ms.
+    // for longer than the whole second.
     copy_dir(&root, &crashed_root);
-    std::thread::sleep(Duration::from_millis(800));
+    std::thread::sleep(Duration::from_millis(1_200));
     let second_desk = Desk::default();
     let recovered = Kernel::recover(
         &KernelConfig::new(&crashed_root),
@@ -431,7 +431,7 @@ fn time_with_no_process_running_does_not_count_toward_how_long_a_queue_has_been_
         .collect();
     assert_eq!(resumed.len(), 1);
     let down_ms = resumed[0].1 - resumed[0].0;
-    assert!(down_ms >= 800, "{resumed:?}");
+    assert!(down_ms >= 1_200, "{resumed:?}");
 
     // The reviewer's call is made again and not answered, so its queue
     // stays full, and in the end the lead is told.
@@ -439,18 +439,18 @@ fn time_with_no_process_running_does_not_count_toward_how_long_a_queue_has_been_
     assert!(eventually(|| notices(&recovered).len() == 1));
     let (message, queue, full_for_ms) = noticed_records(&recovered).remove(0);
     assert_eq!(queue, "reviewer");
-    // By the clock, the queue had been full for the 600 ms and for all
+    // By the clock, the queue had been full for the second and for all
     // the time down as well before the lead was told. Had time down
     // counted, the lead would have been told the moment the store was
     // opened again.
     let by_the_clock = message.created_at_ms - since_ms;
     assert!(
-        by_the_clock >= 600 + down_ms,
+        by_the_clock >= 1_000 + down_ms,
         "told {by_the_clock} ms after the queue filled, having been down {down_ms} ms"
     );
     // And the notice says how long the queue was full with a process
     // running, which leaves the time down out.
-    assert!(full_for_ms >= 600);
+    assert!(full_for_ms >= 1_000);
     assert!(
         full_for_ms + down_ms <= by_the_clock,
         "said {full_for_ms} ms, down {down_ms} ms, {by_the_clock} ms by the clock"

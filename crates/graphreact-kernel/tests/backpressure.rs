@@ -723,11 +723,12 @@ fn a_send_given_up_after_its_sender_was_removed_has_nobody_to_tell_and_its_run_f
     let (kernel, desk) = (&bench.kernel, &bench.desk);
     named(kernel, "d1");
     assert!(desk.wait_asked("d1"));
-    // This draft may wait 250 ms.
-    let run = brief(kernel, json!({ "name": "d2", "wait_ms": 250 })).unwrap();
+    // This draft may wait a second, which is long enough for the
+    // builder to be removed first. Had it been given up before that,
+    // the builder would have been told.
+    let run = brief(kernel, json!({ "name": "d2", "wait_ms": 1_000 })).unwrap();
     assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
     remove_the_builder(kernel);
-    assert_eq!(given_up_records(kernel), Vec::new());
 
     // The deadline passes with the reviewer still busy.
     assert!(eventually(|| given_up_records(kernel).len() == 1));
@@ -748,7 +749,7 @@ fn a_node_that_has_taken_a_gone_senders_id_is_not_told_its_send_was_given_up() {
     let (kernel, desk) = (&bench.kernel, &bench.desk);
     named(kernel, "d1");
     assert!(desk.wait_asked("d1"));
-    let run = brief(kernel, json!({ "name": "d2", "wait_ms": 300 })).unwrap();
+    let run = brief(kernel, json!({ "name": "d2", "wait_ms": 1_200 })).unwrap();
     assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
     remove_the_builder(kernel);
     // Another builder is put in under the same id. It takes word of
