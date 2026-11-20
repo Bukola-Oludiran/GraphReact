@@ -913,13 +913,15 @@ pub fn office() -> Components {
                 // if it is full.
                 ctx.emit_to_with("reviewer", "draft", message.payload.clone(), IfFull::Refuse)?;
             } else {
-                // It was refused. Send it to the second reviewer if
-                // there is one, and otherwise wait for the first.
+                // It was refused, or given up. Send it to the second
+                // reviewer if there is one. Otherwise wait a short while
+                // for the first, and then look again.
                 let draft = message.payload["payload"].clone();
                 if ctx.emit_to("reviewer-2", "draft", draft.clone()).is_ok() {
                     note(ctx, "overflowed", draft["name"].clone());
                 } else {
-                    ctx.emit_to("reviewer", "draft", draft)?;
+                    let a_while = IfFull::WaitFor(Duration::from_millis(150));
+                    ctx.emit_to_with("reviewer", "draft", draft, a_while)?;
                 }
             }
             Ok(())
