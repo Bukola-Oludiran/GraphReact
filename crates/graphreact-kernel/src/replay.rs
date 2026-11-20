@@ -27,18 +27,30 @@ use graphreact_persistence::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::kernel::KernelError;
+use crate::kernel::{KernelError, DEFAULT_SEND_DEADLINE};
 use crate::model::{Model, ModelError, PendingRequest, Place};
 use crate::structure::Structure;
 
+/// How much longer than a send may wait for room a replay waits, unless
+/// told otherwise: time for the work a given-up send was holding back to
+/// move on and end. A guess, like the deadline it is added to.
+pub const REPLAY_WAIT_MARGIN: Duration = Duration::from_secs(60);
+
 /// How long a replay waits, unless told otherwise, for the runs it is
-/// waiting on before it gives up.
+/// waiting on before it gives up: as long as a send may wait for room by
+/// default, and a margin.
 ///
 /// A run that keeps taking steps ends at its cap, and a reused call
 /// returns at once. What can hold a run open without a step is a call
 /// that never returns, and nothing stops such a call. This bounds how
 /// long a replay waits for one.
-pub const DEFAULT_REPLAY_WAIT: Duration = Duration::from_secs(300);
+///
+/// Nodes each waiting on the next hold their runs open too, until a
+/// send's deadline parts them. So the wait is worked out from that
+/// deadline, and is longer: a replay that gave up sooner would give up
+/// on a jam the deadline was about to part.
+pub const DEFAULT_REPLAY_WAIT: Duration =
+    Duration::from_secs(DEFAULT_SEND_DEADLINE.as_secs() + REPLAY_WAIT_MARGIN.as_secs());
 
 /// What identifies a call for reuse: the run, the node, the adapter, the
 /// operation and the input. Two calls with the same key are the same call
@@ -1241,6 +1253,16 @@ mod tests {
         let mut other_input = scene.effects[0].clone();
         other_input.input = serde_json::json!({"n": 2});
         assert_ne!(call_key(&other_input), key_of(0));
+    }
+
+    #[test]
+    fn a_replay_waits_by_default_as_long_as_a_send_may_and_a_margin() {
+        assert_eq!(
+            DEFAULT_REPLAY_WAIT,
+            DEFAULT_SEND_DEADLINE + REPLAY_WAIT_MARGIN
+        );
+        assert!(REPLAY_WAIT_MARGIN > Duration::ZERO);
+        assert_eq!(ReplayOptions::default().wait, DEFAULT_REPLAY_WAIT);
     }
 
     #[test]

@@ -51,7 +51,7 @@ pub use model::{
 };
 pub use replay::{
     normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,
-    ReplayOptions, ReplayReport, DEFAULT_REPLAY_WAIT,
+    ReplayOptions, ReplayReport, DEFAULT_REPLAY_WAIT, REPLAY_WAIT_MARGIN,
 };
 pub use structure::{
     Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError,

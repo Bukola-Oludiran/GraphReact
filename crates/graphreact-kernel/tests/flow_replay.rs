@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use graphreact_kernel::{
     normalised, read_model, ActivationCtx, Branch, BranchPlan, Changeset, Components, Contract,
     EdgeSpec, EffectRequest, HandlerError, Incoming, Kernel, KernelConfig, Structure,
+    DEFAULT_SEND_DEADLINE, REPLAY_WAIT_MARGIN,
 };
 use graphreact_persistence::{
     DeadLetterCause, EffectAdapterRegistry, EffectSource, RunId, RunStatus, RuntimeRecordV1,
@@ -16,8 +17,8 @@ use graphreact_persistence::{
 };
 use serde_json::{json, Value};
 use support::{
-    bench, bench_floor, desk_registry, eventually, names, noted, AnswerOnDrop, Desk, PATIENCE,
-    REVIEW_TOKENS,
+    bench, bench_floor, desk_registry, eventually, names, noted, AnswerOnDrop, Desk, Gate,
+    OpenOnDrop, PATIENCE, REVIEW_TOKENS,
 };
 
 fn parent_at(root: &Path, desk: &Desk, builder: (u32, u32), reviewer: (u32, u32)) -> Kernel {
@@ -628,4 +629,182 @@ fn while_a_recording_is_followed_the_clock_gives_up_no_send_of_its_runs() {
         strings(noted(&branch, "reviewer", "reviewed")),
         ["d1", "d2"]
     );
+}
+
+/// Two nodes of this kind send each other a draft for every brief they
+/// are given, by a plain send, and note what they are told was not
+/// delivered. A brief waits at the gate, so a test can have both inside
+/// their handlers before either sends.
+fn passers(gate: Gate) -> Components {
+    Components::new().with(
+        "Passer",
+        Contract::new()
+            .accepts_external(["brief"])
+            .accepts(["draft", graphreact_persistence::SEND_UNDELIVERED])
+            .emits(["draft"]),
+        move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            match message.message_type.as_str() {
+                "brief" => {
+                    gate.pass();
+                    ctx.emit("draft", message.payload.clone())?;
+                }
+                "draft" => support::note(ctx, "received", message.payload["name"].clone()),
+                _ => support::note(ctx, "undelivered", message.payload["payload"].clone()),
+            }
+            Ok(())
+        },
+    )
+}
+
+/// Each has one seat and no room for anything to wait.
+fn passing_floor(components: &Components) -> Structure {
+    let passer = |id: &str| components.node(id, "Passer").unwrap().with_queue_limit(0);
+    Structure::new()
+        .with_node(passer("builder"))
+        .with_node(passer("reviewer"))
+        .with_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"]))
+        .with_edge(EdgeSpec::new("reviewer", "builder", "rework").carrying(["draft"]))
+}
+
+fn given_up_in(root: &Path) -> usize {
+    records_of(root)
+        .iter()
+        .filter(|record| matches!(record, RuntimeRecordV1::SendGivenUp { .. }))
+        .count()
+}
+
+/// Replay a branch of the jam with the wait given, on a kernel whose
+/// sends may wait `deadline`. Returns the kernel, and whether the replay
+/// came to its end.
+fn replay_the_jam(
+    parent: &Path,
+    root: &Path,
+    runs: &[RunId],
+    deadline: Duration,
+    wait: Duration,
+) -> (Kernel, bool) {
+    // The scheduler is left to itself, so deadlines go by the clock.
+    let plan_for = BranchPlan::new("jam", runs.to_vec())
+        .without_following()
+        .with_wait(wait);
+    Branch::create(parent, root, &plan_for).unwrap();
+    let gate = Gate::default();
+    let branch = Branch::open(
+        &KernelConfig::new(root).with_send_deadline(deadline),
+        parent,
+        passers(gate.clone()),
+        EffectAdapterRegistry::default(),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    let _open = OpenOnDrop(vec![gate.clone()]);
+    // The replay waits for its runs, so it is run aside while the test
+    // lets both nodes send at once.
+    let replaying = std::thread::spawn(move || {
+        let finished = branch.replay().is_ok();
+        (branch, finished)
+    });
+    assert!(gate.wait_entered(2));
+    gate.open();
+    replaying.join().unwrap()
+}
+
+#[test]
+fn a_replay_that_waits_longer_than_a_send_may_sees_a_jam_parted_and_a_shorter_one_gives_up_first() {
+    // By default a replay waits as long as a send may wait for room,
+    // and a margin, and that is what a branch's origin records.
+    let plain = BranchPlan::new("plain", [RunId::new()]);
+    assert_eq!(plain.wait, DEFAULT_SEND_DEADLINE + REPLAY_WAIT_MARGIN);
+    assert!(plain.wait > DEFAULT_SEND_DEADLINE);
+
+    // The recording: builder and reviewer, both full, each with a send
+    // waiting on the other. A send may wait 300 ms.
+    let deadline = Duration::from_millis(300);
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let gate = Gate::default();
+    let components = passers(gate.clone());
+    let parent = Kernel::create(
+        &KernelConfig::new(&parent_root).with_send_deadline(deadline),
+        components.clone(),
+        EffectAdapterRegistry::default(),
+        passing_floor(&components),
+    )
+    .unwrap();
+    let _open = OpenOnDrop(vec![gate.clone()]);
+    let runs = vec![
+        parent
+            .send("builder", "brief", json!({ "name": "to-reviewer" }))
+            .unwrap(),
+        parent
+            .send("reviewer", "brief", json!({ "name": "to-builder" }))
+            .unwrap(),
+    ];
+    assert!(gate.wait_entered(2));
+    gate.open();
+    assert!(eventually(|| waiting_to_leave(&parent).len() == 2));
+    // The deadline parts them.
+    assert!(parent.wait_idle(PATIENCE));
+    parent.shutdown();
+    assert!(given_up_in(&parent_root) >= 1);
+
+    // The origin of a branch made with no wait of its own records the
+    // default.
+    let origin = Branch::create(
+        &parent_root,
+        dir.path().join("plain"),
+        &BranchPlan::new("plain", runs.clone()),
+    )
+    .unwrap();
+    assert_eq!(
+        Duration::from_millis(origin.settings.wait_ms),
+        DEFAULT_SEND_DEADLINE + REPLAY_WAIT_MARGIN
+    );
+
+    // A replay that waits the deadline and a margin: the same jam forms
+    // on the branch, the deadline parts it, and the replay sees its
+    // runs end.
+    let patient_root = dir.path().join("patient");
+    let (patient, finished) = replay_the_jam(
+        &parent_root,
+        &patient_root,
+        &runs,
+        deadline,
+        deadline + Duration::from_secs(5),
+    );
+    assert!(finished, "the jam was parted before the replay gave up");
+    assert!(patient.wait_idle(PATIENCE));
+    for run in &runs {
+        assert_eq!(patient.run_status(run), Some(RunStatus::Succeeded));
+    }
+    assert!(given_up_in(&patient_root) >= 1);
+    assert!(!records_of(&patient_root)
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::ReplayInterrupted { .. })));
+    patient.shutdown();
+
+    // A replay that waits less than a send may: it gives up while the
+    // two are still waiting on each other, and its log says so. The jam
+    // is parted all the same, a moment later.
+    let hasty_root = dir.path().join("hasty");
+    let (hasty, finished) = replay_the_jam(
+        &parent_root,
+        &hasty_root,
+        &runs,
+        deadline,
+        Duration::from_millis(60),
+    );
+    assert!(!finished, "the replay gave up before the deadline");
+    assert!(hasty.wait_idle(PATIENCE));
+    let interrupted: Vec<Vec<RunId>> = records_of(&hasty_root)
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::ReplayInterrupted { unfinished, .. } => Some(unfinished),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(interrupted, vec![runs.clone()]);
+    for run in &runs {
+        assert_eq!(hasty.run_status(run), Some(RunStatus::Succeeded));
+    }
 }
