@@ -217,6 +217,60 @@ pub enum PlanError {
     Invalid(#[from] ValidationError),
 }
 
+/// The nodes and edges a set of operations touches: every node it adds,
+/// removes or moves, every edge it adds or removes, and both ends of each
+/// of those edges.
+///
+/// This is what makes a node's request stale: if a change committed after
+/// the node asked touched any of the same things, the node asked about a
+/// structure that is no longer there.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Touched {
+    pub nodes: BTreeSet<String>,
+    /// Edges by source, target and kind.
+    pub edges: BTreeSet<(String, String, String)>,
+}
+
+impl Touched {
+    #[must_use]
+    pub fn of(ops: &[Op]) -> Self {
+        let mut touched = Self::default();
+        for op in ops {
+            match op {
+                Op::AddNode { node } => {
+                    touched.nodes.insert(node.id.clone());
+                }
+                Op::RemoveNode { id, .. } | Op::ChangeFunder { id, .. } => {
+                    touched.nodes.insert(id.clone());
+                }
+                Op::AddEdge { edge } | Op::RemoveEdge { edge } => {
+                    touched.nodes.insert(edge.source.clone());
+                    touched.nodes.insert(edge.target.clone());
+                    touched.edges.insert((
+                        edge.source.clone(),
+                        edge.target.clone(),
+                        edge.kind.clone(),
+                    ));
+                }
+            }
+        }
+        touched
+    }
+
+    /// Something both touch, described, or `None` if they touch nothing
+    /// in common.
+    #[must_use]
+    pub fn overlap(&self, other: &Self) -> Option<String> {
+        if let Some((source, target, kind)) = self.edges.intersection(&other.edges).next() {
+            return Some(format!("the edge {source} -> {target} ({kind})"));
+        }
+        self.nodes
+            .intersection(&other.nodes)
+            .next()
+            .map(|node| format!("node `{node}`"))
+    }
+}
+
 /// The result of checking a changeset against a version without touching
 /// anything. A plan with errors cannot be committed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1107,6 +1161,46 @@ mod tests {
                 short_by: 1
             })]
         );
+    }
+
+    #[test]
+    fn what_a_change_touches_is_its_nodes_its_edges_and_their_ends() {
+        let insert = plan(&pipeline(), 1, &insert_reviewer());
+        let touched = Touched::of(&insert.ops);
+        assert_eq!(
+            touched.nodes,
+            BTreeSet::from(["builder".into(), "reviewer".into(), "shipper".into()])
+        );
+        assert_eq!(touched.edges.len(), 3, "one removed and two added");
+
+        // A second reviewer beside the first shares the builder and the
+        // shipper with it, though no node or edge of its own.
+        let beside = Touched::of(
+            &Changeset::new()
+                .add_node(node("second", "Reviewer", reviewer().contract))
+                .add_edge(drafts("builder", "second", "review"))
+                .add_edge(drafts("second", "shipper", "handoff"))
+                .ops,
+        );
+        assert_eq!(beside.overlap(&touched), Some("node `builder`".to_owned()));
+
+        // The same edge is reported as the edge.
+        let cut = Touched::of(
+            &Changeset::new()
+                .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"))
+                .ops,
+        );
+        assert_eq!(
+            cut.overlap(&touched),
+            Some("the edge builder -> shipper (handoff)".to_owned())
+        );
+
+        // A node of its own, and a move, touch only themselves.
+        let alone = Touched::of(&Changeset::new().add_node(plain("spare")).ops);
+        assert_eq!(alone.overlap(&touched), None);
+        let moved = Touched::of(&Changeset::new().change_funder("reviewer", None).ops);
+        assert_eq!(moved.nodes, BTreeSet::from(["reviewer".into()]));
+        assert_eq!(moved.overlap(&touched), Some("node `reviewer`".to_owned()));
     }
 
     #[test]

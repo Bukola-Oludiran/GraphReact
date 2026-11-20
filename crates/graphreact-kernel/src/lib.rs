@@ -25,7 +25,7 @@ pub use activation::{
     Incoming, NodeBehavior,
 };
 pub use authority::{authorize, Refusal};
-pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError};
+pub use changeset::{apply_ops, plan, Changeset, Funded, Op, Plan, PlanError, Touched};
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
     read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,

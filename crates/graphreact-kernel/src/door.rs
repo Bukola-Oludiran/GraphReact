@@ -25,7 +25,7 @@ use graphreact_persistence::{
 
 use crate::activation::correlation_for;
 use crate::authority::{authorize, Refusal};
-use crate::changeset::{plan, Changeset, Op, Plan, PlanError};
+use crate::changeset::{plan, Changeset, Op, Plan, PlanError, Touched};
 use crate::kernel::{unix_time_ms, Inner, KernelError, Shared, DOOR};
 use crate::model::{PendingRequest, GENESIS_VERSION};
 use crate::structure::{ValidationError, ValidationWarning};
@@ -124,6 +124,14 @@ pub enum ChangeError {
     Unreadable(String),
     #[error("the run that asked for this change was stopped at its cap")]
     RunStopped,
+    #[error(
+        "the request was made under version {asked_under}, and version {changed_in} has since changed {what}, which it touches; ask again"
+    )]
+    Stale {
+        asked_under: u64,
+        changed_in: u64,
+        what: String,
+    },
     #[error(transparent)]
     Kernel(#[from] KernelError),
 }
@@ -163,6 +171,7 @@ fn refusal_kind(error: &ChangeError) -> RefusalKind {
         ChangeError::Timeout { .. } => RefusalKind::DoorTimeout,
         ChangeError::RequesterGone(_) => RefusalKind::RequesterGone,
         ChangeError::RunStopped => RefusalKind::RunStopped,
+        ChangeError::Stale { .. } => RefusalKind::Stale,
         ChangeError::StaleBase { .. }
         | ChangeError::NotRevertible(_)
         | ChangeError::Unreadable(_)
@@ -323,6 +332,21 @@ impl ChangeDoor {
             }
         }
         let planned = self.plan_locked(&inner, &submission.changeset);
+        // A node asked about the structure as it was when its activation
+        // committed. If a change since then touched anything this request
+        // touches, the node asked about something that is no longer there,
+        // and it is told so before anything else is said about the request.
+        if let Some(pending) = asked_by {
+            let wanted = Touched::of(&planned.ops);
+            let stale = inner.model.changed_since(pending.asked_under, &wanted);
+            if let Some((changed_in, what)) = stale {
+                return Err(ChangeError::Stale {
+                    asked_under: pending.asked_under,
+                    changed_in,
+                    what,
+                });
+            }
+        }
         if !planned.is_ok() {
             return Err(ChangeError::Rejected(planned.errors));
         }

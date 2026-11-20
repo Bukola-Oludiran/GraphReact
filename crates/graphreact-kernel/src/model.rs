@@ -13,7 +13,7 @@ use graphreact_persistence::{
     StructureChange,
 };
 
-use crate::changeset::{apply_ops, Changeset, Op, PlanError};
+use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
 use crate::structure::Structure;
 
 /// The first structure is version 1. It has no change record.
@@ -29,6 +29,9 @@ pub struct VersionEntry {
     pub reverts: Option<u64>,
     /// The changeset that undoes this version. Empty for the first.
     pub inverse: Changeset,
+    /// The nodes and edges the change that made this version touched.
+    /// Nothing for the first.
+    pub touched: Touched,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +87,10 @@ pub struct PendingRequest {
     pub attempt_id: AttemptId,
     /// The input message of the activation that asked.
     pub input_message_id: MessageId,
+    /// The structure version the asking activation ran under: the version
+    /// current where its commit sits in the log. Nothing is stored for
+    /// this; it comes from the order of the records.
+    pub asked_under: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +239,7 @@ impl Model {
                 reason: "first structure".into(),
                 reverts: None,
                 inverse: Changeset::new(),
+                touched: Touched::default(),
             }],
             state: HashMap::new(),
             mailboxes: BTreeMap::new(),
@@ -347,6 +355,21 @@ impl Model {
                     .map(|retired| &mut retired.meter)
             }
         }
+    }
+
+    /// The first change committed after `version` that touched anything
+    /// in `wanted`, with what it was. It does not matter who made the
+    /// change, the host or a node.
+    #[must_use]
+    pub fn changed_since(&self, version: u64, wanted: &Touched) -> Option<(u64, String)> {
+        self.history
+            .iter()
+            .filter(|entry| entry.version > version)
+            .find_map(|entry| {
+                wanted
+                    .overlap(&entry.touched)
+                    .map(|what| (entry.version, what))
+            })
     }
 
     /// Change requests from nodes that the door has not yet settled,
@@ -625,6 +648,7 @@ impl Model {
                         run_id: commit.run_id.clone(),
                         attempt_id: commit.attempt_id.clone(),
                         input_message_id: commit.input_message_id.clone(),
+                        asked_under: self.version(),
                     });
                 }
                 self.settle(&input.run_id);
@@ -797,6 +821,7 @@ impl Model {
             reason: change.reason.clone(),
             reverts: change.reverts,
             inverse: Changeset { ops: inverse },
+            touched: Touched::of(&ops),
         });
         Ok(())
     }
@@ -1230,5 +1255,94 @@ mod tests {
             ));
             assert_eq!(model.version(), 1);
         }
+    }
+
+    fn request(changeset: &Changeset) -> ChangeRequest {
+        ChangeRequest {
+            id: ChangeRequestId::new(),
+            changeset: serde_json::to_value(&changeset.ops).unwrap(),
+            reason: "test".into(),
+            committed_type: "change_committed".into(),
+            refused_type: "change_refused".into(),
+        }
+    }
+
+    #[test]
+    fn a_request_is_asked_under_the_version_where_its_commit_sits_in_the_log() {
+        let mut model = Model::genesis(pipeline());
+        let run = RunId::new();
+        let early = message(&run, "__ingress__", "builder");
+        let late = message(&run, "__ingress__", "builder");
+        for brief in [&early, &late] {
+            model
+                .apply(&RuntimeRecordV1::MessageEnqueued(brief.clone()))
+                .unwrap();
+        }
+        let ask = Changeset::new().add_node(plain("spare"));
+
+        // One activation commits its request, then the structure changes,
+        // then another activation commits the same request.
+        let mut first = commit(&early, Vec::new());
+        first.change_requests.push(request(&ask));
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(first))
+            .unwrap();
+        let change = change_record(&model, &insert_reviewer());
+        model
+            .apply(&RuntimeRecordV1::structure_changed(change))
+            .unwrap();
+        let mut second = commit(&late, Vec::new());
+        second.change_requests.push(request(&ask));
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(second))
+            .unwrap();
+
+        let asked: Vec<u64> = model
+            .pending_requests()
+            .iter()
+            .map(|pending| pending.asked_under)
+            .collect();
+        assert_eq!(asked, vec![1, 2], "taken from the order of the records");
+        assert_eq!(model.pending_requests()[0].node_id, "builder");
+    }
+
+    #[test]
+    fn any_later_change_that_touches_the_same_things_counts_whoever_made_it() {
+        let mut model = Model::genesis(pipeline());
+        // The host inserts a reviewer: version 2 touches the builder, the
+        // reviewer and the shipper.
+        let by_host = change_record(&model, &insert_reviewer());
+        assert_eq!(by_host.requested_by, Party::Host);
+        model
+            .apply(&RuntimeRecordV1::structure_changed(by_host))
+            .unwrap();
+        // Then an unrelated node: version 3.
+        let unrelated = change_record(&model, &Changeset::new().add_node(plain("spare")));
+        model
+            .apply(&RuntimeRecordV1::structure_changed(unrelated))
+            .unwrap();
+
+        let beside = Touched::of(
+            &Changeset::new()
+                .add_node(node("second", "Reviewer", reviewer().contract))
+                .add_edge(drafts("builder", "second", "review"))
+                .add_edge(drafts("second", "shipper", "handoff"))
+                .ops,
+        );
+        // Asked under version 1, it is stale because of version 2.
+        assert_eq!(
+            model.changed_since(1, &beside),
+            Some((2, "node `builder`".to_owned()))
+        );
+        // Asked under version 2 or later, nothing it touches has changed.
+        assert_eq!(model.changed_since(2, &beside), None);
+        assert_eq!(model.changed_since(3, &beside), None);
+        // What a change touched is kept with its version, from the log.
+        assert!(model.history()[0].touched.nodes.is_empty());
+        assert_eq!(model.history()[1].touched.nodes.len(), 3);
+        assert_eq!(
+            model.history()[2].touched.nodes,
+            std::collections::BTreeSet::from(["spare".to_owned()])
+        );
     }
 }

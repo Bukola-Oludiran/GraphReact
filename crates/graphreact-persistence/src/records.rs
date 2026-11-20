@@ -422,6 +422,9 @@ pub enum RefusalKind {
     RunStopped,
     /// The node that asked no longer exists.
     RequesterGone,
+    /// Something the request touches was changed after the node asked.
+    /// Appended last, so the encoding of the kinds before it is unchanged.
+    Stale,
 }
 
 /// Why a message will not be delivered.
