@@ -148,6 +148,9 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
         RuntimeRecordV1::RunStopped { stopped_at_ms, .. } => *stopped_at_ms = 0,
         RuntimeRecordV1::ScoreRecorded(score) => score.scored_at_ms = 0,
         RuntimeRecordV1::BranchStarted(origin) => origin.created_at_ms = 0,
+        RuntimeRecordV1::ReplayInterrupted {
+            interrupted_at_ms, ..
+        } => *interrupted_at_ms = 0,
         _ => {}
     }
     record

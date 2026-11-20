@@ -21,8 +21,8 @@ use graphreact_persistence::{
     DurableEffectAdapter, DurableMessage, DurableStateWrite, EffectAdapterError,
     EffectAdapterRegistry, EffectIntent, EffectOutcome, EffectReport, EffectSource, Judge,
     LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine, PersistenceError,
-    RefusedScore, ReplayPolicy, RunId, RunStatus, RuntimeRecordV1, Score, ScoreRefusal,
-    ScoreSubject, StoreReader, NOT_AVAILABLE_ON_BRANCH,
+    RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus, RuntimeRecordV1, Score,
+    ScoreRefusal, ScoreSubject, StoreReader, NOT_AVAILABLE_ON_BRANCH,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -1401,7 +1401,14 @@ impl Kernel {
                         // already sent did not get that far.
                         waiting_on = unfinished(&inner, &all[..index]);
                     }
-                    return Err(self.give_up(&mut inner, waiting_on, started, &all[index..]));
+                    let still_going = unfinished(&inner, &all[..index]);
+                    return Err(self.give_up(
+                        &mut inner,
+                        waiting_on,
+                        started,
+                        &all[index..],
+                        still_going,
+                    ));
                 }
                 self.shared.changed.wait_until(&mut inner, deadline);
             }
@@ -1416,7 +1423,8 @@ impl Kernel {
                 break;
             }
             if Instant::now() >= deadline {
-                return Err(self.give_up(&mut inner, waiting_on, started, &[]));
+                let still_going = waiting_on.clone();
+                return Err(self.give_up(&mut inner, waiting_on, started, &[], still_going));
             }
             self.shared.changed.wait_until(&mut inner, deadline);
         }
@@ -1432,16 +1440,30 @@ impl Kernel {
         Ok(ReplayReport { follow, runs })
     }
 
-    /// The replay has waited as long as it may. Stop following, so that
-    /// whatever was held back by the recording can go on, and say what
-    /// was being waited for.
+    /// The replay has waited as long as it may. Record that it was
+    /// interrupted, stop following, so that whatever was held back by the
+    /// recording can go on, and say what was being waited for.
+    ///
+    /// `unsent` are the chosen runs whose outside messages were never
+    /// sent, and `unfinished` those that had begun and not ended.
     fn give_up(
         &self,
         inner: &mut Inner,
         waiting_on: Vec<RunId>,
         started: Instant,
         unsent: &[RunId],
+        unfinished: Vec<RunId>,
     ) -> ReplayError {
+        // If this fails the kernel has stopped and recorded why.
+        let _ = self.shared.commit(
+            inner,
+            RuntimeRecordV1::ReplayInterrupted {
+                kind: ReplayInterruption::GaveUp,
+                unsent: unsent.to_vec(),
+                unfinished,
+                interrupted_at_ms: unix_time_ms(),
+            },
+        );
         if let Some(replay) = inner.replay.as_mut() {
             replay.differed(None);
         }

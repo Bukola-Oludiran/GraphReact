@@ -603,6 +603,30 @@ fn the_wait_for_a_run_that_never_ends_is_bounded_and_nothing_further_is_sent() {
             }
             other => panic!("expected the replay to give up, got {other:?}"),
         }
+        // Giving up is recorded, with what was left undone, so that the
+        // store itself says its replay was interrupted.
+        let interrupted: Vec<_> = replay
+            .log()
+            .unwrap()
+            .into_iter()
+            .filter_map(|record| match record {
+                RuntimeRecordV1::ReplayInterrupted {
+                    kind,
+                    unsent,
+                    unfinished,
+                    ..
+                } => Some((kind, unsent, unfinished)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            interrupted,
+            vec![(
+                graphreact_persistence::ReplayInterruption::GaveUp,
+                vec![second.clone()],
+                vec![first.clone()]
+            )]
+        );
         // The second run has no record here at all.
         assert_eq!(replay.run_status(&second), None);
         assert_eq!(replay.run_status(&first), Some(RunStatus::Waiting));

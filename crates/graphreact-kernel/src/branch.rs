@@ -28,7 +28,7 @@ use std::time::Duration;
 use graphreact_persistence::{
     canonical_json_bytes, BranchOrigin, BranchSettings, DeploymentBundle, DeploymentDigest,
     DeploymentId, EffectAdapterRegistry, LocalConfig, LocalPersistence, PersistenceEngine,
-    PersistenceError, RunId, RuntimeRecordV1, StoreReader,
+    PersistenceError, ReplayInterruption, RunId, RuntimeRecordV1, StoreReader,
 };
 use sha2::{Digest, Sha256};
 
@@ -319,7 +319,7 @@ impl Branch {
         let store = LocalConfig::discover(&config.root)?;
         let fencing = store.fencing_token;
         let engine = LocalPersistence::open(store)?;
-        let model = fold(&engine)?;
+        let mut model = fold(&engine)?;
         let Some(origin) = model.origin().cloned() else {
             return Err(BranchError::NotABranch(config.root.clone()));
         };
@@ -333,6 +333,30 @@ impl Branch {
             .chosen
             .iter()
             .any(|run| model.run_status(run).is_some());
+        // A replay that was begun and is not finished was interrupted:
+        // the process running it stopped. That goes into the log before
+        // anything else is done here, so that what follows is never taken
+        // for one unbroken replay.
+        let (mut unsent, mut unfinished) = (Vec::new(), Vec::new());
+        for run in &origin.chosen {
+            match model.run_status(run) {
+                None => unsent.push(run.clone()),
+                Some(status) if !status.is_terminal() => unfinished.push(run.clone()),
+                Some(_) => {}
+            }
+        }
+        if begun && !(unsent.is_empty() && unfinished.is_empty()) {
+            let interrupted = RuntimeRecordV1::ReplayInterrupted {
+                kind: ReplayInterruption::FoundPartWay,
+                unsent,
+                unfinished,
+                interrupted_at_ms: unix_time_ms(),
+            };
+            futures::executor::block_on(
+                engine.commit(fencing, std::slice::from_ref(&interrupted)),
+            )?;
+            model.apply(&interrupted)?;
+        }
         let options = ReplayOptions {
             follow: origin.settings.follow && !begun,
             wait: Duration::from_millis(origin.settings.wait_ms),

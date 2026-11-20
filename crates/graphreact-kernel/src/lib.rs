@@ -43,8 +43,8 @@ pub use kernel::{
     DEFAULT_STEP_CAP, DOOR, EFFECT, INGRESS,
 };
 pub use model::{
-    DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RefusedScoreEntry, RetiredMeter,
-    RunMeter, RunSteps, VersionEntry, GENESIS_VERSION,
+    DeadLetter, Interruption, Model, ModelError, NodeMeter, PendingRequest, RefusedScoreEntry,
+    RetiredMeter, RunMeter, RunSteps, VersionEntry, GENESIS_VERSION,
 };
 pub use replay::{
     normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,

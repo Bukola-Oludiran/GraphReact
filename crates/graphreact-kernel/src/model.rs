@@ -10,7 +10,8 @@ use std::sync::Arc;
 use graphreact_persistence::{
     AttemptId, BranchOrigin, ChangeRequest, ChangeRequestId, DeadLetterCause, DeploymentDigest,
     DurableMessage, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId, Party,
-    RefusedScore, RunId, RunStatus, RuntimeRecordV1, Score, ScoreSubject, StructureChange,
+    RefusedScore, ReplayInterruption, RunId, RunStatus, RuntimeRecordV1, Score, ScoreSubject,
+    StructureChange,
 };
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
@@ -107,6 +108,16 @@ pub struct NodeMeter {
     /// The part of `counters` that came with reused results: what those
     /// calls counted when they were made, in the recording.
     pub reused_counters: BTreeMap<String, u64>,
+}
+
+/// One time the replay on a store was interrupted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Interruption {
+    pub kind: ReplayInterruption,
+    /// Chosen runs whose outside messages had not been sent.
+    pub unsent: Vec<RunId>,
+    /// Chosen runs that had begun and not ended.
+    pub unfinished: Vec<RunId>,
 }
 
 /// What one run has spent on outside work, counted from the log.
@@ -288,6 +299,9 @@ pub struct Model {
     /// On a branch: how many calls of each kind have been asked for since
     /// the origin record, by what identifies a call for reuse.
     call_counts: HashMap<[u8; 32], u64>,
+    /// Each time the replay on this store was interrupted, since it
+    /// became the branch it now is.
+    interruptions: Vec<Interruption>,
     /// What each run has spent on outside work.
     run_meters: HashMap<RunId, RunMeter>,
     /// Every run the log has seen, in the order they began.
@@ -342,6 +356,7 @@ impl Model {
             origins: Vec::new(),
             host_changed_since_origin: false,
             call_counts: HashMap::new(),
+            interruptions: Vec::new(),
             run_meters: HashMap::new(),
             run_order: Vec::new(),
         }
@@ -461,6 +476,14 @@ impl Model {
                 .map(|entry| entry.digest)
                 .collect(),
         )
+    }
+
+    /// Each time the replay on this store was interrupted: it gave up
+    /// waiting, or a kernel found it part-way on opening the store. A
+    /// replay with any of these is not one unbroken replay.
+    #[must_use]
+    pub fn replay_interruptions(&self) -> &[Interruption] {
+        &self.interruptions
     }
 
     /// Every run the log has seen, in the order they began.
@@ -1005,6 +1028,16 @@ impl Model {
             } => self.settle_request(request_id, outcome_message.as_ref(), &mut applied)?,
             RuntimeRecordV1::ScoreRecorded(score) => self.scores.push(score.clone()),
             RuntimeRecordV1::BranchStarted(origin) => self.start_branch(origin)?,
+            RuntimeRecordV1::ReplayInterrupted {
+                kind,
+                unsent,
+                unfinished,
+                ..
+            } => self.interruptions.push(Interruption {
+                kind: *kind,
+                unsent: unsent.clone(),
+                unfinished: unfinished.clone(),
+            }),
             _ => {}
         }
         Ok(applied)
@@ -1067,8 +1100,11 @@ impl Model {
         self.origins.push(origin.clone());
         self.host_changed_since_origin = false;
         // Calls are matched against the recording of the nearest parent,
-        // so the count starts again here.
+        // so the count starts again here. So does the tale of this
+        // store's own replay: an interruption copied from the parent
+        // was the parent's.
         self.call_counts.clear();
+        self.interruptions.clear();
         Ok(())
     }
 
