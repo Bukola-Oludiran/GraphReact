@@ -208,14 +208,19 @@ fn test_3_back_pressure_reaches_the_host_and_work_resumes_in_order() {
     // Each node has one seat and room for one to wait.
     let bench = start((1, 1), (1, 1));
     let (kernel, desk) = (&bench.kernel, &bench.desk);
-    for name in ["d1", "d2", "d3", "d4"] {
-        brief(kernel, name);
-    }
+    // Each brief is sent once the one before has got as far as it
+    // will. The builder has room for two, and four sent at once would
+    // have the host refused before the test means it to be.
+    brief(kernel, "d1");
     assert!(desk.wait_asked("d1"));
+    brief(kernel, "d2");
+    assert!(eventually(|| queue_of(kernel, "reviewer") == ["d2"]));
     // The reviewer is full: d1 in hand, d2 queued. So the builder's
     // send of d3 waits, the builder keeps its seat for it, and d4 fills
     // the builder's queue.
+    brief(kernel, "d3");
     assert!(eventually(|| waiting_to_leave(kernel) == ["d3"]));
+    brief(kernel, "d4");
     assert_eq!(queue_of(kernel, "reviewer"), ["d2"]);
     assert_eq!(queue_of(kernel, "builder"), ["d4"]);
     assert!(with_model(kernel, |model| model.is_full("builder")));
