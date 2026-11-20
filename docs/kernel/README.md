@@ -121,7 +121,7 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 - The outcome reaches the node as a message on a system route, of a type the request names, in the same run. A node whose contract does not accept those types cannot ask.
 - `ChangeRefused` is written when a node's request is refused, whatever the reason: stale, no authority, consent refused, cannot pay, failed validation, a door timeout, the requester gone, or the run stopped. Each has a typed kind. It is never written for the host: a change the host submits and the door rejects writes nothing.
 - A request that is in the log with neither a change record nor a refusal is still pending after a restart and is submitted then, once.
-- A request is refused as stale if a structural change committed after the asking activation touched any node or edge the request touches. It does not matter who made that change. The node is told, like any other refusal, and can ask again.
+- A request is refused as stale if a structural change committed after the asking activation touched any node or edge the request touches. It does not matter who made that change, with one exception: a change made by an earlier request from the same activation does not count. Requests from one activation were made together, and a later one may build on an earlier, a node and then an edge to it. The node is told of a stale refusal like any other, and can ask again.
 - What a change or a request touches: every node it adds, removes or moves, every edge it adds or removes, and both ends of each of those edges. That is the door's meaning of the word, plus moves.
 - The version a request was asked under is the version current where its activation's commit sits in the log. Nothing is stored for it; it comes from the order of the records.
 - Staleness is checked before validation and authority, so a node is told to ask again and is not shown an error caused by the newer structure.
@@ -196,7 +196,7 @@ Stand as built:
 - **Markup.** `Structure::from_ir` reads an edge's `filter` attribute as the types it carries, and otherwise takes what both ends share. Every node from markup is funded by the host with no budget.
 - **The outcome message's types are named by the request,** one for committed and one for refused, as an effect request names its result and error types.
 - **An effect in flight when its run is stopped, then interrupted by a crash,** is recorded as indeterminate and not called again, whatever its replay rule.
-- **A run waiting on an unsettled request reads `WaitingEffect`.** The name is slightly wrong and is to change, but only together with a log format change; see below.
+- **A run waiting on an unsettled request reads `WaitingEffect`.** The name is to become `Waiting`, but only together with a log format change; see below.
 
 Changed, and built:
 
@@ -206,7 +206,7 @@ Changed, and built:
 
 - **The "ask me" handshake.** A contract may say it. An edge that depends on it is refused with a reason that says the handshake is not built. `ActivationCommit.edge_responses` and `ConsentGround::Acceptance` are in format 3 for it and are never written.
 - **Anyone but the host restoring a removed node.** Only the public handle can revert.
-- **Renaming the `WaitingEffect` status.** To be done at the next log format change, not on its own. Neither of the fixes since needed one, so it has not been done. The new name has not been given.
+- **Renaming the `WaitingEffect` status to `Waiting`.** To be done at the next log format change, not on its own. Nothing since has needed one, so it has not been done.
 
 ## Consent, against `graphreact-core`
 
@@ -237,7 +237,7 @@ How this was checked: the six CLI tests for the hooks pass (silence means yes, a
 - **One lock.** One lock guards the model and the scheduling flags, and every record is synced to disk under it. Handlers and adapters run outside it, so a slow node or a slow effect delays nobody else, but total throughput is bounded by the disk sync.
 - **The door's reach.** A change holds every node it touches, and a cascade touches every node it removes and their neighbours. A large cascade waits on all of them under one timeout.
 - **Requests queue.** Node requests are submitted one at a time. One that waits at the door, up to the timeout, delays those behind it.
-- **Staleness is by what a request touches, not by everything it relied on.** A request that touches nothing a later change touched goes ahead, even if the node's reasons for it no longer hold. Two requests from one activation that touch the same thing are submitted in turn, and the second is stale.
+- **Staleness is by what a request touches, not by everything it relied on.** A request that touches nothing a later change touched goes ahead, even if the node's reasons for it no longer hold.
 - **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The door refuses a call made on a thread that is running a handler, which catches a handle captured by accident. It does not catch a handler that starts its own thread, and it cannot stop host code from offering the handle to a node as a tool or a host function. Keeping it out of reach is the host's job.
 - **The cap bounds a run, not the system,** as described above. An effect that never returns stays pending in memory for as long as the process lives.
 - **Cancelling is best effort.** Most adapters will not implement it.
@@ -304,4 +304,3 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Policy rules such as "nothing ships without passing a review".
 - Log growth: snapshots and trimming, without losing old fork points.
 - What a run is once work is split and joined (the task id in target.md).
-- The new name for the `WaitingEffect` status, for when the log format next changes.
