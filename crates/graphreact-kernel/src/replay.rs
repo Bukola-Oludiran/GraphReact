@@ -27,7 +27,7 @@ use graphreact_persistence::{
 };
 use sha2::{Digest, Sha256};
 
-use crate::kernel::{KernelError, DEFAULT_SEND_DEADLINE};
+use crate::kernel::{KernelError, DEFAULT_EFFECT_DEADLINE, DEFAULT_SEND_DEADLINE};
 use crate::model::{Model, ModelError, PendingRequest, Place};
 use crate::structure::Structure;
 
@@ -55,8 +55,25 @@ pub const REPLAY_WAIT_MARGIN: Duration = Duration::from_secs(60);
 /// to wait on each other, the deadline parts them before the replay
 /// gives up. That holds for the default deadline. A send that may wait
 /// longer than the replay does can still outlast it.
-pub const DEFAULT_REPLAY_WAIT: Duration =
-    Duration::from_secs(DEFAULT_SEND_DEADLINE.as_secs() + REPLAY_WAIT_MARGIN.as_secs());
+pub const DEFAULT_REPLAY_WAIT: Duration = Duration::from_secs(
+    longer(
+        DEFAULT_SEND_DEADLINE.as_secs(),
+        DEFAULT_EFFECT_DEADLINE.as_secs(),
+    ) + REPLAY_WAIT_MARGIN.as_secs(),
+);
+
+/// The longer of two lengths of time. The replay's wait is worked out
+/// from the longer of the two default deadlines after which the kernel
+/// gives something up and writes a record: a send waiting for room, and
+/// a call that has not come back. A replay that waits longer than both
+/// sees either parted before it gives up.
+const fn longer(one: u64, other: u64) -> u64 {
+    if one > other {
+        one
+    } else {
+        other
+    }
+}
 
 /// What identifies a call for reuse: the run, the node, the adapter, the
 /// operation and the input. Two calls with the same key are the same call
@@ -1268,8 +1285,14 @@ mod tests {
     fn a_replay_waits_by_default_as_long_as_a_send_may_and_a_margin() {
         assert_eq!(
             DEFAULT_REPLAY_WAIT,
-            DEFAULT_SEND_DEADLINE + REPLAY_WAIT_MARGIN
+            DEFAULT_SEND_DEADLINE.max(DEFAULT_EFFECT_DEADLINE) + REPLAY_WAIT_MARGIN
         );
+        assert!(DEFAULT_REPLAY_WAIT > DEFAULT_SEND_DEADLINE);
+        assert!(DEFAULT_REPLAY_WAIT > DEFAULT_EFFECT_DEADLINE);
+        // Whichever of the two deadlines is the longer is the one that
+        // counts. Today they are the same, so this is checked apart.
+        assert_eq!(longer(3, 7), 7);
+        assert_eq!(longer(7, 3), 7);
         assert!(REPLAY_WAIT_MARGIN > Duration::ZERO);
         assert_eq!(ReplayOptions::default().wait, DEFAULT_REPLAY_WAIT);
     }

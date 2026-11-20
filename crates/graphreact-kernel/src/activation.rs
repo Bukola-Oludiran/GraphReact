@@ -196,7 +196,16 @@ pub(crate) struct ActivationOutput {
     pub refused_scores: Vec<RefusedScore>,
 }
 
+/// The kernel's settings that a handler's asks fall back on.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Defaults {
+    /// How long an effect may take when neither the handler nor the
+    /// adapter says.
+    pub effect_deadline_ms: u64,
+}
+
 pub struct ActivationCtx<'a> {
+    defaults: Defaults,
     node: &'a NodeSpec,
     structure: &'a Structure,
     adapters: &'a EffectAdapterRegistry,
@@ -217,8 +226,10 @@ impl<'a> ActivationCtx<'a> {
         input: &'a DurableMessage,
         item: Option<MessageId>,
         state: BTreeMap<String, serde_json::Value>,
+        defaults: Defaults,
     ) -> Self {
         Self {
+            defaults,
             node,
             structure,
             adapters,
@@ -528,8 +539,17 @@ impl<'a> ActivationCtx<'a> {
                 &self.output.effects.len().to_string(),
             ],
         );
+        // No effect waits for ever. One given no deadline takes its
+        // adapter's own, and failing that the kernel's. Which it was is
+        // settled here and recorded with the request, so a replay under
+        // other defaults shows the difference.
+        let deadline = adapter
+            .default_deadline()
+            .map_or(self.defaults.effect_deadline_ms, |deadline| {
+                u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX)
+            });
         self.output.effects.push(EffectIntent {
-            deadline_ms: None,
+            deadline_ms: Some(deadline),
             id: id.clone(),
             key: request.key,
             run_id: self.input.run_id.clone(),

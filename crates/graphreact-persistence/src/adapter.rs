@@ -95,6 +95,14 @@ pub trait DurableEffectAdapter: std::fmt::Debug + Send + Sync {
         false
     }
 
+    /// How long a call to this adapter may take when the node that asks
+    /// gives no deadline of its own. `None` leaves it to the runtime's
+    /// own default. An adapter whose work is known to be long says so
+    /// here, so that it is not cut short.
+    fn default_deadline(&self) -> Option<std::time::Duration> {
+        None
+    }
+
     /// Best-effort cooperative cancellation. It cannot roll back an external
     /// side effect that already completed.
     fn cancel<'a>(&'a self, _effect_id: &'a EffectId) -> AdapterFuture<'a, ()> {

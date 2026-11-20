@@ -28,8 +28,8 @@ use graphreact_persistence::{
 use parking_lot::{Condvar, Mutex};
 
 use crate::activation::{
-    correlation_for, measures_of, ActivationCtx, ActivationOutput, IfFull, Incoming, NodeBehavior,
-    ScoreError,
+    correlation_for, measures_of, ActivationCtx, ActivationOutput, Defaults, IfFull, Incoming,
+    NodeBehavior, ScoreError,
 };
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
@@ -73,6 +73,17 @@ pub const DEFAULT_STEP_CAP: u64 = 10_000;
 /// up before the deadline parts them, unless the branch is given a
 /// longer wait or the kernel a shorter deadline.
 pub const DEFAULT_SEND_DEADLINE: Duration = Duration::from_secs(600);
+
+/// How long an effect may take when the handler that asked gave no
+/// deadline and its adapter declares none. No effect waits for ever.
+///
+/// Ten minutes is a guess, like the send deadline. An adapter whose work
+/// is longer says so itself. Time with no process running does not count.
+pub const DEFAULT_EFFECT_DEADLINE: Duration = Duration::from_secs(600);
+
+/// How long a node may hold an item when its handler does not say. Past
+/// that the item is held no longer and the node is told. A guess.
+pub const DEFAULT_HOLD_DEADLINE: Duration = Duration::from_secs(600);
 /// Sender of a message that entered from outside.
 pub const INGRESS: &str = "__ingress__";
 /// Sender of an effect's result.
@@ -306,6 +317,12 @@ pub struct KernelConfig {
     /// How long a send waits for room in a full queue, unless the handler
     /// that sent it says otherwise. See [`DEFAULT_SEND_DEADLINE`].
     pub default_send_deadline: Duration,
+    /// How long an effect may take when neither the handler that asked
+    /// nor its adapter says. See [`DEFAULT_EFFECT_DEADLINE`].
+    pub default_effect_deadline: Duration,
+    /// How long a hold lasts, unless the handler that holds says
+    /// otherwise. See [`DEFAULT_HOLD_DEADLINE`].
+    pub default_hold_deadline: Duration,
 }
 
 impl KernelConfig {
@@ -316,7 +333,21 @@ impl KernelConfig {
             door_wait_timeout: Duration::from_secs(30),
             default_step_cap: DEFAULT_STEP_CAP,
             default_send_deadline: DEFAULT_SEND_DEADLINE,
+            default_effect_deadline: DEFAULT_EFFECT_DEADLINE,
+            default_hold_deadline: DEFAULT_HOLD_DEADLINE,
         }
+    }
+
+    #[must_use]
+    pub fn with_effect_deadline(mut self, deadline: Duration) -> Self {
+        self.default_effect_deadline = deadline;
+        self
+    }
+
+    #[must_use]
+    pub fn with_hold_deadline(mut self, deadline: Duration) -> Self {
+        self.default_hold_deadline = deadline;
+        self
     }
 
     #[must_use]
@@ -591,6 +622,7 @@ pub(crate) struct Shared {
     pub door_wait_timeout: Duration,
     default_step_cap: u64,
     default_send_deadline_ms: u64,
+    defaults: Defaults,
     effects: tokio::runtime::Handle,
 }
 
@@ -759,6 +791,7 @@ impl Shared {
                 &job.input,
                 job.item.as_ref().map(|item| item.item.clone()),
                 job.state.clone(),
+                self.defaults,
             );
             behavior
                 .handle(&mut ctx, &incoming)
@@ -1872,6 +1905,10 @@ impl Kernel {
             default_step_cap: config.default_step_cap,
             default_send_deadline_ms: u64::try_from(config.default_send_deadline.as_millis())
                 .unwrap_or(u64::MAX),
+            defaults: Defaults {
+                effect_deadline_ms: u64::try_from(config.default_effect_deadline.as_millis())
+                    .unwrap_or(u64::MAX),
+            },
             effects: runtime.handle().clone(),
         });
         shared.resume()?;

@@ -42,7 +42,8 @@ pub use compare::{
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 pub use kernel::{
     read_model, Component, Components, Kernel, KernelConfig, KernelError, SendError,
-    DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DOOR, EFFECT, FLOW, INGRESS,
+    DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DOOR,
+    EFFECT, FLOW, INGRESS,
 };
 pub use model::{
     DeadLetter, FullSince, Interruption, ItemRef, Model, ModelError, NodeMeter, Passage,

@@ -185,7 +185,7 @@ fn a_call_with_no_deadline_is_waited_for_and_one_that_is_in_time_is_not_timed_ou
     assert_eq!(
         completions(&kernel).len(),
         0,
-        "no deadline, so nothing gives up"
+        "it has the kernel's ten minutes, and they are far off"
     );
     desk.answer("d1");
     assert!(kernel.wait_until(PATIENCE, |model| {
@@ -495,4 +495,136 @@ fn a_call_of_a_run_that_has_been_stopped_still_times_out_and_its_result_is_dead_
     let model = read_model(dir.path()).unwrap();
     assert_eq!(model.run_status(&run), Some(RunStatus::StoppedAtCap));
     assert_eq!(model.meter("worker").unwrap().late_returns, 1);
+}
+
+/// The deadline each effect was given, as its commit records it.
+fn recorded_deadlines(kernel: &Kernel) -> Vec<Option<u64>> {
+    kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.effect_intents),
+            _ => None,
+        })
+        .flatten()
+        .map(|intent| intent.deadline_ms)
+        .collect()
+}
+
+/// A desk that says how long its calls may take.
+#[derive(Debug)]
+struct PatientDesk(Desk, Duration);
+
+impl graphreact_persistence::DurableEffectAdapter for PatientDesk {
+    fn replay_policy(&self) -> graphreact_persistence::ReplayPolicy {
+        self.0.replay_policy()
+    }
+
+    fn execute<'a>(
+        &'a self,
+        effect_id: &'a graphreact_persistence::EffectId,
+        operation: &'a str,
+        input: &'a serde_json::Value,
+    ) -> graphreact_persistence::ReportFuture<'a> {
+        self.0.execute(effect_id, operation, input)
+    }
+
+    fn default_deadline(&self) -> Option<Duration> {
+        Some(self.1)
+    }
+}
+
+#[test]
+fn an_effect_given_no_deadline_takes_the_kernels_and_times_out() {
+    let desk = Desk::default();
+    let components = bench();
+    let dir = tempfile::tempdir().unwrap();
+    // This kernel gives an effect 80 ms unless told otherwise.
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()).with_effect_deadline(Duration::from_millis(80)),
+        components.clone(),
+        desk_registry(&desk),
+        bench_floor(&components, (1, 100), (1, 100)),
+    )
+    .unwrap();
+    let _guard = AnswerOnDrop(desk.clone());
+    // The draft says nothing of a deadline, and the desk never answers.
+    let run = kernel
+        .send("reviewer", "draft", json!({ "name": "d1" }))
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    // The deadline that applies is in the record of the request.
+    assert_eq!(recorded_deadlines(&kernel), [Some(80)]);
+    // It is not waited for without end: it times out like any other.
+    assert!(eventually(
+        || noted(&kernel, "reviewer", "failed").len() == 1
+    ));
+    assert_eq!(noted(&kernel, "reviewer", "failed")[0]["kind"], TIMED_OUT);
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+
+    // A deadline the handler gives is the one that counts.
+    kernel
+        .send(
+            "reviewer",
+            "draft",
+            json!({ "name": "d2", "deadline_ms": 5_000 }),
+        )
+        .unwrap();
+    assert!(desk.wait_asked("d2"));
+    assert_eq!(recorded_deadlines(&kernel), [Some(80), Some(5_000)]);
+    desk.answer("d2");
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(noted(&kernel, "reviewer", "reviewed").len(), 1);
+}
+
+#[test]
+fn an_adapters_own_default_comes_before_the_kernels() {
+    let desk = Desk::default();
+    let components = bench();
+    let dir = tempfile::tempdir().unwrap();
+    let mut registry = graphreact_persistence::EffectAdapterRegistry::default();
+    // The desk says its calls may take three seconds. The kernel's own
+    // default is 80 ms, which this desk's calls would not survive.
+    registry.register(
+        "desk",
+        std::sync::Arc::new(PatientDesk(desk.clone(), Duration::from_secs(3))),
+    );
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()).with_effect_deadline(Duration::from_millis(80)),
+        components.clone(),
+        registry,
+        bench_floor(&components, (1, 100), (1, 100)),
+    )
+    .unwrap();
+    let _guard = AnswerOnDrop(desk.clone());
+    let run = kernel
+        .send("reviewer", "draft", json!({ "name": "d1" }))
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    assert_eq!(recorded_deadlines(&kernel), [Some(3_000)]);
+    // Well past the kernel's 80 ms, and nothing has given up.
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(completions(&kernel).len(), 0);
+    desk.answer("d1");
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(noted(&kernel, "reviewer", "reviewed").len(), 1);
+}
+
+#[test]
+fn the_kernels_default_for_an_effect_is_ten_minutes() {
+    let (_dir, kernel, desk, _guard) = start();
+    kernel
+        .send("reviewer", "draft", json!({ "name": "d1" }))
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    assert_eq!(recorded_deadlines(&kernel), [Some(600_000)]);
+    assert_eq!(
+        graphreact_kernel::DEFAULT_EFFECT_DEADLINE,
+        Duration::from_secs(600)
+    );
 }
