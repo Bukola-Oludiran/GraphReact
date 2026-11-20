@@ -571,3 +571,15 @@ pub fn published(kernel: &Kernel) -> Vec<f64> {
         .filter_map(Value::as_f64)
         .collect()
 }
+
+/// A second change: put a proofreader, which is another editor, between
+/// the editor and the publisher. It fits only once there is an editor.
+pub fn add_proofreader(components: &Components) -> graphreact_kernel::Changeset {
+    let mut proofreader = components.node("editor", "Editor").unwrap();
+    proofreader.id = "proofreader".into();
+    graphreact_kernel::Changeset::new()
+        .add_node(proofreader)
+        .remove_edge(EdgeSpec::new("editor", "publisher", "handoff"))
+        .add_edge(EdgeSpec::new("editor", "proofreader", "proof").carrying(["draft"]))
+        .add_edge(EdgeSpec::new("proofreader", "publisher", "handoff").carrying(["draft"]))
+}
