@@ -648,6 +648,133 @@ impl PersistenceEngine for LocalPersistence {
     }
 }
 
+/// A store opened for reading only.
+///
+/// Nothing is opened for writing, no lock is taken, nothing is created,
+/// and a torn tail is left as it is: reading stops at the last whole
+/// record. So a store can be read while a writer has it open, and reading
+/// never changes a byte of it.
+#[derive(Debug, Clone)]
+pub struct StoreReader {
+    cfg: LocalConfig,
+}
+
+/// A store's log as read by a [`StoreReader`]: every whole record, and the
+/// bytes they were read from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReadLog {
+    pub records: Vec<RuntimeRecordV1>,
+    bytes: Vec<u8>,
+    /// Where each record's frame ends in `bytes`.
+    ends: Vec<usize>,
+}
+
+impl ReadLog {
+    /// The log's first `records` records exactly as the file holds them.
+    /// `None` if the log has fewer.
+    #[must_use]
+    pub fn prefix_bytes(&self, records: usize) -> Option<&[u8]> {
+        match records {
+            0 => Some(&[]),
+            count => self.ends.get(count - 1).map(|end| &self.bytes[..*end]),
+        }
+    }
+}
+
+impl StoreReader {
+    /// Find the store at `root`. Fails if there is none.
+    pub fn open(root: impl Into<PathBuf>) -> crate::Result<Self> {
+        Ok(Self {
+            cfg: LocalConfig::discover(root)?,
+        })
+    }
+
+    #[must_use]
+    pub fn root(&self) -> &Path {
+        &self.cfg.root
+    }
+
+    #[must_use]
+    pub fn deployment_id(&self) -> &DeploymentId {
+        &self.cfg.deployment_id
+    }
+
+    /// The store's identity: the digest of its first bundle.
+    #[must_use]
+    pub fn deployment_digest(&self) -> DeploymentDigest {
+        self.cfg.deployment_digest
+    }
+
+    /// Every whole record in the log, in order. A missing log is an empty
+    /// one. A record that is whole but wrong, by checksum, digest or
+    /// sequence, is an error; a last record that is cut short is not read.
+    pub fn read_log(&self) -> crate::Result<ReadLog> {
+        let path = self.cfg.root.join("runtime.grxlog");
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(PersistenceError::io(&path, error)),
+        };
+        let mut records = Vec::new();
+        let mut ends = Vec::new();
+        let mut offset = 0_usize;
+        while bytes.len() - offset >= HEADER_BYTES {
+            let header = decode_frame_header(
+                &bytes[offset..offset + HEADER_BYTES],
+                self.cfg.deployment_digest,
+                self.cfg.fencing_token,
+                records.len() as u64,
+            )?;
+            let payload_start = offset + HEADER_BYTES;
+            let Some(frame_end) = payload_start
+                .checked_add(header.payload_len)
+                .filter(|end| *end <= bytes.len())
+            else {
+                break;
+            };
+            records.push(decode_frame_payload(
+                &header,
+                &bytes[payload_start..frame_end],
+            )?);
+            ends.push(frame_end);
+            offset = frame_end;
+        }
+        Ok(ReadLog {
+            records,
+            bytes,
+            ends,
+        })
+    }
+
+    /// Read any bundle in the store's lineage by digest.
+    pub fn read_bundle(&self, digest: DeploymentDigest) -> crate::Result<Option<DeploymentBundle>> {
+        let path = self
+            .cfg
+            .root
+            .join("bundles")
+            .join(format!("{}.grxbundle", digest.hex()));
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(PersistenceError::io(&path, error)),
+        };
+        let bundle: DeploymentBundle =
+            postcard::from_bytes(&bytes).map_err(|e| PersistenceError::Codec(e.to_string()))?;
+        if bundle.digest != digest
+            || bundle.deployment_id != self.cfg.deployment_id
+            || !bundle.verify_digest()
+        {
+            return Err(PersistenceError::DeploymentDigestMismatch);
+        }
+        Ok(Some(bundle))
+    }
+
+    /// Whether the store has a snapshot.
+    pub fn has_snapshot(&self) -> crate::Result<bool> {
+        Ok(read_snapshot_pointer(&self.cfg.root)?.is_some())
+    }
+}
+
 struct ScanResult {
     records: Vec<(u64, RuntimeRecordV1)>,
     next_sequence: u64,
@@ -1153,5 +1280,131 @@ mod tests {
             store.read_artifact(&metadata.id).await.unwrap().unwrap(),
             bytes
         );
+    }
+
+    /// Every directory and every file under `root`, with each file's
+    /// bytes: enough to tell whether anything at all was changed.
+    fn everything_in(root: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+        fn walk(dir: &Path, found: &mut std::collections::BTreeMap<PathBuf, Option<Vec<u8>>>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    found.insert(path.clone(), None);
+                    walk(&path, found);
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    found.insert(path, Some(bytes));
+                }
+            }
+        }
+        let mut found = std::collections::BTreeMap::new();
+        walk(root, &mut found);
+        found
+    }
+
+    async fn store_with_three_records(root: &Path) -> (DeploymentBundle, Vec<RuntimeRecordV1>) {
+        let deployment_id = DeploymentId::new();
+        let bundle = DeploymentBundle::new(
+            deployment_id.clone(),
+            serde_json::json!({"format_version": 1}),
+            b"deployment".to_vec(),
+        );
+        let records = vec![record(), record(), record()];
+        let store =
+            LocalPersistence::open(LocalConfig::new(root, deployment_id, bundle.digest)).unwrap();
+        store.put_bundle(&bundle).await.unwrap();
+        store.commit(1, &records).await.unwrap();
+        (bundle, records)
+    }
+
+    #[tokio::test]
+    async fn reading_a_store_changes_nothing_and_stops_at_a_torn_tail() {
+        let dir = tempfile::tempdir().unwrap();
+        let (bundle, records) = store_with_three_records(dir.path()).await;
+
+        // Leave the store as a crash might, and take away what a writer
+        // would put back on opening it: a record cut short at the end of
+        // the log, no lock file, no snapshot directory.
+        let log_path = dir.path().join("runtime.grxlog");
+        let whole = std::fs::read(&log_path).unwrap();
+        let torn =
+            encode_local_frame(bundle.digest, 1, 3, b"a record that was never finished").unwrap();
+        let mut log = OpenOptions::new().append(true).open(&log_path).unwrap();
+        log.write_all(&torn[..torn.len() - 5]).unwrap();
+        drop(log);
+        std::fs::remove_file(dir.path().join("writer.lock")).unwrap();
+        std::fs::remove_dir(dir.path().join("snapshots")).unwrap();
+        let before = everything_in(dir.path());
+
+        let reader = StoreReader::open(dir.path()).unwrap();
+        assert_eq!(reader.deployment_digest(), bundle.digest);
+        let read = reader.read_log().unwrap();
+        assert_eq!(read.records, records);
+        assert_eq!(
+            reader.read_bundle(bundle.digest).unwrap(),
+            Some(bundle.clone())
+        );
+        assert_eq!(
+            reader
+                .read_bundle(DeploymentDigest::of(b"another"))
+                .unwrap(),
+            None
+        );
+        assert!(!reader.has_snapshot().unwrap());
+        assert_eq!(
+            everything_in(dir.path()),
+            before,
+            "reading changed the store"
+        );
+
+        // The first records, byte for byte as the file holds them.
+        assert_eq!(read.prefix_bytes(3), Some(whole.as_slice()));
+        assert_eq!(read.prefix_bytes(0), Some(&[][..]));
+        let two = read.prefix_bytes(2).unwrap();
+        assert!(whole.starts_with(two) && two.len() < whole.len());
+        assert_eq!(read.prefix_bytes(4), None);
+
+        // A writer opening the same store does change it: it cuts the
+        // torn record off and puts the lock and the directory back.
+        drop(LocalPersistence::open(LocalConfig::discover(dir.path()).unwrap()).unwrap());
+        assert_ne!(everything_in(dir.path()), before);
+        assert_eq!(std::fs::read(&log_path).unwrap(), whole);
+    }
+
+    #[tokio::test]
+    async fn a_store_can_be_read_while_a_writer_has_it_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_, mut records) = store_with_three_records(dir.path()).await;
+        let writer = LocalPersistence::open(LocalConfig::discover(dir.path()).unwrap()).unwrap();
+        // A second writer is locked out. A reader is not.
+        assert!(matches!(
+            LocalPersistence::open(LocalConfig::discover(dir.path()).unwrap()),
+            Err(PersistenceError::Locked(_))
+        ));
+        let reader = StoreReader::open(dir.path()).unwrap();
+        assert_eq!(reader.read_log().unwrap().records, records);
+
+        let more = record();
+        writer.commit(1, std::slice::from_ref(&more)).await.unwrap();
+        records.push(more);
+        assert_eq!(reader.read_log().unwrap().records, records);
+        assert_eq!(writer.replay(0).await.unwrap(), records);
+    }
+
+    #[tokio::test]
+    async fn a_whole_record_that_is_wrong_is_an_error_not_the_end_of_the_log() {
+        let dir = tempfile::tempdir().unwrap();
+        store_with_three_records(dir.path()).await;
+        let log_path = dir.path().join("runtime.grxlog");
+        let mut bytes = std::fs::read(&log_path).unwrap();
+        // Spoil one byte of the second record's payload.
+        let reader = StoreReader::open(dir.path()).unwrap();
+        let second_ends = reader.read_log().unwrap().prefix_bytes(2).unwrap().len();
+        bytes[second_ends - 1] ^= 0xff;
+        std::fs::write(&log_path, &bytes).unwrap();
+        assert!(matches!(
+            reader.read_log(),
+            Err(PersistenceError::ChecksumMismatch { sequence: 1 })
+        ));
     }
 }

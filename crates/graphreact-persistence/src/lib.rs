@@ -27,6 +27,7 @@ pub use ids::{
 };
 pub use local::{
     decode_local_frame, encode_local_frame, DecodedLocalFrame, LocalConfig, LocalPersistence,
+    ReadLog, StoreReader,
 };
 pub use records::{
     canonical_json_bytes, ActivationCommit, ArtifactMetadata, BlockedEmit, BranchOrigin,
