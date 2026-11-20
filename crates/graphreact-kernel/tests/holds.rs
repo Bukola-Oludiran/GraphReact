@@ -6,8 +6,8 @@ mod support;
 use std::time::Duration;
 
 use graphreact_kernel::{
-    ActivationCtx, Changeset, Components, Contract, EffectRequest, HandlerError, Incoming, Kernel,
-    KernelConfig, Structure, Submission,
+    read_model, ActivationCtx, Changeset, Components, Contract, EdgeSpec, EffectRequest,
+    HandlerError, Incoming, Kernel, KernelConfig, Structure, Submission,
 };
 use graphreact_persistence::{ActivationFlow, MessageId, RunId, RunStatus, RuntimeRecordV1};
 use serde_json::{json, Value};
@@ -20,7 +20,7 @@ fn components() -> Components {
     Components::new().with(
         "Pairer",
         Contract::new()
-            .accepts_external(["part", "release", "release.unknown"])
+            .accepts_external(["part", "release", "release.unknown", "swap", "blink"])
             .accepts(["answered", "unanswered"]),
         |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
             match message.message_type.as_str() {
@@ -55,6 +55,25 @@ fn components() -> Components {
                         ctx.release(MessageId::parse(id.as_str().unwrap_or_default())?);
                     }
                     ctx.set_state("held", json!([]));
+                }
+                // Takes the place of whatever is held: holds itself and
+                // lets the rest go, in the one activation.
+                "swap" => {
+                    let held = ctx
+                        .state("held")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default();
+                    for id in held {
+                        ctx.release(MessageId::parse(id.as_str().unwrap_or_default())?);
+                    }
+                    ctx.hold();
+                    ctx.set_state("held", json!([message.id.as_str()]));
+                }
+                // Holds itself and lets itself go in the one activation.
+                "blink" => {
+                    ctx.hold();
+                    ctx.release(message.id.clone());
                 }
                 _ => ctx.release(MessageId::new()),
             }
@@ -279,4 +298,174 @@ fn a_held_item_does_not_keep_its_run_open_once_its_node_is_removed() {
     let model = graphreact_kernel::read_model(dir.path()).unwrap();
     assert_eq!(model.run_status(&held), Some(RunStatus::Succeeded));
     assert!(model.seats("pairer").is_empty());
+}
+
+#[test]
+fn a_hold_on_the_last_seat_is_allowed_when_the_same_activation_releases_another_item() {
+    let (_dir, kernel, _desk, _guard) = start(2);
+    let first = part(&kernel, "p1");
+    assert!(eventually(|| held_seats(&kernel) == [true]));
+    // A second item that only held itself would take the last free seat
+    // with nothing outstanding, and be refused. This one lets the first
+    // go in the same activation, which leaves a seat free after all.
+    let second = kernel
+        .send("pairer", "swap", json!({ "name": "p2" }))
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&first) == Some(RunStatus::Succeeded)
+    }));
+    let flow = flows(&kernel, &second).remove(0);
+    assert!(flow.held);
+    assert_eq!(flow.refused_hold, None);
+    assert_eq!(flow.released.len(), 1);
+    assert_eq!(flow.refused_releases, Vec::<MessageId>::new());
+    // One seat is held, by the second item, and its run is open.
+    assert_eq!(held_seats(&kernel), [true]);
+    assert_eq!(kernel.run_status(&second), Some(RunStatus::Waiting));
+
+    // The node is not stuck: it can be told to let the second go too.
+    kernel.send("pairer", "release", Value::Null).unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&second) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(held_seats(&kernel), Vec::<bool>::new());
+}
+
+#[test]
+fn a_release_in_the_activation_that_first_holds_an_item_is_refused_and_the_hold_stands() {
+    let (_dir, kernel, _desk, _guard) = start(2);
+    let run = kernel.send("pairer", "blink", Value::Null).unwrap();
+    assert!(eventually(|| held_seats(&kernel) == [true]));
+    assert!(kernel.wait_idle(PATIENCE));
+    // Only an item the node is holding can be released, and when this
+    // activation committed the item was not held yet.
+    let flow = flows(&kernel, &run).remove(0);
+    assert!(flow.held);
+    assert_eq!(flow.released, Vec::<MessageId>::new());
+    assert_eq!(flow.refused_releases.len(), 1);
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
+}
+
+/// A keeper that, told to start, holds the item and sets a ball going
+/// round between itself and a wall. The ball takes the run to its cap
+/// while the item is held.
+fn keeper_and_wall() -> Components {
+    Components::new()
+        .with(
+            "Keeper",
+            Contract::new()
+                .accepts_external(["start", "part", "release"])
+                .accepts(["ball"])
+                .emits(["ball"]),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                match message.message_type.as_str() {
+                    "start" => {
+                        ctx.hold();
+                        note(ctx, "held", json!(message.id.as_str()));
+                        ctx.emit("ball", json!({}))?;
+                    }
+                    "ball" => {
+                        ctx.emit("ball", json!({}))?;
+                    }
+                    "part" => note(ctx, "parts", message.payload["name"].clone()),
+                    _ => {
+                        let held = ctx
+                            .state("held")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default();
+                        for id in held {
+                            ctx.release(MessageId::parse(id.as_str().unwrap_or_default())?);
+                        }
+                    }
+                }
+                Ok(())
+            },
+        )
+        .with(
+            "Wall",
+            Contract::new().accepts(["ball"]).emits(["ball"]),
+            |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                ctx.emit("ball", json!({}))?;
+                Ok(())
+            },
+        )
+}
+
+#[test]
+fn a_held_item_of_a_run_stopped_at_its_cap_gives_up_its_seat_and_cannot_be_released_after() {
+    let components = keeper_and_wall();
+    // Two seats: the held item keeps one, and the ball needs the other.
+    let structure = Structure::new()
+        .with_node(
+            components
+                .node("keeper", "Keeper")
+                .unwrap()
+                .with_capacity(2),
+        )
+        .with_node(components.node("wall", "Wall").unwrap())
+        .with_edge(EdgeSpec::new("keeper", "wall", "serve").carrying(["ball"]))
+        .with_edge(EdgeSpec::new("wall", "keeper", "return").carrying(["ball"]));
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components,
+        graphreact_persistence::EffectAdapterRegistry::default(),
+        structure,
+    )
+    .unwrap();
+    let seats = |kernel: &Kernel| {
+        let mut seats = Vec::new();
+        kernel.wait_until(Duration::ZERO, |model| {
+            seats = model
+                .seats("keeper")
+                .iter()
+                .map(|seat| seat.held)
+                .collect::<Vec<_>>();
+            true
+        });
+        seats
+    };
+
+    // A held item keeps its run open and takes no step. The ball takes
+    // the steps, twelve of them, and the run is stopped at its cap.
+    let run = kernel
+        .send_with_cap("keeper", "start", json!({}), 12)
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::StoppedAtCap)
+    }));
+    assert!(
+        flows(&kernel, &run)[0].held,
+        "the hold was allowed and recorded"
+    );
+    // The stopped run has nothing in hand: the held item's seat is free.
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(seats(&kernel), Vec::<bool>::new());
+
+    // The keeper has both its seats for other work.
+    for name in ["p1", "p2"] {
+        let part = kernel
+            .send("keeper", "part", json!({ "name": name }))
+            .unwrap();
+        assert!(kernel.wait_until(PATIENCE, |model| {
+            model.run_status(&part) == Some(RunStatus::Succeeded)
+        }));
+    }
+
+    // Told to let the item go, it names an item it no longer holds. That
+    // is recorded and changes nothing: the run stays stopped.
+    let letting_go = kernel.send("keeper", "release", Value::Null).unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&letting_go) == Some(RunStatus::Succeeded)
+    }));
+    let flow = flows(&kernel, &letting_go).remove(0);
+    assert_eq!(flow.released, Vec::<MessageId>::new());
+    assert_eq!(flow.refused_releases.len(), 1);
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::StoppedAtCap));
+
+    // The same from the log alone.
+    let model = read_model(dir.path()).unwrap();
+    assert!(model.seats("keeper").is_empty());
+    assert_eq!(model.run_status(&run), Some(RunStatus::StoppedAtCap));
 }
