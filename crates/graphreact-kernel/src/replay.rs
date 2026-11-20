@@ -23,7 +23,7 @@ use std::time::Duration;
 use graphreact_persistence::{
     canonical_json_bytes, DeadLetterCause, DurableEffectAdapter, DurableMessage,
     EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId, RunId,
-    RunStatus, RuntimeRecordV1,
+    RunStatus, RuntimeRecordV1, TIMED_OUT,
 };
 use sha2::{Digest, Sha256};
 
@@ -44,6 +44,10 @@ pub const DEFAULT_REPLAY_WAIT: Duration = Duration::from_secs(300);
 /// operation and the input. Two calls with the same key are the same call
 /// as far as a replay is concerned; the k-th on a branch matches the k-th
 /// in the recording.
+///
+/// The deadline a call was given is no part of this. It decides only
+/// whether a recorded time-out may be reused: see
+/// [`RecordedResult::answers`].
 pub(crate) fn call_key(intent: &EffectIntent) -> [u8; 32] {
     let mut hasher = Sha256::new();
     for part in [
@@ -69,6 +73,26 @@ pub(crate) struct RecordedResult {
     /// the recording and came back afterwards. A replay that reuses the
     /// time-out carries this over too.
     pub late: Option<BTreeMap<String, u64>>,
+    /// The deadline the recorded call was given, if it was given one.
+    pub deadline_ms: Option<u64>,
+}
+
+impl RecordedResult {
+    /// Whether the kernel settled the recorded call as timed out.
+    pub fn timed_out(&self) -> bool {
+        matches!(&self.outcome, EffectOutcome::Failed { code, .. } if code == TIMED_OUT)
+    }
+
+    /// Whether this result answers a call made with the given deadline.
+    ///
+    /// A time-out says only that the call did not answer within the
+    /// deadline it had. Of the same call under another deadline, or
+    /// under none, it says nothing, so it is reused only where the
+    /// deadline is the same. Any other result is the call's own answer
+    /// and holds whatever deadline the call is given.
+    pub fn answers(&self, deadline_ms: Option<u64>) -> bool {
+        !self.timed_out() || self.deadline_ms == deadline_ms
+    }
 }
 
 /// The run a record belongs to, if it belongs to one. `run_of_effect`
@@ -266,6 +290,7 @@ impl Recording {
         // result of each that a replay may reuse.
         let mut counts: HashMap<[u8; 32], u64> = HashMap::new();
         let mut calls: HashMap<EffectId, ([u8; 32], u64)> = HashMap::new();
+        let mut deadlines: HashMap<EffectId, Option<u64>> = HashMap::new();
         let mut results = HashMap::new();
         for (index, record) in log.iter().enumerate() {
             let run = run_of(record, |effect| {
@@ -315,6 +340,7 @@ impl Recording {
                             let key = call_key(intent);
                             let count = counts.entry(key).or_default();
                             calls.insert(intent.id.clone(), (key, *count));
+                            deadlines.insert(intent.id.clone(), intent.deadline_ms);
                             *count += 1;
                         }
                     }
@@ -338,6 +364,7 @@ impl Recording {
                                     outcome: outcome.clone(),
                                     counters: counters.clone(),
                                     late: None,
+                                    deadline_ms: deadlines.get(effect_id).copied().flatten(),
                                 },
                             );
                         }
@@ -616,7 +643,8 @@ impl ReplayState {
 
     /// The recorded result this call reuses, if reuse is on and the
     /// recording completed the same call: the same run, node, adapter,
-    /// operation and input, and the same place among such calls.
+    /// operation and input, and the same place among such calls. A
+    /// recorded time-out is reused only by a call with the same deadline.
     pub fn reusable(&self, intent: &EffectIntent, ordinal: u64) -> Option<RecordedResult> {
         if !self.reuse {
             return None;
@@ -624,6 +652,7 @@ impl ReplayState {
         self.recording
             .results
             .get(&(call_key(intent), ordinal))
+            .filter(|recorded| recorded.answers(intent.deadline_ms))
             .cloned()
     }
 
@@ -1212,5 +1241,45 @@ mod tests {
         let mut other_input = scene.effects[0].clone();
         other_input.input = serde_json::json!({"n": 2});
         assert_ne!(call_key(&other_input), key_of(0));
+    }
+
+    #[test]
+    fn a_time_out_answers_only_a_call_with_the_deadline_it_had() {
+        let timed_out = RecordedResult {
+            outcome: EffectOutcome::Failed {
+                code: TIMED_OUT.into(),
+                message: "no answer within 60 ms".into(),
+            },
+            counters: BTreeMap::new(),
+            late: None,
+            deadline_ms: Some(60),
+        };
+        assert!(timed_out.answers(Some(60)));
+        assert!(!timed_out.answers(Some(61)), "a longer deadline");
+        assert!(!timed_out.answers(Some(59)), "a shorter one");
+        assert!(!timed_out.answers(None), "no deadline at all");
+
+        // Any other result is the call's own answer, whatever deadline
+        // the call is given.
+        for outcome in [
+            EffectOutcome::Succeeded(serde_json::json!({"ok": true})),
+            EffectOutcome::Failed {
+                code: "adapter_error".into(),
+                message: "refused".into(),
+            },
+        ] {
+            let other = RecordedResult {
+                outcome,
+                ..timed_out.clone()
+            };
+            assert!(other.answers(Some(5)) && other.answers(None));
+        }
+
+        // The deadline is no part of what identifies the call, so calls
+        // still line up one for one with the recording's.
+        let scene = scene();
+        let mut hurried = scene.effects[0].clone();
+        hurried.deadline_ms = Some(5);
+        assert_eq!(call_key(&hurried), call_key(&scene.effects[0]));
     }
 }

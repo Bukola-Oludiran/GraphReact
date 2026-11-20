@@ -350,6 +350,128 @@ fn a_reused_time_out_brings_with_it_what_the_call_counted_when_it_came_back_late
     assert_eq!(late, vec![EffectSource::Reused]);
 }
 
+/// The bench, with a reviewer that gives every review five seconds,
+/// whatever the draft says. Its call is otherwise the bench reviewer's
+/// call exactly: the same adapter, operation and input.
+fn patient_components() -> Components {
+    bench().with(
+        "PatientReviewer",
+        Contract::new()
+            .accepts(["draft", "reviewed", "review.failed"])
+            .accepts_external(["draft"]),
+        |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            match message.message_type.as_str() {
+                "draft" => {
+                    let request = EffectRequest {
+                        key: "review".into(),
+                        adapter: "desk".into(),
+                        operation: "review".into(),
+                        input: json!({ "name": message.payload["name"] }),
+                        result_type: "reviewed".into(),
+                        error_type: "review.failed".into(),
+                    };
+                    ctx.effect_within(request, Duration::from_secs(5))?;
+                }
+                "reviewed" => support::note(ctx, "reviewed", message.payload["name"].clone()),
+                _ => support::note(ctx, "failed", message.payload.clone()),
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn a_recorded_time_out_is_not_reused_by_a_call_with_another_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let desk = Desk::default();
+    let parent = parent_at(&parent_root, &desk, (1, 100), (1, 100));
+    let _guard = AnswerOnDrop(desk.clone());
+    // The review may take 60 ms, and the desk does not answer in time.
+    let run = parent
+        .send(
+            "reviewer",
+            "draft",
+            json!({ "name": "d1", "deadline_ms": 60 }),
+        )
+        .unwrap();
+    assert!(desk.wait_asked("d1"));
+    assert!(parent.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(noted(&parent, "reviewer", "failed").len(), 1);
+    desk.answer("d1");
+    assert!(eventually(|| parent
+        .meter("reviewer")
+        .unwrap()
+        .late_returns
+        == 1));
+    parent.shutdown();
+
+    // The change under test puts a patient reviewer in the reviewer's
+    // place. It makes the same call and gives it five seconds.
+    let components = patient_components();
+    let before = bench_floor(&components, (1, 100), (1, 100));
+    let after = Structure::new()
+        .with_node(
+            components
+                .node("builder", "Builder")
+                .unwrap()
+                .with_queue_limit(100),
+        )
+        .with_node(
+            components
+                .node("reviewer", "PatientReviewer")
+                .unwrap()
+                .with_queue_limit(100),
+        )
+        .with_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"]));
+    let plan_for = BranchPlan::new("patient", [run.clone()])
+        .with_changeset(Changeset::between(&before, &after));
+    Branch::create(&parent_root, &branch_root, &plan_for).unwrap();
+    // On the branch a stand-in answers at once.
+    let stand_in = Desk::default();
+    stand_in.answer_everyone();
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        components,
+        desk_registry(&Desk::default()),
+        desk_registry(&stand_in),
+    )
+    .unwrap();
+    branch.replay().unwrap();
+    assert!(branch.wait_idle(PATIENCE));
+
+    // The recording has a result for this very call: it timed out. That
+    // says the call did not answer in 60 ms, and nothing about whether
+    // it answers in five seconds. So it is not reused: the call is made,
+    // by the stand-in, and answers in time.
+    let dispatched: Vec<EffectSource> = records_of(&branch_root)
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectDispatched { source, .. } => Some(source),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dispatched, vec![EffectSource::StandIn]);
+    assert_eq!(stand_in.asked(), ["d1"]);
+    assert_eq!(strings(noted(&branch, "reviewer", "reviewed")), ["d1"]);
+    assert_eq!(noted(&branch, "reviewer", "failed"), Vec::<Value>::new());
+    assert_eq!(branch.run_status(&run), Some(RunStatus::Succeeded));
+    // Nothing of the recorded call is carried over: not its time-out,
+    // and not what it counted when it came back late.
+    let meter = branch.meter("reviewer").unwrap();
+    assert_eq!(meter.reused_calls, 0);
+    assert_eq!(meter.late_returns, 0);
+    assert_eq!(meter.late_counters.get("tokens"), None);
+    // The replay says where it left the recording: at the activation
+    // that asked for the call, whose deadline is in its record.
+    let followed = branch.followed().unwrap();
+    assert!(!followed.reproduced());
+    assert_eq!(followed.difference.unwrap().position, 1);
+}
+
 #[test]
 fn a_branch_starts_with_every_seat_free_and_nothing_queued_or_waiting() {
     let dir = tempfile::tempdir().unwrap();
