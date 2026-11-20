@@ -629,3 +629,150 @@ fn a_node_put_in_the_senders_place_by_the_same_change_is_not_told() {
         [("d2".to_owned(), UndeliveredWhy::TargetRemoved, false)]
     );
 }
+
+fn remove_the_builder(kernel: &Kernel) {
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().remove_node("builder"),
+            "test",
+            "take the builder out",
+        ))
+        .unwrap();
+    // The builder had no mail of its own: its brief was handled, and
+    // what it has out is a send.
+    assert_eq!(receipt.dead_lettered, Vec::new());
+    assert_eq!(receipt.undelivered, Vec::new());
+}
+
+/// The sends waiting to leave, with whether each still has a seat kept
+/// for it at its sender.
+fn waiting_with_seats(kernel: &Kernel) -> Vec<(String, bool)> {
+    let mut waiting = Vec::new();
+    kernel.wait_until(Duration::ZERO, |model| {
+        waiting = model
+            .waiting_sends()
+            .map(|sent| {
+                (
+                    sent.message.payload["name"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    sent.item.is_some(),
+                )
+            })
+            .collect();
+        true
+    });
+    waiting
+}
+
+fn given_up_records(kernel: &Kernel) -> Vec<(bool, RunStatus)> {
+    kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::SendGivenUp {
+                told,
+                resulting_status,
+                ..
+            } => Some((told.is_some(), resulting_status)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_send_whose_sender_is_removed_goes_on_waiting_and_gets_in_when_there_is_room() {
+    let bench = start((1, 100), (1, 0));
+    let (kernel, desk) = (&bench.kernel, &bench.desk);
+    named(kernel, "d1");
+    assert!(desk.wait_asked("d1"));
+    let run = named(kernel, "d2");
+    assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
+    assert_eq!(waiting_with_seats(kernel), [("d2".to_owned(), true)]);
+
+    remove_the_builder(kernel);
+    // The draft is in the log and on its way. It goes on waiting, with
+    // no seat behind it any more, and its run is not over.
+    assert_eq!(waiting_with_seats(kernel), [("d2".to_owned(), false)]);
+    assert!(kernel.structure().nodes.get("builder").is_none());
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Running));
+
+    // The reviewer finishes, and the draft gets in, though its sender
+    // and the edge it came along are gone.
+    desk.answer("d1");
+    assert!(desk.wait_asked("d2"));
+    assert_eq!(waiting_to_leave(kernel), Vec::<String>::new());
+    desk.answer("d2");
+    assert!(kernel.wait_until(PATIENCE, |model| model.run_status(&run)
+        == Some(RunStatus::Succeeded)));
+    assert_eq!(strings(noted(kernel, "reviewer", "reviewed")), ["d1", "d2"]);
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(kernel.dead_letters().len(), 0);
+    // The same from the log alone.
+    let folded = read_model(bench._dir.path()).unwrap();
+    assert_eq!(folded.run_status(&run), Some(RunStatus::Succeeded));
+    assert!(!folded.has_waiting_sends());
+}
+
+#[test]
+fn a_send_given_up_after_its_sender_was_removed_has_nobody_to_tell_and_its_run_fails() {
+    let bench = start((1, 100), (1, 0));
+    let (kernel, desk) = (&bench.kernel, &bench.desk);
+    named(kernel, "d1");
+    assert!(desk.wait_asked("d1"));
+    // This draft may wait 250 ms.
+    let run = brief(kernel, json!({ "name": "d2", "wait_ms": 250 })).unwrap();
+    assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
+    remove_the_builder(kernel);
+    assert_eq!(given_up_records(kernel), Vec::new());
+
+    // The deadline passes with the reviewer still busy.
+    assert!(eventually(|| given_up_records(kernel).len() == 1));
+    assert_eq!(given_up_records(kernel), [(false, RunStatus::Failed)]);
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Failed));
+    let dead = kernel.dead_letters();
+    assert_eq!(dead.len(), 1);
+    assert_eq!(dead[0].run_id, run);
+    assert!(dead[0].reason.contains("could not be told"));
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(desk.asked(), ["d1"], "the draft was never delivered");
+}
+
+#[test]
+fn a_node_that_has_taken_a_gone_senders_id_is_not_told_its_send_was_given_up() {
+    let bench = start((1, 100), (1, 0));
+    let (kernel, desk) = (&bench.kernel, &bench.desk);
+    named(kernel, "d1");
+    assert!(desk.wait_asked("d1"));
+    let run = brief(kernel, json!({ "name": "d2", "wait_ms": 300 })).unwrap();
+    assert!(eventually(|| waiting_to_leave(kernel) == ["d2"]));
+    remove_the_builder(kernel);
+    // Another builder is put in under the same id. It takes word of
+    // undelivered sends, as the first did.
+    let components = support::bench();
+    kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new()
+                .add_node(components.node("builder", "Builder").unwrap())
+                .add_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"])),
+            "test",
+            "a new builder under the old id",
+        ))
+        .unwrap();
+    assert_eq!(waiting_with_seats(kernel), [("d2".to_owned(), false)]);
+
+    // The send is given up. The new builder did not send it, and is
+    // told nothing.
+    assert!(eventually(|| given_up_records(kernel).len() == 1));
+    assert_eq!(given_up_records(kernel), [(false, RunStatus::Failed)]);
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Failed));
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(noted(kernel, "builder", "undelivered"), Vec::<Value>::new());
+    assert_eq!(noted(kernel, "builder", "sent"), Vec::<Value>::new());
+}
