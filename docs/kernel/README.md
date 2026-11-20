@@ -9,7 +9,7 @@ The first draft came from reading the code, not running it. It was then checked 
 1. `pictures.md`: three diagrams of the scheduler, one activation, and a structural change.
 2. `target.md`: requirements, principles, the twelve parts, walkthroughs, costs.
 3. `comparison.md`: the target against the current crates, known issues, and the thinnest slice.
-4. This file: what is built, how it behaves, what is decided and not built, and the limits.
+4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, and the limits.
 
 ## Where things stand
 
@@ -28,7 +28,7 @@ The working tree had an uncommitted scheduler split when this was written: `crat
 
 ## What is built
 
-Two slices, both in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`; the second is on `kernel/slice-2`, which continues from it.
+Three slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2` and the third on `kernel/slice-3`, each continuing from the one before. None is pushed.
 
 | Part | Where | Tests |
 | --- | --- | --- |
@@ -41,6 +41,13 @@ Two slices, both in `crates/graphreact-kernel`. The first is on branch `kernel/s
 | The change door, the regional pause, stale requests, the guard against use from a handler | `src/door.rs` | `tests/door.rs`, `tests/budget.rs`, `tests/requests.rs`, `tests/stale.rs` |
 | Slice 1 acceptance: a reviewer added mid-activation, reverted, the process killed and recovered | | `tests/acceptance.rs` |
 | Slice 2 acceptance: tests A to F below | | `tests/acceptance_slice2.rs` |
+| Component versions, judge components, and the rules for judges | `src/structure.rs`, `src/kernel.rs`, `src/door.rs` | `tests/judges.rs` |
+| Scores, from a judge node and from the host, and what a subject ran under | `src/activation.rs`, `src/kernel.rs`, `src/model.rs` | `tests/scores.rs` |
+| Recordings, following the recorded order, and the reproduction check | `src/replay.rs`, `src/kernel.rs` | `tests/replay.rs`, unit tests in `src/replay.rs` |
+| Branches: making one, and opening a kernel on one | `src/branch.rs` | `tests/branch.rs`, `tests/branch_of_branch.rs` |
+| Calls on a branch: reuse, stand-ins, safe calls, calls not made | `src/kernel.rs`, `src/replay.rs` | `tests/branch_calls.rs` |
+| The comparison module | `src/compare.rs` | `tests/compare.rs` |
+| Slice 3 acceptance: tests 1 to 8 under "Judging and replay" | | `tests/acceptance_slice3.rs` |
 
 The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
@@ -53,8 +60,10 @@ The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
 Supporting changes outside the kernel crate:
 
-- `graphreact-persistence`: log format 3, the structure-change, refusal, run-start and run-stop records, a lineage of bundles in the local store, and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`.
+- `graphreact-persistence`: log format 4; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
 - `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged.
+
+Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`.
 
 ## How the kernel behaves
 
@@ -62,9 +71,16 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 ### Records
 
-- The log is format 3. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 3, and a bundle in an earlier format is refused. The two are separate: the bundle went from 2 to 3 when accept by rule took a list, and the log did not change.
+- The log is format 4. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 4, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step, for judging and replay.
 - A commit of several records is not atomic on this log: a crash can keep a prefix. So anything that must happen together is one record.
-- The kernel writes eight kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused` and `RunStopped`.
+- The kernel writes ten kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded` and `BranchStarted`.
+
+### Ids
+
+- A message from outside, and the run it starts, get fresh ids.
+- Every id below that is derived from what caused it: an emitted message from its activation's input and its position among that activation's sends; an effect and a change request likewise; a result from its effect; an outcome from its request.
+- So the same activation of the same message gives the same ids wherever it runs. That is what lets a replay be compared with its recording by plain equality.
+- An id therefore names work within one store. A branch holds the same ids as its parent for the work it replays.
 
 ### How a message becomes durable
 
@@ -78,7 +94,9 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 - One run per message that enters from outside, with one attempt. The run id doubles as the correlation id on every message in the run.
 - A run ends when nothing of it is outstanding: no undelivered message, no unfinished effect, no unsettled change request. Or it ends when it is stopped at its cap.
-- A run ends `Succeeded` unless something in it was dead-lettered (`Failed`), an effect ended indeterminate (`Indeterminate`), or it was stopped (`StoppedAtCap`). A refused change request is an answer, not a failure, and does not fail the run.
+- A run ends `Succeeded` unless something in it was dead-lettered (`Failed`), an effect ended indeterminate (`Indeterminate`), or it was stopped (`StoppedAtCap`). A refused change request is an answer, not a failure, and does not fail the run. Nor is an effect that was not made because the store is a branch.
+- While a run has nothing in a mailbox and something unsettled, an effect or a change request, it reads `Waiting`.
+- A run that was unfinished where a branch was taken ends `Dropped` on the branch. It goes on in the parent.
 - Run status is derived by folding the log; no separate status record is written.
 
 ### Edges, emits and system routes
@@ -94,6 +112,7 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 - "An emitted type has a recipient" is a warning in the plan and in the receipt. The change commits. At run time the send is blocked and recorded.
 - A funder must exist, and funding cannot go in a circle.
 - No node may be left unable to pay for the nodes it funds. This holds for the first structure and for every version after it.
+- A judge sends only to other judges. An edge from a judge to a node that is not one is refused, for the first structure and for every change, the host's included.
 
 The hard rule on required inputs still limits removal. A source cannot drop the last edge that feeds a type its target requires, and a node cannot be removed, by itself or by anyone, while another node requires something only it supplies.
 
@@ -103,6 +122,7 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 - The host has authority over everything and is unlimited.
 - Every submission carries who is asking, set by the kernel and never by the caller. A submission made through the public handle, `Kernel::door()`, is the host's.
 - Nodes never hold a door handle. A node's request is an output of its activation, and the kernel submits it.
+- A judge may not ask for structural changes. Its request is refused before it is looked at, whatever it asks for and whatever authority it has.
 - A `ChangeDoor` is host authority: whatever holds one can change anything, with no budget, consent or authority check. A handler must never capture one, and one must never be among the things offered to a node written in another language or driven by a model.
 - `ChangeDoor::submit` and `revert` refuse, with `CalledFromHandler`, when called on a thread that is running a handler. That guard catches accidents. It does not catch a handler that starts a thread of its own and calls from there; a test states this.
 
@@ -119,7 +139,7 @@ The hard rule on required inputs still limits removal. A source cannot drop the 
 - A handler asks with `ctx.request_change`. The request is stored in the activation's `ActivationCommit`. Once the activation has committed, the kernel submits it through the door as that node. Requests are submitted one at a time, in the order they were committed.
 - A node the request adds is funded by the node that asked, whatever the request says.
 - The outcome reaches the node as a message on a system route, of a type the request names, in the same run. A node whose contract does not accept those types cannot ask.
-- `ChangeRefused` is written when a node's request is refused, whatever the reason: stale, no authority, consent refused, cannot pay, failed validation, a door timeout, the requester gone, or the run stopped. Each has a typed kind. It is never written for the host: a change the host submits and the door rejects writes nothing.
+- `ChangeRefused` is written when a node's request is refused, whatever the reason: the asker is a judge, stale, no authority, consent refused, cannot pay, failed validation, a door timeout, the requester gone, or the run stopped. Each has a typed kind. It is never written for the host: a change the host submits and the door rejects writes nothing.
 - A request that is in the log with neither a change record nor a refusal is still pending after a restart and is submitted then, once.
 - A request is refused as stale if a structural change committed after the asking activation touched any node or edge the request touches. It does not matter who made that change, with one exception: a change made by an earlier request from the same activation does not count. Requests from one activation were made together, and a later one may build on an earlier, a node and then an edge to it. The node is told of a stale refusal like any other, and can ask again.
 - What a change or a request touches: every node it adds, removes or moves, every edge it adds or removes, and both ends of each of those edges. That is the door's meaning of the word, plus moves.
@@ -155,6 +175,8 @@ A first structure is closed to its own nodes unless its contracts open it: a nod
 - An adapter returns an `EffectReport`: its result and optional counters, on success or failure. The counters are stored in `EffectCompleted` and summed, not interpreted.
 - Every invocation of an effect has a dispatch record of its own, so an effect invoked twice across a crash counts as two. The record is written before the call, so the log counts attempts.
 - A removed node takes its meter with it, kept apart as retired. A reused node id starts a fresh meter.
+- On a branch, a dispatch that reused a recorded result, went to a stand-in, or was held back is counted as a dispatch and also under its own heading. What a reused result counted when it was first obtained is added to the node's counters again, and also kept apart as reused.
+- The same figures are kept per run, for the comparison module.
 
 ### Per-run cap (enforced)
 
@@ -182,7 +204,71 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 ### The store
 
 - The frame header keeps the first structure's digest as the store's identity. Later structures are stored as further bundles under their own digests, and each change record names the digest before and after.
-- `read_model` folds a store's log into the kernel's model without starting anything.
+- `read_model` folds a store's log into the kernel's model without starting anything. It reads through `StoreReader`, which opens nothing for writing, takes no lock, creates nothing and leaves a torn tail alone, so it never changes the store and can read one a kernel is running on.
+
+### Components and versions
+
+- A component is registered under its name and the version it declares. Several versions of one component can be registered at once.
+- A node names its component and its version, and says whether it is a judge. All three are in the structure and in its digest, so a digest says exactly which code every node runs.
+- The kernel will not start on a structure, and the door will not add a node, where a node disagrees with what is registered: a version nobody registered, a different contract, or a different answer about being a judge.
+- Moving a node to another version of its component is a remove and an add, like any replacement. Its mail and state go.
+
+### Judges and scores
+
+- A judge is a node whose component is declared a judge, or the host.
+- A judge node scores with `ctx.score`. The host scores with `Kernel::score`, under a label of its choosing.
+- A score names its subject, a run or one message; one or more named measures, each a number or a yes/no; and the judge: the node with its component and version, or the host's label.
+- The kernel adds every structure digest the subject ran under, in order, from the log. A judge cannot supply them. That is every version current from the subject's first record to its last, or to the moment of scoring if it has not finished. For a message it runs from the record that created it to the record that took it out of its mailbox.
+- A judge node's scores are in the `ActivationCommit` of the activation that gave them. A host's score is a `ScoreRecorded` record.
+- A score from a node that is not a judge returns an error to the handler and is recorded in `refused_scores` in that activation's commit.
+- A score for a run or message the store does not know is recorded as refused in the same place, when the activation commits. The handler has returned by then and is not told.
+- A host's score that is refused writes nothing.
+
+### Replaying a recording
+
+- A recording is the part of a log that belongs to chosen runs, in the order it was written.
+- A kernel that replays one sends the same outside messages again exactly as recorded, with the same message id, run id and cap.
+- While it is following the recording, it takes each step in the recorded order. It starts only the activation the recording committed next, and it dispatches, completes and submits only what the recording did next.
+- Every record written for a replayed run is compared with the recording. Clock stamps and how each effect was settled are set aside; everything else must be equal. The first record that differs ends the following, the kernel notes where, and the ordinary scheduler takes over.
+- A replay that reaches the end of the recording with no difference has reproduced it. That is the reproduction check. `Kernel::followed` gives it from the kernel that ran the replay; `Recording::compare` and `Branch::check_reproduction` give it from two logs, running nothing.
+- **Handlers must be deterministic.** What a handler does may depend only on its node's state and the message it is given. A handler that reads a clock, a random number or anything else from outside writes a different record on replay, and the check says at which activation.
+- Without following, outside messages are still sent in their original order, and each waits until every chosen run that had ended before it in the recording has ended here. Runs that overlapped in the recording may overlap.
+- Each wait is bounded. A run that keeps taking steps ends at its cap, and a reused call returns at once; what can hold a run open without a step is a call that never returns. So a replay waits a set time, five minutes unless the branch says otherwise, for the runs it is waiting on. When that passes it sends nothing further, stops following, and returns an error that names them. Chosen runs that were never sent have no record in the store.
+- A change the host made during the recording is not replayed. Changes that nodes asked for are, because the nodes ask again. The check reports how many host changes the recording has.
+
+### Branches
+
+- A branch is a new store. It holds the parent's records up to just before the earliest chosen run began, byte for byte, with its own copy of every bundle they name, and then one `BranchStarted` record: its origin.
+- The origin record names the parent store, the position, the changeset and its digest, a label the caller supplied, the settings, and the chosen runs.
+- The same record drops whatever was unfinished at the branch point, by id: waiting mail, effects without a result, change requests the door had not settled. Runs still going end there, `Dropped`. Node state is kept as it was.
+- Dropping is part of the origin record because several records are not atomic. A record that leaves anything unfinished is refused when the log is read, since the next kernel to start would take that work up as if the store were still the parent.
+- The branch is built beside its place under another name and moved in once the origin record is on disk.
+- The parent is only read, through `StoreReader`. It is never written to, and a kernel may be running on it.
+- Opening a branch checks that the store given as the parent is the one the branch was taken from, by its identity and by a hash of the records the branch copied. It then applies the changeset through the change door as the host, if that has not been done, and is ready to replay.
+- Reuse and following are on unless switched off. With reuse off, following is off too.
+- A branch can itself be branched. Its log then holds each origin record in turn, and what it wrote for a run is the recording its own branches replay.
+- A branch is a store like any other and can be recovered like one. The rule about calls below still holds then.
+
+### Calls on a branch
+
+- A call is settled in this order.
+  1. A call identical to one the recorded run completed reuses that result, and nothing is called. Identical means the same run, node, adapter, operation and input, and the k-th such call here matches the k-th in the recording.
+  2. Otherwise a stand-in is called, if the host supplied one for the adapter when it opened the branch.
+  3. Otherwise the registered adapter is called, if it says it is safe on a branch.
+  4. Otherwise the call is not made. The node receives the request's error type with the kind `not_available_on_branch`, which tells it apart from a failure of the adapter's own. The run is none the worse for it.
+- An adapter says it is safe with `safe_on_branch`. One that says nothing is taken to change the outside world.
+- The fourth rule comes from the store, not from how the kernel on it was started. Any kernel on a store whose log has an origin record keeps to it.
+- Every effect takes one dispatch step however it is settled, so a replay stops at its cap where the recording did. The dispatch record and the completion record both say how the effect was settled.
+- A reused result carries the counters of the call it came from.
+- What can be reused is a success or a failure the node saw, whether it was called, reused or from a stand-in in the recording. A call that was held back, and an effect that ended indeterminate, cannot.
+
+### Comparing
+
+- `compare` is given stores and only reads them: the original recording and the branches that replayed its runs.
+- It groups runs by what was tested. A branch's group is its label, so repeats with one label are one group. A store that is not a branch is the original recording, a group of its own.
+- From a branch it takes the runs the branch replayed. From the original it takes the runs those branches chose from it, or every run it holds if none of the given branches was taken from it.
+- For each group, across its runs, it gives each measure's average and range; steps; calls and how many were reused; each counter with its reused part; how many runs were stopped at the cap, failed, or had not finished; the digests of the changesets tested under the label; the distinct digest lists the runs ran under; and the judge's own spread, where one judge scored one subject more than once in one store.
+- One branch is one replay. Five repeats are five branches from one parent with one changeset and one label.
 
 ## Rulings on what the decisions did not state
 
@@ -196,7 +282,7 @@ Stand as built:
 - **Markup.** `Structure::from_ir` reads an edge's `filter` attribute as the types it carries, and otherwise takes what both ends share. Every node from markup is funded by the host with no budget.
 - **The outcome message's types are named by the request,** one for committed and one for refused, as an effect request names its result and error types.
 - **An effect in flight when its run is stopped, then interrupted by a crash,** is recorded as indeterminate and not called again, whatever its replay rule.
-- **A run waiting on an unsettled request reads `WaitingEffect`.** The name is to become `Waiting`, but only together with a log format change; see below.
+- **A run waiting on an unsettled request reads `Waiting`.** The status was called `WaitingEffect` until log format 4.
 
 Changed, and built:
 
@@ -204,14 +290,12 @@ Changed, and built:
 
 ## Decided, not built
 
-- **The "ask me" handshake.** A contract may say it. An edge that depends on it is refused with a reason that says the handshake is not built. `ActivationCommit.edge_responses` and `ConsentGround::Acceptance` are in format 3 for it and are never written.
+- **The "ask me" handshake.** A contract may say it. An edge that depends on it is refused with a reason that says the handshake is not built. `ActivationCommit.edge_responses` and `ConsentGround::Acceptance` have been in the log format for it since format 3 and are never written.
 - **Anyone but the host restoring a removed node.** Only the public handle can revert.
-- **Renaming the `WaitingEffect` status to `Waiting`.** To be done at the next log format change, not on its own. That change is log format 4, the first step of judging and replay below.
-- **Judging and replay.** The next section.
 
 ## Judging and replay
 
-Decided on 19 November, with the go-ahead to build it on branch `kernel/slice-3`, which continues from `kernel/slice-2`. The design was read against the code before any was written, and the points that raised were ruled on; they are under "Rulings before building". What is built so far is listed under "What is built".
+Decided on 19 November and built on branch `kernel/slice-3`, which continues from `kernel/slice-2`. This section keeps the design as it was given, the rulings made before building, and the points settled while building that have not been ruled on. How the kernel behaves as built is under "How the kernel behaves", from "Components and versions" on. All eight steps are built and all eight acceptance tests pass, in `tests/acceptance_slice3.rs`.
 
 ### Judge
 
@@ -255,7 +339,7 @@ Decided on 19 November, with the go-ahead to build it on branch `kernel/slice-3`
 7. After several branches, the parent store is byte for byte unchanged.
 8. A second change replayed from the first branch's result matches both changes replayed together from the original.
 
-Each new check is to be broken once to confirm that its test fails without it.
+Each new check was broken once and its test seen to fail without it.
 
 ### Out of scope
 
@@ -294,6 +378,23 @@ Two things Bukola asked to have stated:
 - **What bounds the wait in point 12.** A run that keeps taking steps ends at its cap, and a reused call returns at once. What can hold a run open without a step is a real call, or a stand-in, that never returns, and nothing stops such a call. So a bound is added: a replay waits a set time, recorded in the origin's settings, for the runs it is waiting on. When that passes it sends nothing further and returns an error that names them. The branch is left as it is, and the chosen runs that were never sent have no record in it.
 - **The limit from point 5, plainly:** a change the host made during a recorded run is not replayed. Changes that nodes asked for are.
 
+### Settled while building, not ruled on
+
+These came up after the rulings, while building. Each was settled the narrowest way that kept to the design, and the build went on without asking. They are listed so they can be ruled on; none is decided.
+
+1. **An outside message for a node the change removed.** A replay still records the message and then dead-letters it, so the run is seen to have failed on the branch. The alternative is to refuse the branch.
+2. **The bound on waiting.** It is five minutes unless the branch plan says otherwise, it applies to each wait and not to the replay as a whole, and when it passes the kernel also stops following.
+3. **Reuse is per run.** A call matches a recorded call of the same run only, read from "a call completed in the recorded run". The same call in another chosen run is another call.
+4. **Opening a branch whose replay was interrupted.** It does not follow, since there is no beginning to follow from. It sends the outside messages not yet sent and lets the scheduler run.
+5. **Which of the original's runs are compared.** The ones the given branches chose from it, so that like is compared with like, or all of them if no given branch was taken from it.
+6. **A label used for two different changes** is one group, which lists both changeset digests. It is not an error.
+7. **The host's score is refused from inside a handler,** as the change door is, and with the same gap: a handler that starts its own thread is not caught.
+8. **A score with no measure, or a number that is not finite,** is an error to the caller and is not recorded.
+9. **The dispatch record says how the effect is about to be settled,** as well as the completion. A crash between the two can then tell a call that may have been made from one that never was.
+10. **`Components::with` registers at version `1`, not a judge.** Markup cannot name a version, so a component registered at several versions cannot be used from markup.
+11. **What test 8 sets aside.** As well as the version number, how much was reused differs by construction: the second branch can reuse a result the first branch had to obtain.
+12. **A stand-in does not remove the need for a registered adapter.** A node cannot ask for an effect at all unless something is registered under the adapter's name.
+
 ## Consent, against `graphreact-core`
 
 The decision is closer to core's channel policies than to its edge acceptance hooks, so both are compared. In core the hook names mislead: `use_accept_edge` is called by the node that wants the edge, and `use_edge_accept_handler` installs a yes-or-no predicate on the node at the other end. A channel policy is an entry in a node's manifest that lists the types it accepts from one named sender, or from any.
@@ -320,22 +421,53 @@ How this was checked: the six CLI tests for the hooks pass (silence means yes, a
 
 ## Limits
 
+The kernel as a whole:
+
 - **One lock.** One lock guards the model and the scheduling flags, and every record is synced to disk under it. Handlers and adapters run outside it, so a slow node or a slow effect delays nobody else, but total throughput is bounded by the disk sync.
 - **The door's reach.** A change holds every node it touches, and a cascade touches every node it removes and their neighbours. A large cascade waits on all of them under one timeout.
 - **Requests queue.** Node requests are submitted one at a time. One that waits at the door, up to the timeout, delays those behind it.
 - **Staleness is by what a request touches, not by everything it relied on.** A request that touches nothing a later change touched goes ahead, even if the node's reasons for it no longer hold.
-- **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The door refuses a call made on a thread that is running a handler, which catches a handle captured by accident. It does not catch a handler that starts its own thread, and it cannot stop host code from offering the handle to a node as a tool or a host function. Keeping it out of reach is the host's job.
+- **The door handle is the host.** Anything holding a `ChangeDoor` acts as the host, unlimited. The door refuses a call made on a thread that is running a handler, which catches a handle captured by accident. It does not catch a handler that starts its own thread, and it cannot stop host code from offering the handle to a node as a tool or a host function. Keeping it out of reach is the host's job. The host's way of scoring has the same guard and the same gap.
 - **The cap bounds a run, not the system,** as described above. An effect that never returns stays pending in memory for as long as the process lives.
 - **Cancelling is best effort.** Most adapters will not implement it.
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
 - **Refusals grow the log.** A node that keeps asking for what it will not get writes a record each time. The per-run cap bounds how often within one run.
-- **Replay from the start.** Recovery reads the whole log. There are no snapshots, timers, artifacts or supervision.
-- **Replacing a node loses its mail and state.** There is no operation to change props, code or a contract. `Changeset::between` removes and adds.
-- **`read_model` needs the store to itself.** It takes the same lock a kernel does.
-- **`ClusterPersistence` keeps no lineage.** It still accepts only the first bundle. Its block version went to 3 with the log format, so its older blocks are refused.
-- **The old runtime's adapters report no counters.** They were wrapped, not extended.
+- **Recovery reads the whole log.** There are no snapshots, timers, artifacts or supervision.
+- **The model keeps something for every run and every message the log has seen:** when each began and ended, which run a message belonged to, what each run spent. That is what scoring and comparing read, and it grows with the log.
+- **Replacing a node loses its mail and state.** There is no operation to change props, code or a contract. `Changeset::between` removes and adds. Moving a node to another version of its component is such a replacement.
+- **An id no longer says when it was made.** Ids below the outside message are derived, not taken from a clock, so they do not sort by time.
+- **`ClusterPersistence` keeps no lineage.** It still accepts only the first bundle. Its block version went to 4 with the log format, so its older blocks are refused.
+- **The old runtime's adapters report no counters** and say nothing about being safe on a branch. They were wrapped, not extended.
 - **The fuzz targets** under `fuzz/` were not rebuilt against the changed records.
 - **Nothing uses the kernel yet.** The CLI, the observer and `graphreact-dist` are untouched.
+
+Judging:
+
+- **A judge is kept apart from the judged in the graph only.** It cannot send to a worker or ask for a structural change. It can still call an adapter, and nothing stops an adapter carrying word back.
+- **A score is the judge's word.** Nothing ties a score to the judge having seen its subject: a judge may score any run or message the store knows. The kernel vouches only for who judged and which structures the subject ran under.
+- **Scores the host gave are not replayed.** They are the host's actions, like its structural changes.
+
+Replay:
+
+- **Determinism is assumed, and checked only by replaying.** Nothing stops a handler reading a clock. The check catches it when a replay is run, and only where the difference reaches a record: a state write, a message, an effect or a score.
+- **A change the host made during a recorded run is not replayed.** Changes that nodes asked for are. A recording with a host change in it does not reproduce, and the check says how many it has.
+- **Runs not chosen are not replayed,** so a chosen run that depended on what an unchosen run wrote to a shared node will differ.
+- **Following holds everything to one record at a time.** A slow call made for real delays every step behind it in the recorded order.
+- **Following cannot be resumed.** A branch whose replay was interrupted, and is opened again, runs the rest without following.
+- **A replay that gives up leaves the branch part-way.** It is not undone. The call that never returned is still pending in that kernel.
+- **Reuse is by exact match.** A change that alters one input upstream makes every call downstream of it new. A node replaced under the same id reuses the old node's results wherever the call is the same.
+- **"Safe on a branch" is the adapter's word.** The kernel cannot check it.
+- **Stand-ins are code, not data.** They are given when a branch is opened and the origin record does not name them. A branch opened later without them settles new calls differently. Each completion says whether a stand-in answered.
+- **A branch is a full copy** of the parent's records up to the branch point and of the bundles they name. Nothing is shared.
+- **A branch needs its parent to replay.** The recording is read from the parent each time the branch is opened. With the parent gone, a branch can be read and compared but not replayed or checked.
+- **A crash between a reused dispatch and its result** is settled again on recovery. That path is written and not tested.
+
+Comparing:
+
+- **It gives averages and ranges and nothing more.** It does not say whether a difference means anything.
+- **Repeats that reuse everything are identical by construction.** Their range says nothing about how much a result varies. Only calls made afresh vary between repeats.
+- **The original recording is one sample,** unless it is replayed with reuse off against safe adapters.
+- **The figures are read from stores, one model in memory per store.**
 
 ## Kick-off prompt
 
@@ -390,3 +522,6 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Policy rules such as "nothing ships without passing a review".
 - Log growth: snapshots and trimming, without losing old fork points.
 - What a run is once work is split and joined (the task id in target.md).
+- What makes a difference between two groups of replays mean something: how many repeats, and what to do when repeats reuse everything and so cannot differ.
+- Whether a branch should carry its recording with it, so that it can be replayed and checked without its parent.
+- How a judge's own calls are kept from reaching the judged, now that the graph no longer lets it send to them.
