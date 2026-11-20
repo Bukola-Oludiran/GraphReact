@@ -396,8 +396,9 @@ impl DurableEffectAdapter for StaggeredTool {
 
 #[test]
 fn results_arrive_in_the_recorded_order_however_long_the_replays_calls_take() {
-    // The recording: three briefs at once. The tool is quickest for the
-    // first and slowest for the last, so the results come back 0, 1, 2.
+    // The recording: three briefs at once, with a tool that takes a
+    // different time for each. Whatever order the three results came
+    // back in is the recorded order; nothing here depends on which.
     let components = shop(open_gate(), open_gate());
     let dir = tempfile::tempdir().unwrap();
     let original = Kernel::create(
@@ -413,40 +414,43 @@ fn results_arrive_in_the_recorded_order_however_long_the_replays_calls_take() {
         .map(|n| original.send("builder", "brief", json!({"n": n})).unwrap())
         .collect();
     assert!(original.wait_idle(PATIENCE));
-    let completions = |log: &[RuntimeRecordV1]| -> Vec<serde_json::Value> {
+    let completions = |log: &[RuntimeRecordV1]| -> Vec<usize> {
         log.iter()
             .filter_map(|record| match record {
                 RuntimeRecordV1::EffectCompleted {
                     result_message: Some(message),
                     ..
-                } => Some(message.payload["built"]["n"].clone()),
+                } => message.payload["built"]["n"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok()),
                 _ => None,
             })
             .collect()
     };
-    let original_log = original.log().unwrap();
-    assert_eq!(completions(&original_log), [json!(0), json!(1), json!(2)]);
+    let recorded_order = completions(&original.log().unwrap());
+    assert_eq!(recorded_order.len(), 3);
     let recording = original.recording(&runs).unwrap();
 
-    // The replay's tool is the other way round: left alone, its results
-    // would come back 2, 1, 0. Following holds each until its turn.
+    // The replay's tool is set the other way round: whichever brief's
+    // result came back first in the recording is the slowest here, and
+    // the last is the quickest. Left alone its results would come back
+    // in the opposite order. Following holds each until its turn.
+    let mut millis = [0_u64; 3];
+    for (place, brief) in recorded_order.iter().enumerate() {
+        millis[*brief] = [130, 70, 10][place];
+    }
     let replayed_in = tempfile::tempdir().unwrap();
     let replay = replaying(
         replayed_in.path(),
         components.clone(),
-        registry(Arc::new(StaggeredTool {
-            millis: [130, 70, 10],
-        })),
+        registry(Arc::new(StaggeredTool { millis })),
         shop_floor(&components),
         recording,
         &ReplayOptions::default(),
     );
     let report = replay.replay().unwrap();
     assert!(report.follow.reproduced(), "{}", report.follow);
-    assert_eq!(
-        completions(&replay.log().unwrap()),
-        [json!(0), json!(1), json!(2)]
-    );
+    assert_eq!(completions(&replay.log().unwrap()), recorded_order);
     assert_eq!(whole_log(&replay), whole_log(&original));
 }
 
