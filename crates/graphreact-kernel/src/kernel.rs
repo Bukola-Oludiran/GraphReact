@@ -35,6 +35,10 @@ use crate::model::{
     Applied, DeadLetter, Model, ModelError, NodeMeter, RefusedScoreEntry, RetiredMeter, RunSteps,
     VersionEntry,
 };
+use crate::replay::{
+    run_of, FollowReport, Outside, Recording, RecordingError, ReplayError, ReplayOptions,
+    ReplayReport, ReplayState,
+};
 use crate::structure::{
     Contract, Declared, NodeSpec, Structure, StructureError, DEFAULT_COMPONENT_VERSION,
 };
@@ -356,6 +360,8 @@ pub(crate) struct Inner {
     queued: HashSet<String>,
     pub shutdown: bool,
     pub fault: Option<String>,
+    /// The replay this kernel is carrying out, if it was started for one.
+    pub(crate) replay: Option<ReplayState>,
 }
 
 impl Inner {
@@ -375,6 +381,57 @@ impl Inner {
             self.queued.insert(node.to_owned());
             self.ready.push_back(node.to_owned());
         }
+    }
+
+    fn following(&self) -> bool {
+        self.replay.as_ref().is_some_and(ReplayState::is_following)
+    }
+
+    /// Whether the message at the front of a node's mailbox may be
+    /// handled now. Always, unless a recording is being followed and it
+    /// is not that message's turn.
+    fn front_may_start(&self, node: &str) -> bool {
+        let Some(replay) = &self.replay else {
+            return true;
+        };
+        self.model
+            .mailbox(node)
+            .and_then(|mail| mail.front())
+            .is_some_and(|front| replay.may_start(front))
+    }
+
+    pub(crate) fn may_dispatch(&self, intent: &EffectIntent) -> bool {
+        self.replay
+            .as_ref()
+            .is_none_or(|replay| replay.may_dispatch(intent))
+    }
+
+    fn may_complete(&self, intent: &EffectIntent) -> bool {
+        self.replay
+            .as_ref()
+            .is_none_or(|replay| replay.may_complete(intent))
+    }
+
+    fn may_submit(&self, pending: &crate::model::PendingRequest) -> bool {
+        self.replay
+            .as_ref()
+            .is_none_or(|replay| replay.may_submit(pending))
+    }
+
+    /// The next node to run. While a recording is being followed, that is
+    /// the node whose turn the recording says it is, and nobody if that
+    /// node is not ready yet.
+    fn next_startable(&mut self) -> Option<String> {
+        if !self.following() {
+            return self.next_ready();
+        }
+        let position = self
+            .ready
+            .iter()
+            .position(|node| self.runnable(node) && self.front_may_start(node))?;
+        let node = self.ready.remove(position)?;
+        self.queued.remove(&node);
+        Some(node)
     }
 
     fn next_ready(&mut self) -> Option<String> {
@@ -442,6 +499,17 @@ impl Shared {
         record: RuntimeRecordV1,
     ) -> Result<Applied, KernelError> {
         inner.check_alive()?;
+        // Which run the record belongs to has to be read before it is
+        // applied: a completion takes its effect out of the model.
+        let run = inner.replay.as_ref().and_then(|_| {
+            run_of(&record, |effect| {
+                inner
+                    .model
+                    .pending_effects()
+                    .get(effect)
+                    .map(|pending| pending.intent.run_id.clone())
+            })
+        });
         let committed = futures::executor::block_on(
             self.engine
                 .commit(self.fencing, std::slice::from_ref(&record)),
@@ -452,6 +520,12 @@ impl Shared {
         };
         match applied {
             Ok(applied) => {
+                // A replay checks each record of a replayed run against
+                // the recording, and stops following at the first that
+                // differs.
+                if let Some(replay) = inner.replay.as_mut() {
+                    replay.observe(&record, run.as_ref());
+                }
                 for node in &applied.delivered_to {
                     inner.make_ready(node);
                 }
@@ -507,7 +581,7 @@ impl Shared {
 
     fn start_activation(self: &Arc<Self>, inner: &mut Inner) -> Option<Job> {
         let (node_id, input) = loop {
-            let node_id = inner.next_ready()?;
+            let node_id = inner.next_startable()?;
             let Some(input) = inner
                 .model
                 .mailbox(&node_id)
@@ -709,6 +783,17 @@ impl Shared {
         self.effects.spawn(async move {
             let recorded = tokio::task::block_in_place(|| {
                 let mut inner = shared.inner.lock();
+                // While a recording is being followed, wait for the
+                // place in it where this effect was dispatched.
+                loop {
+                    if inner.shutdown {
+                        return false;
+                    }
+                    if inner.may_dispatch(&intent) {
+                        break;
+                    }
+                    shared.changed.wait(&mut inner);
+                }
                 // A dispatch is a step. A stopped run takes none, and a
                 // run at its cap is stopped rather than take this one.
                 if inner.model.is_stopped(&intent.run_id) {
@@ -779,6 +864,17 @@ impl Shared {
             direct: false,
         };
         let mut inner = self.inner.lock();
+        // While a recording is being followed, the result waits for the
+        // place in it where this effect completed.
+        loop {
+            if inner.shutdown {
+                return;
+            }
+            if inner.may_complete(intent) {
+                break;
+            }
+            self.changed.wait(&mut inner);
+        }
         let completed = self.commit(
             &mut inner,
             RuntimeRecordV1::EffectCompleted {
@@ -865,8 +961,12 @@ fn request_loop(shared: &Arc<Shared>) {
                 if inner.shutdown {
                     return;
                 }
-                if let Some(pending) = inner.model.pending_requests().first().cloned() {
-                    break pending;
+                // While a recording is being followed, a request waits
+                // for the place in it where it was settled.
+                if let Some(pending) = inner.model.pending_requests().first() {
+                    if inner.may_submit(pending) {
+                        break pending.clone();
+                    }
                 }
                 shared.changed.wait(&mut inner);
             }
@@ -921,6 +1021,34 @@ impl Kernel {
         adapters: EffectAdapterRegistry,
         genesis: Structure,
     ) -> Result<Self, KernelError> {
+        Self::create_with(config, components, adapters, genesis, None)
+    }
+
+    /// Start a new store with `genesis` as version 1, to replay a
+    /// recording that began from the same structure with nothing in it.
+    /// Call [`Self::replay`] to send the recorded outside messages.
+    ///
+    /// To replay runs that began part-way through a store's life, with
+    /// its state as it then was, take a branch of that store instead.
+    pub fn create_replaying(
+        config: &KernelConfig,
+        components: Components,
+        adapters: EffectAdapterRegistry,
+        genesis: Structure,
+        recording: Recording,
+        options: &ReplayOptions,
+    ) -> Result<Self, KernelError> {
+        let replay = ReplayState::new(recording, options);
+        Self::create_with(config, components, adapters, genesis, Some(replay))
+    }
+
+    fn create_with(
+        config: &KernelConfig,
+        components: Components,
+        adapters: EffectAdapterRegistry,
+        genesis: Structure,
+        replay: Option<ReplayState>,
+    ) -> Result<Self, KernelError> {
         let bundles = config.root.join("bundles");
         if bundles
             .read_dir()
@@ -941,6 +1069,7 @@ impl Kernel {
             components,
             adapters,
             Model::genesis(genesis),
+            replay,
         )
     }
 
@@ -955,7 +1084,7 @@ impl Kernel {
         let engine = LocalPersistence::open(store)?;
         let model = fold(&engine)?;
         check_runnable(model.structure(), &components)?;
-        Self::start(config, engine, fencing, components, adapters, model)
+        Self::start(config, engine, fencing, components, adapters, model, None)
     }
 
     fn start(
@@ -965,6 +1094,7 @@ impl Kernel {
         components: Components,
         adapters: EffectAdapterRegistry,
         model: Model,
+        replay: Option<ReplayState>,
     ) -> Result<Self, KernelError> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -985,6 +1115,7 @@ impl Kernel {
                 queued: HashSet::new(),
                 shutdown: false,
                 fault: None,
+                replay,
             }),
             changed: Condvar::new(),
             door: Mutex::new(()),
@@ -1072,6 +1203,194 @@ impl Kernel {
             RuntimeRecordV1::RunStarted { message, step_cap },
         )?;
         Ok(run_id)
+    }
+
+    /// The records of `runs` in this store's log, as something another
+    /// kernel can replay.
+    pub fn recording(&self, runs: &[RunId]) -> Result<Recording, RecordingError> {
+        let genesis = futures::executor::block_on(self.shared.engine.read_bundle())
+            .map_err(KernelError::from)?
+            .ok_or(KernelError::MissingGenesis)?;
+        let genesis = Structure::from_bundle(&genesis).map_err(KernelError::from)?;
+        Recording::of(&genesis, &self.log()?, runs)
+    }
+
+    /// How far this kernel has followed the recording it is replaying.
+    /// `None` if it was not started to replay one.
+    #[must_use]
+    pub fn followed(&self) -> Option<FollowReport> {
+        self.shared
+            .inner
+            .lock()
+            .replay
+            .as_ref()
+            .map(ReplayState::report)
+    }
+
+    /// Send the recorded outside messages again, in their original order,
+    /// and wait for the runs they start to end.
+    ///
+    /// While the recording is being followed, each message is sent at the
+    /// place in it where it arrived. Otherwise a message is sent once
+    /// every chosen run that had ended before it in the recording has
+    /// ended here; runs that overlapped in the recording may overlap.
+    ///
+    /// Each wait is bounded by the replay's wait setting. When it passes,
+    /// nothing further is sent, the kernel stops following, and the error
+    /// names the runs that were being waited on.
+    pub fn replay(&self) -> Result<ReplayReport, ReplayError> {
+        let (outside, wait) = {
+            let inner = self.shared.inner.lock();
+            let replay = inner.replay.as_ref().ok_or(ReplayError::NotReplaying)?;
+            (replay.recording().outside().to_vec(), replay.wait)
+        };
+        let all: Vec<RunId> = outside
+            .iter()
+            .map(|sent| sent.message.run_id.clone())
+            .collect();
+        let unfinished = |inner: &Inner, runs: &[RunId]| -> Vec<RunId> {
+            runs.iter()
+                .filter(|run| {
+                    !inner
+                        .model
+                        .run_status(run)
+                        .is_some_and(RunStatus::is_terminal)
+                })
+                .cloned()
+                .collect()
+        };
+        for (index, sent) in outside.iter().enumerate() {
+            let run = &sent.message.run_id;
+            let started = Instant::now();
+            let deadline = started + wait;
+            let mut inner = self.shared.inner.lock();
+            loop {
+                inner.check_alive()?;
+                // Sent already, by an earlier call.
+                if inner.model.run_status(run).is_some() {
+                    break;
+                }
+                let turn = inner
+                    .replay
+                    .as_ref()
+                    .is_none_or(|replay| replay.may_send(run));
+                let mut waiting_on = unfinished(&inner, &sent.after);
+                if turn && waiting_on.is_empty() {
+                    self.send_recorded(&mut inner, sent)?;
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    if waiting_on.is_empty() {
+                        // Its turn in the recording never came: the runs
+                        // already sent did not get that far.
+                        waiting_on = unfinished(&inner, &all[..index]);
+                    }
+                    return Err(self.give_up(&mut inner, waiting_on, started, &all[index..]));
+                }
+                self.shared.changed.wait_until(&mut inner, deadline);
+            }
+        }
+        let started = Instant::now();
+        let deadline = started + wait;
+        let mut inner = self.shared.inner.lock();
+        loop {
+            inner.check_alive()?;
+            let waiting_on = unfinished(&inner, &all);
+            if waiting_on.is_empty() {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err(self.give_up(&mut inner, waiting_on, started, &[]));
+            }
+            self.shared.changed.wait_until(&mut inner, deadline);
+        }
+        let follow = inner
+            .replay
+            .as_ref()
+            .map(ReplayState::report)
+            .ok_or(ReplayError::NotReplaying)?;
+        let runs = all
+            .into_iter()
+            .filter_map(|run| inner.model.run_status(&run).map(|status| (run, status)))
+            .collect();
+        Ok(ReplayReport { follow, runs })
+    }
+
+    /// The replay has waited as long as it may. Stop following, so that
+    /// whatever was held back by the recording can go on, and say what
+    /// was being waited for.
+    fn give_up(
+        &self,
+        inner: &mut Inner,
+        waiting_on: Vec<RunId>,
+        started: Instant,
+        unsent: &[RunId],
+    ) -> ReplayError {
+        if let Some(replay) = inner.replay.as_mut() {
+            replay.differed(None);
+        }
+        self.shared.changed.notify_all();
+        ReplayError::TimedOut {
+            waiting_on,
+            waited: started.elapsed(),
+            unsent: unsent.to_vec(),
+        }
+    }
+
+    /// Send one recorded outside message again, exactly as it was: the
+    /// same message id, run id and cap. If the node it was for is gone, or
+    /// no longer takes that type from outside, the message is recorded and
+    /// then dead-lettered, so the run is seen to have failed here.
+    fn send_recorded(&self, inner: &mut Inner, sent: &Outside) -> Result<(), KernelError> {
+        let message = &sent.message;
+        let undeliverable = match inner.model.structure().nodes.get(&message.to) {
+            None => Some((
+                DeadLetterCause::TargetGone,
+                format!("node `{}` does not exist here", message.to),
+            )),
+            Some(node)
+                if !node
+                    .contract
+                    .accepts_external
+                    .contains(&message.message_type) =>
+            {
+                Some((
+                    DeadLetterCause::NotAccepted,
+                    format!(
+                        "node `{}` does not accept `{}` from outside here",
+                        message.to, message.message_type
+                    ),
+                ))
+            }
+            Some(_) => None,
+        };
+        self.shared.commit(
+            inner,
+            RuntimeRecordV1::RunStarted {
+                message: message.clone(),
+                step_cap: sent.step_cap,
+            },
+        )?;
+        if let Some((cause, reason)) = undeliverable {
+            self.shared.commit(
+                inner,
+                RuntimeRecordV1::MessageDeadLettered {
+                    resulting_status: inner.model.status_after(
+                        &message.run_id,
+                        -1,
+                        0,
+                        Some(RunStatus::Failed),
+                    ),
+                    message_id: message.id.clone(),
+                    run_id: message.run_id.clone(),
+                    node_id: message.to.clone(),
+                    reason,
+                    dead_lettered_at_ms: unix_time_ms(),
+                    cause,
+                },
+            )?;
+        }
+        Ok(())
     }
 
     /// Score a run or one message as the host, under a label of the

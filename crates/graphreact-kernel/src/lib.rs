@@ -11,6 +11,7 @@
 //! - [`activation`]: what a node's handler sees.
 //! - [`kernel`]: mailboxes, workers, effects and recovery.
 //! - [`door`]: the one way the structure changes.
+//! - [`replay`]: replaying recorded runs, and checking that they reproduce.
 
 pub mod activation;
 pub mod authority;
@@ -18,6 +19,7 @@ pub mod changeset;
 pub mod door;
 pub mod kernel;
 pub mod model;
+pub mod replay;
 pub mod structure;
 
 pub use activation::{
@@ -34,6 +36,10 @@ pub use kernel::{
 pub use model::{
     DeadLetter, Model, ModelError, NodeMeter, PendingRequest, RefusedScoreEntry, RetiredMeter,
     RunSteps, VersionEntry, GENESIS_VERSION,
+};
+pub use replay::{
+    normalised, Difference, FollowReport, Outside, Recording, RecordingError, ReplayError,
+    ReplayOptions, ReplayReport, DEFAULT_REPLAY_WAIT,
 };
 pub use structure::{
     Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, Structure, StructureError,
