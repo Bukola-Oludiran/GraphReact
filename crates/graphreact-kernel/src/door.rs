@@ -148,7 +148,9 @@ pub enum ChangeError {
     RequesterGone(String),
     #[error("the request could not be read: {0}")]
     Unreadable(String),
-    #[error("the run that asked for this change was stopped at its cap")]
+    #[error(
+        "the run that asked for this change was stopped: at its cap, or cancelled by the host"
+    )]
     RunStopped,
     #[error("node `{0}` is a judge, and a judge may not ask for structural changes")]
     JudgeMayNotAsk(String),

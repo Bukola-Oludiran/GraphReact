@@ -1,0 +1,1031 @@
+//! What the host can do to a node and a run that is not a structural
+//! change: pause, drain and resume a node, cancel a run, and send a
+//! set-aside message again. Each is one record.
+
+mod support;
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use graphreact_kernel::{
+    flow_view, read_model, ActivationCtx, Branch, BranchPlan, Changeset, Components, Contract,
+    ControlError, HandlerError, HostHold, Incoming, Kernel, KernelConfig, ReplayError, ResendError,
+    SendError, Structure, Submission, DEFAULT_STEP_CAP, EFFECT,
+};
+use graphreact_persistence::{
+    DeadLetterCause, EffectAdapterRegistry, MessageId, NodeControl, RunId, RunStatus,
+    RuntimeRecordV1,
+};
+use serde_json::{json, Value};
+use support::{
+    crew_floor, crew_replacement, crew_with, eventually, noted, with_caller, AnswerOnDrop, Desk,
+    Flaky, Gate, OpenOnDrop, PATIENCE,
+};
+
+/// A kernel on the crew's floor with a caller beside it, and handles on
+/// what its nodes wait at.
+struct Rig {
+    dir: tempfile::TempDir,
+    kernel: Kernel,
+    desk: Desk,
+    flaky: Arc<Flaky>,
+    /// Where a job that says to wait is held.
+    gate: Gate,
+    _answer: AnswerOnDrop,
+    _open: OpenOnDrop,
+}
+
+fn components(gate: &Gate) -> Components {
+    with_caller(crew_with(gate))
+}
+
+fn registry(desk: &Desk, flaky: &Arc<Flaky>) -> EffectAdapterRegistry {
+    let mut registry = EffectAdapterRegistry::default();
+    registry.register("desk", Arc::new(desk.clone()));
+    registry.register("flaky", flaky.clone());
+    registry
+}
+
+fn floor(queue: u32, funder: Option<&str>) -> Structure {
+    let gate = Gate::default();
+    crew_floor(queue, funder).with_node(components(&gate).node("caller", "Caller").unwrap())
+}
+
+fn rig_at(root: &Path, queue: u32, funder: Option<&str>) -> (Kernel, Desk, Arc<Flaky>, Gate) {
+    let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
+    let kernel = Kernel::create(
+        &KernelConfig::new(root),
+        components(&gate),
+        registry(&desk, &flaky),
+        floor(queue, funder),
+    )
+    .unwrap();
+    (kernel, desk, flaky, gate)
+}
+
+fn rig(queue: u32, funder: Option<&str>) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let (kernel, desk, flaky, gate) = rig_at(dir.path(), queue, funder);
+    Rig {
+        _answer: AnswerOnDrop(desk.clone()),
+        _open: OpenOnDrop(vec![gate.clone(), flaky.gate.clone()]),
+        dir,
+        kernel,
+        desk,
+        flaky,
+        gate,
+    }
+}
+
+fn job(kernel: &Kernel, said: Value) -> RunId {
+    kernel.send("worker", "job", said).unwrap()
+}
+
+fn ended(kernel: &Kernel, run: &RunId) -> Option<RunStatus> {
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(run).is_some_and(RunStatus::is_terminal)
+    }));
+    kernel.run_status(run)
+}
+
+/// Send `count` bad jobs, one after the other, and wait for each to fail.
+fn fail(kernel: &Kernel, count: usize) -> Vec<RunId> {
+    (0..count)
+        .map(|index| {
+            let run = job(
+                kernel,
+                json!({ "name": format!("bad-{index}"), "bad": true }),
+            );
+            assert_eq!(ended(kernel, &run), Some(RunStatus::Failed));
+            run
+        })
+        .collect()
+}
+
+fn done(kernel: &Kernel) -> Vec<Value> {
+    noted(kernel, "worker", "done")
+}
+
+/// What the host did to nodes, as the log has it.
+fn controls(log: &[RuntimeRecordV1]) -> Vec<(String, NodeControl)> {
+    log.iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::NodeControlled {
+                node_id, control, ..
+            } => Some((node_id.clone(), *control)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn completions(log: &[RuntimeRecordV1]) -> usize {
+    log.iter()
+        .filter(|record| matches!(record, RuntimeRecordV1::EffectCompleted { .. }))
+        .count()
+}
+
+fn dispatches(log: &[RuntimeRecordV1]) -> usize {
+    log.iter()
+        .filter(|record| matches!(record, RuntimeRecordV1::EffectDispatched { .. }))
+        .count()
+}
+
+fn waiting_sends(kernel: &Kernel) -> usize {
+    let mut waiting = 0;
+    kernel.wait_until(Duration::ZERO, |model| {
+        waiting = model.waiting_sends().count();
+        true
+    });
+    waiting
+}
+
+fn hold_of(kernel: &Kernel, node: &str) -> HostHold {
+    let mut hold = HostHold::Open;
+    kernel.wait_until(Duration::ZERO, |model| {
+        hold = model.host_hold(node);
+        true
+    });
+    hold
+}
+
+fn suspended(kernel: &Kernel, node: &str) -> bool {
+    let mut suspended = false;
+    kernel.wait_until(Duration::ZERO, |model| {
+        suspended = model.suspension(node).is_some();
+        true
+    });
+    suspended
+}
+
+#[test]
+fn a_paused_node_handles_nothing_and_still_takes_mail_until_it_is_full() {
+    let Rig {
+        dir, kernel, desk, ..
+    } = &rig(2, None);
+    // A job that asks the desk something is in hand when the node is
+    // paused.
+    let asking = job(kernel, json!({ "name": "a", "ask": true }));
+    assert!(desk.wait_asked("a"));
+    kernel.pause_node("worker").unwrap();
+    // One record, and no structural change.
+    let log = kernel.log().unwrap();
+    assert!(matches!(
+        log.last(),
+        Some(RuntimeRecordV1::NodeControlled { node_id, control: NodeControl::Pause, .. })
+            if node_id == "worker"
+    ));
+    assert_eq!(kernel.version(), 1);
+
+    // The answer comes. It is recorded, and it waits: a paused node
+    // handles nothing, not even an answer on what it has in hand.
+    desk.answer("a");
+    assert!(eventually(|| completions(&kernel.log().unwrap()) == 1));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(noted(kernel, "worker", "answered"), Vec::<Value>::new());
+    assert_eq!(kernel.run_status(&asking), Some(RunStatus::Running));
+
+    // Mail still enters its queue, until that is full. Then the host is
+    // refused, as at any full node.
+    let queued = [
+        job(kernel, json!({ "name": "b" })),
+        job(kernel, json!({ "name": "c" })),
+    ];
+    assert!(matches!(
+        kernel.send("worker", "job", json!({ "name": "d" })),
+        Err(SendError::Full(node)) if node == "worker"
+    ));
+    let view = flow_view(dir.path()).unwrap();
+    assert!(view.nodes["worker"].paused && !view.nodes["worker"].draining);
+    assert_eq!(view.nodes["worker"].queue_depth, 2);
+    assert_eq!(done(kernel), [json!("a")]);
+    // With nothing else to do the kernel is idle: that mail stays where
+    // it is until the node is resumed.
+    assert!(kernel.wait_idle(PATIENCE));
+    // Pausing it again would change nothing, and is refused.
+    assert!(matches!(
+        kernel.pause_node("worker"),
+        Err(ControlError::Already { node, state: "paused" }) if node == "worker"
+    ));
+
+    // Resumed, it handles all of it, oldest first.
+    kernel.resume_node("worker").unwrap();
+    for run in queued.iter().chain([&asking]) {
+        assert_eq!(ended(kernel, run), Some(RunStatus::Succeeded));
+    }
+    assert_eq!(done(kernel), [json!("a"), json!("b"), json!("c")]);
+    assert_eq!(noted(kernel, "worker", "answered").len(), 1);
+    assert_eq!(
+        controls(&kernel.log().unwrap()),
+        [
+            ("worker".to_owned(), NodeControl::Pause),
+            ("worker".to_owned(), NodeControl::Resume)
+        ]
+    );
+    // There is nothing left to resume, and no such node as `nobody`.
+    assert!(matches!(
+        kernel.resume_node("worker"),
+        Err(ControlError::NotStopped(node)) if node == "worker"
+    ));
+    assert!(matches!(
+        kernel.pause_node("nobody"),
+        Err(ControlError::UnknownNode(node)) if node == "nobody"
+    ));
+    assert_eq!(controls(&kernel.log().unwrap()).len(), 2);
+    assert_eq!(kernel.version(), 1);
+}
+
+#[test]
+fn a_draining_node_finishes_what_it_has_and_takes_in_nothing_new() {
+    let Rig {
+        dir, kernel, gate, ..
+    } = &rig(2, None);
+    // One job in hand, held at the gate, and one in the queue, which
+    // has room for another.
+    let in_hand = job(kernel, json!({ "name": "w", "wait": true }));
+    assert!(gate.wait_entered(1));
+    let queued = job(kernel, json!({ "name": "q" }));
+    kernel.drain_node("worker").unwrap();
+    assert_eq!(hold_of(kernel, "worker"), HostHold::Draining);
+
+    // It takes in nothing new, as if it were full. The host is refused,
+    // and a node's send waits to leave.
+    assert!(matches!(
+        kernel.send("worker", "job", json!({ "name": "x" })),
+        Err(SendError::Full(node)) if node == "worker"
+    ));
+    let fed = kernel
+        .send("feeder", "feed", json!({ "name": "f" }))
+        .unwrap();
+    assert!(eventually(|| waiting_sends(kernel) == 1));
+    let view = flow_view(dir.path()).unwrap();
+    assert!(view.nodes["worker"].draining && !view.nodes["worker"].paused);
+    assert_eq!(view.nodes["worker"].queue_depth, 1);
+
+    // It handles what it has in hand and in its queue.
+    gate.open();
+    for run in [&in_hand, &queued] {
+        assert_eq!(ended(kernel, run), Some(RunStatus::Succeeded));
+    }
+    assert_eq!(done(kernel), [json!("w"), json!("q")]);
+    // Empty now, it stays closed.
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(waiting_sends(kernel), 1);
+    assert_eq!(kernel.run_status(&fed), Some(RunStatus::Running));
+    assert_eq!(kernel.mailbox_len("worker"), 0);
+    assert!(matches!(
+        kernel.send("worker", "job", json!({ "name": "y" })),
+        Err(SendError::Full(_))
+    ));
+    assert!(matches!(
+        kernel.drain_node("worker"),
+        Err(ControlError::Already {
+            state: "draining",
+            ..
+        })
+    ));
+
+    // Paused instead, it takes mail again, and still handles none.
+    kernel.pause_node("worker").unwrap();
+    assert!(eventually(|| waiting_sends(kernel) == 0));
+    assert_eq!(kernel.mailbox_len("worker"), 1);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(done(kernel).len(), 2);
+    // Resumed, it is as it was before any of this.
+    kernel.resume_node("worker").unwrap();
+    assert_eq!(ended(kernel, &fed), Some(RunStatus::Succeeded));
+    assert_eq!(done(kernel), [json!("w"), json!("q"), json!("f")]);
+    assert_eq!(hold_of(kernel, "worker"), HostHold::Open);
+    let after = job(kernel, json!({ "name": "z" }));
+    assert_eq!(ended(kernel, &after), Some(RunStatus::Succeeded));
+}
+
+#[test]
+fn resuming_a_draining_node_lets_in_what_was_waiting_to_get_in() {
+    let Rig { kernel, .. } = &rig(2, None);
+    kernel.drain_node("worker").unwrap();
+    let fed = kernel
+        .send("feeder", "feed", json!({ "name": "f" }))
+        .unwrap();
+    assert!(eventually(|| waiting_sends(kernel) == 1));
+    kernel.resume_node("worker").unwrap();
+    assert_eq!(ended(kernel, &fed), Some(RunStatus::Succeeded));
+    assert_eq!(waiting_sends(kernel), 0);
+    assert_eq!(done(kernel), [json!("f")]);
+}
+
+#[test]
+fn the_host_resumes_a_suspended_node_whoever_funds_it() {
+    // The lead funds the worker, and does nothing when it is told.
+    let Rig { kernel, .. } = &rig(2, Some("lead"));
+    fail(kernel, 3);
+    assert!(suspended(kernel, "worker"));
+    let waiting = job(kernel, json!({ "name": "g" }));
+    kernel.resume_node("worker").unwrap();
+    assert_eq!(ended(kernel, &waiting), Some(RunStatus::Succeeded));
+    assert!(!suspended(kernel, "worker"));
+    assert_eq!(
+        controls(&kernel.log().unwrap()),
+        [("worker".to_owned(), NodeControl::Resume)]
+    );
+    // Its count of failures began again.
+    fail(kernel, 2);
+    assert!(!suspended(kernel, "worker"));
+}
+
+#[test]
+fn a_node_that_takes_a_paused_nodes_id_is_not_paused() {
+    let Rig { kernel, .. } = &rig(2, None);
+    kernel.pause_node("worker").unwrap();
+    assert_eq!(hold_of(kernel, "worker"), HostHold::Paused);
+    // The pause was of the node that is gone, not of its id.
+    mend(kernel);
+    assert_eq!(hold_of(kernel, "worker"), HostHold::Open);
+    let run = job(kernel, json!({ "name": "g" }));
+    assert_eq!(ended(kernel, &run), Some(RunStatus::Succeeded));
+    assert_eq!(done(kernel), [json!("g")]);
+}
+
+/// The record that cancelled a run: the messages it set aside.
+fn cancelled(log: &[RuntimeRecordV1], run: &RunId) -> Option<Vec<MessageId>> {
+    log.iter().find_map(|record| match record {
+        RuntimeRecordV1::RunCancelled {
+            run_id,
+            dead_lettered,
+            ..
+        } if run_id == run => Some(dead_lettered.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+fn cancelling_a_run_sets_its_mail_aside_frees_its_seats_cancels_its_timers_and_asks_its_calls_to_stop(
+) {
+    let Rig {
+        dir, kernel, desk, ..
+    } = &rig(2, None);
+    // One run. The feeder sends two jobs. The first has the worker's
+    // one seat, with a timer set and a call out. The second waits in
+    // the worker's queue.
+    let run = kernel
+        .send(
+            "feeder",
+            "feed",
+            json!({ "name": "j1", "ask": true, "nap_ms": 400, "then": { "name": "j2" } }),
+        )
+        .unwrap();
+    assert!(desk.wait_asked("j1"));
+    assert!(eventually(|| dispatches(&kernel.log().unwrap()) == 2));
+    // A job of another run waits behind them.
+    let other = job(kernel, json!({ "name": "o" }));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Running));
+
+    kernel.cancel_run(&run).unwrap();
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Cancelled));
+    // One record. The job that was waiting is set aside in it, by id.
+    let set_aside = cancelled(&kernel.log().unwrap(), &run).unwrap();
+    assert_eq!(set_aside.len(), 1);
+    let letters = kernel.dead_letters();
+    assert_eq!(letters.len(), 1);
+    assert_eq!(letters[0].message_id, set_aside[0]);
+    assert_eq!(letters[0].reason, "run cancelled by the host");
+
+    // Its seat is free at once, though its call is still out: the other
+    // run's job is done.
+    assert_eq!(ended(kernel, &other), Some(RunStatus::Succeeded));
+    assert_eq!(done(kernel), [json!("j1"), json!("o")]);
+    // The call was asked to stop.
+    assert!(eventually(|| desk.cancelled() == 1));
+    // Its timer went with it. Well past when it was due, it has not
+    // fired, and the call is all that is left of the run.
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(noted(kernel, "worker", "woke"), Vec::<Value>::new());
+    assert!(kernel.wait_until(Duration::ZERO, |model| model.pending_effects().len() == 1));
+
+    // The call comes back all the same. That is recorded, and its
+    // result is set aside: a cancelled run is sent nothing further.
+    desk.answer("j1");
+    assert!(eventually(|| kernel.dead_letters().len() == 2));
+    let result = kernel.dead_letters().remove(1);
+    assert_eq!(result.reason, "its run was cancelled by the host");
+    assert!(kernel.log().unwrap().iter().any(|record| matches!(
+        record,
+        RuntimeRecordV1::MessageDeadLettered { message_id, cause: DeadLetterCause::RunStopped, .. }
+            if *message_id == result.message_id
+    )));
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(noted(kernel, "worker", "answered"), Vec::<Value>::new());
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Cancelled));
+
+    // A run that has ended cannot be cancelled, however it ended, and
+    // nor can one the store does not know.
+    let records = kernel.log().unwrap().len();
+    assert!(matches!(
+        kernel.cancel_run(&run),
+        Err(ControlError::RunEnded {
+            status: RunStatus::Cancelled,
+            ..
+        })
+    ));
+    assert!(matches!(
+        kernel.cancel_run(&other),
+        Err(ControlError::RunEnded {
+            status: RunStatus::Succeeded,
+            ..
+        })
+    ));
+    assert!(matches!(
+        kernel.cancel_run(&RunId::new()),
+        Err(ControlError::UnknownRun(_))
+    ));
+    assert_eq!(kernel.log().unwrap().len(), records);
+    // The log reads back the same.
+    let model = read_model(dir.path()).unwrap();
+    assert_eq!(model.run_status(&run), Some(RunStatus::Cancelled));
+    assert!(model.is_cancelled(&run) && model.is_stopped(&run));
+    assert!(model.seats("worker").is_empty());
+    assert!(model.pending_effects().is_empty());
+}
+
+#[test]
+fn an_activation_in_progress_when_its_run_is_cancelled_commits_nothing() {
+    let Rig { kernel, gate, .. } = &rig(2, None);
+    let run = job(kernel, json!({ "name": "w", "wait": true }));
+    assert!(gate.wait_entered(1));
+    kernel.cancel_run(&run).unwrap();
+    // Its input is set aside by the record that cancels the run.
+    let set_aside = cancelled(&kernel.log().unwrap(), &run).unwrap();
+    assert_eq!(set_aside.len(), 1);
+    let records = kernel.log().unwrap().len();
+    // The handler finishes. Its work is discarded.
+    gate.open();
+    assert!(eventually(|| !kernel.is_running("worker")));
+    assert_eq!(done(kernel), Vec::<Value>::new());
+    assert_eq!(kernel.log().unwrap().len(), records);
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Cancelled));
+    // The node is free for other work.
+    let after = job(kernel, json!({ "name": "z" }));
+    assert_eq!(ended(kernel, &after), Some(RunStatus::Succeeded));
+    assert_eq!(kernel.fault(), None);
+}
+
+#[test]
+fn a_failed_attempt_of_a_cancelled_run_is_not_tried_again() {
+    let Rig { kernel, flaky, .. } = &rig(2, None);
+    // A call that may be tried five times. Its first attempt is out,
+    // held at the adapter's gate, and it will fail.
+    let run = kernel
+        .send(
+            "caller",
+            "call",
+            json!({ "name": "c", "fail": 9, "attempts": 5, "wait_ms": 10, "wait": true }),
+        )
+        .unwrap();
+    assert!(flaky.gate.wait_entered(1));
+    kernel.cancel_run(&run).unwrap();
+    flaky.gate.open();
+    // The attempt fails. Nothing waits for the run, so that settles the
+    // effect: it is not tried again.
+    assert!(eventually(|| completions(&kernel.log().unwrap()) == 1));
+    assert!(kernel.wait_idle(PATIENCE));
+    std::thread::sleep(Duration::from_millis(200));
+    let log = kernel.log().unwrap();
+    assert_eq!(dispatches(&log), 1);
+    assert!(!log
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::EffectAttemptFailed { .. })));
+    assert_eq!(flaky.calls("c"), 1);
+    assert_eq!(noted(kernel, "caller", "failed"), Vec::<Value>::new());
+}
+
+/// Put a mender in the worker's place, as the host.
+fn mend(kernel: &Kernel) {
+    kernel
+        .door()
+        .submit(Submission::new(crew_replacement(), "test", "a mender"))
+        .unwrap();
+}
+
+#[test]
+fn a_set_aside_message_is_sent_again_as_work_in_a_run_of_its_own() {
+    let Rig { dir, kernel, .. } = &rig(2, None);
+    // A job the worker fails is set aside. It is not the first message
+    // the log has, nor the last.
+    let before = job(kernel, json!({ "name": "g0" }));
+    assert_eq!(ended(kernel, &before), Some(RunStatus::Succeeded));
+    let failed = fail(kernel, 1).remove(0);
+    let letter = kernel.dead_letters().remove(0);
+    let after = job(kernel, json!({ "name": "g1" }));
+    assert_eq!(ended(kernel, &after), Some(RunStatus::Succeeded));
+    // The worker is replaced by one that does every job.
+    mend(kernel);
+
+    let again = kernel.resend(&letter.message_id).unwrap();
+    assert_eq!(ended(kernel, &again), Some(RunStatus::Succeeded));
+    assert_eq!(done(kernel), [json!("bad-0")]);
+    // One record, which carries the message and names the first. The
+    // message is the body of the first under a new id, in a new run.
+    let log = kernel.log().unwrap();
+    let (message, step_cap, original, original_run) = log
+        .iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::MessageResent {
+                message,
+                step_cap,
+                original,
+                original_run,
+            } => Some((
+                message.clone(),
+                *step_cap,
+                original.clone(),
+                original_run.clone(),
+            )),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!((&original, &original_run), (&letter.message_id, &failed));
+    assert_ne!(message.id, letter.message_id);
+    assert_eq!(message.run_id, again);
+    assert_ne!(again, failed);
+    assert_eq!(message.to, "worker");
+    assert_eq!(message.message_type, "job");
+    assert_eq!(message.payload, json!({ "name": "bad-0", "bad": true }));
+    assert_eq!(step_cap, DEFAULT_STEP_CAP);
+    // The run it was first part of stays as it ended, and the message
+    // stays set aside.
+    assert_eq!(kernel.run_status(&failed), Some(RunStatus::Failed));
+    assert_eq!(kernel.dead_letters(), vec![letter.clone()]);
+
+    // It can be sent again, as often as the host likes.
+    let third = kernel.resend(&letter.message_id).unwrap();
+    assert_eq!(ended(kernel, &third), Some(RunStatus::Succeeded));
+    let model = read_model(dir.path()).unwrap();
+    assert_eq!(model.resent(&letter.message_id), [again, third]);
+    assert_eq!(model.resent(&message.id), Vec::<RunId>::new());
+}
+
+#[test]
+fn sending_again_is_refused_and_nothing_is_written_where_the_message_could_not_be_delivered() {
+    let Rig { kernel, .. } = &rig(2, None);
+    let handled = job(kernel, json!({ "name": "g" }));
+    assert_eq!(ended(kernel, &handled), Some(RunStatus::Succeeded));
+    fail(kernel, 1);
+    let letter = kernel.dead_letters().remove(0);
+    let records = || kernel.log().unwrap().len();
+
+    // Only a set-aside message can be sent again.
+    let before = records();
+    let unknown = MessageId::new();
+    assert!(matches!(
+        kernel.resend(&unknown),
+        Err(ResendError::NotSetAside(id)) if id == unknown
+    ));
+    // Its node is full: paused, with its seat and its queue taken.
+    kernel.pause_node("worker").unwrap();
+    for name in ["a", "b", "c"] {
+        job(kernel, json!({ "name": name }));
+    }
+    let before_full = records();
+    assert!(matches!(
+        kernel.resend(&letter.message_id),
+        Err(ResendError::Full(node)) if node == "worker"
+    ));
+    assert_eq!(records(), before_full);
+    assert!(before_full > before);
+
+    // Its node no longer takes the type by the route it came by: a
+    // stranger has the id now, and takes no jobs from outside.
+    let stranger = crew_with(&Gate::default())
+        .node("worker", "Stranger")
+        .unwrap();
+    kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().remove_node("worker").add_node(stranger),
+            "test",
+            "a stranger in its place",
+        ))
+        .unwrap();
+    let before = records();
+    assert!(matches!(
+        kernel.resend(&letter.message_id),
+        Err(ResendError::NotAccepted { node, message_type })
+            if node == "worker" && message_type == "job"
+    ));
+    // Its node is gone.
+    kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().remove_node("worker"),
+            "test",
+            "nobody in its place",
+        ))
+        .unwrap();
+    assert!(matches!(
+        kernel.resend(&letter.message_id),
+        Err(ResendError::TargetGone(node)) if node == "worker"
+    ));
+    assert_eq!(records(), before + 1, "the removal, and nothing else");
+}
+
+#[test]
+fn an_answer_that_was_set_aside_is_sent_again_as_work_and_needs_a_seat() {
+    let Rig {
+        dir, kernel, desk, ..
+    } = &rig(2, None);
+    // A call is out when its run is cancelled. Its answer comes back
+    // and is set aside.
+    let run = job(kernel, json!({ "name": "j", "ask": true }));
+    assert!(desk.wait_asked("j"));
+    kernel.cancel_run(&run).unwrap();
+    desk.answer("j");
+    assert!(eventually(|| kernel.dead_letters().len() == 1));
+    let letter = kernel.dead_letters().remove(0);
+
+    // Sent again, it is what it was: an answer, from where answers
+    // come. The item it answered is gone, so now it is work of its own,
+    // and takes a seat like any.
+    let again = kernel.resend(&letter.message_id).unwrap();
+    assert_eq!(ended(kernel, &again), Some(RunStatus::Succeeded));
+    assert_eq!(
+        noted(kernel, "worker", "answered"),
+        [json!({ "name": "j" })]
+    );
+    let model = read_model(dir.path()).unwrap();
+    let sent = kernel
+        .log()
+        .unwrap()
+        .into_iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::MessageResent { message, .. } => Some(message),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(sent.from, EFFECT);
+    let passage = model.passage(&sent.id).unwrap();
+    assert!(passage.seated_at_ms.is_some() && passage.freed_at_ms.is_some());
+}
+
+#[test]
+fn word_that_a_send_was_dropped_with_its_target_cannot_be_sent_again() {
+    // The worker takes one job and has no room for another to wait.
+    let Rig { kernel, desk, .. } = &rig(0, None);
+    job(kernel, json!({ "name": "busy", "ask": true }));
+    assert!(desk.wait_asked("busy"));
+    let fed = kernel
+        .send("feeder", "feed", json!({ "name": "f" }))
+        .unwrap();
+    assert!(eventually(|| waiting_sends(kernel) == 1));
+    // The feeder is paused, the worker removed. The feeder is told its
+    // send was dropped, by word that is worked out from the change
+    // record and is in no record of its own. It does not handle it.
+    kernel.pause_node("feeder").unwrap();
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().remove_node("worker"),
+            "test",
+            "take the worker out",
+        ))
+        .unwrap();
+    assert_eq!(receipt.undelivered.len(), 1);
+    // The run is cancelled, which sets that word aside.
+    kernel.cancel_run(&fed).unwrap();
+    let word = cancelled(&kernel.log().unwrap(), &fed).unwrap().remove(0);
+    assert!(kernel
+        .dead_letters()
+        .iter()
+        .any(|letter| letter.message_id == word));
+
+    // It cannot be sent again: its body is nowhere in the log to read.
+    let records = kernel.log().unwrap().len();
+    match kernel.resend(&word) {
+        Err(ResendError::BodyUnreadable { message, detail }) => {
+            assert_eq!(message, word);
+            assert!(detail.contains("no record holds it"), "{detail}");
+        }
+        other => panic!("expected the body to be unreadable, got {other:?}"),
+    }
+    assert_eq!(kernel.log().unwrap().len(), records);
+}
+
+/// Make a branch of `parent` for these runs, open it, and replay.
+fn replay(parent: &Path, root: &Path, plan_for: &BranchPlan) -> (Kernel, Result<(), ReplayError>) {
+    Branch::create(parent, root, plan_for).unwrap();
+    let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
+    gate.open();
+    desk.answer_everyone();
+    let branch = Branch::open(
+        &KernelConfig::new(root),
+        parent,
+        components(&gate),
+        registry(&desk, &flaky),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    let replayed = branch.replay().map(|_| ());
+    (branch, replayed)
+}
+
+#[test]
+fn what_the_host_does_to_nodes_and_runs_is_not_replayed_and_the_check_counts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    let _answer = AnswerOnDrop(desk.clone());
+    // The recording: a job done, the worker paused, a job that waits,
+    // and the worker resumed.
+    let first = job(&parent, json!({ "name": "a" }));
+    assert_eq!(ended(&parent, &first), Some(RunStatus::Succeeded));
+    parent.pause_node("worker").unwrap();
+    let second = job(&parent, json!({ "name": "b" }));
+    parent.resume_node("worker").unwrap();
+    assert_eq!(ended(&parent, &second), Some(RunStatus::Succeeded));
+    // And a run that the host cancels while its call is out.
+    let third = job(&parent, json!({ "name": "c", "ask": true }));
+    assert!(desk.wait_asked("c"));
+    parent.cancel_run(&third).unwrap();
+    desk.answer("c");
+    assert!(eventually(|| parent.dead_letters().len() == 1));
+    assert!(parent.wait_idle(PATIENCE));
+    // The pause and the resume fell while the first two runs were
+    // going, and are counted for them. Neither is one of their records.
+    let recording = parent.recording(&[first.clone(), second.clone()]).unwrap();
+    assert_eq!(recording.host_controls(), 2);
+    assert!(!recording.records().iter().any(|record| matches!(
+        record,
+        RuntimeRecordV1::NodeControlled { .. } | RuntimeRecordV1::RunCancelled { .. }
+    )));
+    // A cancel of a chosen run is counted wherever it falls.
+    let with_cancel = parent.recording(std::slice::from_ref(&third)).unwrap();
+    assert_eq!(with_cancel.host_controls(), 1);
+    // Even where it is the last thing that happened to the run, with
+    // no record of the run after it: a message that a paused node never
+    // handled.
+    parent.pause_node("stranger").unwrap();
+    let fourth = parent
+        .send("stranger", "resume", json!({ "node": "nobody" }))
+        .unwrap();
+    parent.cancel_run(&fourth).unwrap();
+    let last_of_all = parent.recording(&[fourth]).unwrap();
+    assert_eq!(last_of_all.records().len(), 1, "its arrival, and no more");
+    assert_eq!(last_of_all.host_controls(), 1);
+    parent.shutdown();
+
+    // Replayed, the worker is never paused. These two runs come to the
+    // same records all the same, and the check says what was left out.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("paused"),
+        &BranchPlan::new("no change", [first, second]),
+    );
+    replayed.unwrap();
+    assert_eq!(controls(&branch.log().unwrap()), Vec::new());
+    let followed = branch.followed().unwrap();
+    assert!(followed.reproduced());
+    assert_eq!((followed.host_controls, followed.host_changes), (2, 0));
+    branch.shutdown();
+
+    // The cancelled run is not cancelled here, so its answer is
+    // handled, where the recording set it aside. The check shows the
+    // difference and says why there may be one.
+    let cancelled_root = dir.path().join("cancelled");
+    let (branch, replayed) = replay(
+        &parent_root,
+        &cancelled_root,
+        &BranchPlan::new("no change", [third.clone()]),
+    );
+    replayed.unwrap();
+    assert_eq!(branch.run_status(&third), Some(RunStatus::Succeeded));
+    assert_eq!(noted(&branch, "worker", "answered").len(), 1);
+    branch.shutdown();
+    let check = Branch::check_reproduction(&parent_root, &cancelled_root).unwrap();
+    assert!(!check.reproduced());
+    assert_eq!(check.host_controls, 1);
+    assert!(check.to_string().contains("cancelled a run, 1 time(s)"));
+}
+
+#[test]
+fn a_message_sent_again_is_replayed_as_it_was_sent_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    let _answer = AnswerOnDrop(desk.clone());
+    // An answer is set aside, and the host sends it again. Its run is
+    // the recording.
+    let run = job(&parent, json!({ "name": "j", "ask": true }));
+    assert!(desk.wait_asked("j"));
+    parent.cancel_run(&run).unwrap();
+    desk.answer("j");
+    assert!(eventually(|| parent.dead_letters().len() == 1));
+    let letter = parent.dead_letters().remove(0).message_id;
+    let again = parent.resend(&letter).unwrap();
+    assert_eq!(ended(&parent, &again), Some(RunStatus::Succeeded));
+    let sent = |log: Vec<RuntimeRecordV1>| {
+        log.into_iter()
+            .find_map(|record| match record {
+                RuntimeRecordV1::MessageResent {
+                    message, original, ..
+                } => Some((message, original)),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let recorded = sent(parent.log().unwrap());
+    parent.shutdown();
+
+    // Replayed, the same record is written: the same message, naming
+    // the same first. It is an answer, of a type the worker does not
+    // take from outside, and it is judged by the route it first came
+    // by, so it is handled here as it was there.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("branch"),
+        &BranchPlan::new("no change", [again.clone()]),
+    );
+    replayed.unwrap();
+    assert_eq!(sent(branch.log().unwrap()), recorded);
+    assert_eq!(recorded.1, letter);
+    assert_eq!(branch.run_status(&again), Some(RunStatus::Succeeded));
+    assert_eq!(noted(&branch, "worker", "answered").len(), 1);
+    let followed = branch.followed().unwrap();
+    assert!(followed.reproduced(), "{followed}");
+}
+
+#[test]
+fn a_branch_keeps_suspension_and_the_count_of_failures_and_drops_the_hosts_pauses_and_drains() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    // The worker is suspended by its own failures. The host pauses the
+    // feeder and drains the lead.
+    fail(&parent, 3);
+    parent.pause_node("feeder").unwrap();
+    parent.drain_node("lead").unwrap();
+    // A run after all that, to branch at.
+    let run = parent
+        .send("stranger", "resume", json!({ "node": "nobody" }))
+        .unwrap();
+    assert_eq!(ended(&parent, &run), Some(RunStatus::Succeeded));
+    parent.shutdown();
+    let before = read_model(&parent_root).unwrap();
+    assert_eq!(before.host_hold("feeder"), HostHold::Paused);
+    assert_eq!(before.host_hold("lead"), HostHold::Draining);
+
+    Branch::create(
+        &parent_root,
+        &branch_root,
+        &BranchPlan::new("no change", [run]),
+    )
+    .unwrap();
+    // The suspension came of the runs, and is kept, with the count.
+    let model = read_model(&branch_root).unwrap();
+    assert_eq!(model.suspension("worker").unwrap().failures, 3);
+    assert_eq!(model.failures_in_a_row("worker"), 3);
+    assert!(!model.works("worker"));
+    // What the host did to nodes is the host's, and is not carried over.
+    assert_eq!(model.host_hold("feeder"), HostHold::Open);
+    assert_eq!(model.host_hold("lead"), HostHold::Open);
+    assert!(model.works("feeder"));
+}
+
+#[test]
+fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_working_here() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    // The recording: three failures suspend the worker, the host
+    // resumes it, and it does a job.
+    let mut runs = fail(&parent, 3);
+    parent.resume_node("worker").unwrap();
+    let good = job(&parent, json!({ "name": "g" }));
+    assert_eq!(ended(&parent, &good), Some(RunStatus::Succeeded));
+    runs.push(good.clone());
+    parent.shutdown();
+
+    // Replayed, the same failures suspend it, and nobody resumes it:
+    // what the host did is not replayed. The recording handles the job
+    // next. Here the job is in the hand of a node that is not working,
+    // and no record would ever show that. Following ends there, at
+    // once, and not when the replay has waited as long as it may.
+    let branch_root = dir.path().join("branch");
+    Branch::create(
+        &parent_root,
+        &branch_root,
+        &BranchPlan::new("no change", runs).with_wait(Duration::from_secs(3)),
+    )
+    .unwrap();
+    let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        components(&gate),
+        registry(&desk, &flaky),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    std::thread::scope(|scope| {
+        let began = std::time::Instant::now();
+        let replaying = scope.spawn(|| branch.replay());
+        assert!(eventually(|| branch
+            .followed()
+            .unwrap()
+            .difference
+            .is_some()));
+        assert!(
+            began.elapsed() < Duration::from_millis(1_500),
+            "following ended after {:?}",
+            began.elapsed()
+        );
+        let followed = branch.followed().unwrap();
+        let difference = followed.difference.clone().unwrap();
+        assert!(matches!(
+            &difference.expected,
+            Some(RuntimeRecordV1::ActivationCommitted(commit)) if commit.run_id == good
+        ));
+        assert_eq!(difference.found, None);
+        // Three failures and the job's arrival were matched.
+        assert_eq!(followed.followed, 7);
+        assert_eq!(followed.host_controls, 1);
+        assert!(suspended(&branch, "worker"));
+        // The job is never done, so in the end the replay gives up on
+        // its run.
+        assert!(matches!(
+            replaying.join().unwrap(),
+            Err(ReplayError::TimedOut { waiting_on, .. }) if waiting_on == [good.clone()]
+        ));
+    });
+    assert_eq!(branch.run_status(&good), Some(RunStatus::Running));
+}
+
+type Leaked = Arc<Mutex<Option<Arc<Kernel>>>>;
+
+#[test]
+fn the_hosts_controls_refuse_to_be_used_from_inside_a_handler() {
+    let leaked: Leaked = Arc::default();
+    let reachable = Arc::clone(&leaked);
+    let components = Components::new().with(
+        "Meddler",
+        Contract::new().accepts_external(["go"]),
+        move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            let kernel = reachable
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("the kernel was leaked");
+            let refused = [
+                matches!(
+                    kernel.pause_node("meddler"),
+                    Err(ControlError::CalledFromHandler)
+                ),
+                matches!(
+                    kernel.drain_node("meddler"),
+                    Err(ControlError::CalledFromHandler)
+                ),
+                matches!(
+                    kernel.resume_node("meddler"),
+                    Err(ControlError::CalledFromHandler)
+                ),
+                matches!(
+                    kernel.cancel_run(&message.run_id),
+                    Err(ControlError::CalledFromHandler)
+                ),
+                matches!(
+                    kernel.resend(&message.id),
+                    Err(ResendError::CalledFromHandler)
+                ),
+            ];
+            ctx.set_state("refused", json!(refused));
+            Ok(())
+        },
+    );
+    let structure = Structure::new().with_node(components.node("meddler", "Meddler").unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Arc::new(
+        Kernel::create(
+            &KernelConfig::new(dir.path()),
+            components,
+            EffectAdapterRegistry::default(),
+            structure,
+        )
+        .unwrap(),
+    );
+    *leaked.lock().unwrap() = Some(Arc::clone(&kernel));
+    let run = kernel.send("meddler", "go", json!({})).unwrap();
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    assert_eq!(
+        kernel.state("meddler", "refused"),
+        Some(json!([true, true, true, true, true]))
+    );
+    // Nothing was written for any of it.
+    assert!(!kernel.log().unwrap().iter().any(|record| matches!(
+        record,
+        RuntimeRecordV1::NodeControlled { .. }
+            | RuntimeRecordV1::RunCancelled { .. }
+            | RuntimeRecordV1::MessageResent { .. }
+    )));
+    // In the host's hands, on the host's thread, the same calls work.
+    kernel.pause_node("meddler").unwrap();
+    kernel.resume_node("meddler").unwrap();
+    leaked.lock().unwrap().take();
+}

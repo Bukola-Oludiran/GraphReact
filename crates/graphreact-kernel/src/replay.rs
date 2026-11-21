@@ -140,7 +140,8 @@ pub(crate) fn run_of(
         RuntimeRecordV1::RunStarted { message, .. }
         | RuntimeRecordV1::QueueFullNoticed { message, .. }
         | RuntimeRecordV1::ScheduleFired { message, .. }
-        | RuntimeRecordV1::SuspensionNoticed { message, .. } => Some(message.run_id.clone()),
+        | RuntimeRecordV1::SuspensionNoticed { message, .. }
+        | RuntimeRecordV1::MessageResent { message, .. } => Some(message.run_id.clone()),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.run_id.clone()),
         RuntimeRecordV1::EffectDispatched { effect_id, .. }
         | RuntimeRecordV1::EffectCompleted { effect_id, .. }
@@ -151,6 +152,11 @@ pub(crate) fn run_of(
         | RuntimeRecordV1::SendGivenUp { run_id, .. }
         | RuntimeRecordV1::HoldExpired { run_id, .. }
         | RuntimeRecordV1::EffectReturnedLate { run_id, .. } => Some(run_id.clone()),
+        // What the host did to a node or a run is the host's, and belongs
+        // to no run, even where it is about one: a replay does not
+        // repeat it. So a `NodeControlled` and a `RunCancelled` fall to
+        // the last arm.
+        //
         // A change a node asked for belongs to the run that asked. One the
         // host made belongs to no run.
         RuntimeRecordV1::StructureChanged(change) => {
@@ -171,7 +177,12 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
     match &mut record {
         RuntimeRecordV1::RunStarted { message, .. }
         | RuntimeRecordV1::ScheduleFired { message, .. }
-        | RuntimeRecordV1::SuspensionNoticed { message, .. } => unstamp(message),
+        | RuntimeRecordV1::SuspensionNoticed { message, .. }
+        | RuntimeRecordV1::MessageResent { message, .. } => unstamp(message),
+        RuntimeRecordV1::NodeControlled { at_ms, .. } => *at_ms = 0,
+        RuntimeRecordV1::RunCancelled {
+            cancelled_at_ms, ..
+        } => *cancelled_at_ms = 0,
         RuntimeRecordV1::ActivationCommitted(commit) => {
             commit.emitted_messages.iter_mut().for_each(unstamp);
             for score in &mut commit.scores {
@@ -304,10 +315,34 @@ pub struct Outside {
     /// For word to a funder that a node was suspended, the node.
     /// `None` for anything else.
     pub suspended: Option<String>,
+    /// For a set-aside message that the host sent again, which message
+    /// it was. `None` for anything else.
+    pub resent: Option<Resent>,
     /// The chosen runs that had already ended when this message arrived in
     /// the recording. On a replay it is not sent until they have ended
     /// there too.
     pub after: Vec<RunId>,
+}
+
+/// A set-aside message that was sent again, as a recording has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resent {
+    /// The message that was set aside.
+    pub original: MessageId,
+    /// The run it was first part of.
+    pub original_run: RunId,
+}
+
+/// What began a run in a recording.
+enum Began {
+    /// A message the host sent.
+    Sent,
+    /// Notice that this node's queue had stayed full.
+    FullQueue(String),
+    Fired(Fired),
+    /// Word to a funder that this node was suspended.
+    Suspended(String),
+    Resent(Resent),
 }
 
 /// The firing of a schedule, as a recording has it.
@@ -340,6 +375,7 @@ pub struct Recording {
     normalised: Vec<RuntimeRecordV1>,
     outside: Vec<Outside>,
     host_changes: usize,
+    host_controls: usize,
     /// The results a replay may reuse, by what identifies the call,
     /// which of the calls so identified it was, and which attempt at it,
     /// counted from one.
@@ -366,6 +402,13 @@ impl Recording {
         // many of those came before the last record of a chosen run.
         let mut host_changes_seen = 0;
         let mut host_changes = 0;
+        // What else the host did after the first chosen run began: nodes
+        // paused, drained and resumed, and runs cancelled. Counted the
+        // same way. A cancel of a chosen run counts wherever it falls:
+        // nothing of that run may follow it.
+        let mut host_controls_seen = 0;
+        let mut host_controls = 0;
+        let mut chosen_cancelled = 0;
         // The chosen runs' calls: which call each effect was, and the
         // result of each that a replay may reuse.
         let mut counts: HashMap<[u8; 32], u64> = HashMap::new();
@@ -388,14 +431,14 @@ impl Recording {
                 // either again as it was recorded.
                 let began = match record {
                     RuntimeRecordV1::RunStarted { message, step_cap } => {
-                        Some((message, *step_cap, None, None, None))
+                        Some((message, *step_cap, Began::Sent))
                     }
                     RuntimeRecordV1::QueueFullNoticed {
                         message,
                         step_cap,
                         queue,
                         ..
-                    } => Some((message, *step_cap, Some(queue.clone()), None, None)),
+                    } => Some((message, *step_cap, Began::FullQueue(queue.clone()))),
                     // And so does word to a funder that a node was
                     // suspended. On a replay the clock raises none
                     // while the recording is followed.
@@ -403,7 +446,7 @@ impl Recording {
                         message,
                         step_cap,
                         node,
-                    } => Some((message, *step_cap, None, None, Some(node.clone()))),
+                    } => Some((message, *step_cap, Began::Suspended(node.clone()))),
                     // So does a schedule that came due. On a replay no
                     // schedule fires by the clock, and a recorded firing
                     // is sent again as it was.
@@ -416,17 +459,31 @@ impl Recording {
                     } => Some((
                         message,
                         *step_cap,
-                        None,
-                        Some(Fired {
+                        Began::Fired(Fired {
                             schedule: schedule.clone(),
                             slot: *slot,
                             covers: *covers,
                         }),
-                        None,
+                    )),
+                    // And so does a set-aside message that the host sent
+                    // again. Its record carries the message, so a replay
+                    // sends it again as it was.
+                    RuntimeRecordV1::MessageResent {
+                        message,
+                        step_cap,
+                        original,
+                        original_run,
+                    } => Some((
+                        message,
+                        *step_cap,
+                        Began::Resent(Resent {
+                            original: original.clone(),
+                            original_run: original_run.clone(),
+                        }),
                     )),
                     _ => None,
                 };
-                if let Some((message, step_cap, full_queue, fired, suspended)) = began {
+                if let Some((message, step_cap, how)) = began {
                     position.get_or_insert(index as u64);
                     let after = outside
                         .iter()
@@ -438,14 +495,23 @@ impl Recording {
                         })
                         .cloned()
                         .collect();
-                    outside.push(Outside {
+                    let mut sent = Outside {
                         message: message.clone(),
                         step_cap,
-                        full_queue,
-                        fired,
-                        suspended,
+                        full_queue: None,
+                        fired: None,
+                        suspended: None,
+                        resent: None,
                         after,
-                    });
+                    };
+                    match how {
+                        Began::Sent => {}
+                        Began::FullQueue(queue) => sent.full_queue = Some(queue),
+                        Began::Fired(fired) => sent.fired = Some(fired),
+                        Began::Suspended(node) => sent.suspended = Some(node),
+                        Began::Resent(resent) => sent.resent = Some(resent),
+                    }
+                    outside.push(sent);
                 }
                 match record {
                     RuntimeRecordV1::ActivationCommitted(commit) => {
@@ -530,10 +596,19 @@ impl Recording {
                 }
                 records.push(record.clone());
                 host_changes = host_changes_seen;
-            } else if position.is_some()
-                && matches!(record, RuntimeRecordV1::StructureChanged(change) if change.cause.is_none())
-            {
-                host_changes_seen += 1;
+                host_controls = host_controls_seen;
+            } else if position.is_some() {
+                match record {
+                    RuntimeRecordV1::StructureChanged(change) if change.cause.is_none() => {
+                        host_changes_seen += 1;
+                    }
+                    RuntimeRecordV1::RunCancelled { run_id, .. } if chosen.contains(run_id) => {
+                        chosen_cancelled += 1;
+                    }
+                    RuntimeRecordV1::NodeControlled { .. }
+                    | RuntimeRecordV1::RunCancelled { .. } => host_controls_seen += 1,
+                    _ => {}
+                }
             }
             model.apply(record)?;
         }
@@ -554,6 +629,7 @@ impl Recording {
             records,
             outside,
             host_changes,
+            host_controls: host_controls + chosen_cancelled,
             results,
         })
     }
@@ -602,6 +678,15 @@ impl Recording {
         self.host_changes
     }
 
+    /// How many times the host paused, drained or resumed a node, or
+    /// cancelled a run, while the chosen runs were going. A replay does
+    /// not repeat these either, so a recording with any may not be
+    /// reproduced. A cancel of a chosen run is always counted.
+    #[must_use]
+    pub fn host_controls(&self) -> usize {
+        self.host_controls
+    }
+
     /// Compare a replay's log with this recording, record by record,
     /// without running anything.
     ///
@@ -629,6 +714,7 @@ impl Recording {
             followed: 0,
             difference: None,
             host_changes: self.host_changes,
+            host_controls: self.host_controls,
         };
         for index in 0..self.records.len().max(replayed.len()) {
             let expected = self.normalised.get(index);
@@ -672,6 +758,10 @@ pub struct FollowReport {
     /// does not repeat them; if this is not nought, that is why the
     /// replay differs.
     pub host_changes: usize,
+    /// Times the host paused, drained or resumed a node, or cancelled a
+    /// run, during the recording. A replay does not repeat these
+    /// either.
+    pub host_controls: usize,
 }
 
 impl FollowReport {
@@ -698,6 +788,13 @@ impl std::fmt::Display for FollowReport {
                 f,
                 "; the host changed the structure {} time(s) during the recording, which a replay does not repeat",
                 self.host_changes
+            )?;
+        }
+        if self.host_controls > 0 {
+            write!(
+                f,
+                "; the host paused, drained or resumed a node, or cancelled a run, {} time(s) during the recording, which a replay does not repeat",
+                self.host_controls
             )?;
         }
         Ok(())
@@ -928,6 +1025,7 @@ impl ReplayState {
                 | RuntimeRecordV1::QueueFullNoticed { message, .. }
                 | RuntimeRecordV1::ScheduleFired { message, .. }
                 | RuntimeRecordV1::SuspensionNoticed { message, .. }
+                | RuntimeRecordV1::MessageResent { message, .. }
             ) if message.run_id == *run
         )
     }
@@ -1041,6 +1139,7 @@ impl ReplayState {
             followed: self.cursor,
             difference: self.difference.clone(),
             host_changes: self.recording.host_changes,
+            host_controls: self.recording.host_controls,
         }
     }
 }

@@ -43,19 +43,19 @@ pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 #[doc(hidden)]
 pub use kernel::skew_clock_for_tests;
 pub use kernel::{
-    read_model, ClockAtOnce, Component, Components, Kernel, KernelConfig, KernelError, SendError,
-    CLOCK, DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP,
-    DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS,
+    read_model, ClockAtOnce, Component, Components, ControlError, Kernel, KernelConfig,
+    KernelError, ResendError, SendError, CLOCK, DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE,
+    DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS,
 };
 pub use model::{
-    is_timer, DeadLetter, FullSince, HoldTerms, Interruption, ItemRef, Model, ModelError,
+    is_timer, DeadLetter, FullSince, HoldTerms, HostHold, Interruption, ItemRef, Model, ModelError,
     NodeMeter, Passage, PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps,
     ScheduleState, Seat, Suspension, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch,
     GENESIS_VERSION,
 };
 pub use replay::{
     normalised, Difference, Fired, FollowReport, Outside, Recording, RecordingError, ReplayError,
-    ReplayOptions, ReplayReport, DEFAULT_REPLAY_WAIT, REPLAY_WAIT_MARGIN,
+    ReplayOptions, ReplayReport, Resent, DEFAULT_REPLAY_WAIT, REPLAY_WAIT_MARGIN,
 };
 pub use structure::{
     Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, ScheduleSpec, Structure,

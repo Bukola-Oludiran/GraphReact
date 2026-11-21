@@ -12,8 +12,8 @@ mod flow;
 pub(crate) use flow::told_of;
 use flow::{Flow, Removed, Sender, TimedOut};
 pub use flow::{
-    FullSince, HoldTerms, ItemRef, Passage, Place, ScheduleState, Seat, Suspension, Undelivered,
-    UndeliveredWhy, WaitingSend, Watch,
+    FullSince, HoldTerms, HostHold, ItemRef, Passage, Place, ScheduleState, Seat, Suspension,
+    Undelivered, UndeliveredWhy, WaitingSend, Watch,
 };
 
 use graphreact_persistence::{
@@ -306,7 +306,12 @@ fn stamp_of(record: &RuntimeRecordV1) -> Option<u64> {
         | RuntimeRecordV1::QueueFullNoticed { message, .. }
         | RuntimeRecordV1::ScheduleFired { message, .. }
         | RuntimeRecordV1::SuspensionNoticed { message, .. }
+        | RuntimeRecordV1::MessageResent { message, .. }
         | RuntimeRecordV1::MessageEnqueued(message) => Some(message.created_at_ms),
+        RuntimeRecordV1::NodeControlled { at_ms, .. } => Some(*at_ms),
+        RuntimeRecordV1::RunCancelled {
+            cancelled_at_ms, ..
+        } => Some(*cancelled_at_ms),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.flow.committed_at_ms),
         RuntimeRecordV1::EffectDispatched {
             dispatched_at_ms, ..
@@ -800,10 +805,28 @@ impl Model {
             .is_some_and(|state| state.steps >= state.cap)
     }
 
-    /// Whether a run was stopped at its cap.
+    /// Whether a run was stopped: at its cap, or cancelled by the host.
+    /// Either way it commits nothing further.
     #[must_use]
     pub fn is_stopped(&self, run: &RunId) -> bool {
-        self.ended_runs.get(run) == Some(&RunStatus::StoppedAtCap)
+        matches!(
+            self.ended_runs.get(run),
+            Some(RunStatus::StoppedAtCap | RunStatus::Cancelled)
+        )
+    }
+
+    /// Whether the host cancelled a run.
+    #[must_use]
+    pub fn is_cancelled(&self, run: &RunId) -> bool {
+        self.ended_runs.get(run) == Some(&RunStatus::Cancelled)
+    }
+
+    /// The dead letter for a message, if it was set aside.
+    #[must_use]
+    pub fn set_aside(&self, message: &MessageId) -> Option<&DeadLetter> {
+        self.dead_letters
+            .iter()
+            .find(|letter| letter.message_id == *message)
     }
 
     /// Every message of a run that is somewhere, in hand, queued or
@@ -864,17 +887,23 @@ impl Model {
         }
     }
 
-    /// A run has reached its cap. Its waiting mail is dead-lettered, by
-    /// id; effects it had not yet dispatched never run; and the run ends.
+    /// A run has reached its cap, or the host has cancelled it. Its
+    /// waiting mail is dead-lettered, by id; effects it had not yet
+    /// dispatched never run; and the run ends, as `ended` says.
     fn stop_run(
         &mut self,
         run: &RunId,
+        ended: RunStatus,
         cap: u64,
         steps: u64,
         dead_lettered: &[MessageId],
         applied: &mut Applied,
     ) -> Result<(), ModelError> {
-        let reason = format!("run stopped at its cap of {cap} steps");
+        let reason = if ended == RunStatus::Cancelled {
+            "run cancelled by the host".to_owned()
+        } else {
+            format!("run stopped at its cap of {cap} steps")
+        };
         for id in dead_lettered {
             let removed = self.remove_message(id)?;
             self.dead_letters.push(DeadLetter {
@@ -906,7 +935,7 @@ impl Model {
         self.clear_seats_of_run(run, applied);
         self.runs.remove(run);
         self.close_run_span(run);
-        self.ended_runs.insert(run.clone(), RunStatus::StoppedAtCap);
+        self.ended_runs.insert(run.clone(), ended);
         self.ended_steps
             .insert(run.clone(), RunSteps { steps, cap });
         Ok(())
@@ -1062,7 +1091,49 @@ impl Model {
                 steps,
                 dead_lettered,
                 ..
-            } => self.stop_run(run_id, *cap, *steps, dead_lettered, &mut applied)?,
+            } => self.stop_run(
+                run_id,
+                RunStatus::StoppedAtCap,
+                *cap,
+                *steps,
+                dead_lettered,
+                &mut applied,
+            )?,
+            // A run the host cancelled ends as one stopped at its cap
+            // does, with another status.
+            RuntimeRecordV1::RunCancelled {
+                run_id,
+                steps,
+                cap,
+                dead_lettered,
+                ..
+            } => self.stop_run(
+                run_id,
+                RunStatus::Cancelled,
+                *cap,
+                *steps,
+                dead_lettered,
+                &mut applied,
+            )?,
+            RuntimeRecordV1::NodeControlled {
+                node_id, control, ..
+            } => self.control_node(node_id, *control, &mut applied),
+            // A set-aside message sent again starts a run, as a message
+            // from outside does. It is work, whatever it first was.
+            RuntimeRecordV1::MessageResent {
+                message,
+                step_cap,
+                original,
+                ..
+            } => {
+                self.run_mut(&message.run_id).cap = *step_cap;
+                self.arrive(message, None, &mut applied);
+                self.flow
+                    .resent
+                    .entry(original.clone())
+                    .or_default()
+                    .push(message.run_id.clone());
+            }
             RuntimeRecordV1::ActivationCommitted(commit) => {
                 let removed = self.remove_message(&commit.input_message_id)?;
                 if removed.place != Place::Ready {
@@ -1723,6 +1794,11 @@ impl Model {
         self.flow.full_since.clear();
         self.flow.noticed.clear();
         self.flow.timed_out.clear();
+        // What the host did to nodes in the parent is not carried over:
+        // a pause or a drain is the host's, and the host is not replayed.
+        // A suspension came of the runs, and is kept, with every node's
+        // count of failures.
+        self.flow.host_holds.clear();
         self.origins.push(origin.clone());
         self.host_changed_since_origin = false;
         // Calls are matched against the recording of the nearest parent,

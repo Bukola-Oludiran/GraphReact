@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use graphreact_persistence::{
-    ChangeRequestId, DurableMessage, EffectId, MessageId, RunId, SEND_UNDELIVERED,
+    ChangeRequestId, DurableMessage, EffectId, MessageId, NodeControl, RunId, SEND_UNDELIVERED,
 };
 
 use super::{Applied, Model, ModelError};
@@ -211,6 +211,20 @@ pub struct ScheduleState {
     pub last_slot: u64,
 }
 
+/// What the host has done to a node that is not a structural change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HostHold {
+    /// Nothing. The node takes mail and handles it.
+    #[default]
+    Open,
+    /// Paused: it handles nothing, and still takes mail into its queue
+    /// until that is full.
+    Paused,
+    /// Draining: it handles what it has in hand and in its queue, and
+    /// takes in nothing new, as if it were full.
+    Draining,
+}
+
 /// A node that takes no work because its handler failed too many times
 /// in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,6 +299,11 @@ pub(super) struct Flow {
     /// Each word to a funder that is not yet handled, with the
     /// suspended node it is about.
     pub suspension_notices: HashMap<MessageId, String>,
+    /// The nodes the host has paused or is draining.
+    pub host_holds: BTreeMap<String, HostHold>,
+    /// For each set-aside message that was sent again, the runs that
+    /// started.
+    pub resent: HashMap<MessageId, Vec<RunId>>,
     /// The stamp of the latest record applied.
     pub now_ms: u64,
     /// Time the store has spent with no process running on it, as far
@@ -347,6 +366,11 @@ impl Model {
     /// in: a free seat, if nothing is queued ahead, and what is left of
     /// the queue.
     fn room_behind_waiting(&self, node: &str) -> usize {
+        // A node that is being drained takes in nothing new, as if it
+        // were full, however much room it has.
+        if self.host_hold(node) == HostHold::Draining {
+            return 0;
+        }
         let queued = self.queued(node);
         let free_seats = if queued == 0 {
             self.capacity(node).saturating_sub(self.seated(node))
@@ -521,10 +545,53 @@ impl Model {
         &self.flow.suspended
     }
 
-    /// Whether a node handles what it has: it is not suspended.
+    /// Whether a node handles what it has: it is neither suspended nor
+    /// paused by the host. A node that is being drained works.
     #[must_use]
     pub fn works(&self, node: &str) -> bool {
-        !self.flow.suspended.contains_key(node)
+        !self.flow.suspended.contains_key(node) && self.host_hold(node) != HostHold::Paused
+    }
+
+    /// What the host has done to a node: paused it, set it draining, or
+    /// neither.
+    #[must_use]
+    pub fn host_hold(&self, node: &str) -> HostHold {
+        self.flow.host_holds.get(node).copied().unwrap_or_default()
+    }
+
+    /// The runs started by sending a set-aside message again, oldest
+    /// first. Empty if it never was.
+    #[must_use]
+    pub fn resent(&self, original: &MessageId) -> &[RunId] {
+        self.flow.resent.get(original).map_or(&[], Vec::as_slice)
+    }
+
+    /// The host paused, drained or resumed a node.
+    pub(super) fn control_node(&mut self, node: &str, control: NodeControl, applied: &mut Applied) {
+        match control {
+            NodeControl::Pause => {
+                let before = self
+                    .flow
+                    .host_holds
+                    .insert(node.to_owned(), HostHold::Paused);
+                // A paused node takes mail, which a draining one did not.
+                if before == Some(HostHold::Draining) {
+                    self.refill_and_settle(node, applied);
+                }
+            }
+            NodeControl::Drain => {
+                self.flow
+                    .host_holds
+                    .insert(node.to_owned(), HostHold::Draining);
+            }
+            // The host's resume ends whatever stopped the node: its own
+            // pause or drain, and a suspension.
+            NodeControl::Resume => {
+                self.flow.host_holds.remove(node);
+                self.refill_and_settle(node, applied);
+                self.resume_node(node, applied);
+            }
+        }
     }
 
     /// A suspended node works again, and its count of failures starts
@@ -1014,6 +1081,7 @@ impl Model {
         // A node that replaces it under the same id starts clean.
         self.flow.failures.remove(node);
         self.flow.suspended.remove(node);
+        self.flow.host_holds.remove(node);
         released
     }
 

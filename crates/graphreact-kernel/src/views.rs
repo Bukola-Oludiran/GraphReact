@@ -12,7 +12,7 @@ use std::path::Path;
 use graphreact_persistence::{MessageId, RunId};
 
 use crate::kernel::{read_model, KernelError};
-use crate::model::Model;
+use crate::model::{HostHold, Model};
 
 /// How one node stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,10 @@ pub struct NodeFlow {
     pub average_send_wait_ms: Option<u64>,
     /// The longest such wait.
     pub longest_send_wait_ms: Option<u64>,
+    /// Whether the host has paused it: it handles nothing.
+    pub paused: bool,
+    /// Whether the host is draining it: it takes in nothing new.
+    pub draining: bool,
     /// How many times in a row its handler has failed.
     pub failures_in_a_row: u32,
     /// Why it takes no work, if it is suspended.
@@ -135,6 +139,8 @@ impl FlowView {
                         sent: 0,
                         average_send_wait_ms: None,
                         longest_send_wait_ms: None,
+                        paused: model.host_hold(id) == HostHold::Paused,
+                        draining: model.host_hold(id) == HostHold::Draining,
                         failures_in_a_row: model.failures_in_a_row(id),
                         suspended: model.suspension(id).map(|suspension| Suspended {
                             since_ms: suspension.since_ms,

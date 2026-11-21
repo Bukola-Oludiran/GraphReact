@@ -1010,10 +1010,17 @@ pub const FLAKY_TOKENS: u64 = 7;
 /// An adapter that fails the first calls it gets under a name, as many
 /// as the call's input says, and then succeeds. Every call counts seven
 /// tokens, whether it fails or not.
-#[derive(Debug)]
 pub struct Flaky {
     policy: ReplayPolicy,
     calls: Mutex<std::collections::BTreeMap<String, usize>>,
+    /// Where a call whose input says to wait does so before it answers.
+    pub gate: Gate,
+}
+
+impl std::fmt::Debug for Flaky {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Flaky")
+    }
 }
 
 impl Default for Flaky {
@@ -1021,6 +1028,7 @@ impl Default for Flaky {
         Self {
             policy: ReplayPolicy::Idempotent,
             calls: Mutex::default(),
+            gate: Gate::default(),
         }
     }
 }
@@ -1030,7 +1038,7 @@ impl Flaky {
     pub fn not_safe_to_repeat() -> Self {
         Self {
             policy: ReplayPolicy::NonReplayable,
-            calls: Mutex::default(),
+            ..Self::default()
         }
     }
 
@@ -1063,6 +1071,9 @@ impl DurableEffectAdapter for Flaky {
                 *count += 1;
                 *count
             };
+            if input["wait"] == true {
+                tokio::task::block_in_place(|| self.gate.pass());
+            }
             let report = if call as u64 <= input["fail"].as_u64().unwrap_or(0) {
                 EffectReport::err(graphreact_persistence::EffectAdapterError::Operation {
                     operation: operation.to_owned(),
@@ -1115,7 +1126,12 @@ impl DurableEffectAdapter for Numbered {
 /// many times it may be tried, how long between tries, and how long each
 /// try may take. It notes each answer it is given and each failure.
 pub fn callers() -> Components {
-    Components::new().with(
+    with_caller(Components::new())
+}
+
+/// These components, and a caller: see [`callers`].
+pub fn with_caller(components: Components) -> Components {
+    components.with(
         "Caller",
         Contract::new()
             .accepts_external(["call"])
@@ -1137,7 +1153,11 @@ pub fn callers() -> Components {
                             key: "call".into(),
                             adapter: said["adapter"].as_str().unwrap_or("flaky").to_owned(),
                             operation: "call".into(),
-                            input: json!({ "name": said["name"], "fail": said["fail"] }),
+                            input: json!({
+                                "name": said["name"],
+                                "fail": said["fail"],
+                                "wait": said["wait"],
+                            }),
                             result_type: "done".into(),
                             error_type: "failed".into(),
                         },
@@ -1150,4 +1170,219 @@ pub fn callers() -> Components {
             Ok(())
         },
     )
+}
+
+// ---------------------------------------------------------------------
+// The crew: a worker that can fail, a lead that funds it, a feeder that
+// sends it jobs, and a stranger. Used to stage suspension and what the
+// host can do to a node and a run.
+// ---------------------------------------------------------------------
+
+/// A worker that does the jobs it is given, and fails on a bad one. A
+/// mender does every job. A lead funds the worker and is told when it is
+/// suspended; what it does then is its policy. A feeder sends jobs on to
+/// the worker. A stranger funds nothing and takes no word of suspension.
+pub fn crew() -> Components {
+    let open = Gate::default();
+    open.open();
+    crew_with(&open)
+}
+
+/// The crew, with a gate at which the worker waits before a job that
+/// says to.
+pub fn crew_with(gate: &Gate) -> Components {
+    let worker = |fails: bool| {
+        let gate = gate.clone();
+        move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            if message.message_type != "job" {
+                // An answer, a failure to answer, or a timer.
+                note(ctx, &message.message_type, message.payload.clone());
+                return Ok(());
+            }
+            let said = &message.payload;
+            if said["wait"] == true {
+                gate.pass();
+            }
+            if fails && said["bad"] == true {
+                return Err(String::from("this job cannot be done").into());
+            }
+            // A job may have the worker set a timer, and ask the desk.
+            if let Some(ms) = said["nap_ms"].as_u64() {
+                ctx.timer_after("nap", Duration::from_millis(ms), "woke")?;
+            }
+            if said["ask"] == true {
+                ctx.effect(EffectRequest {
+                    key: "ask".into(),
+                    adapter: "desk".into(),
+                    operation: "ask".into(),
+                    input: json!({ "name": said["name"] }),
+                    result_type: "answered".into(),
+                    error_type: "unanswered".into(),
+                })?;
+            }
+            note(ctx, "done", said["name"].clone());
+            Ok(())
+        }
+    };
+    let asks = |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<bool, HandlerError> {
+        match message.message_type.as_str() {
+            "resume" => {
+                let node = message.payload["node"].as_str().unwrap_or_default();
+                ctx.resume_node(node);
+                if message.payload["twice"] == true {
+                    ctx.resume_node(node);
+                }
+                Ok(true)
+            }
+            // Keeps a seat taken until the desk answers.
+            "busy" => {
+                ctx.effect(EffectRequest {
+                    key: "busy".into(),
+                    adapter: "desk".into(),
+                    operation: "busy".into(),
+                    input: json!({ "name": message.payload["name"] }),
+                    result_type: "answered".into(),
+                    error_type: "unanswered".into(),
+                })?;
+                Ok(true)
+            }
+            "answered" | "unanswered" => Ok(true),
+            _ => Ok(false),
+        }
+    };
+    Components::new()
+        .with(
+            "Worker",
+            Contract::new().accepts_external(["job"]).accepts([
+                "job",
+                "answered",
+                "unanswered",
+                "woke",
+            ]),
+            worker(true),
+        )
+        .with(
+            "Mender",
+            Contract::new().accepts_external(["job"]).accepts([
+                "job",
+                "answered",
+                "unanswered",
+                "woke",
+            ]),
+            worker(false),
+        )
+        .with(
+            "Lead",
+            Contract::new()
+                .accepts_external(["policy", "resume", "busy"])
+                .accepts([
+                    graphreact_persistence::NODE_SUSPENDED,
+                    "replaced",
+                    "not.replaced",
+                    "answered",
+                    "unanswered",
+                ]),
+            move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                if asks(ctx, message)? {
+                    return Ok(());
+                }
+                match message.message_type.as_str() {
+                    "policy" => ctx.set_state("policy", message.payload["on_suspension"].clone()),
+                    graphreact_persistence::NODE_SUSPENDED => {
+                        note(ctx, "told", message.payload.clone());
+                        let node = message.payload["node"].as_str().unwrap_or_default();
+                        let policy = ctx.state("policy").and_then(Value::as_str).unwrap_or("");
+                        match policy {
+                            "resume" => ctx.resume_node(node),
+                            "replace" => {
+                                ctx.request_change(graphreact_kernel::ChangeAsk {
+                                    changeset: crew_replacement(),
+                                    reason: format!("`{node}` is suspended"),
+                                    committed_type: "replaced".into(),
+                                    refused_type: "not.replaced".into(),
+                                })?;
+                            }
+                            _ => {}
+                        }
+                    }
+                    other => note(ctx, "outcomes", json!(other)),
+                }
+                Ok(())
+            },
+        )
+        .with(
+            "Stranger",
+            Contract::new()
+                .accepts_external(["resume", "busy"])
+                .accepts(["answered", "unanswered"]),
+            move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                asks(ctx, message)?;
+                Ok(())
+            },
+        )
+        .with(
+            "Feeder",
+            Contract::new()
+                .accepts_external(["feed"])
+                .accepts([graphreact_persistence::SEND_UNDELIVERED])
+                .emits(["job"])
+                // Anyone may be given an edge that takes jobs from it.
+                .consent_to_emit("job", graphreact_kernel::Consent::accept_any()),
+            |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+                if message.message_type == "feed" {
+                    ctx.emit("job", message.payload.clone())?;
+                    // Told to, it sends a second job behind the first.
+                    if let Some(second) = message.payload.get("then") {
+                        ctx.emit("job", second.clone())?;
+                    }
+                    note(ctx, "fed", message.payload["name"].clone());
+                } else {
+                    note(
+                        ctx,
+                        "undelivered",
+                        message.payload["payload"]["name"].clone(),
+                    );
+                }
+                Ok(())
+            },
+        )
+}
+
+/// What a lead asks for when its policy is to replace: the worker out,
+/// and a mender in under the same id, fed as the worker was.
+pub fn crew_replacement() -> graphreact_kernel::Changeset {
+    graphreact_kernel::Changeset::new()
+        .remove_node("worker")
+        .add_node(crew().node("worker", "Mender").unwrap().with_queue_limit(2))
+        .add_edge(EdgeSpec::new("feeder", "worker", "work").carrying(["job"]))
+}
+
+/// lead funds worker; feeder -> worker. The worker has one seat and
+/// room for `queue` to wait. `funder` is the node that funds it, or
+/// `None` for the host.
+pub fn crew_floor(queue: u32, funder: Option<&str>) -> Structure {
+    let components = crew();
+    let mut worker = components
+        .node("worker", "Worker")
+        .unwrap()
+        .with_queue_limit(queue);
+    if let Some(funder) = funder {
+        worker = worker.funded_by(funder);
+    }
+    Structure::new()
+        .with_node(components.node("lead", "Lead").unwrap().with_budget(5))
+        .with_node(
+            components
+                .node("stranger", "Stranger")
+                .unwrap()
+                .with_budget(5),
+        )
+        .with_node(
+            components
+                .node("feeder", "Feeder")
+                .unwrap()
+                .with_capacity(4),
+        )
+        .with_node(worker)
+        .with_edge(EdgeSpec::new("feeder", "worker", "work").carrying(["job"]))
 }

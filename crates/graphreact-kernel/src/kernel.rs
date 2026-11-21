@@ -20,10 +20,10 @@ use graphreact_persistence::{
     ActivationCommit, ActivationFlow, AttemptId, DeadLetterCause, DeploymentDigest, DeploymentId,
     DurableEffectAdapter, DurableMessage, DurableStateWrite, EffectAdapterError,
     EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectReport, EffectSource,
-    FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine,
-    PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus,
-    RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend, WhenFull,
-    HOLD_EXPIRED, NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
+    FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, NodeControl,
+    PersistenceEngine, PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId,
+    RunStatus, RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend,
+    WhenFull, HOLD_EXPIRED, NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -34,7 +34,7 @@ use crate::activation::{
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
 use crate::model::{
-    is_timer, told_of, Applied, DeadLetter, ItemRef, Model, ModelError, NodeMeter,
+    is_timer, told_of, Applied, DeadLetter, HostHold, ItemRef, Model, ModelError, NodeMeter,
     RefusedScoreEntry, RetiredMeter, RunSteps, UndeliveredWhy, VersionEntry,
 };
 use crate::replay::{
@@ -455,6 +455,48 @@ pub enum SendError {
     Kernel(#[from] KernelError),
 }
 
+/// Why the host could not do something to a node or a run.
+#[derive(Debug, thiserror::Error)]
+pub enum ControlError {
+    #[error("no node `{0}`")]
+    UnknownNode(String),
+    #[error("node `{node}` is already {state}")]
+    Already { node: String, state: &'static str },
+    #[error("node `{0}` is not paused, draining or suspended: there is nothing to resume")]
+    NotStopped(String),
+    #[error("the store knows no run {0}")]
+    UnknownRun(RunId),
+    #[error("run {run} has already ended, as {status:?}")]
+    RunEnded { run: RunId, status: RunStatus },
+    #[error(
+        "a host control was called from inside a node's handler; pausing, draining, resuming and cancelling are the host's, and a node resumes a node it funds with `ctx.resume_node`"
+    )]
+    CalledFromHandler,
+    #[error(transparent)]
+    Kernel(#[from] KernelError),
+}
+
+/// Why a set-aside message could not be sent again.
+#[derive(Debug, thiserror::Error)]
+pub enum ResendError {
+    #[error("message {0} is not set aside: the store has no dead letter for it")]
+    NotSetAside(MessageId),
+    #[error("the body of message {message} could not be read from the log: {detail}")]
+    BodyUnreadable { message: MessageId, detail: String },
+    #[error("node `{0}`, which the message was for, no longer exists")]
+    TargetGone(String),
+    #[error("node `{node}` no longer accepts `{message_type}` by the route the message came by")]
+    NotAccepted { node: String, message_type: String },
+    #[error("node `{0}` is full: every seat is taken and its queue is at its limit")]
+    Full(String),
+    #[error(
+        "sending a message again was asked for from inside a node's handler; it is the host's"
+    )]
+    CalledFromHandler,
+    #[error(transparent)]
+    Kernel(#[from] KernelError),
+}
+
 pub(crate) struct Inner {
     pub model: Model,
     /// Nodes with an activation in progress.
@@ -745,6 +787,18 @@ impl Shared {
     /// any activation in progress, whose work is then discarded. Effects
     /// in flight are asked to stop, where their adapter can.
     fn stop_run(self: &Arc<Self>, inner: &mut Inner, run: &RunId) -> Result<(), KernelError> {
+        self.end_run(inner, run, false)
+    }
+
+    /// End a run with one record: stopped at its cap, or cancelled by
+    /// the host. The two differ in the record and in the status the run
+    /// ends with, and in nothing else.
+    fn end_run(
+        self: &Arc<Self>,
+        inner: &mut Inner,
+        run: &RunId,
+        cancelled: bool,
+    ) -> Result<(), KernelError> {
         if inner.model.is_stopped(run) {
             return Ok(());
         }
@@ -753,16 +807,24 @@ impl Shared {
         };
         let in_flight = inner.model.effects_in_flight(run);
         let dead_lettered = inner.model.mail_of_run(run);
-        self.commit(
-            inner,
+        let ended = if cancelled {
+            RuntimeRecordV1::RunCancelled {
+                run_id: run.clone(),
+                steps: progress.steps,
+                cap: progress.cap,
+                dead_lettered,
+                cancelled_at_ms: unix_time_ms(),
+            }
+        } else {
             RuntimeRecordV1::RunStopped {
                 run_id: run.clone(),
                 cap: progress.cap,
                 steps: progress.steps,
                 dead_lettered,
                 stopped_at_ms: unix_time_ms(),
-            },
-        )?;
+            }
+        };
+        self.commit(inner, ended)?;
         for intent in in_flight {
             if let Some(adapter) = self.adapters.get(&intent.adapter) {
                 // Best effort. An effect that completes anyway is still
@@ -2140,6 +2202,10 @@ impl Shared {
     ) -> Result<bool, KernelError> {
         let orphaned_in = inner.model.orphaned_in(&message.id);
         let (cause, reason) = match inner.model.structure().nodes.get(&message.to) {
+            _ if inner.model.is_cancelled(&message.run_id) => (
+                DeadLetterCause::RunStopped,
+                "its run was cancelled by the host".to_owned(),
+            ),
             _ if inner.model.is_stopped(&message.run_id) => (
                 DeadLetterCause::RunStopped,
                 "its run was stopped at its cap".to_owned(),
@@ -2240,6 +2306,37 @@ fn request_loop(shared: &Arc<Shared>) {
             return;
         }
     }
+}
+
+/// The message of this id, if this record is the one that carries it.
+/// Every message has its body in one record, but for word that a send
+/// was dropped with its target, which is in none.
+fn body_in<'a>(record: &'a RuntimeRecordV1, id: &MessageId) -> Option<&'a DurableMessage> {
+    let found: Option<&DurableMessage> =
+        match record {
+            RuntimeRecordV1::RunStarted { message, .. }
+            | RuntimeRecordV1::QueueFullNoticed { message, .. }
+            | RuntimeRecordV1::ScheduleFired { message, .. }
+            | RuntimeRecordV1::SuspensionNoticed { message, .. }
+            | RuntimeRecordV1::MessageResent { message, .. }
+            | RuntimeRecordV1::MessageEnqueued(message)
+            | RuntimeRecordV1::HoldExpired { told: message, .. } => Some(message),
+            RuntimeRecordV1::ActivationCommitted(commit) => commit
+                .emitted_messages
+                .iter()
+                .chain(commit.flow.undelivered.iter().flat_map(|refused| {
+                    std::iter::once(&refused.message).chain(refused.told.as_ref())
+                }))
+                .find(|message| message.id == *id),
+            RuntimeRecordV1::EffectCompleted { result_message, .. } => result_message.as_ref(),
+            RuntimeRecordV1::StructureChanged(change) => change.outcome_message.as_ref(),
+            RuntimeRecordV1::ChangeRefused {
+                outcome_message, ..
+            } => outcome_message.as_ref(),
+            RuntimeRecordV1::SendGivenUp { told, .. } => told.as_ref(),
+            _ => None,
+        };
+    found.filter(|message| message.id == *id)
 }
 
 /// What a node is told when a timer of its fires: the key it gave the
@@ -2759,9 +2856,12 @@ impl Kernel {
     fn send_recorded(&self, inner: &mut Inner, sent: &Outside) -> Result<(), KernelError> {
         let message = &sent.message;
         // A message from outside must be of a type the node takes from
-        // outside. A notice travels on a system route, like a result.
+        // outside. A notice travels on a system route, like a result. A
+        // message sent again is judged by the route it first came by.
         let accepts = |node: &NodeSpec| {
-            if sent.full_queue.is_some() || sent.suspended.is_some() {
+            if sent.resent.is_some() {
+                accepts_by_its_route(node, message)
+            } else if sent.full_queue.is_some() || sent.suspended.is_some() {
                 node.contract.accepts.contains(&message.message_type)
             } else {
                 node.contract
@@ -2811,6 +2911,13 @@ impl Kernel {
                 step_cap: sent.step_cap,
                 node: node.clone(),
             }
+        } else if let Some(resent) = &sent.resent {
+            RuntimeRecordV1::MessageResent {
+                message: message.clone(),
+                step_cap: sent.step_cap,
+                original: resent.original.clone(),
+                original_run: resent.original_run.clone(),
+            }
         } else {
             RuntimeRecordV1::RunStarted {
                 message: message.clone(),
@@ -2839,6 +2946,167 @@ impl Kernel {
             )?;
         }
         Ok(())
+    }
+
+    /// Pause a node. It handles nothing until it is resumed. Mail still
+    /// enters its queue until that is full, and then senders wait and
+    /// the host is refused, as at any full node.
+    ///
+    /// Pausing, draining and resuming are the host's, and each is one
+    /// record. None is a structural change: the structure and its
+    /// version stay as they are. Each is refused when called on a
+    /// thread that is running a handler.
+    pub fn pause_node(&self, node: &str) -> Result<(), ControlError> {
+        self.control(node, NodeControl::Pause)
+    }
+
+    /// Drain a node. It handles what it has in hand and in its queue,
+    /// and takes in nothing new, as if it were full: senders wait, and
+    /// the host is refused. Once it is empty it stays closed until it
+    /// is resumed.
+    pub fn drain_node(&self, node: &str) -> Result<(), ControlError> {
+        self.control(node, NodeControl::Drain)
+    }
+
+    /// Resume a node that is paused, draining or suspended. It works
+    /// again and takes mail again, and its count of failures starts
+    /// afresh.
+    pub fn resume_node(&self, node: &str) -> Result<(), ControlError> {
+        self.control(node, NodeControl::Resume)
+    }
+
+    fn control(&self, node: &str, control: NodeControl) -> Result<(), ControlError> {
+        if in_handler() {
+            return Err(ControlError::CalledFromHandler);
+        }
+        let mut inner = self.shared.inner.lock();
+        inner.check_alive()?;
+        if !inner.model.structure().nodes.contains_key(node) {
+            return Err(ControlError::UnknownNode(node.to_owned()));
+        }
+        // A control that would change nothing is refused, so that every
+        // record of one says something happened.
+        let hold = inner.model.host_hold(node);
+        let already = |state| ControlError::Already {
+            node: node.to_owned(),
+            state,
+        };
+        match (control, hold) {
+            (NodeControl::Pause, HostHold::Paused) => return Err(already("paused")),
+            (NodeControl::Drain, HostHold::Draining) => return Err(already("draining")),
+            (NodeControl::Resume, HostHold::Open) if inner.model.suspension(node).is_none() => {
+                return Err(ControlError::NotStopped(node.to_owned()));
+            }
+            _ => {}
+        }
+        self.shared.commit(
+            &mut inner,
+            RuntimeRecordV1::NodeControlled {
+                node_id: node.to_owned(),
+                control,
+                at_ms: unix_time_ms(),
+            },
+        )?;
+        Ok(())
+    }
+
+    /// Cancel a run that has not ended. One record: the run's waiting
+    /// mail is set aside in it, by id, including the input of any
+    /// activation in progress, whose work is then discarded. Its seats
+    /// are freed and its timers cancelled. Calls it has out are asked
+    /// to stop, where their adapter can; one that comes back anyway is
+    /// recorded, and its result set aside. The run ends `Cancelled`.
+    pub fn cancel_run(&self, run: &RunId) -> Result<(), ControlError> {
+        if in_handler() {
+            return Err(ControlError::CalledFromHandler);
+        }
+        let mut inner = self.shared.inner.lock();
+        inner.check_alive()?;
+        match inner.model.run_status(run) {
+            None => return Err(ControlError::UnknownRun(run.clone())),
+            Some(status) if status.is_terminal() => {
+                return Err(ControlError::RunEnded {
+                    run: run.clone(),
+                    status,
+                });
+            }
+            Some(_) => {}
+        }
+        self.shared.end_run(&mut inner, run, true)?;
+        Ok(())
+    }
+
+    /// Send a set-aside message again. Every dead letter is set aside,
+    /// whatever set it aside.
+    ///
+    /// This starts a new run, with the kernel's default cap, and the run
+    /// the message was first part of stays as it ended. The message
+    /// sent is the body of the first under a new id. It is work,
+    /// needing a seat or room in the queue, even if it was first an
+    /// answer: the item it answered is gone.
+    ///
+    /// The model does not keep the bodies of set-aside messages. The
+    /// body is read from the log. Nothing is written if it cannot be,
+    /// or if the node the message was for is gone, no longer takes the
+    /// type by the route the message first came by, or is full.
+    pub fn resend(&self, message: &MessageId) -> Result<RunId, ResendError> {
+        if in_handler() {
+            return Err(ResendError::CalledFromHandler);
+        }
+        {
+            let inner = self.shared.inner.lock();
+            inner.check_alive()?;
+            if inner.model.set_aside(message).is_none() {
+                return Err(ResendError::NotSetAside(message.clone()));
+            }
+        }
+        // The log is read without the lock, so the kernel goes on
+        // working meanwhile. A set-aside message stays set aside, so
+        // nothing found here can be out of date.
+        let unreadable = |detail: String| ResendError::BodyUnreadable {
+            message: message.clone(),
+            detail,
+        };
+        let log = self.log().map_err(|error| unreadable(error.to_string()))?;
+        let Some(body) = log.iter().find_map(|record| body_in(record, message)) else {
+            return Err(unreadable(
+                "no record holds it; word that a send was dropped with its target is worked out from the change record and never written"
+                    .to_owned(),
+            ));
+        };
+        let mut inner = self.shared.inner.lock();
+        inner.check_alive()?;
+        let Some(node) = inner.model.structure().nodes.get(&body.to) else {
+            return Err(ResendError::TargetGone(body.to.clone()));
+        };
+        if !accepts_by_its_route(node, body) {
+            return Err(ResendError::NotAccepted {
+                node: body.to.clone(),
+                message_type: body.message_type.clone(),
+            });
+        }
+        if inner.model.is_full(&body.to) {
+            return Err(ResendError::Full(body.to.clone()));
+        }
+        let run_id = RunId::new();
+        let again = DurableMessage {
+            id: MessageId::new(),
+            run_id: run_id.clone(),
+            attempt_id: AttemptId::new(),
+            correlation_id: correlation_for(&run_id),
+            created_at_ms: unix_time_ms(),
+            ..body.clone()
+        };
+        self.shared.commit(
+            &mut inner,
+            RuntimeRecordV1::MessageResent {
+                message: again,
+                step_cap: self.shared.default_step_cap,
+                original: message.clone(),
+                original_run: body.run_id.clone(),
+            },
+        )?;
+        Ok(run_id)
     }
 
     /// Score a run or one message as the host, under a label of the
