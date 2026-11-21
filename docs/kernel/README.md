@@ -9,7 +9,7 @@ The first draft came from reading the code, not running it. It was then checked 
 1. `pictures.md`: three diagrams of the scheduler, one activation, and a structural change.
 2. `target.md`: requirements, principles, the twelve parts, walkthroughs, costs.
 3. `comparison.md`: the target against the current crates, known issues, and the thinnest slice.
-4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with its rulings and what was settled while building it, the designs of time, failure and lasting for months with the points raised before building them, and the limits.
+4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with its rulings and what was settled while building it, the designs of time, failure and lasting for months with their rulings and what was settled while building the first two, and the limits.
 
 ## Where things stand
 
@@ -28,7 +28,7 @@ The working tree had an uncommitted scheduler split when this was written: `crat
 
 ## What is built
 
-Five slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4` and the fifth on `kernel/slice-5`, each continuing from the one before. None is pushed.
+Six slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4`, the fifth on `kernel/slice-5` and the sixth on `kernel/slice-6`, each continuing from the one before. None is pushed.
 
 | Part | Where | Tests |
 | --- | --- | --- |
@@ -64,6 +64,11 @@ Five slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/s
 | A deadline on every hold | `src/kernel.rs`, `src/model.rs`, `src/model/flow.rs` | `tests/holds.rs`, a unit test in `src/model.rs` |
 | Schedules firing | `src/kernel.rs`, `src/model.rs`, `src/replay.rs` | `tests/schedules.rs`, `tests/clock_set_back.rs` |
 | Slice 5 acceptance: tests 1 to 7 under "Time" | | `tests/acceptance_slice5.rs` |
+| Retries: attempts, the wait between them, and calls that come back late | `src/activation.rs`, `src/kernel.rs`, `src/model.rs`, `src/replay.rs` | `tests/retries.rs`, a unit test in `src/model.rs` |
+| Suspension, the word to the funder, and the funder's resume | `src/kernel.rs`, `src/model.rs`, `src/model/flow.rs`, `src/structure.rs` | `tests/suspension.rs` |
+| What the host can do: pause, drain, resume, cancel a run, send a set-aside message again | `src/kernel.rs`, `src/model.rs`, `src/model/flow.rs`, `src/replay.rs` | `tests/controls.rs` |
+| Slice 6 acceptance: tests 1 to 8 under "Failure" | | `tests/acceptance_slice6.rs` |
+| A stored sample of a store in log format 7 | `tests/samples/log-format-7` | `tests/sample_store.rs` |
 
 The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
@@ -76,10 +81,10 @@ The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
 Supporting changes outside the kernel crate:
 
-- `graphreact-persistence`: log format 6, with the two records and the fields that time added, and a method by which an adapter says how long its calls may take; before that, log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
+- `graphreact-persistence`: log format 7, with the five records and the fields that failure added; before that, log format 6, with the two records and the fields that time added, and a method by which an adapter says how long its calls may take; before that, log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
 - `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged.
 
-Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. After the rulings of 21 November, 15 more were broken: seven for the two rulings that were changed, and eight for the seven paths that had no test. A test failed every time. What has no test is listed under "Limits".
+Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. After the rulings of 21 November, 15 more were broken: seven for the two rulings that were changed, and eight for the seven paths that had no test. A test failed every time. In the sixth slice 70 rules were broken in the steps that added them: 21 for retries, 22 for suspension and 27 for what the host can do. A test failed at once for 64. For the other six a test was missing or looked the wrong way, each was put right, and then a test failed every time. They were: the count of failures starting again at a resume, a message sent again on a replay, which message a record's body is, a cancel that is the last thing to happen to a run, a node that takes a paused node's id, and how soon following ends at a node that is not working. Twenty-two were broken again against `tests/acceptance_slice6.rs`, at least one for each of the eight tests, and a test failed for 20. The other two are rules that test 6 does not look at, and that `tests/controls.rs` does. What has no test is listed under "Limits".
 
 ## How the kernel behaves
 
@@ -87,9 +92,9 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 ### Records
 
-- The log is format 6. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 6, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step for judging and replay, each went to 5 in one step for capacity and flow, and each went to 6 in one step for time.
+- The log is format 7. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 6, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step for judging and replay, each went to 5 in one step for capacity and flow, and each went to 6 in one step for time. The log went to 7 in one step for failure, which changed nothing in the bundle.
 - A commit of several records is not atomic on this log: a crash can keep a prefix. So anything that must happen together is one record.
-- The kernel writes seventeen kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded`, `BranchStarted`, `ReplayInterrupted`, `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate`, `Resumed`, `HoldExpired` and `ScheduleFired`. The format also has kinds left from the old runtime, for a timer fired, a timer cancelled, a cancellation asked for and a snapshot installed. The kernel writes none of them: a timer is an effect, and its firing is an `EffectCompleted`.
+- The kernel writes twenty-two kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded`, `BranchStarted`, `ReplayInterrupted`, `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate`, `Resumed`, `HoldExpired`, `ScheduleFired`, `EffectAttemptFailed`, `SuspensionNoticed`, `NodeControlled`, `RunCancelled` and `MessageResent`. The format also has kinds left from the old runtime, for a timer fired, a timer cancelled, a cancellation asked for and a snapshot installed. The kernel writes none of them: a timer is an effect, and its firing is an `EffectCompleted`.
 - An activation's commit carries a clock stamp since format 5, and what the activation did about flow: what each send does if its target is full, sends refused at once, a hold, releases, and asks to be told of a full queue.
 - `ReplayInterrupted` was added after format 4, as one more kind at the end of the list. That leaves the encoding of every earlier record as it was, so a log written before it reads the same and the format number did not change. A test pins where the kinds sit.
 
@@ -108,15 +113,16 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 - The outcome of a node's change request is durable by the record that settles the request: the `StructureChanged`, or the `ChangeRefused`.
 - Word that a send was not delivered is durable by the record that says so: the sender's `ActivationCommit` for a send refused at once, or the `SendGivenUp`. A notice that a queue has stayed full is durable by its `QueueFullNoticed` record.
 - A timer's message is durable by the `EffectCompleted` record of its firing, word that a hold ran out by its `HoldExpired` record, and a schedule's message by its `ScheduleFired` record.
+- Word to a funder that a node is suspended is durable by its `SuspensionNoticed` record, and a set-aside message that is sent again by its `MessageResent` record.
 - **One message is in no record.** Word that a send was dropped because its target was removed is not written anywhere. The `StructureChanged` record lists the dropped send by id and carries no message for its sender. The model works the word out from that send and the record's stamp, and works out the same message every time the log is read, so it is as durable as the record. Every other message has its body in a record. Someone reading the raw log sees the activation that handled this one, and never the message itself.
-- A message is finished with by the `ActivationCommit` that names it as input, by a dead letter, which is a `MessageDeadLettered` record or a listing by id inside a `StructureChanged`, a `RunStopped` or a `BranchStarted`, or by a `SendGivenUp`.
+- A message is finished with by the `ActivationCommit` that names it as input, by a dead letter, which is a `MessageDeadLettered` record or a listing by id inside a `StructureChanged`, a `RunStopped`, a `RunCancelled` or a `BranchStarted`, or by a `SendGivenUp`. A dead letter is what the design calls a message set aside. The two are one thing.
 - No record says that a message arrived, got a seat or gave it up. See "Seats and queues".
 
 ### Runs
 
-- One run per message that enters from outside, with one attempt. A notice that a queue has stayed full starts a run of its own in the same way. The run id doubles as the correlation id on every message in the run.
+- One run per message that enters from outside, with one attempt. A notice that a queue has stayed full starts a run of its own in the same way. So do a schedule's firing, word to a funder that a node is suspended, and a set-aside message that the host sends again. The run id doubles as the correlation id on every message in the run.
 - A run ends when nothing of it is outstanding: no message in hand, queued or waiting to leave its sender, no unfinished effect, no unsettled change request, and no item held. Or it ends when it is stopped at its cap.
-- A run ends `Succeeded` unless something in it was dead-lettered (`Failed`), an effect ended indeterminate (`Indeterminate`), or it was stopped (`StoppedAtCap`). A refused change request is an answer, not a failure, and does not fail the run. Nor is an effect that was not made because the store is a branch, an effect that timed out, or a send that was refused or given up where the sender was told. A send given up with nobody to tell fails the run, as a dead letter does.
+- A run ends `Succeeded` unless something in it was dead-lettered (`Failed`), an effect ended indeterminate (`Indeterminate`), it was stopped at its cap (`StoppedAtCap`), or the host cancelled it (`Cancelled`). A refused change request is an answer, not a failure, and does not fail the run. Nor is an effect that was not made because the store is a branch, an effect that timed out or failed, or a send that was refused or given up where the sender was told. A send given up with nobody to tell fails the run, as a dead letter does.
 - While a run has no message anywhere and something unsettled, an effect, a change request or a held item, it reads `Waiting`.
 - A run that was unfinished where a branch was taken ends `Dropped` on the branch. It goes on in the parent.
 - Run status is derived by folding the log; no separate status record is written.
@@ -126,12 +132,13 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 - An edge is directed and lists the message types it carries. Each listed type must be emitted by the source and accepted by the target. An edge's kind is a label only. There is one edge per source, target and kind; changing what it carries is a remove and an add.
 - An emit is checked against the edges of the structure version the activation started under. Mail already queued when an edge is removed is still delivered.
 - A blocked emit returns an error to the handler and is recorded in `blocked_emits` inside that activation's `ActivationCommit`.
-- Four system routes exist without an edge: mail from outside, to a type the node lists in `accepts_external`; effect results, from `__effect__`, to a type the node lists in `accepts`; change request outcomes, from `__door__`, likewise; and what the kernel says about flow, from `__flow__`, likewise: word that a send was not delivered, and notice that a queue has stayed full.
+- Four system routes exist without an edge: mail from outside, to a type the node lists in `accepts_external`; effect results, from `__effect__`, to a type the node lists in `accepts`; change request outcomes, from `__door__`, likewise; and what the kernel says about flow, from `__flow__`, likewise: word that a send was not delivered, that a hold ran out or that a node the node funds is suspended, and notice that a queue has stayed full.
 
 ### Validation
 
 - "A required input has a source" is a hard rule. A change that would leave a required type with no incoming edge that carries it from a node that emits it is refused.
 - "An emitted type has a recipient" is a warning in the plan and in the receipt. The change commits. At run time the send is blocked and recorded.
+- A node whose funder does not accept `node.suspended` is a warning too. The funder would not be told if the node were suspended. See "Suspension".
 - A funder must exist, and funding cannot go in a circle.
 - No node may be left unable to pay for the nodes it funds. This holds for the first structure and for every version after it.
 - A judge sends only to other judges. An edge from a judge to a node that is not one is refused, for the first structure and for every change, the host's included.
@@ -196,7 +203,7 @@ A first structure is closed to its own nodes unless its contracts open it: a nod
 
 ### Meter (recorded, never enforced)
 
-- Per node, from the log: activations that committed, activations that failed (counted separately), effect dispatches, and named counters reported by adapters.
+- Per node, from the log: activations that committed, activations that failed (counted separately), effect dispatches, attempts at an effect that failed and were followed by another, and named counters reported by adapters.
 - An adapter returns an `EffectReport`: its result and optional counters, on success or failure. The counters are stored in `EffectCompleted` and summed, not interpreted.
 - Every invocation of an effect has a dispatch record of its own, so an effect invoked twice across a crash counts as two. The record is written before the call, so the log counts attempts.
 - A removed node takes its meter with it, kept apart as retired. A reused node id starts a fresh meter.
@@ -206,7 +213,7 @@ A first structure is closed to its own nodes unless its contracts open it: a nod
 
 ### Per-run cap (enforced)
 
-- A step is one committed activation or one effect dispatch, repeats included. A failed activation is not a step and a change request is not a step.
+- A step is one committed activation or one effect dispatch, repeats included. Every attempt at an effect is a dispatch, so every attempt is a step, and one that would pass the cap stops the run. A failed activation is not a step and a change request is not a step.
 - The cap is a kernel setting, which the host can override per outside message with `send_with_cap`. It is recorded with the message that starts the run.
 - A run is stopped when it would take a step past its cap. Stopping is one record, `RunStopped`. The run's waiting mail is dead-lettered in it, by id, including the input of any activation in progress, whose work is discarded. A stopped run commits nothing further.
 - Effects in flight are asked to stop where the adapter can. An effect that completes after the stop is still recorded, and its result dead-lettered.
@@ -223,18 +230,56 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - The sender of a send that was still waiting is told, as it is of a send given up: by `send.undelivered`, with the message itself and the reason `target_removed`. That needs the sender to be there still once the change is made, and its contract to accept the type. Its run is then none the worse, and its seat is freed when it has handled the word. A sender that cannot be told loses the send as a dead letter, and its run has failed.
 - The change record lists every dropped message alike and carries no message for the sender. The model works the word out from the send and the record's stamp, the same way live and on recovery. The door asks the model the same question, to say in its receipt which sends were told of and which messages are lost.
 - Only the node that sent is told. A node that the same change puts in the sender's place under its id is told nothing.
-- The new structure is in force before any of the mail is dropped, so nothing takes a seat or a place in the queue at a node that is going.
+- The new structure is in force before any of the mail is dropped, so nothing takes a seat or a place in the queue at a node that is going. Sends that never got in are seen to before any of the node's own mail is dropped. The same change may put another node in the removed one's place under its id, and dropping the old node's mail makes room at the new one, which a send still waiting would otherwise take.
 - A removed node's seats go with it. An item it was holding no longer keeps its run open.
 - A removed node's timers are cancelled by the `StructureChanged` record. They never fire, send nothing, and keep no run open: a run that was waiting only on such a timer ends by that record, none the worse. The record does not list them. The model works them out as it applies the record, and the door's receipt names them by the same rule.
 - A send a removed node had left waiting still waits, and goes in when there is room, though its sender and its edge are gone. If it is given up there is nobody to tell, its run fails, and a node that has taken the sender's id since is told nothing.
 - A call a removed node had out stays out. Its result is dead-lettered when it arrives, even if a new node has since taken the id. The door does not wait for effects.
-- A removed node's state is dropped. Re-adding the id starts empty.
+- A removed node's state is dropped. Re-adding the id starts empty: a node that takes the id of one that was suspended, paused or draining is none of those, and has failed at nothing.
 
 ### Failure
 
-- A handler that returns an error or panics commits nothing. Its input is dead-lettered with a `MessageDeadLettered` record whose cause says so. There are no restart strategies. The item's seat is freed unless something else the node asked for on it is still out.
+- A handler that returns an error or panics commits nothing. Its input is dead-lettered, which is to say set aside, with a `MessageDeadLettered` record whose cause says so. It is not handled again unless the host sends it again. The item's seat is freed unless something else the node asked for on it is still out.
 - "Finished effect" means `EffectCompleted` is in the log. An idempotent effect interrupted before that is called again after recovery with the same effect id. A non-replayable one that had been dispatched is recorded as indeterminate and not called again.
 - Mail still waiting at a crash is delivered after recovery. On start the kernel dead-letters only what its node no longer takes, and it judges each message by the route it came by: one from outside by the types the node accepts from outside, any other by the types it accepts.
+
+### Retries
+
+- A handler asks with `ctx.effect_with`, which takes terms beside the request: how long each attempt may take, and how many times the call may be made with how long to wait between tries. `ctx.effect` and `ctx.effect_within` ask for one attempt, as before.
+- Only an effect that is safe to repeat is tried again. Whether it is, is its adapter's word, which a handler does not know. A request for retries on an effect that is not safe to repeat is taken, recorded as one attempt, and made once.
+- Attempts are numbered from one. Each has an `EffectDispatched` record of its own, which says which attempt it is. So each is a step of its run and a dispatch on the meter.
+- An attempt that fails, or does not come back within the effect's deadline, and that may be followed by another, is recorded by an `EffectAttemptFailed`: which attempt, why, what it counted, and when the next is due. The node is told nothing. The effect is still outstanding: it keeps its item's seat and its run open.
+- The attempt that settles the effect is recorded by `EffectCompleted`, as any result is: a success, or the failure of the last attempt, which the node is given by the request's error type. The node hears of the effect once.
+- The wait between attempts goes by the clock, and time with no process running counts toward it, as for a timer. After a restart an effect that was waiting is dispatched when it is due, or at once if that has passed. The restart itself makes no attempt.
+- Each attempt has the effect's deadline to itself, measured from its own dispatch.
+- A call that comes back after the kernel stopped waiting for it is late and discarded, whatever is out by then: the next attempt, or nothing. `EffectReturnedLate` says which attempt came back, and what it counted is metered as late.
+- A call that is not made because the store is a branch is not tried again: nothing was called, and not calling it again would come to the same. Nor is anything tried again in a run that has been stopped or cancelled.
+
+### Suspension
+
+- A node whose handler fails three times in a row is suspended. Three is the kernel's setting and a guess. Only a failed handler counts, and any activation of the node that commits starts the count again.
+- How many failures suspend a node is a setting and is not in the log. So the `MessageDeadLettered` record of the failure that reaches the number says itself that it suspends the node. There is no second record for a crash to lose.
+- A suspended node handles nothing, not even an answer on an item it has in hand. Mail goes on entering its seats and its queue until it is full. Then senders wait and the host is refused, so back-pressure builds behind it.
+- Suspension is operating state, read from the log. It is not a structural change: the structure and its version are as they were.
+- The node's funder is told, if the funder is a node and its contract accepts the fixed type `node.suspended`. The word is one `SuspensionNoticed` record. It starts a run of its own with the kernel's default cap, as a notice of a full queue does. It comes from `__flow__` and names the node, how many times it failed, and what the last failure said. A funder that is full is told when it has room. One word is sent for one suspension.
+- A structure in which a node's funder does not accept `node.suspended` gets a warning, not an error, and such a funder is never told. For a node the host funds nobody is told: the record says the node is suspended, and the view shows it suspended with no funder.
+- The funder may resume the node with `ctx.resume_node`. That is an output of an activation, in its commit, and by that record the node works again with its count begun afresh. The ask is refused there, and the refusal recorded, if the node is not suspended, is not funded directly by the node that asked, or was already resumed by the same activation.
+- Or the funder may replace the node through the door, by a change request like any other.
+- The host can resume any node. See "What the host can do".
+- The kernel counts as idle while the only mail there is lies at nodes that are not working.
+
+### What the host can do
+
+- Five things beside structural changes and scores, each one record: pause, drain and resume a node (`NodeControlled`), cancel a run (`RunCancelled`), and send a set-aside message again (`MessageResent`). None changes the structure or its version. Each is refused when called on a thread that is running a handler, as the door is, with the same gap.
+- **Pause.** The node handles nothing, answers included. Mail still enters its seats and its queue until it is full.
+- **Drain.** The node handles what it has in hand and in its queue, answers included, and takes in nothing new, as if it were full: a sender waits, and the host is refused as it is at a full node. When it is empty it stays closed.
+- **Resume** ends a pause, a drain and a suspension, whichever the node is under, and starts its count of failures again. A node works only if it is neither paused nor suspended.
+- The later of a pause and a drain stands. Pausing a draining node lets mail in again and stops it handling. Draining a paused node does the reverse. A control that would change nothing is refused and writes nothing.
+- **Cancel a run.** As stopping at the cap, with the status `Cancelled`. The run's waiting mail is set aside in the record, by id, including the input of any activation in progress, whose work is discarded. Its seats are freed and its timers cancelled, and an effect of it that was waiting between attempts goes with it. Calls it has out are asked to stop, where their adapter can. One that comes back is recorded and its result set aside. A run that has ended, or that the store does not know, cannot be cancelled.
+- **Send a set-aside message again.** Every dead letter is set aside, whatever set it aside. `Kernel::resend` takes its id. It starts a new run with the default cap, by a record that carries the message and names the first one and its run. The run the message was first part of stays as it ended. The message stays set aside, and can be sent again.
+- The message sent is the body of the first under a new id. It is work: it needs a seat or room in the queue even if it was first an answer, because the item it answered is gone. It is judged by the route it first came by: one that came from outside by the types the node accepts from outside, any other by the types it accepts.
+- The model does not keep the bodies of set-aside messages. The body is read from the log, without holding the kernel up. Sending again is refused, with nothing written, if the body cannot be read, or if the message's node is gone, no longer takes the type, or is full.
+
 
 ### The store
 
@@ -317,6 +362,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A node has a capacity: how many work messages it may have in hand at once. Each is a seat. The default is one. Handlers still run one at a time per node.
 - Work that arrives when a seat is free takes it. Otherwise it waits in the node's queue, oldest first, up to the queue's limit, which is 100 unless the structure says otherwise. That figure is a guess.
 - A node is full when every seat is taken and its queue is at its limit.
+- A node the host is draining counts as full, however much room it has. See "What the host can do".
 - An item keeps its seat until nothing the node asked for on it is outstanding: its own message until that is handled, each effect until its result is handled, each change request until its outcome is handled, each send that is waiting to leave, and word of an undelivered send until that is handled. A timer is an effect and keeps the seat until it has fired and the node has handled its message, or until it is cancelled. Word that a hold ran out keeps it until that is handled. Then the seat is freed, and the oldest message in the queue takes it.
 - Results of the node's own effects, outcomes of its change requests, and word of its undelivered sends need no seat and no room in the queue. A full node still gets them.
 - So with one seat a node takes no other work while an effect of its item is out. Before seats it took its next message.
@@ -336,9 +382,10 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 
 ### Deadlines on effects
 
-- Every effect has a deadline, measured from each dispatch. A handler gives one with `effect_within`. An effect given none takes the one its adapter declares, and failing that the kernel's, which is ten minutes unless the kernel is set otherwise. Ten minutes is a guess. No effect waits for ever.
+- Every effect has a deadline, measured from each dispatch, so each attempt at an effect has the deadline to itself. A handler gives one with `effect_within` or `effect_with`. An effect given none takes the one its adapter declares, and failing that the kernel's, which is ten minutes unless the kernel is set otherwise. Ten minutes is a guess. No effect waits for ever.
 - Which deadline applies is settled when the effect is asked for, and it is recorded with the request in the activation's commit. A replay under other defaults differs at that record, where it can be seen.
 - Past the deadline the kernel settles the effect as timed out: one `EffectCompleted` record like any other, a failure with the kind `timed_out`, delivered by the request's error type. The run is none the worse for it. The adapter is asked to cancel the call.
+- A time-out is a failed attempt. Where the effect may be tried again, the time-out is recorded as an `EffectAttemptFailed` and the next attempt follows after its wait. Only the time-out of the last attempt settles the effect.
 - A call that comes back after that is discarded as a result. One `EffectReturnedLate` record says that it came back, and what it counted is metered, marked late.
 - Only a call this process made is timed. One cut off by a crash is made again on recovery, if its adapter allows that, and is timed from the new dispatch. So time down does not count.
 - An effect of a run that has been stopped at its cap is still timed out when its deadline passes. Its result is dead-lettered, as any result for a stopped run is, and a call that comes back after that is still metered as late.
@@ -403,11 +450,18 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A recorded timer is reused like any result: it fires in its turn with no waiting, and the node is told what it was told in the recording. A timer the recording does not have really waits, unless the host gave the branch a stand-in under the clock's name. A stand-in says when; what the node is told is in the same form as when the clock fires. `ClockAtOnce` is a stand-in that answers at once.
 - A hold runs out where the recording let it run out, and nowhere else, while the recording is followed. If the recording's next step lets a hold run out that is not a hold here, following ends there.
 - No schedule fires by the clock on a branch, or in any other replay. A recorded firing whose run is among the chosen is sent again as it was recorded, with the messages from outside.
+- On a branch each attempt at a call reuses the recorded attempt of the same number, a failure for a failure. Nothing is waited for after a failure that was reused. Whether another attempt follows is decided on the branch, by the request made there.
+- What the host did to nodes and runs is not replayed: its pauses, drains, resumes and cancels belong to no run, even a cancel of a run that is replayed. A recording counts those that fell while its runs were going, and a cancel of one of its runs wherever it falls. The reproduction check gives the count beside the count of the host's structural changes.
+- A set-aside message that the host sent again starts a run. If that run is among the chosen it is replayed as a message from outside is: the same record is written again, and the message is judged by the route it first came by.
+- Word of a suspension whose run is among the chosen is sent again as it was recorded, and the clock raises none while the recording is followed. If the funder is full on the branch the word is recorded and dead-lettered as full, and does not count as the word: the clock tells the funder when it has room.
+- At a branch point suspensions and counts of failures are kept, because runs caused them. The host's pauses and drains are dropped.
+- A replay stops following, and says where, when the recording's next step handles a message that is in the hand of a node that is not working here. That happens where the recording had the host resume a node.
 
 ### Views
 
 - `flow_view` reads a store and says how its flow stood at the last record. It reads through `StoreReader`, so it changes nothing and can be taken while a kernel is running on the store.
 - By node: queue depth against limit, seats in use against capacity, how many of those seats are held, sends waiting to leave, and the average and longest wait from arriving to getting a seat, over the messages that have got one.
+- Also by node: whether the host has paused it or is draining it, how many times in a row its handler has failed, and, if it is suspended, since when, after how many failures, which node funds it, and whether that funder has been told. A suspended node the host funds is shown with no funder and nobody told.
 - Beside that, the average and longest time the node's sends spent waiting to leave it, and how many sends that is over. Every send that has got in to its target is counted, at nought if it found room at once. So is every send that stopped waiting without getting in, because it was given up or dropped. A send that is still waiting is not in the figure yet, and one refused at once never waited.
 - By run: every message queued, in hand or waiting to be sent, at which node and since when. A message waiting to be sent is shown at its sender.
 
@@ -804,7 +858,7 @@ Given on 20 November as the rest of gap 3: three slices, to be built in this ord
 | Slice | Branch | State |
 | --- | --- | --- |
 | Time | `kernel/slice-5`, off `kernel/slice-4` | Built, and ruled on |
-| Failure | `kernel/slice-6` | Ruled on. Not built |
+| Failure | `kernel/slice-6`, off `kernel/slice-5` | Built. What was settled while building is not ruled on |
 | Lasting for months | `kernel/slice-7` | Ruled on. Not built |
 
 This section keeps the three designs as they were given, and the rulings on the points raised from reading them against the code, each other and themselves. Those rulings are part of the designs. After the rulings the fifth slice is built and reported, Bukola rules on what was settled while building it, the sixth is built, and the same for the seventh.
@@ -934,6 +988,83 @@ Tests:
 7. All of it survives a crash.
 8. A recorded run with retries replays to identical records.
 
+### Failure: as built
+
+All eight tests pass, in `tests/acceptance_slice6.rs`. How the kernel behaves is under "How the kernel behaves": "Retries", "Suspension", "What the host can do", and what was added to "Failure", "Removed nodes", "Deadlines on effects", "Flow on a replay and a branch" and "Views".
+
+Built in six steps:
+
+1. Log format 7, in one step: how often an effect may be tried and the wait between tries on the request, which attempt it is on a dispatch and on a late return, whether a failure suspends its node on a dead letter, the nodes an activation resumed on its commit, and five kinds of record.
+2. Retries.
+3. Suspension.
+4. What the host can do.
+5. The eight acceptance tests.
+6. A stored sample of a store in log format 7, and this file.
+
+Test 7 kills a real process. A child process runs a kernel until it has a call between attempts, a draining node, a suspended node whose funder has been told, a message sent again, a paused node, and two cancelled runs, one with a call out. The test kills it outright, reads the store, starts a new process's kernel on it with new adapters, and has each go on from where it was. The count of calls the adapter has had is kept on disk, since the first process's memory is gone.
+
+No assertion of an earlier test changed. `tests/timers.rs` now takes one of its adapters from the shared support file, where the retry tests use it too. The warning for a funder that would not be told is new on many of the structures the earlier tests use, and none of them asserts that such a structure has no warning.
+
+The sample store is the last step, as ruled in point 26. It is the log and the two bundles of a store written by the kernel as it now stands, with what the store held written beside it as plain facts in `expected.json`. It holds mail queued, seats taken, a send waiting to leave, a timer armed, a call between attempts, a schedule that has fired once and then been changed, a paused node, a draining node, a suspended node whose funder has been told, four set-aside messages of which one was sent again, a cancelled run, and balances. Three tests work on copies of it: it reads back to the facts written beside it, it holds what the ruling lists, and a kernel starts on it and goes on. The seventh slice migrates it.
+
+### Failure: found while building
+
+- **A send waiting for a node was lost, untold, when the same change put a node in that node's place.** The change record lists what was for the removed node, and the model dropped it in the order listed: the node's own mail first. With a node of the same id in the new structure, dropping that mail made room at the new node, a send that was still waiting took it, and was then dropped as the node's mail. Its sender was never told, though the door's receipt said it was, and its run failed. This was in the fourth slice's work, from the ruling that a sender is told when its send is dropped with its target. The model now sees to the sends that never got in before it drops any of the node's own mail. The test of a funder replacing its node found it. A unit test and that test pin it.
+
+### Failure: settled while building, not ruled on
+
+These came up while building and were settled the narrowest way. They are listed to be ruled on. None is decided.
+
+The log format:
+
+1. **The names and shapes of what the format gained.** The rulings say what must be recorded and not how. On an effect's request, `max_attempts` and `retry_wait_ms`. On `EffectDispatched` and `EffectReturnedLate`, `attempt`. On `MessageDeadLettered`, `suspends_node`. On an activation's flow, `resumed` and `refused_resumes`. The records `EffectAttemptFailed`, `SuspensionNoticed`, `NodeControlled`, `RunCancelled` and `MessageResent`. A pause, a drain and a resume share one kind of record.
+2. **No new cause for a dead letter.** A message set aside because its run was cancelled has the cause `RunStopped`, which it shares with a run stopped at its cap. The reason says which. A change request of a cancelled run is refused with the kind `RunStopped` likewise.
+3. **The record type is allowed to be large.** An activation's commit grew past the size at which the lint asks for it to be boxed. It is not boxed: that would cost an allocation for every activation.
+
+Retries:
+
+4. **How a handler asks.** `ctx.effect_with(request, terms)`, where the terms are an optional deadline and optional retries. `effect` and `effect_within` stay as they were. Fewer than one attempt is taken as one.
+5. **Which failures are tried again.** Any failure the adapter reports, a time-out, and a call to an adapter that is not registered. Not a call that was not made because the store is a branch.
+6. **The wait is the same after every attempt.** There is no back-off and no limit on the whole.
+7. **What the node is told of the last failure** is what it is told of any failure. Nothing in it says how many attempts were made.
+8. **A failed attempt that was reused is followed at once.** One that a stand-in made waits as the request says.
+9. **On a branch whether another attempt follows is the branch's own decision,** from the request made there. A change under test that asks for more attempts goes on past the recording's last one with a call of its own.
+10. **A dispatch for an attempt other than the one its effect is at does not fit the log.** The model refuses it, as it refuses a commit for a message that is not in hand.
+11. **The meter counts attempts that failed and were followed by another,** per node and per run, beside dispatches.
+12. **An effect waiting between attempts goes with a run that is stopped or cancelled,** as one not yet dispatched does. A failed attempt of such a run settles its effect.
+
+Suspension:
+
+13. **The setting.** `KernelConfig::with_suspend_after`. Less than one is taken as one. A kernel started with another figure applies it from then on, and what the log already says stands.
+14. **A suspended node takes mail as a paused one does,** and handles none of it, answers on what it has in hand included. Timers of its items fire and their holds run out, and the words wait.
+15. **The kernel is idle with mail at a node that is not working.** That mail stays where it is until someone sees to the node.
+16. **What the funder is told:** the node, how many failures, and what the last one said. One word for a suspension. A node suspended again after a resume is told of afresh.
+17. **Word that found its funder full does not count as the word.** That is the ruling on a notice of a full queue, applied here. It happens only on a replay.
+18. **Who may resume, and how.** Any activation of the node that funds it directly, in any run. A second ask for one node in one activation is refused.
+19. **The message a handler failed on is not handled again by a resume.** It is set aside. What the node has in hand and in its queue is handled from where it was.
+20. **The warning is for every node whose funder is a node that does not accept the word.** A plan shows it where the change newly brings such a pair about.
+
+What the host can do:
+
+21. **Where the calls are.** On the kernel, beside `send` and `score`: `pause_node`, `drain_node`, `resume_node`, `cancel_run` and `resend`. Not on the door.
+22. **A control that would change nothing is refused,** and nothing is written: pausing a paused node, draining a draining one, resuming a node that is none of paused, draining and suspended.
+23. **The later of a pause and a drain stands,** and one resume ends whichever it is, and a suspension with it.
+24. **A paused node handles no answers either.** A draining one does: an answer is part of what it has in hand.
+25. **A draining node is full for every purpose.** The host is refused with the error for a full node. A send that waits for it is given up at its deadline. A schedule's firing and a notice wait. A funder that asked to be told when its queue stays full is told of it.
+26. **A run that has ended cannot be cancelled,** and nothing is written.
+27. **Which messages can be sent again.** Any dead letter, by the id of its message, any number of times. The model records which runs came of each. Nothing marks a dead letter as dealt with.
+28. **A message sent again keeps who it was from,** and is judged by that route. Its run has the kernel's default cap.
+29. **The body is found by reading the whole log,** outside the kernel's lock.
+30. **Word that a send was dropped with its target cannot be sent again.** It is the one message whose body is in no record.
+31. **What a recording counts.** The host's pauses, drains, resumes and cancels after its first run began and before its last record, as the host's structural changes are counted. A cancel of one of its runs is counted wherever it falls. A message sent again is not counted: its run is replayed or it is not.
+32. **Following ends where the next recorded step is at a node that is not working here.** The replay then waits on that run and gives up when its wait runs out.
+
+The sample:
+
+33. **Where it is and what is in it.** `tests/samples/log-format-7`: the log and the bundles, and not the lock file or the empty directories a store also has. The facts beside it are in a form that does not depend on how the code keeps them.
+34. **A test of the sample reads the clock as the sample's own time,** by the hidden call that the fifth slice added. The sample has a schedule and a timer in it, and by the true time a kernel started on it would fire the schedule for every hour since it was written.
+35. **The test that writes the sample is run by hand** and refuses to write over one that is there.
+
 ### Lasting for months
 
 - Snapshots: the full state at a log position, written beside the log by the read-only reader. Start-up loads the latest and replays what follows.
@@ -1053,12 +1184,12 @@ The kernel as a whole:
 - **A stopped kernel lets go of its store when the last handle to it is dropped.** A call that is out no longer holds it. An effect task that is inside the kernel at the instant it stops lets go a moment later, and a door handle the host has kept holds the store until the host drops it.
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
 - **Refusals grow the log.** A node that keeps asking for what it will not get writes a record each time. The per-run cap bounds how often within one run.
-- **Recovery reads the whole log.** There are no snapshots, timers, artifacts or supervision.
+- **Recovery reads the whole log.** There are no snapshots, artifacts or supervision trees.
 - **Six crash tests copy the store instead of killing a process,** four of them in the fourth slice, acceptance test 7 among them. They hold the kernel still at the moment wanted and copy the directory. That is what a crash would leave only because every record is synced to disk as it is written. The earlier crash tests kill a child process outright.
 - **The model keeps something for every run and every message the log has seen:** when each began and ended, which run a message belonged to, what each run spent, when each work message arrived, got a seat and gave it up, every send that was not delivered, and every effect that timed out. That is what scoring, comparing and the views read, and it grows with the log.
 - **Replacing a node loses its mail and state.** There is no operation to change props, code or a contract. `Changeset::between` removes and adds, unless only the funder, the seats or the queue limit differ. Moving a node to another version of its component is such a replacement.
 - **An id no longer says when it was made.** Ids below the outside message are derived, not taken from a clock, so they do not sort by time.
-- **`ClusterPersistence` keeps no lineage.** It still accepts only the first bundle. Its block version goes with the log format and is now 5, so its older blocks are refused.
+- **`ClusterPersistence` keeps no lineage.** It still accepts only the first bundle. Its block version goes with the log format and is now 7, so its older blocks are refused.
 - **The old runtime's adapters report no counters** and say nothing about being safe on a branch. They were wrapped, not extended.
 - **The fuzz targets** under `fuzz/` were not rebuilt against the changed records.
 - **Nothing uses the kernel yet.** The CLI, the observer and `graphreact-dist` are untouched.
@@ -1069,7 +1200,7 @@ Capacity and flow:
 - **With one seat a node works on one item at a time,** however long its effect takes. A structure that wants a node to overlap its work has to give it seats, and pay for them.
 - **A full node refuses the host.** `send` returns "full" and nothing is written. The host cannot wait for room; it has to try again.
 - **Nothing detects nodes locked in a loop.** Each waits on the next until a send's deadline passes, ten minutes by default. The deadline parts them one send at a time.
-- **A send that is given up is lost,** unless its sender does something with the word it gets. There are no retries. A sender that cannot be told loses the message and fails its run. The same goes for a send dropped because its target was removed.
+- **A send that is given up is lost,** unless its sender does something with the word it gets. A send is not tried again. A sender that cannot be told loses the message and fails its run. The same goes for a send dropped because its target was removed.
 - **Word of a send dropped with its target is in no record.** The model works it out from the change record. Someone reading the raw log sees the activation that handled it, and not the message. The change record's list of dropped messages is still named `dead_lettered`, though the sends whose senders are told are not dead letters.
 - **A hold can still stall its node, until it runs out.** The check for a hold that would strand its node is made once, when the activation that holds commits. A hold allowed because something was still out can leave the node with every seat held when that comes back. The node then does nothing until a hold's deadline passes, ten minutes by default.
 - **A timed-out call may still be running.** Cancelling is best effort. For a call that must not be made twice, the node is told only that it timed out, not whether it happened.
@@ -1105,6 +1236,27 @@ Time:
 - **Slots that waited for room are dropped when their schedule is changed.** Nothing fires for them.
 - **A clock set forward is noticed late.** The clock thread sleeps for the wait it last worked out, and looks again when that ends or at the next record.
 - **Not tested.** A removed node's timer that had not yet been dispatched, or that a stand-in was answering on a branch. A kernel whose machine really has its clock set: the test shifts the kernel's reading of the clock, by a call that exists for that test. What a timer does when the clock is set back, as against a schedule. A cancel refused because its timer went with a node that had the same id before.
+
+Failure:
+
+- **The defaults are guesses.** Three failures in a row suspend a node. Nothing has been tried against real work.
+- **The wait between attempts does not grow,** and nothing limits the time a retried effect may take as a whole: attempts times the deadline and the wait.
+- **A retried effect keeps its seat throughout.** A node with one seat takes no other work until the effect is settled.
+- **The node is not told how many attempts were made,** nor of any failure but the last.
+- **Every attempt shares its effect's id.** That is what lets an adapter treat a retry as the same call. It is also the id by which an adapter is asked to cancel an attempt the kernel gave up on, and the next attempt is made under it.
+- **Suspension is by a count in a row and nothing else.** A node that fails two messages in every three is never suspended.
+- **A suspended node is seen to by whoever is told, or by nobody.** A funder whose handler fails on the word is not told again. A funder that does not take the word is never told. The host is never told: it has to read a view.
+- **A suspended or paused node still fills.** Sends that wait for it are given up at their deadlines, ten minutes by default, and those messages are lost unless their senders act.
+- **The kernel reads idle with mail at a node that is not working.**
+- **A draining node says it is full.** The host gets the error for a full node, and a funder that asked to be told of a full queue is told of a draining one.
+- **Cancelling is best effort for what is out.** A call of a cancelled run may still be made and come back. It is recorded and its result set aside.
+- **Sending a message again reads the whole log.** It can be done any number of times, and nothing ties the new run to the old one for a judge: the first run stays failed.
+- **One message cannot be sent again:** word that a send was dropped with its target, which is in no record.
+- **What the host does is not replayed.** A recording in which the host resumed a node stops being followed at the next step of that node, and the replay gives up on that run. One in which the host cancelled a run does not reproduce.
+- **A branch drops the host's pauses and drains.** A node that was paused in the parent works on the branch.
+- **One crash test in this slice kills a real process,** acceptance test 7, with everything in it at once. The other restart tests shut the kernel down cleanly.
+- **The sample store is small:** thirty-two records. It has no hold, no score, no change a node asked for, no call that timed out, and it is not a branch.
+- **Not tested.** A retried effect on a branch where the change under test asks for more attempts than the recording made. A reused attempt that timed out and came back late, attempt by attempt. A call to an adapter that is not registered, tried again. A retry of an effect whose node is then removed. A cancel of a run that has a send waiting to leave, or a change request not yet settled. A word of suspension for a funder that is itself paused or suspended. A funder that resumes a node in the activation that handles the word of another. Draining a node that is paused. A drain while a schedule's firing or a notice waits for the node, and the notice of a full queue that a draining node's funder would get. A timer that fires, or a hold that runs out, at a node that is suspended or paused. Sending again each kind of dead letter there is: only a failed handler's input, an answer, and the word that cannot be sent are tried. A kernel restarted with another figure for how many failures suspend a node. The record's own word that it suspends, against a count that says otherwise: the model takes the record's word.
 
 Judging:
 
@@ -1198,4 +1350,7 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Whether a hold that gets stuck after it was allowed, or nodes locked in a loop, should be detected. Both are out of scope for now.
 - Whether a replay's default wait should follow the send deadline a kernel is given, or the longest wait any send was given, now that only such sends can outlast it. The first needs a branch's origin to record that no wait was given.
 - Whether a notice whose handler failed should ever be sent again, and how often.
-- Whether a message that was given up should be offered again, and by whom. There are no retries.
+- Whether a message that was set aside should ever be sent again without the host doing it, and by whom.
+- Whether the wait between attempts should grow, and whether a retried effect should have a limit on its time as a whole.
+- How the host is to learn that a node it funds is suspended, where now it has to look.
+- Whether a node should be suspended for failing often, where now only failing three times with nothing done in between counts.
