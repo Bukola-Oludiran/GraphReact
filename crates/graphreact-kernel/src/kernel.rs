@@ -975,6 +975,7 @@ impl Shared {
                 reason: format!("handler failed: {reason}"),
                 dead_lettered_at_ms: unix_time_ms(),
                 cause: DeadLetterCause::HandlerFailed,
+                suspends_node: false,
             },
         };
         let committed = self.commit(&mut inner, record);
@@ -1644,6 +1645,7 @@ impl Shared {
                         effect_id: intent.id.clone(),
                         dispatched_at_ms,
                         source: settle.source(),
+                        attempt: 1,
                     },
                 );
                 // A reused time-out may bring a late count with it, to be
@@ -1772,6 +1774,7 @@ impl Shared {
                     counters,
                     source: EffectSource::Reused,
                     returned_at_ms: unix_time_ms(),
+                    attempt: 1,
                 },
             );
         }
@@ -1898,6 +1901,7 @@ impl Shared {
                             counters,
                             source,
                             returned_at_ms: unix_time_ms(),
+                            attempt: 1,
                         },
                     );
                 }
@@ -1977,6 +1981,7 @@ impl Shared {
                 reason,
                 dead_lettered_at_ms: unix_time_ms(),
                 cause,
+                suspends_node: false,
             },
         )?;
         Ok(true)
@@ -2607,6 +2612,7 @@ impl Kernel {
                     reason,
                     dead_lettered_at_ms: unix_time_ms(),
                     cause,
+                    suspends_node: false,
                 },
             )?;
         }

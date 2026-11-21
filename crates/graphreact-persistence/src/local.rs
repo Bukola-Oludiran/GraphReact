@@ -1144,6 +1144,7 @@ mod tests {
                 resulting_status: crate::RunStatus::Failed,
                 dead_lettered_at_ms: 8,
                 cause: crate::DeadLetterCause::HandlerFailed,
+                suspends_node: false,
             },
             RuntimeRecordV1::ChangeRefused {
                 request_id: crate::ChangeRequestId::new(),

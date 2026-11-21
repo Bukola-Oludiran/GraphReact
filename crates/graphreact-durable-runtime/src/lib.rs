@@ -676,6 +676,8 @@ fn durable_effect_intent(
 ) -> Result<EffectIntent, String> {
     Ok(EffectIntent {
         deadline_ms: None,
+        max_attempts: 1,
+        retry_wait_ms: 0,
         id: EffectId::parse(intent.id.clone())
             .map_err(|error| format!("invalid durable effect id: {error}"))?,
         key: intent.key.clone(),

@@ -34,7 +34,19 @@ use crate::{
 /// records `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate` and
 /// `Resumed`, a dead-letter cause for a full queue, and a budget entry
 /// for a change of capacity.
-pub const FORMAT_VERSION: u16 = 6;
+///
+/// Version 6 added, in one step, what time needs: how long a hold may
+/// last and timers cancelled on `ActivationFlow`, the records
+/// `HoldExpired` and `ScheduleFired`, and a budget entry for a schedule.
+///
+/// Version 7 added, in one step, what failure needs: how often an effect
+/// may be tried and the wait between tries on `EffectIntent`, which
+/// attempt it is on `EffectDispatched` and `EffectReturnedLate`, whether
+/// a failure suspends its node on `MessageDeadLettered`, nodes resumed
+/// on `ActivationFlow`, and the records `EffectAttemptFailed`,
+/// `SuspensionNoticed`, `NodeControlled`, `RunCancelled` and
+/// `MessageResent`.
+pub const FORMAT_VERSION: u16 = 7;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -296,6 +308,13 @@ pub struct EffectIntent {
     /// How long the runtime waits for the call, from each dispatch,
     /// before it settles the effect as timed out. `None` waits for ever.
     pub deadline_ms: Option<u64>,
+    /// How many times the call may be made in all before the node is
+    /// given its failure. One for an effect that is not tried again,
+    /// which is every effect that is not safe to repeat.
+    pub max_attempts: u32,
+    /// How long the runtime waits after an attempt fails before it makes
+    /// the next.
+    pub retry_wait_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -471,6 +490,26 @@ pub const SEND_UNDELIVERED: &str = "send.undelivered";
 /// effect's result, so a node that holds must accept it.
 pub const HOLD_EXPIRED: &str = "hold.expired";
 
+/// The type of the message that tells a node that a node it funds has
+/// been suspended: its handler failed too many times in a row, and it
+/// takes no more work until it is resumed or replaced. It travels on a
+/// system route, like an effect's result, and starts a run of its own.
+pub const NODE_SUSPENDED: &str = "node.suspended";
+
+/// Something the host does to one node that is not a structural change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeControl {
+    /// The node handles nothing. Mail still enters its queue until that
+    /// is full.
+    Pause,
+    /// The node handles what it has in hand and in its queue, and takes
+    /// in nothing new, as if it were full. Once empty it stays closed.
+    Drain,
+    /// The node works again: a pause, a drain or a suspension is ended.
+    Resume,
+}
+
 /// What a send does when its target's queue is full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -536,6 +575,12 @@ pub struct ActivationFlow {
     /// Cancels of something that was not a timer of this node still
     /// waiting to fire.
     pub refused_cancels: Vec<EffectId>,
+    /// Suspended nodes this activation resumed, by id. Each was funded
+    /// by the node that asked, and works again by virtue of this record.
+    pub resumed: Vec<String>,
+    /// Asks to resume a node that was not suspended, or not funded by
+    /// the node that asked.
+    pub refused_resumes: Vec<String>,
 }
 
 /// One activation: one input message and everything it caused.
@@ -665,6 +710,8 @@ pub enum DeadLetterCause {
     HandlerFailed,
     TargetGone,
     NotAccepted,
+    /// The message's run was stopped: at its cap, or cancelled by the
+    /// host. The reason says which.
     RunStopped,
     /// The target's queue was full. Only a message from outside that a
     /// replay sends again is recorded and then refused this way; a host's
@@ -773,6 +820,10 @@ pub enum ReplayInterruption {
     FoundPartWay,
 }
 
+// An activation's commit is the largest record and by far the commonest.
+// Boxing it would cost an allocation for every activation, to save space
+// in the records that are rare.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum RuntimeRecordV1 {
     RunCreated {
@@ -797,6 +848,10 @@ pub enum RuntimeRecordV1 {
         /// anything is called, so `Called` and `StandIn` mean a call may
         /// have been made, and the other two mean none was.
         source: EffectSource,
+        /// Which attempt at the effect this is, counted from one. An
+        /// attempt cut off by a crash is dispatched again under the same
+        /// number.
+        attempt: u32,
     },
     EffectCompleted {
         effect_id: EffectId,
@@ -852,6 +907,11 @@ pub enum RuntimeRecordV1 {
         resulting_status: RunStatus,
         dead_lettered_at_ms: u64,
         cause: DeadLetterCause,
+        /// Whether this failure suspends the node: its handler has now
+        /// failed as many times in a row as the runtime allows. How many
+        /// that is is a setting and not in the log, so the record that
+        /// reaches it says so itself.
+        suspends_node: bool,
     },
     /// A node's change request was refused. Never written for the host.
     /// The request itself is in the `ActivationCommit` that carried it.
@@ -935,6 +995,8 @@ pub enum RuntimeRecordV1 {
         /// counted late.
         source: EffectSource,
         returned_at_ms: u64,
+        /// Which attempt came back, counted from one.
+        attempt: u32,
     },
     /// A runtime started on a store that had work waiting on a deadline.
     /// The time between the last record before it and this one is taken
@@ -971,6 +1033,64 @@ pub enum RuntimeRecordV1 {
         /// How many slots it stands for: one, or more where slots came
         /// due with no process running or with the node full.
         covers: u64,
+    },
+    /// An attempt at an effect failed, or did not come back within the
+    /// effect's deadline, and the effect will be tried again. What the
+    /// attempt counted is metered. The node is told nothing: it hears of
+    /// the effect once, by the `EffectCompleted` that settles it.
+    EffectAttemptFailed {
+        effect_id: EffectId,
+        /// Which attempt failed, counted from one.
+        attempt: u32,
+        /// As in a failed `EffectOutcome`.
+        code: String,
+        message: String,
+        counters: BTreeMap<String, u64>,
+        /// How the attempt was settled.
+        source: EffectSource,
+        failed_at_ms: u64,
+        /// When the next attempt is due, by the clock. Time with no
+        /// process running counts toward it.
+        retry_at_ms: u64,
+    },
+    /// A node's funder is told that the node has been suspended. Like a
+    /// notice of a full queue, this starts a run of its own.
+    SuspensionNoticed {
+        message: DurableMessage,
+        step_cap: u64,
+        /// The node that is suspended.
+        node: String,
+    },
+    /// The host paused, drained or resumed a node. This is operating
+    /// state, not a structural change: the structure and its version
+    /// are as they were.
+    NodeControlled {
+        node_id: String,
+        control: NodeControl,
+        at_ms: u64,
+    },
+    /// The host cancelled a run. Like `RunStopped`: its waiting mail is
+    /// dead-lettered here, by id, including the input of any activation
+    /// in progress.
+    RunCancelled {
+        run_id: RunId,
+        /// How many steps the run had taken, and its cap.
+        steps: u64,
+        cap: u64,
+        dead_lettered: Vec<MessageId>,
+        cancelled_at_ms: u64,
+    },
+    /// The host sent a set-aside message again. This starts a new run,
+    /// as a message from outside does. The run the message was first
+    /// part of stays as it ended.
+    MessageResent {
+        /// The message as it is sent now: the body of the first, under
+        /// a new id and in a new run.
+        message: DurableMessage,
+        step_cap: u64,
+        /// The message that was set aside, and the run it was part of.
+        original: MessageId,
+        original_run: RunId,
     },
 }
 
@@ -1070,6 +1190,7 @@ mod format_tests {
                 effect_id: EffectId::new(),
                 dispatched_at_ms: 1,
                 source,
+                attempt: 1,
             };
             assert_eq!(round_trip(&dispatched), dispatched);
             let completed = RuntimeRecordV1::EffectCompleted {
@@ -1166,6 +1287,8 @@ mod format_tests {
                 error_type: "review.failed".into(),
                 replay_policy: ReplayPolicy::Idempotent,
                 deadline_ms: Some(2_000),
+                max_attempts: 3,
+                retry_wait_ms: 500,
             }],
             artifacts: Vec::new(),
             resulting_status: RunStatus::Running,
@@ -1200,6 +1323,8 @@ mod format_tests {
                 hold_ms: Some(600_000),
                 cancelled_timers: vec![EffectId::new()],
                 refused_cancels: vec![EffectId::new()],
+                resumed: vec!["reviewer".into()],
+                refused_resumes: vec!["shipper".into()],
             },
         });
         assert_eq!(round_trip(&commit), commit);
@@ -1231,6 +1356,7 @@ mod format_tests {
             counters: BTreeMap::from([("tokens".to_owned(), 40)]),
             source: EffectSource::Called,
             returned_at_ms: 13,
+            attempt: 2,
         };
         assert_eq!(round_trip(&late), late);
 
@@ -1248,6 +1374,7 @@ mod format_tests {
             resulting_status: RunStatus::Failed,
             dead_lettered_at_ms: 16,
             cause: DeadLetterCause::Full,
+            suspends_node: false,
         };
         assert_eq!(round_trip(&full), full);
 
@@ -1275,7 +1402,7 @@ mod format_tests {
         assert_eq!(round_trip(&expired), expired);
 
         let fired = RuntimeRecordV1::ScheduleFired {
-            message: word,
+            message: word.clone(),
             step_cap: 10_000,
             schedule: "nightly".into(),
             slot: 4,
@@ -1283,10 +1410,65 @@ mod format_tests {
         };
         assert_eq!(round_trip(&fired), fired);
 
+        // What failure adds.
+        let failed = RuntimeRecordV1::EffectAttemptFailed {
+            effect_id: EffectId::new(),
+            attempt: 2,
+            code: TIMED_OUT.into(),
+            message: "adapter `model` did not answer within 2000 ms".into(),
+            counters: BTreeMap::from([("tokens".to_owned(), 40)]),
+            source: EffectSource::Called,
+            failed_at_ms: 18,
+            retry_at_ms: 518,
+        };
+        assert_eq!(round_trip(&failed), failed);
+        let suspending = RuntimeRecordV1::MessageDeadLettered {
+            message_id: MessageId::new(),
+            run_id: RunId::new(),
+            node_id: "reviewer".into(),
+            reason: "handler failed: no".into(),
+            resulting_status: RunStatus::Failed,
+            dead_lettered_at_ms: 19,
+            cause: DeadLetterCause::HandlerFailed,
+            suspends_node: true,
+        };
+        assert_eq!(round_trip(&suspending), suspending);
+        let noticed = RuntimeRecordV1::SuspensionNoticed {
+            message: word.clone(),
+            step_cap: 10_000,
+            node: "reviewer".into(),
+        };
+        assert_eq!(round_trip(&noticed), noticed);
+        for control in [NodeControl::Pause, NodeControl::Drain, NodeControl::Resume] {
+            let controlled = RuntimeRecordV1::NodeControlled {
+                node_id: "reviewer".into(),
+                control,
+                at_ms: 20,
+            };
+            assert_eq!(round_trip(&controlled), controlled);
+        }
+        let cancelled = RuntimeRecordV1::RunCancelled {
+            run_id: RunId::new(),
+            steps: 7,
+            cap: 10_000,
+            dead_lettered: vec![MessageId::new()],
+            cancelled_at_ms: 21,
+        };
+        assert_eq!(round_trip(&cancelled), cancelled);
+        let resent = RuntimeRecordV1::MessageResent {
+            message: word,
+            step_cap: 10_000,
+            original: MessageId::new(),
+            original_run: RunId::new(),
+        };
+        assert_eq!(round_trip(&resent), resent);
+
         let flow = ActivationFlow {
             hold_ms: Some(600_000),
             cancelled_timers: vec![EffectId::new()],
             refused_cancels: vec![EffectId::new()],
+            resumed: vec!["reviewer".into()],
+            refused_resumes: vec!["shipper".into()],
             ..ActivationFlow::default()
         };
         let bytes = postcard::to_stdvec(&flow).unwrap();
@@ -1311,6 +1493,7 @@ mod format_tests {
             effect_id: EffectId::new(),
             dispatched_at_ms: 1,
             source: EffectSource::Called,
+            attempt: 1,
         })
         .unwrap();
         let mut frame = encode_local_frame(digest, 1, 0, &payload).unwrap();
@@ -1324,7 +1507,7 @@ mod format_tests {
             }
             other => panic!("expected the frame to be refused, got {other:?}"),
         }
-        assert_eq!(FORMAT_VERSION, 6);
+        assert_eq!(FORMAT_VERSION, 7);
     }
 
     #[test]
@@ -1339,6 +1522,7 @@ mod format_tests {
                 effect_id: EffectId::new(),
                 dispatched_at_ms: 0,
                 source: EffectSource::Called,
+                attempt: 1,
             }),
             4
         );
@@ -1397,6 +1581,29 @@ mod format_tests {
                 resumed_at_ms: 0,
             }),
             23
+        );
+        // The five that failure added follow the two that time added.
+        assert_eq!(
+            place(&RuntimeRecordV1::EffectAttemptFailed {
+                effect_id: EffectId::new(),
+                attempt: 1,
+                code: "adapter_error".into(),
+                message: String::new(),
+                counters: BTreeMap::new(),
+                source: EffectSource::Called,
+                failed_at_ms: 0,
+                retry_at_ms: 0,
+            }),
+            26
+        );
+        assert_eq!(
+            place(&RuntimeRecordV1::MessageResent {
+                message: message(),
+                step_cap: 1,
+                original: MessageId::new(),
+                original_run: RunId::new(),
+            }),
+            30
         );
     }
 }

@@ -126,6 +126,8 @@ impl DurableEffectAdapter for FileIdempotentAdapter {
 fn effect_intent() -> EffectIntent {
     EffectIntent {
         deadline_ms: None,
+        max_attempts: 1,
+        retry_wait_ms: 0,
         id: EffectId::new(),
         key: "tool-call".into(),
         run_id: RunId::new(),

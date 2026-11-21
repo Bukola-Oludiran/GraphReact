@@ -606,6 +606,8 @@ impl<'a> ActivationCtx<'a> {
         self.output.effects.push(EffectIntent {
             // When it is due is its bound.
             deadline_ms: None,
+            max_attempts: 1,
+            retry_wait_ms: 0,
             id: id.clone(),
             key,
             run_id: self.input.run_id.clone(),
@@ -673,6 +675,8 @@ impl<'a> ActivationCtx<'a> {
             });
         self.output.effects.push(EffectIntent {
             deadline_ms: Some(deadline),
+            max_attempts: 1,
+            retry_wait_ms: 0,
             id: id.clone(),
             key: request.key,
             run_id: self.input.run_id.clone(),

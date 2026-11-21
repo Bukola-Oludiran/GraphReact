@@ -1919,6 +1919,8 @@ mod tests {
     fn effect(input: &DurableMessage) -> EffectIntent {
         EffectIntent {
             deadline_ms: None,
+            max_attempts: 1,
+            retry_wait_ms: 0,
             id: EffectId::new(),
             key: "call".into(),
             run_id: input.run_id.clone(),
@@ -2369,6 +2371,7 @@ mod tests {
                 effect_id: intent.id.clone(),
                 dispatched_at_ms: 0,
                 source: EffectSource::Called,
+                attempt: 1,
             })
             .unwrap();
         assert!(model.pending_effects()[&intent.id].dispatched);
@@ -2416,6 +2419,7 @@ mod tests {
                 resulting_status: RunStatus::Failed,
                 dead_lettered_at_ms: 0,
                 cause: DeadLetterCause::HandlerFailed,
+                suspends_node: false,
             })
             .unwrap();
         assert_eq!(model.run_status(&run), Some(RunStatus::Failed));

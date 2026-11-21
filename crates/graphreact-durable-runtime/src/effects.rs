@@ -122,6 +122,7 @@ pub async fn dispatch_pending_effects_observed(
                         effect_id: effect_id.clone(),
                         dispatched_at_ms: unix_time_ms(),
                         source: graphreact_persistence::EffectSource::Called,
+                        attempt: 1,
                     }],
                 )
                 .await?;
@@ -273,6 +274,8 @@ mod tests {
     fn test_intent(policy: ReplayPolicy) -> EffectIntent {
         EffectIntent {
             deadline_ms: None,
+            max_attempts: 1,
+            retry_wait_ms: 0,
             id: EffectId::new(),
             key: "tool-call".into(),
             run_id: RunId::new(),
@@ -354,6 +357,7 @@ mod tests {
                     effect_id: intent.id.clone(),
                     dispatched_at_ms: 1,
                     source: graphreact_persistence::EffectSource::Called,
+                    attempt: 1,
                 },
             ],
         ))
@@ -416,6 +420,7 @@ mod tests {
                     effect_id: intent.id.clone(),
                     dispatched_at_ms: 1,
                     source: graphreact_persistence::EffectSource::Called,
+                    attempt: 1,
                 },
             ],
         ))

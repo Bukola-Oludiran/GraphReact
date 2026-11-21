@@ -1015,6 +1015,8 @@ mod tests {
     fn effect(input: &DurableMessage) -> EffectIntent {
         EffectIntent {
             deadline_ms: None,
+            max_attempts: 1,
+            retry_wait_ms: 0,
             id: EffectId::new(),
             key: "call".into(),
             run_id: input.run_id.clone(),
@@ -1059,6 +1061,7 @@ mod tests {
             effect_id: intent.id.clone(),
             dispatched_at_ms: 9,
             source: EffectSource::Called,
+            attempt: 1,
         };
         let completed =
             |intent: &EffectIntent, result: &DurableMessage| RuntimeRecordV1::EffectCompleted {
@@ -1203,6 +1206,7 @@ mod tests {
             effect_id: scene.effects[0].id.clone(),
             dispatched_at_ms: 12_345,
             source: EffectSource::Reused,
+            attempt: 1,
         };
         assert_eq!(normalised(&reused), normalised(&scene.log[4]));
 
@@ -1265,6 +1269,7 @@ mod tests {
             resulting_status: RunStatus::Failed,
             dead_lettered_at_ms: 9,
             cause: DeadLetterCause::HandlerFailed,
+            suspends_node: false,
         };
         let log = vec![
             started(&briefs[0]),
