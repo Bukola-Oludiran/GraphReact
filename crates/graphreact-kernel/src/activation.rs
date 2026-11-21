@@ -59,6 +59,44 @@ pub struct EffectRequest {
     pub error_type: String,
 }
 
+/// How an effect is tried again when an attempt at it fails.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retry {
+    /// How many times the call may be made in all. Less than one is
+    /// taken as one.
+    pub attempts: u32,
+    /// How long to wait after an attempt fails before the next.
+    pub wait: Duration,
+}
+
+/// What a handler may say about an effect beyond what it asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EffectTerms {
+    /// How long each attempt may take. `None` takes the adapter's own
+    /// figure, or failing that the kernel's.
+    pub deadline: Option<Duration>,
+    /// Whether, and how, a failed attempt is followed by another.
+    /// `None` makes the call once.
+    pub retry: Option<Retry>,
+}
+
+impl EffectTerms {
+    /// Each attempt must come back within `deadline`.
+    #[must_use]
+    pub fn within(mut self, deadline: Duration) -> Self {
+        self.deadline = Some(deadline);
+        self
+    }
+
+    /// The call may be made `attempts` times in all, with `wait` after
+    /// each attempt that fails.
+    #[must_use]
+    pub fn retrying(mut self, attempts: u32, wait: Duration) -> Self {
+        self.retry = Some(Retry { attempts, wait });
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EffectRequestError {
     #[error("effect key must not be empty")]
@@ -525,9 +563,41 @@ impl<'a> ActivationCtx<'a> {
         request: EffectRequest,
         deadline: Duration,
     ) -> Result<EffectId, EffectRequestError> {
+        self.effect_with(request, EffectTerms::default().within(deadline))
+    }
+
+    /// Ask for outside work, saying how long each attempt may take and
+    /// whether a failed attempt is followed by another.
+    ///
+    /// With retries, an attempt that fails, or does not come back
+    /// within the deadline, is followed by the next after the wait,
+    /// until one succeeds or the attempts run out. The node is told
+    /// once: of the success, or of the last failure. Each attempt is a
+    /// dispatch, so each is a step of the run and is metered. The wait
+    /// goes by the clock, and time with no process running counts
+    /// toward it.
+    ///
+    /// Only an effect that is safe to repeat is tried again. Whether it
+    /// is, is its adapter's word, which a handler does not know. A
+    /// request for retries on an effect that is not safe to repeat is
+    /// taken, recorded as one attempt, and made once.
+    pub fn effect_with(
+        &mut self,
+        request: EffectRequest,
+        terms: EffectTerms,
+    ) -> Result<EffectId, EffectRequestError> {
         let id = self.effect(request)?;
         if let Some(intent) = self.output.effects.last_mut() {
-            intent.deadline_ms = Some(u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX));
+            if let Some(deadline) = terms.deadline {
+                intent.deadline_ms = Some(u64::try_from(deadline.as_millis()).unwrap_or(u64::MAX));
+            }
+            if let Some(retry) = terms.retry {
+                if intent.replay_policy == ReplayPolicy::Idempotent {
+                    intent.max_attempts = retry.attempts.max(1);
+                    intent.retry_wait_ms =
+                        u64::try_from(retry.wait.as_millis()).unwrap_or(u64::MAX);
+                }
+            }
         }
         Ok(id)
     }

@@ -29,8 +29,8 @@ pub mod structure;
 pub mod views;
 
 pub use activation::{
-    ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, FullAskError,
-    HandlerError, IfFull, Incoming, NodeBehavior, ScoreError, SendDenied,
+    ActivationCtx, ChangeAsk, ChangeAskError, EffectRequest, EffectRequestError, EffectTerms,
+    FullAskError, HandlerError, IfFull, Incoming, NodeBehavior, Retry, ScoreError, SendDenied,
 };
 pub use authority::{authorize, Refusal};
 pub use branch::{changeset_digest, Branch, BranchError, BranchPlan};

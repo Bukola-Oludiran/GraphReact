@@ -454,7 +454,11 @@ pub(crate) struct Inner {
     /// was dispatched. An effect's deadline is measured from here, so a
     /// call the process made before it last stopped is not timed: it is
     /// made again, and timed from then.
-    in_flight: HashMap<EffectId, u64>,
+    in_flight: HashMap<EffectId, InFlight>,
+    /// Effects whose next attempt has fallen due and been handed on to
+    /// be dispatched, and whose dispatch record is not yet written. The
+    /// clock hands each on once.
+    retrying: HashSet<EffectId>,
     /// Late counts a branch is carrying over from its recording that
     /// are not yet written. The kernel is not idle while there are any.
     late_counts_to_write: usize,
@@ -596,6 +600,14 @@ impl Inner {
         }
         Ok(())
     }
+}
+
+/// A call this process has made and not yet seen back.
+#[derive(Debug, Clone, Copy)]
+struct InFlight {
+    /// Which attempt at its effect the call is.
+    attempt: u32,
+    dispatched_at_ms: u64,
 }
 
 /// How one effect is to be settled. See [`Shared::how_to_settle`].
@@ -1234,55 +1246,33 @@ impl Shared {
     }
 
     /// Stop waiting for a call that has not come back within its
-    /// effect's deadline. The effect is settled as timed out, with a
-    /// record like any other result, and the node is told by the
-    /// request's error type. The adapter is asked to cancel the call,
-    /// where it can.
+    /// effect's deadline. A time-out is a failed attempt. If the effect
+    /// may be tried again, that is recorded and the next attempt
+    /// waits its turn. If not, the effect is settled as timed out, with
+    /// a record like any other result, and the node is told by the
+    /// request's error type. Either way the adapter is asked to cancel
+    /// the call, where it can.
     fn time_out(
         self: &Arc<Self>,
         inner: &mut Inner,
         intent: &EffectIntent,
     ) -> Result<(), KernelError> {
-        let source = inner
-            .model
-            .pending_effects()
-            .get(&intent.id)
-            .and_then(|pending| pending.source)
-            .unwrap_or(EffectSource::Called);
+        let Some(pending) = inner.model.pending_effects().get(&intent.id) else {
+            return Ok(());
+        };
+        let source = pending.source.unwrap_or(EffectSource::Called);
+        let attempt = pending.attempt;
         let waited = intent.deadline_ms.unwrap_or_default();
         let message = format!(
             "adapter `{}` did not answer within {waited} ms",
             intent.adapter
         );
-        let result = DurableMessage {
-            id: MessageId::derived("result", &[intent.id.as_str()]),
-            run_id: intent.run_id.clone(),
-            attempt_id: intent.attempt_id.clone(),
-            correlation_id: correlation_for(&intent.run_id),
-            from: EFFECT.to_owned(),
-            to: intent.node_id.clone(),
-            message_type: intent.error_type.clone(),
-            payload: serde_json::json!({ "error": message, "kind": TIMED_OUT }),
-            ttl: 0,
-            created_at_ms: unix_time_ms(),
-            direct: false,
-        };
         inner.in_flight.remove(&intent.id);
-        self.commit(
-            inner,
-            RuntimeRecordV1::EffectCompleted {
-                effect_id: intent.id.clone(),
-                outcome: EffectOutcome::Failed {
-                    code: TIMED_OUT.into(),
-                    message,
-                },
-                result_message: Some(result.clone()),
-                completed_at_ms: unix_time_ms(),
-                counters: BTreeMap::new(),
-                source,
-            },
-        )?;
-        self.dead_letter_if_undeliverable(inner, &result)?;
+        let outcome = EffectOutcome::Failed {
+            code: TIMED_OUT.into(),
+            message,
+        };
+        self.settle_attempt(inner, intent, attempt, outcome, BTreeMap::new(), source)?;
         if let Some(adapter) = self.adapters.get(&intent.adapter) {
             let id = intent.id.clone();
             // Best effort. A call that comes back anyway is discarded,
@@ -1291,6 +1281,97 @@ impl Shared {
                 let _ = adapter.cancel(&id).await;
             });
         }
+        Ok(())
+    }
+
+    /// Record what became of one attempt at an effect.
+    ///
+    /// A failure that may be tried again is recorded as a failed
+    /// attempt, with when the next is due, and the node is told
+    /// nothing. Anything else settles the effect: a success, the
+    /// failure of the last attempt, a call that was not made because
+    /// the store is a branch, or any failure in a run that has been
+    /// stopped. The node is then told, once.
+    fn settle_attempt(
+        &self,
+        inner: &mut Inner,
+        intent: &EffectIntent,
+        attempt: u32,
+        outcome: EffectOutcome,
+        counters: BTreeMap<String, u64>,
+        source: EffectSource,
+    ) -> Result<(), KernelError> {
+        let now = unix_time_ms();
+        let (message_type, payload) = match &outcome {
+            EffectOutcome::Succeeded(value) => (intent.result_type.clone(), value.clone()),
+            EffectOutcome::Failed { code, message } => {
+                // Nothing was called, so there is nothing to try again.
+                let was_made = code != NOT_AVAILABLE_ON_BRANCH;
+                let tries_left = attempt < intent.max_attempts;
+                if was_made && tries_left && !inner.model.is_stopped(&intent.run_id) {
+                    // A reused attempt called nothing, and there is
+                    // nothing to wait for before the next.
+                    let wait = if source == EffectSource::Reused {
+                        0
+                    } else {
+                        intent.retry_wait_ms
+                    };
+                    self.commit(
+                        inner,
+                        RuntimeRecordV1::EffectAttemptFailed {
+                            effect_id: intent.id.clone(),
+                            attempt,
+                            code: code.clone(),
+                            message: message.clone(),
+                            counters,
+                            source,
+                            failed_at_ms: now,
+                            retry_at_ms: now.saturating_add(wait),
+                        },
+                    )?;
+                    return Ok(());
+                }
+                // The node can tell "not available on a branch", and
+                // "did not come back in time", from an adapter's own
+                // failure by the kind.
+                let payload = if code == NOT_AVAILABLE_ON_BRANCH || code == TIMED_OUT {
+                    serde_json::json!({ "error": message, "kind": code })
+                } else {
+                    serde_json::json!({ "error": message })
+                };
+                (intent.error_type.clone(), payload)
+            }
+            // Neither is a result. Recovery records these itself.
+            EffectOutcome::Indeterminate | EffectOutcome::Cancelled => return Ok(()),
+        };
+        // The result travels on a system route: no edge, but the node
+        // must still accept the type.
+        let message = DurableMessage {
+            // An effect has one result, so the effect's id gives its id.
+            id: MessageId::derived("result", &[intent.id.as_str()]),
+            run_id: intent.run_id.clone(),
+            attempt_id: intent.attempt_id.clone(),
+            correlation_id: correlation_for(&intent.run_id),
+            from: EFFECT.to_owned(),
+            to: intent.node_id.clone(),
+            message_type,
+            payload,
+            ttl: 0,
+            created_at_ms: now,
+            direct: false,
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::EffectCompleted {
+                effect_id: intent.id.clone(),
+                outcome,
+                result_message: Some(message.clone()),
+                completed_at_ms: now,
+                counters,
+                source,
+            },
+        )?;
+        self.dead_letter_if_undeliverable(inner, &message)?;
         Ok(())
     }
 
@@ -1540,10 +1621,13 @@ impl Shared {
         let calls: Vec<(EffectIntent, u64)> = inner
             .in_flight
             .iter()
-            .filter_map(|(id, dispatched_at_ms)| {
+            .filter_map(|(id, call)| {
                 let intent = &inner.model.pending_effects().get(id)?.intent;
                 let deadline = intent.deadline_ms?;
-                Some((intent.clone(), dispatched_at_ms.saturating_add(deadline)))
+                Some((
+                    intent.clone(),
+                    call.dispatched_at_ms.saturating_add(deadline),
+                ))
             })
             .collect();
         for (intent, due) in calls {
@@ -1553,6 +1637,25 @@ impl Shared {
                 // While a recording is being followed, even a time-out
                 // waits for its turn.
                 self.time_out(inner, &intent)?;
+            }
+        }
+        // Effects waiting between a failed attempt and the next. The
+        // wait goes by the clock, time down included: one that fell due
+        // with no process running is dispatched now. Each is handed on
+        // once, and its dispatch is written when its turn comes.
+        let retries: Vec<(EffectIntent, u64)> = inner
+            .model
+            .pending_effects()
+            .values()
+            .filter(|pending| !pending.dispatched && !inner.retrying.contains(&pending.intent.id))
+            .filter_map(|pending| Some((pending.intent.clone(), pending.retry_at_ms?)))
+            .collect();
+        for (intent, due) in retries {
+            if due > now {
+                sooner(due);
+            } else {
+                inner.retrying.insert(intent.id.clone());
+                self.spawn_effect(intent);
             }
         }
         // Queues that have stayed full as long as the node that funds
@@ -1596,8 +1699,8 @@ impl Shared {
         Ok(next)
     }
 
-    /// Run one effect off the worker pool. Many run at once; a slow adapter
-    /// delays only its own result.
+    /// Run one attempt at an effect off the worker pool. Many run at
+    /// once; a slow adapter delays only its own result.
     ///
     /// Every invocation gets a dispatch record of its own, written before
     /// the adapter is called. A crash in between is then known to be
@@ -1606,68 +1709,19 @@ impl Shared {
     fn spawn_effect(self: &Arc<Self>, intent: EffectIntent) {
         let shared = Arc::clone(self);
         self.effects.spawn(async move {
-            let settle = tokio::task::block_in_place(|| {
+            let dispatched = tokio::task::block_in_place(|| {
                 let mut inner = shared.inner.lock();
-                // While a recording is being followed, wait for the
-                // place in it where this effect was dispatched.
-                loop {
-                    if inner.shutdown {
-                        return None;
-                    }
-                    // A timer that was cancelled, or went with its
-                    // stopped run, before it was dispatched.
-                    if !inner.model.pending_effects().contains_key(&intent.id) {
-                        return None;
-                    }
-                    if inner.may_dispatch(&intent) {
-                        break;
-                    }
-                    shared.changed.wait(&mut inner);
-                }
-                // A dispatch is a step. A stopped run takes none, and a
-                // run at its cap is stopped rather than take this one.
-                if inner.model.is_stopped(&intent.run_id) {
-                    return None;
-                }
-                if inner.model.at_cap(&intent.run_id) {
-                    let _ = shared.stop_run(&mut inner, &intent.run_id);
-                    return None;
-                }
-                // How the effect will be settled is decided, and written
-                // down, before anything is called. On a branch that is a
-                // step like any other, whichever way it goes, so a replay
-                // stops at its cap where the recording did.
-                let settle = shared.how_to_settle(&inner, &intent);
-                let dispatched_at_ms = unix_time_ms();
-                let dispatched = shared.commit(
-                    &mut inner,
-                    RuntimeRecordV1::EffectDispatched {
-                        effect_id: intent.id.clone(),
-                        dispatched_at_ms,
-                        source: settle.source(),
-                        attempt: 1,
-                    },
-                );
-                // A reused time-out may bring a late count with it, to be
-                // written once the result is in.
-                if dispatched.is_ok()
-                    && matches!(&settle, Settle::Reuse(recorded) if recorded.late.is_some())
-                {
-                    inner.late_counts_to_write += 1;
-                }
-                // Only a call that is really made can fail to come back.
-                if dispatched.is_ok() && matches!(settle, Settle::Call(_) | Settle::StandIn(_)) {
-                    inner.in_flight.insert(intent.id.clone(), dispatched_at_ms);
-                    shared.changed.notify_all();
-                }
-                let due = inner
-                    .model
-                    .pending_effects()
-                    .get(&intent.id)
-                    .and_then(|pending| pending.due_at_ms);
-                dispatched.ok().map(|_| (settle, due))
+                let dispatched = shared.dispatch(&mut inner, &intent);
+                // Dispatched or not, it is no longer on its way.
+                inner.retrying.remove(&intent.id);
+                dispatched
             });
-            let Some((settle, timer_due)) = settle else {
+            let Some(Dispatched {
+                settle,
+                attempt,
+                timer_due,
+            }) = dispatched
+            else {
                 return;
             };
             // A timer is armed by its dispatch record. The kernel's clock
@@ -1738,20 +1792,99 @@ impl Shared {
                 return;
             };
             tokio::task::block_in_place(|| {
-                shared.complete_effect(&intent, outcome, counters, source);
+                shared.complete_effect(&intent, attempt, outcome, counters, source);
                 // A reused time-out brings with it what the recorded
                 // call counted when it came back late.
                 if let Some(counters) = came_back_late {
-                    shared.note_late_return(&intent, counters);
+                    shared.note_late_return(&intent, attempt, counters);
                 }
             });
         });
     }
 
+    /// Write the dispatch record for the attempt at an effect that is
+    /// next to be made, when its turn comes, and say how the attempt is
+    /// to be settled. `None` if there is nothing to dispatch.
+    fn dispatch(
+        self: &Arc<Self>,
+        inner: &mut parking_lot::MutexGuard<'_, Inner>,
+        intent: &EffectIntent,
+    ) -> Option<Dispatched> {
+        // While a recording is being followed, wait for the place in it
+        // where this effect was dispatched.
+        loop {
+            if inner.shutdown {
+                return None;
+            }
+            // A timer that was cancelled, or an effect that went with
+            // its stopped run, before it was dispatched.
+            if !inner.model.pending_effects().contains_key(&intent.id) {
+                return None;
+            }
+            if inner.may_dispatch(intent) {
+                break;
+            }
+            self.changed.wait(inner);
+        }
+        // A dispatch is a step. A stopped run takes none, and a run at
+        // its cap is stopped rather than take this one.
+        if inner.model.is_stopped(&intent.run_id) {
+            return None;
+        }
+        if inner.model.at_cap(&intent.run_id) {
+            let _ = self.stop_run(inner, &intent.run_id);
+            return None;
+        }
+        let pending = inner.model.pending_effects().get(&intent.id)?;
+        let (attempt, timer_due) = (pending.attempt, pending.due_at_ms);
+        // How the attempt will be settled is decided, and written down,
+        // before anything is called. On a branch that is a step like any
+        // other, whichever way it goes, so a replay stops at its cap
+        // where the recording did.
+        let settle = self.how_to_settle(inner, intent);
+        let dispatched_at_ms = unix_time_ms();
+        self.commit(
+            inner,
+            RuntimeRecordV1::EffectDispatched {
+                effect_id: intent.id.clone(),
+                dispatched_at_ms,
+                source: settle.source(),
+                attempt,
+            },
+        )
+        .ok()?;
+        // A reused time-out may bring a late count with it, to be
+        // written once the result is in.
+        if matches!(&settle, Settle::Reuse(recorded) if recorded.late.is_some()) {
+            inner.late_counts_to_write += 1;
+        }
+        // Only a call that is really made can fail to come back.
+        if matches!(settle, Settle::Call(_) | Settle::StandIn(_)) {
+            inner.in_flight.insert(
+                intent.id.clone(),
+                InFlight {
+                    attempt,
+                    dispatched_at_ms,
+                },
+            );
+            self.changed.notify_all();
+        }
+        Some(Dispatched {
+            settle,
+            attempt,
+            timer_due,
+        })
+    }
+
     /// Carry over to a branch what a timed-out call counted when it came
     /// back late in the recording. Nothing is called here, so nothing
     /// comes back: the record is written where the recording has it.
-    fn note_late_return(&self, intent: &EffectIntent, counters: BTreeMap<String, u64>) {
+    fn note_late_return(
+        &self,
+        intent: &EffectIntent,
+        attempt: u32,
+        counters: BTreeMap<String, u64>,
+    ) {
         let mut inner = self.inner.lock();
         loop {
             if inner.shutdown {
@@ -1774,33 +1907,34 @@ impl Shared {
                     counters,
                     source: EffectSource::Reused,
                     returned_at_ms: unix_time_ms(),
-                    attempt: 1,
+                    attempt,
                 },
             );
         }
     }
 
-    /// How an effect is to be settled.
+    /// How the attempt at an effect that is next to be made is to be
+    /// settled.
     ///
     /// Off a branch, the registered adapter is called. On a branch, in
-    /// this order: a call the recording completed reuses that result,
-    /// with nothing called; a stand-in is called if the host supplied one
-    /// for the adapter; the registered adapter is called if it says it is
-    /// safe on a branch; and otherwise the call is not made at all. That
-    /// last rule holds on any store that is a branch, however the kernel
-    /// on it was started.
+    /// this order: an attempt the recording has a result for reuses that
+    /// result, with nothing called; a stand-in is called if the host
+    /// supplied one for the adapter; the registered adapter is called if
+    /// it says it is safe on a branch; and otherwise the call is not
+    /// made at all. That last rule holds on any store that is a branch,
+    /// however the kernel on it was started.
     fn how_to_settle(&self, inner: &Inner, intent: &EffectIntent) -> Settle {
+        let (ordinal, attempt) = inner
+            .model
+            .pending_effects()
+            .get(&intent.id)
+            .map_or((0, 1), |pending| (pending.ordinal, pending.attempt));
         // A timer is answered by the kernel's own clock. On a branch a
         // recorded firing is reused, and the host may put a stand-in in
         // the clock's place so that a new timer does not really wait.
         if is_timer(intent) {
             if let Some(replay) = inner.replay.as_ref().filter(|_| inner.model.is_branch()) {
-                let ordinal = inner
-                    .model
-                    .pending_effects()
-                    .get(&intent.id)
-                    .map_or(0, |pending| pending.ordinal);
-                if let Some(recorded) = replay.reusable(intent, ordinal) {
+                if let Some(recorded) = replay.reusable(intent, ordinal, attempt) {
                     return Settle::Reuse(recorded);
                 }
                 if let Some(stand_in) = replay.stand_in(CLOCK) {
@@ -1814,12 +1948,7 @@ impl Shared {
             return Settle::Call(registered);
         }
         if let Some(replay) = &inner.replay {
-            let ordinal = inner
-                .model
-                .pending_effects()
-                .get(&intent.id)
-                .map_or(0, |pending| pending.ordinal);
-            if let Some(recorded) = replay.reusable(intent, ordinal) {
+            if let Some(recorded) = replay.reusable(intent, ordinal, attempt) {
                 return Settle::Reuse(recorded);
             }
             if let Some(stand_in) = replay.stand_in(&intent.adapter) {
@@ -1835,62 +1964,41 @@ impl Shared {
         }
     }
 
-    /// Record an effect's result and deliver it to the node that asked.
+    /// An attempt at an effect has come back. Record what became of it:
+    /// see [`Self::settle_attempt`].
     fn complete_effect(
         &self,
         intent: &EffectIntent,
+        attempt: u32,
         outcome: EffectOutcome,
         counters: BTreeMap<String, u64>,
         source: EffectSource,
     ) {
-        let (message_type, payload) = match &outcome {
-            EffectOutcome::Succeeded(value) => (intent.result_type.clone(), value.clone()),
-            // The node can tell "not available on a branch", and "did
-            // not come back in time", from an adapter's own failure by
-            // the kind.
-            EffectOutcome::Failed { code, message }
-                if code == NOT_AVAILABLE_ON_BRANCH || code == TIMED_OUT =>
-            {
-                (
-                    intent.error_type.clone(),
-                    serde_json::json!({ "error": message, "kind": code }),
-                )
-            }
-            EffectOutcome::Failed { message, .. } => (
-                intent.error_type.clone(),
-                serde_json::json!({ "error": message }),
-            ),
-            // Neither is a result. Recovery records these itself.
-            EffectOutcome::Indeterminate | EffectOutcome::Cancelled => return,
-        };
-        // The result travels on a system route: no edge, but the node must
-        // still accept the type.
-        let message = DurableMessage {
-            // An effect has one result, so the effect's id gives its id.
-            id: MessageId::derived("result", &[intent.id.as_str()]),
-            run_id: intent.run_id.clone(),
-            attempt_id: intent.attempt_id.clone(),
-            correlation_id: correlation_for(&intent.run_id),
-            from: EFFECT.to_owned(),
-            to: intent.node_id.clone(),
-            message_type,
-            payload,
-            ttl: 0,
-            created_at_ms: unix_time_ms(),
-            direct: false,
-        };
         let mut inner = self.inner.lock();
         // While a recording is being followed, the result waits for the
-        // place in it where this effect completed.
+        // place in it where this attempt was settled.
         loop {
             if inner.shutdown {
                 return;
             }
-            // The kernel stopped waiting for this call and settled its
-            // effect as timed out. The result is discarded. What the
-            // call counted is still metered, marked late.
-            if !inner.model.pending_effects().contains_key(&intent.id) {
-                inner.in_flight.remove(&intent.id);
+            // The kernel stopped waiting for this call: it settled the
+            // effect as timed out, or gave up on this attempt and went
+            // on to the next. Whatever is out by now, the result is
+            // discarded. What the call counted is still metered, marked
+            // late.
+            let awaited = inner
+                .model
+                .pending_effects()
+                .get(&intent.id)
+                .is_some_and(|pending| pending.attempt == attempt && pending.dispatched);
+            if !awaited {
+                if inner
+                    .in_flight
+                    .get(&intent.id)
+                    .is_some_and(|call| call.attempt == attempt)
+                {
+                    inner.in_flight.remove(&intent.id);
+                }
                 if inner.model.timed_out(&intent.id) {
                     let _ = self.commit(
                         &mut inner,
@@ -1901,7 +2009,7 @@ impl Shared {
                             counters,
                             source,
                             returned_at_ms: unix_time_ms(),
-                            attempt: 1,
+                            attempt,
                         },
                     );
                 }
@@ -1913,22 +2021,9 @@ impl Shared {
             self.changed.wait(&mut inner);
         }
         inner.in_flight.remove(&intent.id);
-        let completed = self.commit(
-            &mut inner,
-            RuntimeRecordV1::EffectCompleted {
-                effect_id: intent.id.clone(),
-                outcome,
-                result_message: Some(message.clone()),
-                completed_at_ms: unix_time_ms(),
-                counters,
-                source,
-            },
-        );
-        if completed.is_ok() {
-            // Ignoring the error is right: commit has already stopped the
-            // kernel and recorded why.
-            let _ = self.dead_letter_if_undeliverable(&mut inner, &message);
-        }
+        // Ignoring the error is right: commit has already stopped the
+        // kernel and recorded why.
+        let _ = self.settle_attempt(&mut inner, intent, attempt, outcome, counters, source);
     }
 
     /// Dead-letter a message whose target is gone or no longer accepts it.
@@ -2070,6 +2165,16 @@ impl DurableEffectAdapter for ClockAtOnce {
     fn safe_on_branch(&self) -> bool {
         true
     }
+}
+
+/// An attempt at an effect whose dispatch record is written.
+struct Dispatched {
+    /// How the attempt is to be settled.
+    settle: Settle,
+    /// Which attempt it is, counted from one.
+    attempt: u32,
+    /// For a timer, when it is due.
+    timer_due: Option<u64>,
 }
 
 /// What a handler asked for about seats, apart from its sends.
@@ -2263,6 +2368,7 @@ impl Kernel {
                 fault: None,
                 replay,
                 in_flight: HashMap::new(),
+                retrying: HashSet::new(),
                 late_counts_to_write: 0,
                 last_record_at: Instant::now(),
             }),
@@ -2897,6 +3003,11 @@ impl Shared {
                 && effect.dispatched
                 && effect.source == Some(EffectSource::Called)
             {
+                continue;
+            }
+            // An effect waiting between a failed attempt and the next
+            // is the clock's to dispatch, when the next is due.
+            if !effect.dispatched && effect.retry_at_ms.is_some() {
                 continue;
             }
             let run_stopped = inner.model.is_stopped(&effect.intent.run_id);

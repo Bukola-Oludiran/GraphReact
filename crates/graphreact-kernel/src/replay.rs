@@ -142,7 +142,8 @@ pub(crate) fn run_of(
         | RuntimeRecordV1::ScheduleFired { message, .. } => Some(message.run_id.clone()),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.run_id.clone()),
         RuntimeRecordV1::EffectDispatched { effect_id, .. }
-        | RuntimeRecordV1::EffectCompleted { effect_id, .. } => run_of_effect(effect_id),
+        | RuntimeRecordV1::EffectCompleted { effect_id, .. }
+        | RuntimeRecordV1::EffectAttemptFailed { effect_id, .. } => run_of_effect(effect_id),
         RuntimeRecordV1::MessageDeadLettered { run_id, .. }
         | RuntimeRecordV1::ChangeRefused { run_id, .. }
         | RuntimeRecordV1::RunStopped { run_id, .. }
@@ -243,6 +244,18 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
                 unstamp(message);
             }
         }
+        // When an attempt failed and when the next was due are read off
+        // the clock.
+        RuntimeRecordV1::EffectAttemptFailed {
+            source,
+            failed_at_ms,
+            retry_at_ms,
+            ..
+        } => {
+            *source = EffectSource::Called;
+            *failed_at_ms = 0;
+            *retry_at_ms = 0;
+        }
         RuntimeRecordV1::MessageDeadLettered {
             dead_lettered_at_ms,
             ..
@@ -322,9 +335,10 @@ pub struct Recording {
     normalised: Vec<RuntimeRecordV1>,
     outside: Vec<Outside>,
     host_changes: usize,
-    /// The results a replay may reuse, by what identifies the call and
-    /// which of the calls so identified it was.
-    results: HashMap<([u8; 32], u64), RecordedResult>,
+    /// The results a replay may reuse, by what identifies the call,
+    /// which of the calls so identified it was, and which attempt at it,
+    /// counted from one.
+    results: HashMap<([u8; 32], u64, u32), RecordedResult>,
 }
 
 impl Recording {
@@ -352,6 +366,9 @@ impl Recording {
         let mut counts: HashMap<[u8; 32], u64> = HashMap::new();
         let mut calls: HashMap<EffectId, ([u8; 32], u64)> = HashMap::new();
         let mut deadlines: HashMap<EffectId, Option<u64>> = HashMap::new();
+        // How many attempts at each effect have failed and been
+        // followed by another.
+        let mut failed: HashMap<EffectId, u32> = HashMap::new();
         let mut results = HashMap::new();
         for (index, record) in log.iter().enumerate() {
             let run = run_of(record, |effect| {
@@ -438,9 +455,12 @@ impl Recording {
                         source,
                         ..
                     } if *source != EffectSource::NotAvailable => {
-                        if let Some(call) = calls.get(effect_id) {
+                        if let Some((key, ordinal)) = calls.get(effect_id) {
+                            // The attempt that settled it comes after
+                            // every one that failed.
+                            let attempt = failed.get(effect_id).copied().unwrap_or(0) + 1;
                             results.insert(
-                                *call,
+                                (*key, *ordinal, attempt),
                                 RecordedResult {
                                     outcome: outcome.clone(),
                                     counters: counters.clone(),
@@ -450,15 +470,43 @@ impl Recording {
                             );
                         }
                     }
-                    // What a timed-out call counted when it came back
-                    // goes with its result.
-                    RuntimeRecordV1::EffectReturnedLate {
+                    // An attempt that failed and was followed by another
+                    // can be reused as that attempt, in its turn.
+                    RuntimeRecordV1::EffectAttemptFailed {
                         effect_id,
+                        attempt,
+                        code,
+                        message,
                         counters,
                         ..
                     } => {
-                        if let Some(result) =
-                            calls.get(effect_id).and_then(|call| results.get_mut(call))
+                        if let Some((key, ordinal)) = calls.get(effect_id) {
+                            results.insert(
+                                (*key, *ordinal, *attempt),
+                                RecordedResult {
+                                    outcome: EffectOutcome::Failed {
+                                        code: code.clone(),
+                                        message: message.clone(),
+                                    },
+                                    counters: counters.clone(),
+                                    late: None,
+                                    deadline_ms: deadlines.get(effect_id).copied().flatten(),
+                                },
+                            );
+                        }
+                        failed.insert(effect_id.clone(), *attempt);
+                    }
+                    // What a timed-out call counted when it came back
+                    // goes with the result of its attempt.
+                    RuntimeRecordV1::EffectReturnedLate {
+                        effect_id,
+                        counters,
+                        attempt,
+                        ..
+                    } => {
+                        if let Some(result) = calls
+                            .get(effect_id)
+                            .and_then(|(key, ordinal)| results.get_mut(&(*key, *ordinal, *attempt)))
                         {
                             result.late = Some(counters.clone());
                         }
@@ -499,7 +547,11 @@ impl Recording {
     /// reuse.
     #[must_use]
     pub fn reusable_results(&self) -> usize {
-        self.results.len()
+        self.results
+            .keys()
+            .map(|(key, ordinal, _)| (key, ordinal))
+            .collect::<HashSet<_>>()
+            .len()
     }
 
     /// The chosen runs, in the order their outside messages arrived.
@@ -725,17 +777,23 @@ impl ReplayState {
         self
     }
 
-    /// The recorded result this call reuses, if reuse is on and the
-    /// recording completed the same call: the same run, node, adapter,
-    /// operation and input, and the same place among such calls. A
-    /// recorded time-out is reused only by a call with the same deadline.
-    pub fn reusable(&self, intent: &EffectIntent, ordinal: u64) -> Option<RecordedResult> {
+    /// The recorded result this attempt at a call reuses, if reuse is on
+    /// and the recording has one for the same attempt at the same call:
+    /// the same run, node, adapter, operation and input, and the same
+    /// place among such calls. A recorded time-out is reused only by a
+    /// call with the same deadline.
+    pub fn reusable(
+        &self,
+        intent: &EffectIntent,
+        ordinal: u64,
+        attempt: u32,
+    ) -> Option<RecordedResult> {
         if !self.reuse {
             return None;
         }
         self.recording
             .results
-            .get(&(call_key(intent), ordinal))
+            .get(&(call_key(intent), ordinal, attempt))
             .filter(|recorded| recorded.answers(intent.deadline_ms))
             .cloned()
     }
@@ -816,9 +874,15 @@ impl ReplayState {
         if self.free(&intent.run_id) {
             return true;
         }
+        // An attempt is settled by the record that completes its
+        // effect, or by the record that says it failed and another will
+        // follow.
         matches!(
             self.expecting(),
-            Some(RuntimeRecordV1::EffectCompleted { effect_id, .. }) if *effect_id == intent.id
+            Some(
+                RuntimeRecordV1::EffectCompleted { effect_id, .. }
+                | RuntimeRecordV1::EffectAttemptFailed { effect_id, .. }
+            ) if *effect_id == intent.id
         )
     }
 

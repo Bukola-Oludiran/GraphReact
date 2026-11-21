@@ -14,12 +14,12 @@ use graphreact_kernel::{
     Submission, CLOCK,
 };
 use graphreact_persistence::{
-    ActivationFlow, DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectOutcome,
-    EffectReport, EffectSource, ReplayPolicy, ReportFuture, RunId, RunStatus, RuntimeRecordV1,
+    ActivationFlow, EffectAdapterRegistry, EffectId, EffectOutcome, EffectSource, RunId, RunStatus,
+    RuntimeRecordV1,
 };
 use serde_json::{json, Value};
 use support::{
-    desk_registry, eventually, note, noted, AnswerOnDrop, Desk, Gate, OpenOnDrop, PATIENCE,
+    desk_registry, eventually, note, noted, AnswerOnDrop, Desk, Gate, OpenOnDrop, Rude, PATIENCE,
 };
 
 /// A node that naps: told to, it sets a timer, and notes when it wakes.
@@ -728,40 +728,6 @@ fn removing_a_node_cancels_its_timers_and_they_keep_no_run_open() {
     assert!(again.wait_idle(PATIENCE));
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!(again.log().unwrap().len(), log.len());
-}
-
-/// An adapter that keeps hold of the thread it is called on until its
-/// gate opens, where a well-behaved one would step aside. The kernel
-/// settles effects on two threads. Two calls to this take both, and
-/// nothing else is dispatched until they return.
-struct Rude {
-    gate: Gate,
-}
-
-impl std::fmt::Debug for Rude {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Rude")
-    }
-}
-
-impl DurableEffectAdapter for Rude {
-    fn replay_policy(&self) -> ReplayPolicy {
-        ReplayPolicy::Idempotent
-    }
-
-    fn execute<'a>(
-        &'a self,
-        _effect_id: &'a EffectId,
-        _operation: &'a str,
-        _input: &'a Value,
-    ) -> ReportFuture<'a> {
-        Box::pin(async move {
-            // Come back on one of the runtime's own threads, and keep it.
-            tokio::task::yield_now().await;
-            self.gate.pass();
-            EffectReport::ok(json!({}))
-        })
-    }
 }
 
 #[test]

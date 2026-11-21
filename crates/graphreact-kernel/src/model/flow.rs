@@ -479,7 +479,9 @@ impl Model {
             .any(|state| state.anchor_ms.is_none())
     }
 
-    /// Whether the kernel settled this effect as timed out.
+    /// Whether the kernel stopped waiting for a call of this effect: it
+    /// settled the effect as timed out, or gave up on one attempt at it
+    /// and went on to the next. Such a call may still come back.
     #[must_use]
     pub fn timed_out(&self, effect: &EffectId) -> bool {
         self.flow.timed_out.contains_key(effect)

@@ -79,6 +79,11 @@ pub struct PendingEffect {
     /// the commit that asked for it and the delay it named. `None` for
     /// any other effect.
     pub due_at_ms: Option<u64>,
+    /// Which attempt is out, or is next to be made, counted from one.
+    pub attempt: u32,
+    /// While the effect waits between a failed attempt and the next:
+    /// when the next is due, by the clock. `None` at any other time.
+    pub retry_at_ms: Option<u64>,
 }
 
 /// Whether an effect is a timer: one the kernel's own clock answers.
@@ -146,6 +151,9 @@ pub struct NodeMeter {
     pub late_returns: u64,
     /// The part of `counters` those late calls counted.
     pub late_counters: BTreeMap<String, u64>,
+    /// Attempts at an effect that failed and were followed by another.
+    /// The attempt that settles an effect, whichever way, is not one.
+    pub failed_attempts: u64,
 }
 
 /// One time the replay on a store was interrupted.
@@ -178,6 +186,8 @@ pub struct RunMeter {
     pub late_returns: u64,
     /// The part of `counters` those late calls counted.
     pub late_counters: BTreeMap<String, u64>,
+    /// Attempts that failed and were followed by another.
+    pub failed_attempts: u64,
 }
 
 /// The meter of a node that has been removed.
@@ -281,6 +291,12 @@ pub enum ModelError {
     NotWaiting(MessageId),
     #[error("a hold ran out on message {0}, which its node is not holding")]
     NotHeld(MessageId),
+    #[error("record is for attempt {found} at effect {effect}, which is at attempt {expected}")]
+    WrongAttempt {
+        effect: EffectId,
+        expected: u32,
+        found: u32,
+    },
 }
 
 /// When a record was written, by its own stamp.
@@ -297,6 +313,7 @@ fn stamp_of(record: &RuntimeRecordV1) -> Option<u64> {
         RuntimeRecordV1::EffectCompleted {
             completed_at_ms, ..
         } => Some(*completed_at_ms),
+        RuntimeRecordV1::EffectAttemptFailed { failed_at_ms, .. } => Some(*failed_at_ms),
         RuntimeRecordV1::MessageDeadLettered {
             dead_lettered_at_ms,
             ..
@@ -1099,6 +1116,8 @@ impl Model {
                             source: None,
                             ordinal,
                             due_at_ms: timer_due_at(intent, commit.flow.committed_at_ms),
+                            attempt: 1,
+                            retry_at_ms: None,
                         },
                     );
                     applied.new_effects.push(intent.clone());
@@ -1209,14 +1228,27 @@ impl Model {
                 }
             }
             RuntimeRecordV1::EffectDispatched {
-                effect_id, source, ..
+                effect_id,
+                source,
+                attempt,
+                ..
             } => {
                 let pending = self
                     .effects
                     .get_mut(effect_id)
                     .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
+                if *attempt != pending.attempt {
+                    return Err(ModelError::WrongAttempt {
+                        effect: effect_id.clone(),
+                        expected: pending.attempt,
+                        found: *attempt,
+                    });
+                }
                 pending.dispatched = true;
                 pending.source = Some(*source);
+                // The wait since the attempt before, if there was one,
+                // is over.
+                pending.retry_at_ms = None;
                 let run_meter = self
                     .run_meters
                     .entry(pending.intent.run_id.clone())
@@ -1313,6 +1345,70 @@ impl Model {
                 }
                 self.settle_items(item.into_iter().collect(), &mut applied);
                 self.settle(&run_id);
+            }
+            // An attempt failed, and the effect will be tried again. What
+            // the attempt counted is metered. The effect is as it was
+            // before the attempt was dispatched, one attempt on: still
+            // outstanding on its item and its run, and waiting for the
+            // next to fall due.
+            RuntimeRecordV1::EffectAttemptFailed {
+                effect_id,
+                attempt,
+                code,
+                counters,
+                source,
+                retry_at_ms,
+                ..
+            } => {
+                let pending = self
+                    .effects
+                    .get(effect_id)
+                    .ok_or_else(|| ModelError::UnknownEffect(effect_id.clone()))?;
+                if *attempt != pending.attempt {
+                    return Err(ModelError::WrongAttempt {
+                        effect: effect_id.clone(),
+                        expected: pending.attempt,
+                        found: *attempt,
+                    });
+                }
+                let run_id = pending.intent.run_id.clone();
+                let reused = *source == EffectSource::Reused;
+                let add = |totals: &mut BTreeMap<String, u64>| {
+                    for (name, count) in counters {
+                        let total = totals.entry(name.clone()).or_default();
+                        *total = total.saturating_add(*count);
+                    }
+                };
+                if let Some(meter) = self.meter_for_effect(effect_id) {
+                    meter.failed_attempts += 1;
+                    add(&mut meter.counters);
+                    if reused {
+                        add(&mut meter.reused_counters);
+                    }
+                }
+                let run_meter = self.run_meters.entry(run_id).or_default();
+                run_meter.failed_attempts += 1;
+                add(&mut run_meter.counters);
+                if reused {
+                    add(&mut run_meter.reused_counters);
+                }
+                if let Some(pending) = self.effects.get_mut(effect_id) {
+                    // The call may still come back, if it was only
+                    // given up on. What it counts then is metered late.
+                    if code == TIMED_OUT {
+                        self.flow.timed_out.insert(
+                            effect_id.clone(),
+                            TimedOut {
+                                node: pending.intent.node_id.clone(),
+                                orphaned_in: pending.orphaned_in,
+                            },
+                        );
+                    }
+                    pending.attempt += 1;
+                    pending.dispatched = false;
+                    pending.source = None;
+                    pending.retry_at_ms = Some(*retry_at_ms);
+                }
             }
             RuntimeRecordV1::EffectReturnedLate {
                 effect_id,
@@ -1933,6 +2029,93 @@ mod tests {
             error_type: "build_failed".into(),
             replay_policy: ReplayPolicy::Idempotent,
         }
+    }
+
+    #[test]
+    fn a_failed_attempt_leaves_its_effect_outstanding_one_attempt_on() {
+        let mut model = Model::genesis(pipeline());
+        let run = RunId::new();
+        let brief = message(&run, "__ingress__", "builder");
+        enqueue(&mut model, &brief);
+        let mut asked = commit(&brief, Vec::new());
+        let intent = EffectIntent {
+            max_attempts: 3,
+            retry_wait_ms: 400,
+            ..effect(&brief)
+        };
+        asked.effect_intents = vec![intent.clone()];
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(asked))
+            .unwrap();
+        let dispatched = |attempt| RuntimeRecordV1::EffectDispatched {
+            effect_id: intent.id.clone(),
+            dispatched_at_ms: 10,
+            source: EffectSource::Called,
+            attempt,
+        };
+        let failed = |attempt| RuntimeRecordV1::EffectAttemptFailed {
+            effect_id: intent.id.clone(),
+            attempt,
+            code: "adapter_error".into(),
+            message: "no".into(),
+            counters: BTreeMap::from([("tokens".to_owned(), 7)]),
+            source: EffectSource::Called,
+            failed_at_ms: 100,
+            retry_at_ms: 500,
+        };
+        // The first dispatch is of the first attempt, and no other.
+        assert!(matches!(
+            model.apply(&dispatched(2)),
+            Err(ModelError::WrongAttempt {
+                expected: 1,
+                found: 2,
+                ..
+            })
+        ));
+        model.apply(&dispatched(1)).unwrap();
+        model.apply(&failed(1)).unwrap();
+        // The effect is still asked for and not settled. It is at its
+        // second attempt, which is not out yet, and waits to fall due.
+        let pending = &model.pending_effects()[&intent.id];
+        assert_eq!((pending.attempt, pending.dispatched), (2, false));
+        assert_eq!(pending.retry_at_ms, Some(500));
+        assert_eq!(pending.source, None);
+        // So its run is open, and its item keeps its seat.
+        assert_eq!(model.run_status(&run), Some(RunStatus::Waiting));
+        assert_eq!(model.seats("builder").len(), 1);
+        assert_eq!(model.seats("builder")[0].outstanding, 1);
+        // What the attempt counted is on the meter, and the attempt is
+        // counted as one that failed.
+        let meter = model.meter("builder").unwrap();
+        assert_eq!((meter.effect_dispatches, meter.failed_attempts), (1, 1));
+        assert_eq!(meter.counters["tokens"], 7);
+        assert_eq!(model.run_meter(&run).unwrap().failed_attempts, 1);
+
+        // A record for the attempt that has already failed fits nothing.
+        assert!(matches!(
+            model.apply(&failed(1)),
+            Err(ModelError::WrongAttempt {
+                expected: 2,
+                found: 1,
+                ..
+            })
+        ));
+        let mut model = Model::genesis(pipeline());
+        enqueue(&mut model, &brief);
+        let mut asked = commit(&brief, Vec::new());
+        asked.effect_intents = vec![intent.clone()];
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(asked))
+            .unwrap();
+        model.apply(&dispatched(1)).unwrap();
+        model.apply(&failed(1)).unwrap();
+        // The second dispatch ends the wait, and is a step like the first.
+        model.apply(&dispatched(2)).unwrap();
+        let pending = &model.pending_effects()[&intent.id];
+        assert_eq!((pending.attempt, pending.dispatched), (2, true));
+        assert_eq!(pending.retry_at_ms, None);
+        assert_eq!(model.run_steps(&run).unwrap().steps, 3);
+        assert_eq!(model.meter("builder").unwrap().effect_dispatches, 2);
     }
 
     #[test]

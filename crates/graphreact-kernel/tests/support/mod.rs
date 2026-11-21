@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use graphreact_kernel::{
-    ActivationCtx, Components, Contract, EdgeSpec, EffectRequest, HandlerError, IfFull, Incoming,
-    Kernel, Structure,
+    ActivationCtx, Components, Contract, EdgeSpec, EffectRequest, EffectTerms, HandlerError,
+    IfFull, Incoming, Kernel, Structure,
 };
 use graphreact_persistence::{
     DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectReport, ReplayPolicy, ReportFuture,
@@ -646,7 +646,7 @@ impl Desk {
         true
     }
 
-    fn sit(&self, name: &str) {
+    pub fn sit(&self, name: &str) {
         let (lock, signal) = &*self.inner;
         let mut state = lock.lock().unwrap();
         state.asked.push(name.to_owned());
@@ -964,4 +964,190 @@ pub fn office_floor(
         )
         .with_edge(EdgeSpec::new("builder", "reviewer", "review").carrying(["draft"]))
         .with_edge(EdgeSpec::new("router", "reviewer", "review").carrying(["draft"]))
+}
+
+// ---------------------------------------------------------------------
+// Calls that fail: adapters with known behaviour, and a node that makes
+// the calls it is told to. Used to stage retries.
+// ---------------------------------------------------------------------
+
+/// An adapter that keeps hold of the thread it is called on until its
+/// gate opens, where a well-behaved one would step aside. The kernel
+/// settles effects on two threads. Two calls to this take both, and
+/// nothing else is dispatched until they return.
+pub struct Rude {
+    pub gate: Gate,
+}
+
+impl std::fmt::Debug for Rude {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Rude")
+    }
+}
+
+impl DurableEffectAdapter for Rude {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        _operation: &'a str,
+        _input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            // Come back on one of the runtime's own threads, and keep it.
+            tokio::task::yield_now().await;
+            self.gate.pass();
+            EffectReport::ok(json!({}))
+        })
+    }
+}
+
+pub const FLAKY_TOKENS: u64 = 7;
+
+/// An adapter that fails the first calls it gets under a name, as many
+/// as the call's input says, and then succeeds. Every call counts seven
+/// tokens, whether it fails or not.
+#[derive(Debug)]
+pub struct Flaky {
+    policy: ReplayPolicy,
+    calls: Mutex<std::collections::BTreeMap<String, usize>>,
+}
+
+impl Default for Flaky {
+    fn default() -> Self {
+        Self {
+            policy: ReplayPolicy::Idempotent,
+            calls: Mutex::default(),
+        }
+    }
+}
+
+impl Flaky {
+    /// One whose calls are not safe to repeat.
+    pub fn not_safe_to_repeat() -> Self {
+        Self {
+            policy: ReplayPolicy::NonReplayable,
+            calls: Mutex::default(),
+        }
+    }
+
+    /// How many calls it has had under a name.
+    pub fn calls(&self, name: &str) -> usize {
+        self.calls.lock().unwrap().get(name).copied().unwrap_or(0)
+    }
+
+    pub fn total_calls(&self) -> usize {
+        self.calls.lock().unwrap().values().sum()
+    }
+}
+
+impl DurableEffectAdapter for Flaky {
+    fn replay_policy(&self) -> ReplayPolicy {
+        self.policy
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        operation: &'a str,
+        input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            let name = input["name"].as_str().unwrap_or_default().to_owned();
+            let call = {
+                let mut calls = self.calls.lock().unwrap();
+                let count = calls.entry(name.clone()).or_default();
+                *count += 1;
+                *count
+            };
+            let report = if call as u64 <= input["fail"].as_u64().unwrap_or(0) {
+                EffectReport::err(graphreact_persistence::EffectAdapterError::Operation {
+                    operation: operation.to_owned(),
+                    message: format!("call {call} of `{name}` failed"),
+                })
+            } else {
+                EffectReport::ok(json!({ "name": name, "call": call }))
+            };
+            report.with_counter("tokens", FLAKY_TOKENS)
+        })
+    }
+}
+
+/// A desk whose calls under one name are told apart: the first is asked
+/// as `name#1`, the second as `name#2`, and so on. A test can then
+/// answer one attempt at an effect and not another.
+#[derive(Debug, Default)]
+pub struct Numbered {
+    pub desk: Desk,
+    calls: Mutex<std::collections::BTreeMap<String, usize>>,
+}
+
+impl DurableEffectAdapter for Numbered {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        _operation: &'a str,
+        input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            let name = input["name"].as_str().unwrap_or_default().to_owned();
+            let call = {
+                let mut calls = self.calls.lock().unwrap();
+                let count = calls.entry(name.clone()).or_default();
+                *count += 1;
+                *count
+            };
+            let numbered = format!("{name}#{call}");
+            tokio::task::block_in_place(|| self.desk.sit(&numbered));
+            EffectReport::ok(json!({ "name": numbered })).with_counter("tokens", REVIEW_TOKENS)
+        })
+    }
+}
+
+/// A node that makes the call it is told to: under which adapter, how
+/// many times it may be tried, how long between tries, and how long each
+/// try may take. It notes each answer it is given and each failure.
+pub fn callers() -> Components {
+    Components::new().with(
+        "Caller",
+        Contract::new()
+            .accepts_external(["call"])
+            .accepts(["done", "failed"]),
+        |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            match message.message_type.as_str() {
+                "call" => {
+                    let said = &message.payload;
+                    let mut terms = EffectTerms::default();
+                    if let Some(ms) = said["deadline_ms"].as_u64() {
+                        terms = terms.within(Duration::from_millis(ms));
+                    }
+                    if let Some(attempts) = said["attempts"].as_u64() {
+                        let wait = Duration::from_millis(said["wait_ms"].as_u64().unwrap_or(0));
+                        terms = terms.retrying(u32::try_from(attempts).unwrap_or(u32::MAX), wait);
+                    }
+                    ctx.effect_with(
+                        EffectRequest {
+                            key: "call".into(),
+                            adapter: said["adapter"].as_str().unwrap_or("flaky").to_owned(),
+                            operation: "call".into(),
+                            input: json!({ "name": said["name"], "fail": said["fail"] }),
+                            result_type: "done".into(),
+                            error_type: "failed".into(),
+                        },
+                        terms,
+                    )?;
+                }
+                "done" => note(ctx, "done", message.payload.clone()),
+                _ => note(ctx, "failed", message.payload.clone()),
+            }
+            Ok(())
+        },
+    )
 }
