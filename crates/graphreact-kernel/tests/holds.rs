@@ -13,7 +13,7 @@ use graphreact_persistence::{
     ActivationFlow, DurableMessage, MessageId, RunId, RunStatus, RuntimeRecordV1, HOLD_EXPIRED,
 };
 use serde_json::{json, Value};
-use support::{desk_registry, eventually, note, AnswerOnDrop, Desk, PATIENCE};
+use support::{desk_registry, eventually, note, AnswerOnDrop, Desk, Gate, OpenOnDrop, PATIENCE};
 
 /// A node that holds the parts it is given until it is told to let them
 /// go. A part may also ask the desk something, and the answer lets that
@@ -735,4 +735,119 @@ fn expired_in(root: &std::path::Path) -> Vec<Value> {
         .get("expired")
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
+}
+
+/// The pairer, and a porter that passes a gate before it notes what it
+/// was given to carry.
+fn pairer_and_porter(gate: Gate) -> Components {
+    components().with(
+        "Porter",
+        Contract::new().accepts_external(["load"]),
+        move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+            gate.pass();
+            note(ctx, "carried", message.payload.clone());
+            Ok(())
+        },
+    )
+}
+
+#[test]
+fn following_ends_where_the_recording_lets_a_hold_run_out_that_is_not_a_hold_here() {
+    use graphreact_kernel::{Branch, BranchPlan};
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let floor = |components: &Components| {
+        Structure::new()
+            .with_node(
+                components
+                    .node("pairer", "Pairer")
+                    .unwrap()
+                    .with_capacity(2),
+            )
+            .with_node(components.node("porter", "Porter").unwrap())
+    };
+    // The recording: a part is held, a load is carried while it is, and
+    // then the hold runs out.
+    let open = Gate::default();
+    open.open();
+    let recorded = pairer_and_porter(open);
+    let parent = Kernel::create(
+        &KernelConfig::new(&parent_root),
+        recorded.clone(),
+        desk_registry(&Desk::default()),
+        floor(&recorded),
+    )
+    .unwrap();
+    let held = parent
+        .send("pairer", "part", json!({ "name": "p1", "hold_ms": 1_500 }))
+        .unwrap();
+    assert!(eventually(|| held_seats(&parent) == [true]));
+    let load = parent.send("porter", "load", json!({})).unwrap();
+    for run in [&load, &held] {
+        assert!(parent.wait_until(PATIENCE, |model| {
+            model.run_status(run) == Some(RunStatus::Succeeded)
+        }));
+    }
+    let ran_out = expiries(&parent);
+    assert_eq!(ran_out.len(), 1);
+    parent.shutdown();
+
+    Branch::create(
+        &parent_root,
+        &branch_root,
+        &BranchPlan::new("no change", [held.clone(), load.clone()]),
+    )
+    .unwrap();
+    // Here the porter waits at a gate, so the replay stands still
+    // between the hold and its running out.
+    let gate = Gate::default();
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        pairer_and_porter(gate.clone()),
+        desk_registry(&Desk::default()),
+        graphreact_persistence::EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    let _open = OpenOnDrop(vec![gate.clone()]);
+    std::thread::scope(|scope| {
+        let replaying = scope.spawn(|| branch.replay());
+        assert!(gate.wait_entered(1));
+        assert_eq!(held_seats(&branch), [true]);
+        // While it does, the host has the pairer let the part go. That
+        // is a run of its own, which the recording does not have and the
+        // replay does not hold back.
+        let release = branch.send("pairer", "release", json!({})).unwrap();
+        assert!(branch.wait_until(PATIENCE, |model| {
+            model.run_status(&release) == Some(RunStatus::Succeeded)
+        }));
+        assert_eq!(held_seats(&branch), Vec::<bool>::new());
+        assert_eq!(branch.followed().unwrap().difference, None);
+
+        // The porter goes on, as recorded. Next the recording lets the
+        // hold run out, and here there is no hold. No record would ever
+        // show that, so following ends there, by itself.
+        gate.open();
+        replaying.join().unwrap().unwrap();
+    });
+    assert!(eventually(|| branch
+        .followed()
+        .unwrap()
+        .difference
+        .is_some()));
+    let followed = branch.followed().unwrap();
+    let difference = followed.difference.unwrap();
+    // The four records before it were matched: each run's message from
+    // outside and its one activation.
+    assert_eq!((followed.followed, difference.position), (4, 4));
+    assert!(matches!(
+        &difference.expected,
+        Some(RuntimeRecordV1::HoldExpired { message_id, .. }) if *message_id == ran_out[0].0
+    ));
+    assert_eq!(difference.found, None);
+    // No hold ran out here, and the pairer was told of none.
+    assert_eq!(expiries(&branch).len(), 0);
+    assert_eq!(expired(&branch), Vec::<Value>::new());
+    assert_eq!(branch.run_status(&held), Some(RunStatus::Succeeded));
+    assert_eq!(branch.fault(), None);
 }

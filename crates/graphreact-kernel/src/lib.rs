@@ -40,6 +40,8 @@ pub use compare::{
     Tested, Warning,
 };
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
+#[doc(hidden)]
+pub use kernel::skew_clock_for_tests;
 pub use kernel::{
     read_model, ClockAtOnce, Component, Components, Kernel, KernelConfig, KernelError, SendError,
     CLOCK, DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP,

@@ -132,11 +132,27 @@ pub(crate) fn in_handler() -> bool {
     HANDLER_DEPTH.with(|depth| depth.get() > 0)
 }
 
+/// How far the kernel's reading of the machine's clock is shifted, in
+/// milliseconds. Nought, except in a test that shifts it.
+static CLOCK_SKEW_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// Shift every kernel's reading of the machine's clock in this process,
+/// forward or back, by so many milliseconds from the true time.
+///
+/// This is for tests of what a kernel does when the machine's clock is
+/// set forward or back, which a test cannot do to the machine. Nothing
+/// else should call it.
+#[doc(hidden)]
+pub fn skew_clock_for_tests(by_ms: i64) {
+    CLOCK_SKEW_MS.store(by_ms, std::sync::atomic::Ordering::SeqCst);
+}
+
 pub(crate) fn unix_time_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
         .unwrap_or_default()
+        .saturating_add_signed(CLOCK_SKEW_MS.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// A registered component: the contract its nodes have, the code they

@@ -420,3 +420,156 @@ fn no_schedule_fires_on_a_branch_and_a_recorded_firing_is_sent_again_as_it_was()
     assert_eq!(firings(&branch).len(), 1);
     assert_eq!(ticks(&branch).len(), 1);
 }
+
+#[test]
+fn a_recorded_firing_sent_again_to_a_node_that_is_full_on_the_branch_is_recorded_and_dead_lettered()
+{
+    use graphreact_persistence::DeadLetterCause;
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let desk = Desk::default();
+    // One seat, and room for one more to wait.
+    let parent = start_at(
+        &parent_root,
+        &desk,
+        floor(5, |ticker| {
+            ticker
+                .with_queue_limit(1)
+                .with_schedule("beat", every_second(json!({ "beat": true })))
+        }),
+    );
+    let _guard = AnswerOnDrop(desk.clone());
+    // The recording: the seat is taken when the first slot comes due,
+    // so the firing waits in the queue until the desk answers.
+    let busy = parent
+        .send("ticker", "busy", json!({ "name": "busy" }))
+        .unwrap();
+    assert!(desk.wait_asked("busy"));
+    assert!(eventually(|| !firings(&parent).is_empty()));
+    let recorded = firings(&parent).remove(0);
+    let fired = recorded.message.run_id.clone();
+    assert_eq!(parent.run_status(&busy), Some(RunStatus::Waiting));
+    desk.answer("busy");
+    for run in [&busy, &fired] {
+        assert!(parent.wait_until(PATIENCE, |model| {
+            model.run_status(run) == Some(RunStatus::Succeeded)
+        }));
+    }
+    parent.shutdown();
+
+    // The change under test leaves the ticker no room for anything to
+    // wait. When the firing is sent again its seat is taken, as it was,
+    // and now it has nowhere to go.
+    Branch::create(
+        &parent_root,
+        &branch_root,
+        &BranchPlan::new("no room to wait", [busy.clone(), fired.clone()])
+            .with_changeset(Changeset::new().set_queue_limit("ticker", 0)),
+    )
+    .unwrap();
+    let branch = Branch::open(
+        &KernelConfig::new(&branch_root),
+        &parent_root,
+        tickers(),
+        desk_registry(&Desk::default()),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    branch.replay().unwrap();
+
+    // It is sent all the same, as the firing it was: the same message,
+    // for the same slot. The very next record sets it aside as full.
+    let log = branch.log().unwrap();
+    let at = log
+        .iter()
+        .position(|record| matches!(record, RuntimeRecordV1::ScheduleFired { .. }))
+        .unwrap();
+    let again = firings_in(&log);
+    assert_eq!(again.len(), 1);
+    assert_eq!(again[0].message.id, recorded.message.id);
+    assert_eq!(
+        (again[0].slot, again[0].covers),
+        (recorded.slot, recorded.covers)
+    );
+    assert!(matches!(
+        &log[at + 1],
+        RuntimeRecordV1::MessageDeadLettered { message_id, cause: DeadLetterCause::Full, .. }
+            if *message_id == recorded.message.id
+    ));
+    // So its run is seen here, and seen to have failed. The run that
+    // had the seat ends as it did.
+    assert_eq!(branch.run_status(&fired), Some(RunStatus::Failed));
+    assert_eq!(branch.run_status(&busy), Some(RunStatus::Succeeded));
+    assert_eq!(ticks(&branch), Vec::<Value>::new());
+    // That is where the replay left its recording.
+    let followed = branch.followed().unwrap();
+    assert!(!followed.reproduced());
+    assert!(matches!(
+        followed.difference.unwrap().found,
+        Some(RuntimeRecordV1::MessageDeadLettered { .. })
+    ));
+    // The slot counts as fired, and nothing fires by the clock here.
+    std::thread::sleep(Duration::from_millis(1_300));
+    assert_eq!(firings(&branch).len(), 1);
+    branch.shutdown();
+    let model = graphreact_kernel::read_model(&branch_root).unwrap();
+    let state = model.schedule_states()[&("ticker".to_owned(), "beat".to_owned())];
+    assert_eq!(state.last_slot, recorded.slot);
+}
+
+#[test]
+fn a_schedule_changed_while_its_firing_waits_for_room_counts_afresh_and_the_slots_that_waited_are_dropped(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = Desk::default();
+    // The ticker has one seat and no room for anything to wait.
+    let kernel = start_at(
+        dir.path(),
+        &desk,
+        floor(5, |ticker| {
+            ticker
+                .with_queue_limit(0)
+                .with_schedule("beat", every_second(json!({ "n": 1 })))
+        }),
+    );
+    let _guard = AnswerOnDrop(desk.clone());
+    let busy = kernel
+        .send("ticker", "busy", json!({ "name": "busy" }))
+        .unwrap();
+    assert!(desk.wait_asked("busy"));
+    // Two slots and more come due with the node full. A firing waits
+    // for room, and nothing is written.
+    std::thread::sleep(Duration::from_millis(2_300));
+    assert_eq!(firings(&kernel).len(), 0);
+
+    // The schedule is changed while it waits: another payload, every
+    // two seconds. Then the node gets room.
+    let version = submit(
+        &kernel,
+        Changeset::new().set_schedule(
+            "ticker",
+            "beat",
+            ScheduleSpec::every(Duration::from_secs(2), "tick", json!({ "n": 2 })),
+        ),
+    );
+    let changed = changed_at(&kernel, version);
+    desk.answer("busy");
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&busy) == Some(RunStatus::Succeeded)
+    }));
+
+    // The slots that had waited were the old schedule's, and go with
+    // it: nothing fires for them when room comes. The first firing
+    // there ever is, is the changed schedule's first slot, no sooner
+    // than its interval after the change, and stands for that slot only.
+    assert!(eventually(|| !firings(&kernel).is_empty()));
+    let first = firings(&kernel).remove(0);
+    assert_eq!(first.message.payload, json!({ "n": 2 }));
+    assert_eq!((first.slot, first.covers), (1, 1));
+    assert!(
+        first.message.created_at_ms >= changed + 2_000,
+        "it fired {} ms after the change",
+        first.message.created_at_ms.saturating_sub(changed)
+    );
+    assert!(eventually(|| ticks(&kernel) == [json!({ "n": 2 })]));
+}
