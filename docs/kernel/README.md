@@ -62,7 +62,7 @@ Five slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/s
 | A deadline for every effect: the handler's, the adapter's or the kernel's | `src/activation.rs` | `tests/deadlines.rs` |
 | Timers, and cancelling one | `src/activation.rs`, `src/kernel.rs`, `src/model.rs` | `tests/timers.rs` |
 | A deadline on every hold | `src/kernel.rs`, `src/model.rs`, `src/model/flow.rs` | `tests/holds.rs`, a unit test in `src/model.rs` |
-| Schedules firing | `src/kernel.rs`, `src/model.rs`, `src/replay.rs` | `tests/schedules.rs` |
+| Schedules firing | `src/kernel.rs`, `src/model.rs`, `src/replay.rs` | `tests/schedules.rs`, `tests/clock_set_back.rs` |
 | Slice 5 acceptance: tests 1 to 7 under "Time" | | `tests/acceptance_slice5.rs` |
 
 The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
@@ -79,7 +79,7 @@ Supporting changes outside the kernel crate:
 - `graphreact-persistence`: log format 6, with the two records and the fields that time added, and a method by which an adapter says how long its calls may take; before that, log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
 - `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged.
 
-Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. What has no test is listed under "Limits".
+Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. After the rulings of 21 November, 15 more were broken: seven for the two rulings that were changed, and eight for the seven paths that had no test. A test failed every time. What has no test is listed under "Limits".
 
 ## How the kernel behaves
 
@@ -225,8 +225,9 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - Only the node that sent is told. A node that the same change puts in the sender's place under its id is told nothing.
 - The new structure is in force before any of the mail is dropped, so nothing takes a seat or a place in the queue at a node that is going.
 - A removed node's seats go with it. An item it was holding no longer keeps its run open.
+- A removed node's timers are cancelled by the `StructureChanged` record. They never fire, send nothing, and keep no run open: a run that was waiting only on such a timer ends by that record, none the worse. The record does not list them. The model works them out as it applies the record, and the door's receipt names them by the same rule.
 - A send a removed node had left waiting still waits, and goes in when there is room, though its sender and its edge are gone. If it is given up there is nobody to tell, its run fails, and a node that has taken the sender's id since is told nothing.
-- The result of an effect whose node was removed is dead-lettered when it arrives, even if a new node has since taken the id. The door does not wait for effects.
+- A call a removed node had out stays out. Its result is dead-lettered when it arrives, even if a new node has since taken the id. The door does not wait for effects.
 - A removed node's state is dropped. Re-adding the id starts empty.
 
 ### Failure
@@ -362,16 +363,21 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A timer of the node's own can be cancelled before it fires, with `ctx.cancel_timer` and the id it was given when asked for. The cancel is an output of an activation, in its commit, and may come from any activation of the same node, in any run. A cancelled timer never fires and sends no message. It is one thing less on the item that asked for it, which gives up its seat if nothing else is outstanding.
 - Whether a cancel came in time is settled by the order of the log, when the cancelling activation commits. A cancel of a timer that has fired, of a timer of another node, or of an effect that is not a timer is recorded as refused and changes nothing.
 - A run stopped at its cap takes its timers with it, by the record that stops it. A call that is out is kept, since it may still come back; a timer is nothing that is out.
+- A node that is removed takes its timers with it too, by the record that removes it. See "Removed nodes".
+- A cancel may come before the timer's dispatch record is written. It is taken all the same, and then nothing is dispatched: no record, no step.
 
 ### Schedules
 
 - A schedule is part of the structure: a message type, a payload and an interval, under a name on the node the message is for. The type must be one the node accepts from outside, and the interval is at least a second.
 - A schedule belongs to its node and goes when the node goes. It costs the node's funder one unit, as a seat does, and the unit comes back when it is removed.
-- `SetSchedule` gives a node a schedule or changes the one it has, and `RemoveSchedule` takes one away. Both go through the door and make a new version. A node may not give itself a schedule, since its funder pays; changing or removing one needs ordinary authority.
+- `SetSchedule` gives a node a schedule or changes the one it has, and `RemoveSchedule` takes one away. Both go through the door and make a new version.
+- A node may not give itself a schedule, since its funder pays: its funder, anything above that, or the host must ask. Making a schedule fire more often needs the same. Making one fire less often, changing what it sends at the same interval, or removing it needs ordinary authority, the node's own included.
 - Slots are counted from the stamp of the change that gave the schedule or last changed it: slot one is due one interval after that. A schedule of the first structure, which no change gave, counts from the kernel's first start on the store, which is recorded.
 - A firing is one `ScheduleFired` record. It starts a run of its own, as a message from outside does, with the kernel's default cap. The message comes from `__ingress__`, like the host's. The record says which slot the firing is for and how many slots it stands for.
 - Time with no process running counts. Slots that passed while the kernel was down are due when it starts, and one firing stands for all of them. The next firing is for the next slot.
 - A firing for a node that is full waits for room, as a notice does, and nothing is written meanwhile. At most one firing waits for a schedule, and it stands for every slot that came due while it waited.
+- A schedule that is changed counts afresh from the change. Slots of the old one that had come due and not fired, because the node was full, are dropped: nothing fires for them.
+- A slot fires once. If the machine's clock is set forward, the slots it jumped over are due at once and one firing stands for them. If it is set back, nothing fires until the clock reaches the next slot again.
 
 ### The funder notice
 
@@ -797,7 +803,7 @@ Given on 20 November as the rest of gap 3: three slices, to be built in this ord
 
 | Slice | Branch | State |
 | --- | --- | --- |
-| Time | `kernel/slice-5`, off `kernel/slice-4` | Built. What was settled while building is not ruled on |
+| Time | `kernel/slice-5`, off `kernel/slice-4` | Built, and ruled on |
 | Failure | `kernel/slice-6` | Ruled on. Not built |
 | Lasting for months | `kernel/slice-7` | Ruled on. Not built |
 
@@ -843,16 +849,16 @@ Three tests kill a real process: a schedule after three slots down, a timer that
 
 Tests from before that changed: the three test components that hold an item had `hold.expired` added to what they accept, since a node that could not be told can no longer hold. No assertion of an earlier test changed.
 
-### Time: settled while building, not ruled on
+### Time: rulings on what was settled while building
 
-These came up while building and were settled the narrowest way. They are listed to be ruled on. None is decided.
+Twenty points came up while building and were settled the narrowest way. Bukola ruled on them on 21 November. Eighteen stand as built. Points 4 and 11 were changed, and are built as ruled. Each point below reads as ruled.
 
 Timers:
 
 1. **What a node is told when a timer fires** is the key it gave the timer and when the timer was due. A timer carries no payload of the handler's own, and answers by one type: it has no failure to report. Its message comes from `__effect__`, as any result does.
 2. **Who may cancel, and when it is too late.** Any activation of the same node may cancel, in any run. A second cancel of one timer in one activation is refused, and so is a cancel of a timer asked for in that same activation, which is not yet in the log.
 3. **A run stopped at its cap takes its timers with it,** though it keeps its calls that are out.
-4. **A timer of a node that is removed stays,** like any effect of a removed node. It fires when it is due, its message is dead-lettered, and its run is open until then.
+4. **Removing a node cancels its timers, in the change record.** They do not fire and keep no run open. Changed by the ruling: as first built, a removed node's timer stayed, like any effect of a removed node, fired when it was due, and had its message dead-lettered.
 5. **A stand-in for the clock is asked when, and no more.** What the node is told is made by the kernel either way, with the time the timer was due by the clock.
 6. **On a branch with nothing recorded and no stand-in, a timer waits** as it would anywhere.
 
@@ -862,7 +868,7 @@ Schedules:
 8. **A schedule of the first structure counts from the kernel's first start on the store.** That start is recorded by a `Resumed` record that says the store was not down before it. The first structure has no change record to count from, and no other record carries a stamp before the first message.
 9. **Slots are a fixed grid** from where the schedule counts. A firing is for the latest slot that is due and stands for every slot since the last firing. The next is for the next slot on the grid, not an interval after the last firing.
 10. **A node added with a schedule** counts its slots from the change that added the node. A change that is taken back and made again counts afresh.
-11. **Who may ask.** A node may not give itself a schedule, as it may not give itself a seat. Changing or removing one it has needs ordinary authority, its own included.
+11. **Who may ask.** A node may not give itself a schedule, as it may not give itself a seat. Making a schedule more frequent needs the same authority as adding one. Making it less frequent, or removing it, needs ordinary authority. Changed by the ruling: as first built, any change to a schedule a node had needed only ordinary authority.
 12. **Changing a schedule costs nothing and still writes one budget entry,** of nought, so that the entries of a change line up one for one with its operations.
 13. **The diff of two structures** sets and removes schedules where they alone differ, and the node keeps its mail and state. The node is held while a schedule of its is set, as it is while it is resized.
 14. **No schedule fires in any replay,** on a branch or not. A branch does not record its start for a schedule to count from.
@@ -875,6 +881,39 @@ Holds and deadlines:
 18. **The kernel is still idle while an item is held,** as ruled for the fourth slice, though the hold will run out and write a record.
 19. **The adapter's default is read when the effect is asked for,** by the handler's context. A deadline stays optional in the format, and only a timer has none.
 20. **The kernel has two new settings,** for the default deadline of an effect and of a hold, beside the one for a send.
+
+### Time: read into those two rulings, not ruled on
+
+The two changed rulings left these to be read. They are built as described and listed to be ruled on. None is decided.
+
+1. **"In the change record" is taken to mean by it.** The record that removes the node is the record that cancels its timers, and they have no record of their own. It does not list them by id, as it lists the mail it drops: that would have been a second change to the log format in this slice. The model works them out when it applies the record, the door's receipt names them by the same rule, and a test checks both.
+2. **A run is none the worse for losing a timer this way.** If it was waiting on nothing else it ends as it stood, `Succeeded` unless something in it had failed. A held item of a removed node already ended its run so. A run that also lost mail to the removal ends `Failed`, because of the mail.
+3. **Every timer of the node goes:** armed, or asked for and not yet dispatched. On a branch a timer that a stand-in was answering goes too, and the stand-in's answer is discarded when it comes.
+4. **A change that keeps a schedule's interval and changes what it sends needs ordinary authority,** the node's own included. It is neither more frequent nor less.
+5. **"More frequent" is a shorter interval than the schedule has in the structure the change starts from.** A node cannot get round it by removing its schedule and adding a quicker one, in one request or two: the second is adding one.
+6. **A hidden call shifts the kernel's reading of the machine's clock,** `skew_clock_for_tests`, for every kernel in the process. A test cannot set the machine's clock, and the seventh path below needs it set. The call is public so that a test file can reach it, is left out of the documentation, and nothing else calls it.
+7. **A log in which a removed node's timer went on to fire can no longer be read.** The firing names a timer the model has by then cancelled. Only stores written by tests between 20 and 21 November could hold one, and the sixth slice changes the format.
+
+Two things the tests below showed, which follow from points that stand:
+
+- A schedule's slots that came due while its node was full are dropped when the schedule is changed. Point 10 has a changed schedule count afresh.
+- The clock thread sleeps for the wait it last worked out. A clock that is set forward while it sleeps is noticed when that wait ends or at the next record, whichever comes first. For a schedule that is within one interval.
+
+### Time: tests for the seven paths
+
+The seven paths the fifth slice listed as not tested each have a test now. One of them, a timer of a node that is then removed, became the fourth ruling above.
+
+| Path | Test | How it is reached |
+| --- | --- | --- |
+| A cancel that arrives before its timer's dispatch record | `tests/timers.rs`, `a_cancel_that_comes_before_the_timers_dispatch_record_settles_it_and_nothing_is_dispatched` | Two calls to an adapter that keeps hold of its thread take both of the threads the kernel settles effects on, so the timer's dispatch cannot be written until they return |
+| A timer of a node that is then removed | `tests/timers.rs`, `removing_a_node_cancels_its_timers_and_they_keep_no_run_open` | Through the door. A timer of a node that stays is checked to fire all the same |
+| A timer for a time, on a replay | `tests/timers.rs`, `a_timer_for_a_time_replays_to_the_same_word_whether_its_firing_is_reused_or_not` | A branch that reuses the firing, and one that makes it afresh. The second gives the recording's records too: the time named is the same time, and the node is told when the timer was due, not when it fired |
+| The end of following where the recording lets a hold run out that is not a hold here | `tests/holds.rs`, `following_ends_where_the_recording_lets_a_hold_run_out_that_is_not_a_hold_here` | While the replay stands at a gate, the host sends the branch a message that has the node release the item. That is a run the recording does not have |
+| A recorded firing sent again to a node that is full on the branch | `tests/schedules.rs`, `a_recorded_firing_sent_again_to_a_node_that_is_full_on_the_branch_is_recorded_and_dead_lettered` | The change under test takes away the room in which the firing waited in the recording |
+| A schedule changed while a firing of its waits for room | `tests/schedules.rs`, `a_schedule_changed_while_its_firing_waits_for_room_counts_afresh_and_the_slots_that_waited_are_dropped` | Through the door, with the node's one seat taken |
+| What a schedule does when the machine's clock is set back | `tests/clock_set_back.rs` | The kernel's reading of the clock is shifted five seconds forward and then back. The machine's clock is not touched |
+
+The fourth path was found to be reachable only by something the recording does not have: a run the host starts on the branch, or a change the host makes there, while the recording is followed. A hold that the replay itself refuses shows in the activation's record, and following ends there by the ordinary rule.
 
 ### Failure
 
@@ -1062,7 +1101,10 @@ Time:
 - **A change under test that adds a schedule cannot be tried by a replay.** No schedule fires on a branch.
 - **A node that holds must accept `hold.expired`.** A hold, a word that it ran out and a hold again can go round for as long as the run's cap allows, since handling the word is a step.
 - **Three crash tests kill a real process.** The other restart test in this slice shuts the kernel down cleanly, and the crash tests of the fourth slice still copy the store.
-- **Not tested.** A cancel that arrives before its timer's dispatch record. A timer of a node that is then removed. A timer for a time, on a replay. The end of following where the recording lets a hold run out that is not a hold here. A recorded firing sent again to a node that is full on the branch. A schedule changed while a firing of its waits for room. What a schedule does when the machine's clock is set back.
+- **The change record does not list the timers it cancels.** Someone reading the raw log sees a node removed and its timers never fire. Which they were is worked out, as the word to a sender of a dropped send is.
+- **Slots that waited for room are dropped when their schedule is changed.** Nothing fires for them.
+- **A clock set forward is noticed late.** The clock thread sleeps for the wait it last worked out, and looks again when that ends or at the next record.
+- **Not tested.** A removed node's timer that had not yet been dispatched, or that a stand-in was answering on a branch. A kernel whose machine really has its clock set: the test shifts the kernel's reading of the clock, by a call that exists for that test. What a timer does when the clock is set back, as against a schedule. A cancel refused because its timer went with a node that had the same id before.
 
 Judging:
 
