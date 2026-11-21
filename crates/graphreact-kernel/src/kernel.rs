@@ -23,7 +23,7 @@ use graphreact_persistence::{
     FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, PersistenceEngine,
     PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId, RunStatus,
     RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend, WhenFull,
-    HOLD_EXPIRED, NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
+    HOLD_EXPIRED, NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -85,6 +85,11 @@ pub const DEFAULT_EFFECT_DEADLINE: Duration = Duration::from_secs(600);
 /// How long a node may hold an item when its handler does not say. Past
 /// that the item is held no longer and the node is told. A guess.
 pub const DEFAULT_HOLD_DEADLINE: Duration = Duration::from_secs(600);
+/// How many times in a row a node's handler may fail before the node is
+/// suspended, unless the kernel is set otherwise. A guess: once is bad
+/// luck or a bad message, and three with nothing handled in between is
+/// a node that is not working.
+pub const DEFAULT_SUSPEND_AFTER: u32 = 3;
 /// Sender of a message that entered from outside.
 pub const INGRESS: &str = "__ingress__";
 /// Sender of an effect's result.
@@ -344,6 +349,9 @@ pub struct KernelConfig {
     /// How long a hold lasts, unless the handler that holds says
     /// otherwise. See [`DEFAULT_HOLD_DEADLINE`].
     pub default_hold_deadline: Duration,
+    /// How many times in a row a node's handler may fail before the
+    /// node is suspended. See [`DEFAULT_SUSPEND_AFTER`].
+    pub suspend_after: u32,
 }
 
 impl KernelConfig {
@@ -356,7 +364,16 @@ impl KernelConfig {
             default_send_deadline: DEFAULT_SEND_DEADLINE,
             default_effect_deadline: DEFAULT_EFFECT_DEADLINE,
             default_hold_deadline: DEFAULT_HOLD_DEADLINE,
+            suspend_after: DEFAULT_SUSPEND_AFTER,
         }
+    }
+
+    /// Suspend a node when its handler has failed this many times in a
+    /// row. Less than one is taken as one.
+    #[must_use]
+    pub fn with_suspend_after(mut self, failures: u32) -> Self {
+        self.suspend_after = failures.max(1);
+        self
     }
 
     #[must_use]
@@ -473,6 +490,8 @@ impl Inner {
         !self.running.contains(node)
             && !self.held.contains(node)
             && self.model.structure().nodes.contains_key(node)
+            // A suspended node takes no more work.
+            && self.model.works(node)
             && self
                 .model
                 .mailbox(node)
@@ -585,10 +604,11 @@ impl Inner {
             // A send waiting for room will go in or be given up.
             && !self.model.has_waiting_sends()
             && self.late_counts_to_write == 0
-            && !self
-                .model
-                .nodes_with_mail()
-                .any(|node| self.model.structure().nodes.contains_key(node))
+            // Mail at a node that is not working stays where it is
+            // until someone does something about the node.
+            && !self.model.nodes_with_mail().any(|node| {
+                self.model.structure().nodes.contains_key(node) && self.model.works(node)
+            })
     }
 
     pub fn check_alive(&self) -> Result<(), KernelError> {
@@ -661,6 +681,7 @@ pub(crate) struct Shared {
     default_step_cap: u64,
     default_send_deadline_ms: u64,
     defaults: Defaults,
+    suspend_after: u32,
     effects: tokio::runtime::Handle,
 }
 
@@ -900,6 +921,7 @@ impl Shared {
                     released: std::mem::take(&mut output.released),
                     full_asks: std::mem::take(&mut output.full_asks),
                     cancelled_timers: std::mem::take(&mut output.cancelled_timers),
+                    resumed: std::mem::take(&mut output.resumed),
                 };
                 let flow = self.flow_of(&inner.model, &job, asks, sends.flow, sends.waiting, asked);
                 // Messages that went somewhere or wait to, and word of
@@ -976,7 +998,9 @@ impl Shared {
                 })
             }
             // A failed handler commits nothing it did. Its input is
-            // dead-lettered so the failure is visible and the node moves on.
+            // dead-lettered so the failure is visible and the node moves
+            // on. It is not tried again. If this is one failure in a row
+            // too many, the same record suspends the node.
             Err(reason) => RuntimeRecordV1::MessageDeadLettered {
                 resulting_status: inner
                     .model
@@ -987,7 +1011,8 @@ impl Shared {
                 reason: format!("handler failed: {reason}"),
                 dead_lettered_at_ms: unix_time_ms(),
                 cause: DeadLetterCause::HandlerFailed,
-                suspends_node: false,
+                suspends_node: inner.model.failures_in_a_row(&job.node.id) + 1
+                    >= self.suspend_after,
             },
         };
         let committed = self.commit(&mut inner, record);
@@ -1077,6 +1102,21 @@ impl Shared {
                 flow.cancelled_timers.push(id);
             } else {
                 flow.refused_cancels.push(id);
+            }
+        }
+        // Only a suspended node that this node funds can be resumed by
+        // it, and only once.
+        for node in asks.resumed {
+            let its_to_resume = model.suspension(&node).is_some()
+                && model
+                    .structure()
+                    .nodes
+                    .get(&node)
+                    .is_some_and(|spec| spec.funder.as_deref() == Some(job.node.id.as_str()));
+            if its_to_resume && !flow.resumed.contains(&node) {
+                flow.resumed.push(node);
+            } else {
+                flow.refused_resumes.push(node);
             }
         }
         // Only an item this node is holding can be released.
@@ -1490,6 +1530,41 @@ impl Shared {
         Ok(())
     }
 
+    /// Tell a node that a node it funds has been suspended. Like a
+    /// notice of a full queue, the word starts a run of its own.
+    fn notice_suspension(
+        &self,
+        inner: &mut Inner,
+        funder: &str,
+        node: &str,
+        failures: u32,
+        reason: &str,
+    ) -> Result<(), KernelError> {
+        let run_id = RunId::new();
+        let message = DurableMessage {
+            id: MessageId::new(),
+            run_id: run_id.clone(),
+            attempt_id: AttemptId::new(),
+            correlation_id: correlation_for(&run_id),
+            from: FLOW.to_owned(),
+            to: funder.to_owned(),
+            message_type: NODE_SUSPENDED.to_owned(),
+            payload: serde_json::json!({ "node": node, "failures": failures, "reason": reason }),
+            ttl: 0,
+            created_at_ms: unix_time_ms(),
+            direct: false,
+        };
+        self.commit(
+            inner,
+            RuntimeRecordV1::SuspensionNoticed {
+                message,
+                step_cap: self.default_step_cap,
+                node: node.to_owned(),
+            },
+        )?;
+        Ok(())
+    }
+
     /// Do whatever the clock says is due, and say when the next thing
     /// falls due. Called by the clock thread, with the lock held.
     fn settle_what_is_due(self: &Arc<Self>, inner: &mut Inner) -> Result<Option<u64>, KernelError> {
@@ -1694,6 +1769,37 @@ impl Shared {
                     continue;
                 }
                 self.notice(inner, &asker, &queue, &watch.notice_type, full_for_ms)?;
+            }
+            // Suspended nodes whose funders have not been told. A
+            // funder is told if it is a node and takes such word. The
+            // word is work like any other: a funder that is full is
+            // told when it has room, if the node is still suspended
+            // then.
+            let untold: Vec<(String, u32, String)> = inner
+                .model
+                .suspensions()
+                .iter()
+                .filter(|(_, suspension)| !suspension.told)
+                .map(|(node, suspension)| {
+                    (node.clone(), suspension.failures, suspension.reason.clone())
+                })
+                .collect();
+            let structure = Arc::clone(inner.model.structure());
+            for (node, failures, reason) in untold {
+                let funder = structure
+                    .nodes
+                    .get(&node)
+                    .and_then(|spec| spec.funder.as_ref())
+                    .and_then(|funder| structure.nodes.get(funder));
+                let Some(funder) = funder else {
+                    continue;
+                };
+                if !funder.contract.accepts.contains(NODE_SUSPENDED)
+                    || inner.model.is_full(&funder.id)
+                {
+                    continue;
+                }
+                self.notice_suspension(inner, &funder.id, &node, failures, &reason)?;
             }
         }
         Ok(next)
@@ -2184,6 +2290,7 @@ struct FlowAsks {
     released: Vec<MessageId>,
     full_asks: Vec<FullAsk>,
     cancelled_timers: Vec<EffectId>,
+    resumed: Vec<String>,
 }
 
 /// What became of the messages one activation sent.
@@ -2384,6 +2491,7 @@ impl Kernel {
                 hold_ms: u64::try_from(config.default_hold_deadline.as_millis())
                     .unwrap_or(u64::MAX),
             },
+            suspend_after: config.suspend_after.max(1),
             effects: runtime.handle().clone(),
         });
         shared.resume()?;
@@ -2653,7 +2761,7 @@ impl Kernel {
         // A message from outside must be of a type the node takes from
         // outside. A notice travels on a system route, like a result.
         let accepts = |node: &NodeSpec| {
-            if sent.full_queue.is_some() {
+            if sent.full_queue.is_some() || sent.suspended.is_some() {
                 node.contract.accepts.contains(&message.message_type)
             } else {
                 node.contract
@@ -2682,24 +2790,32 @@ impl Kernel {
             )),
             Some(_) => None,
         };
-        let began = match (&sent.full_queue, &sent.fired) {
-            (Some(queue), _) => RuntimeRecordV1::QueueFullNoticed {
+        let began = if let Some(queue) = &sent.full_queue {
+            RuntimeRecordV1::QueueFullNoticed {
                 message: message.clone(),
                 step_cap: sent.step_cap,
                 queue: queue.clone(),
                 full_for_ms: 0,
-            },
-            (None, Some(fired)) => RuntimeRecordV1::ScheduleFired {
+            }
+        } else if let Some(fired) = &sent.fired {
+            RuntimeRecordV1::ScheduleFired {
                 message: message.clone(),
                 step_cap: sent.step_cap,
                 schedule: fired.schedule.clone(),
                 slot: fired.slot,
                 covers: fired.covers,
-            },
-            (None, None) => RuntimeRecordV1::RunStarted {
+            }
+        } else if let Some(node) = &sent.suspended {
+            RuntimeRecordV1::SuspensionNoticed {
                 message: message.clone(),
                 step_cap: sent.step_cap,
-            },
+                node: node.clone(),
+            }
+        } else {
+            RuntimeRecordV1::RunStarted {
+                message: message.clone(),
+                step_cap: sent.step_cap,
+            }
         };
         self.shared.commit(inner, began)?;
         if let Some((cause, reason)) = undeliverable {

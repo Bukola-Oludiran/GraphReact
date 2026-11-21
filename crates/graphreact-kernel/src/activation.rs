@@ -230,6 +230,8 @@ pub(crate) struct ActivationOutput {
     pub full_asks: Vec<FullAsk>,
     /// Timers the handler asked to cancel, by the id of their effect.
     pub cancelled_timers: Vec<EffectId>,
+    /// Suspended nodes the handler asked to have resumed.
+    pub resumed: Vec<String>,
     pub effects: Vec<EffectIntent>,
     pub blocked: Vec<BlockedEmit>,
     pub change_requests: Vec<ChangeRequest>,
@@ -704,6 +706,19 @@ impl<'a> ActivationCtx<'a> {
     /// and changes nothing.
     pub fn cancel_timer(&mut self, timer: EffectId) {
         self.output.cancelled_timers.push(timer);
+    }
+
+    /// Ask for a suspended node that this node funds to be resumed. It
+    /// works again when this activation commits, and its count of
+    /// failures starts afresh.
+    ///
+    /// Whether the ask is taken is settled when the activation commits.
+    /// One for a node that is not suspended, or that this node does not
+    /// fund directly, is recorded as refused and changes nothing. The
+    /// other thing a funder can do about a suspended node is replace
+    /// it, with [`Self::request_change`].
+    pub fn resume_node(&mut self, node: &str) {
+        self.output.resumed.push(node.to_owned());
     }
 
     /// Ask for outside work. The handler does not wait: the request is

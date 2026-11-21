@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use graphreact_grx_parser::ir::EdgeKind;
 use graphreact_grx_parser::GrxIr;
 use graphreact_persistence::{
-    canonical_json_bytes, DeploymentBundle, DeploymentDigest, DeploymentId, Party,
+    canonical_json_bytes, DeploymentBundle, DeploymentDigest, DeploymentId, Party, NODE_SUSPENDED,
 };
 use serde::{Deserialize, Serialize};
 
@@ -425,6 +425,10 @@ pub enum ValidationWarning {
         "node `{node}` emits `{message_type}` but no outgoing edge carries it; the send will be blocked"
     )]
     EmitWithoutRecipient { node: String, message_type: String },
+    #[error(
+        "`{funder}` funds `{node}` and does not accept `node.suspended`; it would not be told if `{node}` were suspended"
+    )]
+    FunderWouldNotBeTold { funder: String, node: String },
 }
 
 /// Why an emit is not allowed. The text is what gets recorded.
@@ -946,6 +950,20 @@ impl Structure {
                     warnings.push(ValidationWarning::EmitWithoutRecipient {
                         node: node.id.clone(),
                         message_type: message_type.clone(),
+                    });
+                }
+            }
+        }
+        // A node that fails too often is suspended, and the node that
+        // funds it is told, if it takes such word. One that does not is
+        // not told, and that is allowed.
+        for node in self.nodes.values() {
+            let funder = node.funder.as_ref().and_then(|id| self.nodes.get(id));
+            if let Some(funder) = funder {
+                if !funder.contract.accepts.contains(NODE_SUSPENDED) {
+                    warnings.push(ValidationWarning::FunderWouldNotBeTold {
+                        funder: funder.id.clone(),
+                        node: node.id.clone(),
                     });
                 }
             }

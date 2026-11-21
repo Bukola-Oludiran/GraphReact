@@ -12,7 +12,7 @@ mod flow;
 pub(crate) use flow::told_of;
 use flow::{Flow, Removed, Sender, TimedOut};
 pub use flow::{
-    FullSince, HoldTerms, ItemRef, Passage, Place, ScheduleState, Seat, Undelivered,
+    FullSince, HoldTerms, ItemRef, Passage, Place, ScheduleState, Seat, Suspension, Undelivered,
     UndeliveredWhy, WaitingSend, Watch,
 };
 
@@ -305,6 +305,7 @@ fn stamp_of(record: &RuntimeRecordV1) -> Option<u64> {
         RuntimeRecordV1::RunStarted { message, .. }
         | RuntimeRecordV1::QueueFullNoticed { message, .. }
         | RuntimeRecordV1::ScheduleFired { message, .. }
+        | RuntimeRecordV1::SuspensionNoticed { message, .. }
         | RuntimeRecordV1::MessageEnqueued(message) => Some(message.created_at_ms),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.flow.committed_at_ms),
         RuntimeRecordV1::EffectDispatched {
@@ -1020,6 +1021,22 @@ impl Model {
                 self.flow.noticed.insert(ask.clone());
                 self.flow.notice_of.insert(message.id.clone(), ask);
             }
+            // So does word to a funder that a node it funds is
+            // suspended. The funder has been told by this record.
+            RuntimeRecordV1::SuspensionNoticed {
+                message,
+                step_cap,
+                node,
+            } => {
+                self.run_mut(&message.run_id).cap = *step_cap;
+                self.arrive(message, None, &mut applied);
+                if let Some(suspension) = self.flow.suspended.get_mut(node) {
+                    suspension.told = true;
+                }
+                self.flow
+                    .suspension_notices
+                    .insert(message.id.clone(), node.clone());
+            }
             // And so does a schedule that has come due.
             RuntimeRecordV1::ScheduleFired {
                 message,
@@ -1057,6 +1074,9 @@ impl Model {
                 let item = removed.item;
                 self.one_less(item.as_ref());
                 self.meters.entry(input.to.clone()).or_default().activations += 1;
+                // An activation that commits starts the node's count
+                // of failures in a row again.
+                self.flow.failures.remove(&input.to);
                 // A committed activation is one step of its run.
                 self.run_mut(&commit.run_id).steps += 1;
                 for write in &commit.state_writes {
@@ -1200,6 +1220,11 @@ impl Model {
                     run.effects = run.effects.saturating_sub(1);
                     released_runs.push(pending.intent.run_id);
                     to_settle.extend(asked_on);
+                }
+                // A suspended node that its funder resumed works again,
+                // by this record.
+                for node in &commit.flow.resumed {
+                    self.resume_node(node, &mut applied);
                 }
                 // An ask to be told of a full queue stands apart from
                 // the item that made it, until it is asked again.
@@ -1508,15 +1533,31 @@ impl Model {
                 node_id,
                 reason,
                 cause,
+                suspends_node,
                 ..
             } => {
                 let notice_of = self.flow.notice_of.get(message_id).cloned();
+                let suspension_of = self.flow.suspension_notices.get(message_id).cloned();
                 self.dead_letter(message_id, reason, &mut applied)?;
                 if *cause == DeadLetterCause::HandlerFailed {
                     self.meters
                         .entry(node_id.clone())
                         .or_default()
                         .failed_activations += 1;
+                    // One more failure in a row. How many suspend a
+                    // node is a setting and not in the log, so the
+                    // record that reaches that number says so itself.
+                    let failures = self.flow.failures.entry(node_id.clone()).or_default();
+                    *failures += 1;
+                    if *suspends_node {
+                        let suspension = Suspension {
+                            since_ms: self.flow.now_ms,
+                            failures: *failures,
+                            reason: reason.clone(),
+                            told: false,
+                        };
+                        self.flow.suspended.insert(node_id.clone(), suspension);
+                    }
                 }
                 // A notice that found its node full was never the node's
                 // to take. It does not count as the notice for this
@@ -1528,6 +1569,14 @@ impl Model {
                 if *cause == DeadLetterCause::Full {
                     if let Some(ask) = notice_of {
                         self.flow.noticed.remove(&ask);
+                    }
+                    // Word of a suspension that found the funder full
+                    // was never the funder's to take either. The
+                    // funder is still to be told.
+                    if let Some(suspension) =
+                        suspension_of.and_then(|node| self.flow.suspended.get_mut(&node))
+                    {
+                        suspension.told = false;
                     }
                 }
             }
@@ -1800,32 +1849,41 @@ impl Model {
                 _ => None,
             })
             .collect();
-        for id in &change.dead_lettered {
+        // Sends that never got in are seen to first, before any of the
+        // node's own mail is dropped. The same change may put another
+        // node in the removed one's place, under its id. Dropping the
+        // old node's mail would then make room at the new one, a send
+        // still waiting would take it, and it would be dropped as the
+        // node's mail with its sender never told.
+        let (waiting, own): (Vec<&MessageId>, Vec<&MessageId>) = change
+            .dead_lettered
+            .iter()
+            .partition(|id| matches!(self.place_of(id), Some((_, Place::WaitingToLeave))));
+        for id in waiting {
             // A send that never got in is still its sender's business.
             // The sender is told, as it is when a send is given up, if
             // it is still there and takes such word. The change record
             // lists the send by id only, so the word is worked out
             // here, from the send and the record's stamp.
-            if matches!(self.place_of(id), Some((_, Place::WaitingToLeave))) {
-                let tell = self.sender_would_be_told(id, &next, &removed_nodes);
-                let dropped = self.remove_message(id)?;
-                let told = tell.then(|| {
-                    told_of(
-                        &dropped.message,
-                        UndeliveredWhy::TargetRemoved,
-                        change.committed_at_ms,
-                    )
-                });
-                self.undeliver(
-                    dropped,
+            let tell = self.sender_would_be_told(id, &next, &removed_nodes);
+            let dropped = self.remove_message(id)?;
+            let told = tell.then(|| {
+                told_of(
+                    &dropped.message,
                     UndeliveredWhy::TargetRemoved,
-                    told.as_ref(),
-                    &reason,
-                    applied,
-                );
-            } else {
-                self.dead_letter(id, &reason, applied)?;
-            }
+                    change.committed_at_ms,
+                )
+            });
+            self.undeliver(
+                dropped,
+                UndeliveredWhy::TargetRemoved,
+                told.as_ref(),
+                &reason,
+                applied,
+            );
+        }
+        for id in own {
+            self.dead_letter(id, &reason, applied)?;
         }
         // A removed node's seats go with it. A node with more seats, or
         // more room in its queue, takes in what was waiting for them.
@@ -2386,6 +2444,55 @@ mod tests {
         assert_eq!(model.seats("a")[0].item, next.id);
         assert_eq!(model.place_of(&next.id), Some(("a", Place::Ready)));
         assert_eq!(model.run_status(&run), Some(RunStatus::Succeeded));
+    }
+
+    #[test]
+    fn word_of_a_dropped_send_reaches_its_sender_though_the_change_puts_a_node_in_the_targets_place(
+    ) {
+        let (_, structure) = sender_and_full_reviewer();
+        let mut model = Model::genesis(structure);
+        let (run, other) = (RunId::new(), RunId::new());
+        let busy = message(&other, "__ingress__", "r");
+        enqueue(&mut model, &busy);
+        let work = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &work);
+        let sent = message(&run, "a", "r");
+        handle(&mut model, &work, vec![sent.clone()]);
+        assert_eq!(model.place_of(&sent.id), Some(("r", Place::WaitingToLeave)));
+
+        // One change takes the reviewer out and puts a node of the same
+        // id in its place. The record lists what was for the old one:
+        // the message in its hand, and then the send that waited.
+        let replace = Changeset::new()
+            .remove_node("r")
+            .add_node(plain("r").with_capacity(1).with_queue_limit(3));
+        let mut change = change_record(&model, &replace);
+        change.dead_lettered = model
+            .mail_for("r")
+            .map(|message| message.id.clone())
+            .collect();
+        assert_eq!(change.dead_lettered, [busy.id.clone(), sent.id.clone()]);
+        change.committed_at_ms = 77;
+        model
+            .apply(&RuntimeRecordV1::structure_changed(change))
+            .unwrap();
+
+        // Dropping the old node's message leaves a free seat at the
+        // node that has its id now. The send does not take it: it was
+        // for the node that is gone, and its sender is told.
+        let told = model.mailbox("a").unwrap().front().unwrap().clone();
+        assert_eq!(told.message_type, graphreact_persistence::SEND_UNDELIVERED);
+        assert_eq!(told.payload["why"], "target_removed");
+        assert_eq!(told.payload["message_id"], sent.id.as_str());
+        assert_eq!(model.place_of(&sent.id), None);
+        assert_eq!(model.dead_letters().len(), 1);
+        assert_eq!(model.dead_letters()[0].message_id, busy.id);
+        assert_eq!(model.undelivered().len(), 1);
+        assert!(model.undelivered()[0].told);
+        // The new node starts with nothing in hand and nothing queued.
+        assert!(model.seats("r").is_empty());
+        assert_eq!(model.mail_for("r").count(), 0);
+        assert_eq!(model.run_status(&run), Some(RunStatus::Running));
     }
 
     #[test]

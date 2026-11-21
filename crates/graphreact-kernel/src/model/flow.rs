@@ -211,6 +211,21 @@ pub struct ScheduleState {
     pub last_slot: u64,
 }
 
+/// A node that takes no work because its handler failed too many times
+/// in a row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspension {
+    /// The stamp of the failure that suspended it.
+    pub since_ms: u64,
+    /// How many times in a row its handler had failed by then.
+    pub failures: u32,
+    /// What the last of those failures said.
+    pub reason: String,
+    /// Whether its funder has been sent word. Never, for a node the
+    /// host funds or one whose funder does not take such word.
+    pub told: bool,
+}
+
 /// An effect the kernel settled as timed out, kept so that what its call
 /// counts if it comes back late goes to the right meter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -262,6 +277,14 @@ pub(super) struct Flow {
     pub timed_out: HashMap<EffectId, TimedOut>,
     /// Where each schedule stands, by its node and its name.
     pub schedules: BTreeMap<(String, String), ScheduleState>,
+    /// How many times in a row each node's handler has failed. A node
+    /// whose last activation committed is not here.
+    pub failures: BTreeMap<String, u32>,
+    /// The nodes that are suspended.
+    pub suspended: BTreeMap<String, Suspension>,
+    /// Each word to a funder that is not yet handled, with the
+    /// suspended node it is about.
+    pub suspension_notices: HashMap<MessageId, String>,
     /// The stamp of the latest record applied.
     pub now_ms: u64,
     /// Time the store has spent with no process running on it, as far
@@ -477,6 +500,45 @@ impl Model {
             .schedules
             .values()
             .any(|state| state.anchor_ms.is_none())
+    }
+
+    /// How many times in a row a node's handler has failed. Any
+    /// activation of the node that commits starts the count again.
+    #[must_use]
+    pub fn failures_in_a_row(&self, node: &str) -> u32 {
+        self.flow.failures.get(node).copied().unwrap_or(0)
+    }
+
+    /// Why a node is suspended, if it is.
+    #[must_use]
+    pub fn suspension(&self, node: &str) -> Option<&Suspension> {
+        self.flow.suspended.get(node)
+    }
+
+    /// Every suspended node.
+    #[must_use]
+    pub fn suspensions(&self) -> &BTreeMap<String, Suspension> {
+        &self.flow.suspended
+    }
+
+    /// Whether a node handles what it has: it is not suspended.
+    #[must_use]
+    pub fn works(&self, node: &str) -> bool {
+        !self.flow.suspended.contains_key(node)
+    }
+
+    /// A suspended node works again, and its count of failures starts
+    /// afresh. What it has in its mail may be handled.
+    pub(super) fn resume_node(&mut self, node: &str, applied: &mut Applied) {
+        self.flow.suspended.remove(node);
+        self.flow.failures.remove(node);
+        let has_mail = self
+            .mailboxes
+            .get(node)
+            .is_some_and(|mail| !mail.is_empty());
+        if has_mail && !applied.delivered_to.iter().any(|ready| ready == node) {
+            applied.delivered_to.push(node.to_owned());
+        }
     }
 
     /// Whether the kernel stopped waiting for a call of this effect: it
@@ -785,6 +847,7 @@ impl Model {
         let unknown = || ModelError::UnknownMessage(id.clone());
         self.orphan_mail.remove(id);
         self.flow.notice_of.remove(id);
+        self.flow.suspension_notices.remove(id);
         let version = self.version();
         if let Some(span) = self.message_spans.get_mut(id) {
             span.last = Some(version);
@@ -948,6 +1011,9 @@ impl Model {
         self.flow.effect_items.retain(|_, item| item.node != node);
         self.flow.request_items.retain(|_, item| item.node != node);
         self.flow.full_since.remove(node);
+        // A node that replaces it under the same id starts clean.
+        self.flow.failures.remove(node);
+        self.flow.suspended.remove(node);
         released
     }
 

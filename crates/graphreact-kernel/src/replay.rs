@@ -139,7 +139,8 @@ pub(crate) fn run_of(
     match record {
         RuntimeRecordV1::RunStarted { message, .. }
         | RuntimeRecordV1::QueueFullNoticed { message, .. }
-        | RuntimeRecordV1::ScheduleFired { message, .. } => Some(message.run_id.clone()),
+        | RuntimeRecordV1::ScheduleFired { message, .. }
+        | RuntimeRecordV1::SuspensionNoticed { message, .. } => Some(message.run_id.clone()),
         RuntimeRecordV1::ActivationCommitted(commit) => Some(commit.run_id.clone()),
         RuntimeRecordV1::EffectDispatched { effect_id, .. }
         | RuntimeRecordV1::EffectCompleted { effect_id, .. }
@@ -169,7 +170,8 @@ pub fn normalised(record: &RuntimeRecordV1) -> RuntimeRecordV1 {
     let mut record = record.clone();
     match &mut record {
         RuntimeRecordV1::RunStarted { message, .. }
-        | RuntimeRecordV1::ScheduleFired { message, .. } => unstamp(message),
+        | RuntimeRecordV1::ScheduleFired { message, .. }
+        | RuntimeRecordV1::SuspensionNoticed { message, .. } => unstamp(message),
         RuntimeRecordV1::ActivationCommitted(commit) => {
             commit.emitted_messages.iter_mut().for_each(unstamp);
             for score in &mut commit.scores {
@@ -299,6 +301,9 @@ pub struct Outside {
     /// For the firing of a schedule, which schedule and which slot.
     /// `None` for anything else.
     pub fired: Option<Fired>,
+    /// For word to a funder that a node was suspended, the node.
+    /// `None` for anything else.
+    pub suspended: Option<String>,
     /// The chosen runs that had already ended when this message arrived in
     /// the recording. On a replay it is not sent until they have ended
     /// there too.
@@ -383,14 +388,22 @@ impl Recording {
                 // either again as it was recorded.
                 let began = match record {
                     RuntimeRecordV1::RunStarted { message, step_cap } => {
-                        Some((message, *step_cap, None, None))
+                        Some((message, *step_cap, None, None, None))
                     }
                     RuntimeRecordV1::QueueFullNoticed {
                         message,
                         step_cap,
                         queue,
                         ..
-                    } => Some((message, *step_cap, Some(queue.clone()), None)),
+                    } => Some((message, *step_cap, Some(queue.clone()), None, None)),
+                    // And so does word to a funder that a node was
+                    // suspended. On a replay the clock raises none
+                    // while the recording is followed.
+                    RuntimeRecordV1::SuspensionNoticed {
+                        message,
+                        step_cap,
+                        node,
+                    } => Some((message, *step_cap, None, None, Some(node.clone()))),
                     // So does a schedule that came due. On a replay no
                     // schedule fires by the clock, and a recorded firing
                     // is sent again as it was.
@@ -409,10 +422,11 @@ impl Recording {
                             slot: *slot,
                             covers: *covers,
                         }),
+                        None,
                     )),
                     _ => None,
                 };
-                if let Some((message, step_cap, full_queue, fired)) = began {
+                if let Some((message, step_cap, full_queue, fired, suspended)) = began {
                     position.get_or_insert(index as u64);
                     let after = outside
                         .iter()
@@ -429,6 +443,7 @@ impl Recording {
                         step_cap,
                         full_queue,
                         fired,
+                        suspended,
                         after,
                     });
                 }
@@ -912,6 +927,7 @@ impl ReplayState {
                 RuntimeRecordV1::RunStarted { message, .. }
                 | RuntimeRecordV1::QueueFullNoticed { message, .. }
                 | RuntimeRecordV1::ScheduleFired { message, .. }
+                | RuntimeRecordV1::SuspensionNoticed { message, .. }
             ) if message.run_id == *run
         )
     }
@@ -958,11 +974,13 @@ impl ReplayState {
     /// room lets in a send the recording gives up next. Following would
     /// wait for ever. So this counts as a difference.
     pub fn stalled(&self, model: &Model) -> bool {
-        let not_in_hand = |id: &MessageId| {
-            matches!(
-                model.place_of(id),
-                Some((_, Place::Queued | Place::WaitingToLeave))
-            )
+        // A message that is queued or waiting to leave cannot be
+        // handled. Nor can one in the hand of a node that is not
+        // working here.
+        let not_in_hand = |id: &MessageId| match model.place_of(id) {
+            Some((_, Place::Queued | Place::WaitingToLeave)) => true,
+            Some((node, Place::Ready)) => !model.works(node),
+            None => false,
         };
         match self.expecting() {
             Some(RuntimeRecordV1::ActivationCommitted(commit)) => {

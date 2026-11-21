@@ -45,12 +45,12 @@ pub use kernel::skew_clock_for_tests;
 pub use kernel::{
     read_model, ClockAtOnce, Component, Components, Kernel, KernelConfig, KernelError, SendError,
     CLOCK, DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP,
-    DOOR, EFFECT, FLOW, INGRESS,
+    DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS,
 };
 pub use model::{
     is_timer, DeadLetter, FullSince, HoldTerms, Interruption, ItemRef, Model, ModelError,
     NodeMeter, Passage, PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps,
-    ScheduleState, Seat, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch,
+    ScheduleState, Seat, Suspension, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch,
     GENESIS_VERSION,
 };
 pub use replay::{
@@ -62,4 +62,4 @@ pub use structure::{
     StructureError, ValidationError, ValidationWarning, DEFAULT_CAPACITY,
     DEFAULT_COMPONENT_VERSION, DEFAULT_QUEUE_LIMIT, MIN_SCHEDULE_INTERVAL_MS,
 };
-pub use views::{flow_view, FlowView, MessageStanding, NodeFlow, Standing};
+pub use views::{flow_view, FlowView, MessageStanding, NodeFlow, Standing, Suspended};

@@ -48,6 +48,26 @@ pub struct NodeFlow {
     pub average_send_wait_ms: Option<u64>,
     /// The longest such wait.
     pub longest_send_wait_ms: Option<u64>,
+    /// How many times in a row its handler has failed.
+    pub failures_in_a_row: u32,
+    /// Why it takes no work, if it is suspended.
+    pub suspended: Option<Suspended>,
+}
+
+/// A suspended node, as a view shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suspended {
+    /// Since when: the stamp of the failure that suspended it.
+    pub since_ms: u64,
+    /// How many times in a row its handler had failed by then.
+    pub failures: u32,
+    /// The node that funds it, which may resume or replace it. `None`
+    /// for a node the host funds: it is the host's to see to.
+    pub funder: Option<String>,
+    /// Whether the funder has been sent word. Always false for a node
+    /// the host funds, and for one whose funder does not take such
+    /// word.
+    pub funder_told: bool,
 }
 
 /// Where a message of a run is.
@@ -115,6 +135,13 @@ impl FlowView {
                         sent: 0,
                         average_send_wait_ms: None,
                         longest_send_wait_ms: None,
+                        failures_in_a_row: model.failures_in_a_row(id),
+                        suspended: model.suspension(id).map(|suspension| Suspended {
+                            since_ms: suspension.since_ms,
+                            failures: suspension.failures,
+                            funder: spec.funder.clone(),
+                            funder_told: suspension.told,
+                        }),
                     },
                 )
             })
