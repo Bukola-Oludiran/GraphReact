@@ -514,6 +514,20 @@ impl Model {
         &self.effects
     }
 
+    /// The timers a node has set that have not fired or been cancelled.
+    /// A change that removes the node cancels these, and no others.
+    ///
+    /// The door asks this to say what a change will do, and the model
+    /// asks it when it applies the record, so the two cannot disagree.
+    #[must_use]
+    pub fn timers_of(&self, node: &str) -> Vec<EffectId> {
+        self.effects
+            .iter()
+            .filter(|(_, pending)| is_timer(&pending.intent) && pending.intent.node_id == node)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     #[must_use]
     pub fn dead_letters(&self) -> &[DeadLetter] {
         &self.dead_letters
@@ -1634,8 +1648,20 @@ impl Model {
 
         // A removed node's state goes with it, and so does its meter.
         // Re-adding the id starts both afresh.
+        let mut timer_runs = Vec::new();
         for op in &ops {
             if let Op::RemoveNode { id, .. } = op {
+                // Its timers go with it too, by this record. A timer is
+                // nothing that is out in the world: it never fires, and
+                // it keeps its run open no longer.
+                for timer in self.timers_of(id) {
+                    if let Some(pending) = self.effects.remove(&timer) {
+                        self.flow.effect_items.remove(&timer);
+                        let run = self.run_mut(&pending.intent.run_id);
+                        run.effects = run.effects.saturating_sub(1);
+                        timer_runs.push(pending.intent.run_id);
+                    }
+                }
                 self.state.remove(id);
                 if let Some(meter) = self.meters.remove(id) {
                     self.retired_meters.push(RetiredMeter {
@@ -1719,6 +1745,12 @@ impl Model {
                 }
                 _ => {}
             }
+        }
+        // A run that was waiting only on a removed node's timer has
+        // ended. It is looked at here, once the node's mail has been
+        // dropped, so that a run that lost mail too ends as failed.
+        for run in timer_runs {
+            self.settle(&run);
         }
         // A schedule that this change gave or changed counts its slots
         // afresh from the change. One that is gone, with its node or by

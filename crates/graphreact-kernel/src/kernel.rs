@@ -1038,12 +1038,11 @@ impl Shared {
         flow.committed_at_ms = unix_time_ms();
         flow.full_asks = asks.full_asks;
         // Only a timer of this node that has not fired can be cancelled,
-        // and only once.
+        // and only once. A timer of a node that had this id before, and
+        // was removed, went with that node.
         for id in asks.cancelled_timers {
             let cancellable = model.pending_effects().get(&id).is_some_and(|pending| {
-                is_timer(&pending.intent)
-                    && pending.intent.node_id == job.node.id
-                    && pending.orphaned_in.is_none()
+                is_timer(&pending.intent) && pending.intent.node_id == job.node.id
             });
             if cancellable && !flow.cancelled_timers.contains(&id) {
                 flow.cancelled_timers.push(id);

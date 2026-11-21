@@ -39,7 +39,7 @@ use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
     BudgetEntry, BudgetEntryKind, ChangeCause, DeploymentDigest, DurableMessage, EdgeGround,
-    MessageId, Party, PersistenceEngine, RefusalKind, RuntimeRecordV1, StructureChange,
+    EffectId, MessageId, Party, PersistenceEngine, RefusalKind, RuntimeRecordV1, StructureChange,
 };
 
 use crate::activation::correlation_for;
@@ -118,6 +118,10 @@ pub struct ChangeReceipt {
     /// Sends that were still waiting to get into a removed node's queue,
     /// and whose senders have been told they were not delivered.
     pub undelivered: Vec<MessageId>,
+    /// Timers that a node the change removed had set, by the id of
+    /// their effect. They are cancelled: they never fire, and keep no
+    /// run open.
+    pub cancelled_timers: Vec<EffectId>,
     pub reverts: Option<u64>,
     /// Things the change newly allows that are probably not wanted.
     pub warnings: Vec<ValidationWarning>,
@@ -496,6 +500,14 @@ impl ChangeDoor {
                     .model
                     .sender_would_be_told(id, &planned.target, &planned.removed_nodes)
             });
+        // A removed node's timers are cancelled by the change record.
+        // It does not list them: the model works them out when it
+        // applies the record, as this does.
+        let cancelled_timers: Vec<EffectId> = planned
+            .removed_nodes
+            .iter()
+            .flat_map(|node| inner.model.timers_of(node))
+            .collect();
 
         // Store the new structure before the record that names it, so the
         // log never points at a bundle that is not there.
@@ -552,6 +564,7 @@ impl ChangeDoor {
             digest: planned.target_digest,
             dead_lettered,
             undelivered,
+            cancelled_timers,
             reverts: submission.reverts,
             warnings: planned.warnings.clone(),
         })

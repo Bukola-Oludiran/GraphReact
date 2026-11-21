@@ -9,15 +9,18 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use graphreact_kernel::{
-    ActivationCtx, Branch, BranchPlan, ClockAtOnce, Components, Contract, EdgeSpec, EffectRequest,
-    HandlerError, Incoming, Kernel, KernelConfig, KernelError, Structure, CLOCK,
+    read_model, ActivationCtx, Branch, BranchPlan, Changeset, ClockAtOnce, Components, Contract,
+    EdgeSpec, EffectRequest, HandlerError, Incoming, Kernel, KernelConfig, KernelError, Structure,
+    Submission, CLOCK,
 };
 use graphreact_persistence::{
-    ActivationFlow, EffectAdapterRegistry, EffectId, EffectOutcome, EffectSource, RunId, RunStatus,
-    RuntimeRecordV1,
+    ActivationFlow, DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectOutcome,
+    EffectReport, EffectSource, ReplayPolicy, ReportFuture, RunId, RunStatus, RuntimeRecordV1,
 };
 use serde_json::{json, Value};
-use support::{desk_registry, eventually, note, noted, AnswerOnDrop, Desk, PATIENCE};
+use support::{
+    desk_registry, eventually, note, noted, AnswerOnDrop, Desk, Gate, OpenOnDrop, PATIENCE,
+};
 
 /// A node that naps: told to, it sets a timer, and notes when it wakes.
 /// It can be told to cancel the timer it last set. A starter also sets a
@@ -37,8 +40,9 @@ fn sleepers() -> Components {
                     "cancel.id",
                     "start",
                     "alarm.please",
+                    "hog",
                 ])
-                .accepts(["woke", "ball"])
+                .accepts(["woke", "ball", "hogged"])
                 .emits(["ball"]),
             |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
                 match message.message_type.as_str() {
@@ -93,6 +97,19 @@ fn sleepers() -> Components {
                     "ball" => {
                         ctx.emit("ball", json!({}))?;
                     }
+                    // A call that keeps hold of one of the threads the
+                    // kernel settles effects on. See `Rude`.
+                    "hog" => {
+                        ctx.effect(EffectRequest {
+                            key: "hog".into(),
+                            adapter: "rude".into(),
+                            operation: "hog".into(),
+                            input: json!({}),
+                            result_type: "hogged".into(),
+                            error_type: "hogged".into(),
+                        })?;
+                    }
+                    "hogged" => {}
                     "woke" => {
                         note(ctx, "woke", message.payload.clone());
                         let other = ctx
@@ -646,4 +663,214 @@ fn a_recorded_firing_is_reused_and_a_new_timer_waits_unless_a_stand_in_answers()
     );
     assert_eq!(dispatches(&log), [EffectSource::Called]);
     assert_eq!(woke(&branch).len(), 1);
+}
+
+#[test]
+fn removing_a_node_cancels_its_timers_and_they_keep_no_run_open() {
+    let (dir, kernel) = start(2);
+    // A timer that is armed, on a node with no part in anything else.
+    let run = kernel
+        .send("other", "nap", json!({ "name": "n1", "ms": 600 }))
+        .unwrap();
+    // And one on a node that stays.
+    let kept = nap(&kernel, "n2", 300);
+    assert!(eventually(|| dispatches(&kernel.log().unwrap()).len() == 2));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
+    let timer = kernel.state("other", "timer").unwrap();
+
+    let receipt = kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().remove_node("other"),
+            "test",
+            "take the napper out",
+        ))
+        .unwrap();
+    // The change cancels the timer, and says which it cancelled.
+    let cancelled: Vec<Value> = receipt
+        .cancelled_timers
+        .iter()
+        .map(|id| json!(id.as_str()))
+        .collect();
+    assert_eq!(cancelled, [timer]);
+    assert_eq!(receipt.dead_lettered, Vec::new());
+    // The run was waiting on nothing else. It ended by the change
+    // record, and is none the worse for it.
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Succeeded));
+    // The timer of the node that stays is no part of this. It fires.
+    assert_eq!(kernel.run_status(&kept), Some(RunStatus::Waiting));
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&kept) == Some(RunStatus::Succeeded)
+    }));
+    assert!(kernel.wait_idle(PATIENCE));
+
+    // Well past when the cancelled one was due: it never fires, so
+    // nothing is there to be dead-lettered.
+    std::thread::sleep(Duration::from_millis(900));
+    let log = kernel.log().unwrap();
+    assert_eq!(completions(&log).len(), 1, "the one that stayed");
+    assert_eq!(woke(&kernel).len(), 1);
+    assert_eq!(kernel.dead_letters(), Vec::new());
+    assert_eq!(kernel.fault(), None);
+    kernel.shutdown();
+
+    // The log reads back the same, and a kernel started on it has
+    // nothing to arm.
+    let model = read_model(dir.path()).unwrap();
+    assert!(model.pending_effects().is_empty());
+    assert_eq!(model.run_status(&run), Some(RunStatus::Succeeded));
+    let again = Kernel::recover(
+        &KernelConfig::new(dir.path()),
+        sleepers(),
+        EffectAdapterRegistry::default(),
+    )
+    .unwrap();
+    assert!(again.wait_idle(PATIENCE));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(again.log().unwrap().len(), log.len());
+}
+
+/// An adapter that keeps hold of the thread it is called on until its
+/// gate opens, where a well-behaved one would step aside. The kernel
+/// settles effects on two threads. Two calls to this take both, and
+/// nothing else is dispatched until they return.
+struct Rude {
+    gate: Gate,
+}
+
+impl std::fmt::Debug for Rude {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Rude")
+    }
+}
+
+impl DurableEffectAdapter for Rude {
+    fn replay_policy(&self) -> ReplayPolicy {
+        ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a EffectId,
+        _operation: &'a str,
+        _input: &'a Value,
+    ) -> ReportFuture<'a> {
+        Box::pin(async move {
+            // Come back on one of the runtime's own threads, and keep it.
+            tokio::task::yield_now().await;
+            self.gate.pass();
+            EffectReport::ok(json!({}))
+        })
+    }
+}
+
+#[test]
+fn a_cancel_that_comes_before_the_timers_dispatch_record_settles_it_and_nothing_is_dispatched() {
+    let dir = tempfile::tempdir().unwrap();
+    let gate = Gate::default();
+    let mut registry = EffectAdapterRegistry::default();
+    registry.register("rude", Arc::new(Rude { gate: gate.clone() }));
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        sleepers(),
+        registry,
+        floor(4),
+    )
+    .unwrap();
+    let _open = OpenOnDrop(vec![gate.clone()]);
+    // Both of the threads that settle effects are taken.
+    for _ in 0..2 {
+        kernel.send("sleeper", "hog", json!({})).unwrap();
+    }
+    assert!(gate.wait_entered(2));
+    assert_eq!(dispatches(&kernel.log().unwrap()).len(), 2);
+
+    // A timer is asked for. Its commit is in the log, and its dispatch
+    // record cannot be written yet.
+    let run = nap(&kernel, "n1", 50);
+    assert!(eventually(|| napping(&kernel) == [json!("n1")]));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
+
+    // The cancel comes first. It is taken: the timer is the node's own
+    // and has not fired.
+    let cancelling = kernel.send("sleeper", "cancel", json!({})).unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&cancelling) == Some(RunStatus::Succeeded)
+    }));
+    let flow = flows(&kernel, &cancelling).remove(0);
+    assert_eq!(flow.cancelled_timers.len(), 1);
+    assert_eq!(flow.refused_cancels, Vec::<EffectId>::new());
+    // That settles it. The run has ended, having taken one step: the
+    // activation that asked.
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Succeeded));
+    assert_eq!(kernel.run_steps(&run).unwrap().steps, 1);
+    assert_eq!(dispatches(&kernel.log().unwrap()).len(), 2);
+
+    // The threads come free. The timer's turn to be dispatched comes,
+    // and there is nothing to dispatch: no record, no step, no firing.
+    gate.open();
+    assert!(kernel.wait_idle(PATIENCE));
+    std::thread::sleep(Duration::from_millis(300));
+    let log = kernel.log().unwrap();
+    assert_eq!(dispatches(&log).len(), 2);
+    assert_eq!(completions(&log).len(), 2, "the two calls, and no timer");
+    assert_eq!(woke(&kernel), Vec::<Value>::new());
+    assert_eq!(kernel.run_steps(&run).unwrap().steps, 1);
+    assert_eq!(kernel.fault(), None);
+    kernel.shutdown();
+    assert!(read_model(dir.path()).unwrap().pending_effects().is_empty());
+}
+
+#[test]
+fn a_timer_for_a_time_replays_to_the_same_word_whether_its_firing_is_reused_or_not() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let parent = start_at(&parent_root, 1);
+    // The recording: a timer for a time a little way off.
+    let then = now_ms() + 600;
+    let run = parent
+        .send("sleeper", "nap.at", json!({ "at_ms": then }))
+        .unwrap();
+    assert!(parent.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    let recorded = woke(&parent).remove(0);
+    assert_eq!(recorded["due_at_ms"], then);
+    parent.shutdown();
+
+    // Reused: nothing is asked of the clock, and the node is told the
+    // same.
+    let (branch, log, _) = replay(
+        &parent_root,
+        &dir.path().join("reused"),
+        &BranchPlan::new("no change", [run.clone()]),
+        EffectAdapterRegistry::default(),
+    );
+    assert_eq!(dispatches(&log), [EffectSource::Reused]);
+    assert_eq!(woke(&branch), std::slice::from_ref(&recorded));
+    assert!(branch.followed().unwrap().reproduced());
+    branch.shutdown();
+
+    // Made afresh, with no stand-in for the clock. The time it names is
+    // the same time, and by now it is past, so the clock answers at
+    // once. The node is told when the timer was due, which is the time
+    // it named and not the time it fired: the same word as before.
+    let afresh = dir.path().join("afresh");
+    let (branch, log, took) = replay(
+        &parent_root,
+        &afresh,
+        &BranchPlan::new("afresh", [run.clone()]).without_reuse(),
+        EffectAdapterRegistry::default(),
+    );
+    assert!(
+        took < Duration::from_millis(1_500),
+        "the replay took {took:?}"
+    );
+    assert_eq!(dispatches(&log), [EffectSource::Called]);
+    assert_eq!(woke(&branch), std::slice::from_ref(&recorded));
+    branch.shutdown();
+    // So the branch's records for the run are the recording's, stamps
+    // and how the timer was settled aside.
+    let check = Branch::check_reproduction(&parent_root, &afresh).unwrap();
+    assert!(check.reproduced(), "{check}");
 }

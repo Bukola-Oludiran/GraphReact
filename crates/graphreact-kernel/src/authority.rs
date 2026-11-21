@@ -173,14 +173,18 @@ pub fn authorize(
                     )));
                 }
             }
-            Op::SetSchedule { id, name, .. } => {
+            Op::SetSchedule { id, name, schedule } => {
                 // A new schedule is charged to the node's funder, as a
                 // seat is, so the same rule holds: a node may not give
-                // itself one. Changing one it has costs nobody anything.
-                let adds = base
-                    .nodes
-                    .get(id)
-                    .is_some_and(|node| !node.schedules.contains_key(name));
+                // itself one. Nor may it make one it has fire more
+                // often, which makes more work as a new one does. Making
+                // one fire less often, or changing what it sends, needs
+                // only ordinary authority.
+                let current = base.nodes.get(id).map(|node| node.schedules.get(name));
+                let adds = current == Some(None);
+                let quickens = current
+                    .flatten()
+                    .is_some_and(|current| schedule.every_ms < current.every_ms);
                 let asks_for_itself = matches!(requester, Party::Node(asker) if asker == id);
                 if !base.has_authority(requester, id) {
                     refusals.push(no_authority(format!(
@@ -189,6 +193,10 @@ pub fn authorize(
                 } else if adds && asks_for_itself {
                     refusals.push(no_authority(format!(
                         "`{id}` cannot give itself a schedule: it is charged to its funder, so its funder, anything above it, or the host must ask"
+                    )));
+                } else if quickens && asks_for_itself {
+                    refusals.push(no_authority(format!(
+                        "`{id}` cannot make its own schedule `{name}` fire more often: that needs what a new schedule needs, so its funder, anything above it, or the host must ask"
                     )));
                 }
             }
@@ -673,18 +681,47 @@ mod tests {
             vec![RefusalKind::NoAuthority]
         );
 
-        // Changing one it has, or giving one up, costs nobody anything:
-        // ordinary authority is enough, the node's own included.
+        // Making one it has fire more often needs what adding one needs:
+        // the node may not ask for itself, and its funder and the host
+        // may.
         let with = add.target.clone();
-        let change = plan(
+        let quicken = plan(
             &with,
             2,
             &Changeset::new().set_schedule("mid", "hourly", hourly(60)),
         );
-        assert_eq!(change.errors, Vec::new());
-        assert!(authorize(&with, &change, &node_party("mid"), false).is_ok());
-        assert!(authorize(&with, &change, &node_party("top"), false).is_ok());
-        assert!(authorize(&with, &change, &node_party("side"), false).is_err());
+        assert_eq!(quicken.errors, Vec::new());
+        let refused = authorize(&with, &quicken, &node_party("mid"), false).unwrap_err();
+        assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+        assert!(refused[0].detail.contains("fire more often"));
+        assert!(authorize(&with, &quicken, &node_party("top"), false).is_ok());
+        assert!(authorize(&with, &quicken, &Party::Host, false).is_ok());
+        assert!(authorize(&with, &quicken, &node_party("side"), false).is_err());
+
+        // Making it fire less often, or changing only what it sends,
+        // makes no more work: ordinary authority is enough, the node's
+        // own included. So it is for giving one up.
+        let slow = plan(
+            &with,
+            2,
+            &Changeset::new().set_schedule("mid", "hourly", hourly(7_200)),
+        );
+        assert_eq!(slow.errors, Vec::new());
+        assert!(authorize(&with, &slow, &node_party("mid"), false).is_ok());
+        assert!(authorize(&with, &slow, &node_party("top"), false).is_ok());
+        assert!(authorize(&with, &slow, &node_party("side"), false).is_err());
+        let other_word = crate::structure::ScheduleSpec::every(
+            std::time::Duration::from_secs(3_600),
+            "tick",
+            serde_json::json!({ "said": "otherwise" }),
+        );
+        let reword = plan(
+            &with,
+            2,
+            &Changeset::new().set_schedule("mid", "hourly", other_word),
+        );
+        assert_eq!(reword.errors, Vec::new());
+        assert!(authorize(&with, &reword, &node_party("mid"), false).is_ok());
         let remove = plan(&with, 2, &Changeset::new().remove_schedule("mid", "hourly"));
         assert_eq!(remove.errors, Vec::new());
         assert!(authorize(&with, &remove, &node_party("mid"), false).is_ok());
