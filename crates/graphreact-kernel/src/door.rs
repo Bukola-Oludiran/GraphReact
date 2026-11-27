@@ -39,7 +39,8 @@ use std::time::{Duration, Instant};
 
 use graphreact_persistence::{
     BudgetEntry, BudgetEntryKind, ChangeCause, DeploymentDigest, DurableMessage, EdgeGround,
-    EffectId, MessageId, Party, PersistenceEngine, RefusalKind, RuntimeRecordV1, StructureChange,
+    EffectId, MessageId, Party, PersistenceEngine, RefusalKind, ReplacedState, RuntimeRecordV1,
+    StructureChange,
 };
 
 use crate::activation::correlation_for;
@@ -122,6 +123,10 @@ pub struct ChangeReceipt {
     /// their effect. They are cancelled: they never fire, and keep no
     /// run open.
     pub cancelled_timers: Vec<EffectId>,
+    /// Nodes the change moved to another version of their component
+    /// whose state a converter replaced. A node that was moved and is
+    /// not here kept its state as it was.
+    pub converted: Vec<String>,
     pub reverts: Option<u64>,
     /// Things the change newly allows that are probably not wanted.
     pub warnings: Vec<ValidationWarning>,
@@ -158,6 +163,26 @@ pub enum ChangeError {
         "the change door was called from inside a node's handler; a door is the host's authority and a handler must never hold one: a node asks with `request_change` and the kernel submits for it"
     )]
     CalledFromHandler,
+    #[error(
+        "node `{node}` cannot be moved to version `{version}` now: it has {}, which that version does not accept. Drain the node first: it finishes what it has and takes in nothing new, and the change goes through once it is empty",
+        .not_accepted.join("; and ")
+    )]
+    WouldStrand {
+        node: String,
+        version: String,
+        /// What the node has, or has still to come back to it, that the
+        /// new version does not accept.
+        not_accepted: Vec<String>,
+    },
+    #[error(
+        "the converter for the state of `{node}`, from version `{from}` to version `{to}`, refused it: {detail}; nothing was changed"
+    )]
+    ConverterFailed {
+        node: String,
+        from: String,
+        to: String,
+        detail: String,
+    },
     #[error(
         "the request was made under version {asked_under}, and version {changed_in} has since changed {what}, which it touches; ask again"
     )]
@@ -208,6 +233,8 @@ fn refusal_kind(error: &ChangeError) -> RefusalKind {
         ChangeError::Stale { .. } => RefusalKind::Stale,
         ChangeError::JudgeMayNotAsk(_) => RefusalKind::JudgeMayNotAsk,
         ChangeError::StaleBase { .. }
+        | ChangeError::WouldStrand { .. }
+        | ChangeError::ConverterFailed { .. }
         | ChangeError::CalledFromHandler
         | ChangeError::NotRevertible(_)
         | ChangeError::Unreadable(_)
@@ -252,8 +279,18 @@ impl ChangeDoor {
     fn plan_locked(&self, inner: &Inner, changeset: &Changeset) -> Plan {
         let mut planned = plan(inner.model.structure(), inner.model.version(), changeset);
         for op in &planned.ops {
-            if let Op::AddNode { node } = op {
-                planned.errors.extend(self.shared.components.check(node));
+            match op {
+                Op::AddNode { node } => {
+                    planned.errors.extend(self.shared.components.check(node));
+                }
+                // The version a node moves to has to be registered, with
+                // the contract the operation carries.
+                Op::ChangeVersion { id, .. } => {
+                    if let Some(node) = planned.target.nodes.get(id) {
+                        planned.errors.extend(self.shared.components.check(node));
+                    }
+                }
+                _ => {}
             }
         }
         planned
@@ -427,7 +464,12 @@ impl ChangeDoor {
             .unwrap_or(self.shared.door_wait_timeout);
         let result = self
             .wait_for_held(&mut inner, &hold, timeout)
-            .and_then(|()| self.commit_change(&mut inner, submission, &planned, grounds, asked_by));
+            .and_then(|()| self.convert_states(&mut inner, &planned))
+            .and_then(|replaced| {
+                self.commit_change(
+                    &mut inner, submission, &planned, grounds, asked_by, replaced,
+                )
+            });
         for node in &hold {
             inner.held.remove(node);
             inner.make_ready(node);
@@ -468,6 +510,84 @@ impl ChangeDoor {
         Ok(())
     }
 
+    /// What each node that the change moves to another version has, or
+    /// has still to come back to it, that the new version does not
+    /// accept. The first such node refuses the change.
+    fn check_nothing_is_stranded(inner: &Inner, planned: &Plan) -> Result<(), ChangeError> {
+        for op in &planned.ops {
+            let Op::ChangeVersion {
+                id,
+                version,
+                contract,
+                ..
+            } = op
+            else {
+                continue;
+            };
+            let not_accepted = inner.model.not_accepted_under(id, contract);
+            if !not_accepted.is_empty() {
+                return Err(ChangeError::WouldStrand {
+                    node: id.clone(),
+                    version: version.clone(),
+                    not_accepted,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Call the converter for each node the change moves to another
+    /// version, where the host registered one for that direction, and
+    /// give the states that result. A node with no converter is not
+    /// here: its state passes as it is.
+    ///
+    /// The nodes are held, and whatever each was running has committed,
+    /// so no node's state changes while its converter runs. The kernel's
+    /// lock is let go for the call: a converter is the host's code, and
+    /// however long it takes, every other node goes on working.
+    fn convert_states(
+        &self,
+        inner: &mut parking_lot::MutexGuard<'_, Inner>,
+        planned: &Plan,
+    ) -> Result<Vec<ReplacedState>, ChangeError> {
+        // Not worth converting anything for a change that will be
+        // refused. This is looked at again when the change commits.
+        Self::check_nothing_is_stranded(inner, planned)?;
+        let mut replaced = Vec::new();
+        for op in &planned.ops {
+            let Op::ChangeVersion { id, version, .. } = op else {
+                continue;
+            };
+            let Some(node) = inner.model.structure().nodes.get(id) else {
+                continue;
+            };
+            let (component, from) = (node.component.clone(), node.version.clone());
+            let Some(convert) = self.shared.components.converter(&component, &from, version) else {
+                continue;
+            };
+            let state = inner.model.node_state(id);
+            let converted = parking_lot::MutexGuard::unlocked(inner, || {
+                // Inside the converter this thread may not use the door
+                // or the host's controls, as inside a handler.
+                let _inside = crate::kernel::HandlerScope::enter();
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| convert(state)))
+                    .unwrap_or_else(|_| Err("it panicked".to_owned()))
+            });
+            inner.check_alive()?;
+            let state = converted.map_err(|detail| ChangeError::ConverterFailed {
+                node: id.clone(),
+                from: from.clone(),
+                to: version.clone(),
+                detail,
+            })?;
+            replaced.push(ReplacedState {
+                node_id: id.clone(),
+                state: serde_json::Value::Object(state.into_iter().collect()),
+            });
+        }
+        Ok(replaced)
+    }
+
     /// Append the one record that makes the change, with everything that
     /// has to happen together with it.
     fn commit_change(
@@ -477,11 +597,14 @@ impl ChangeDoor {
         planned: &Plan,
         grounds: Vec<EdgeGround>,
         asked_by: Option<&PendingRequest>,
+        replaced_state: Vec<ReplacedState>,
     ) -> Result<ChangeReceipt, ChangeError> {
         // The run that asked may have been stopped while the door waited.
         if asked_by.is_some_and(|pending| inner.model.is_stopped(&pending.run_id)) {
             return Err(ChangeError::RunStopped);
         }
+        // Mail may have come for a held node while a converter ran.
+        Self::check_nothing_is_stranded(inner, planned)?;
         // Mail for a node that is going away is dropped by id, inside
         // the change record: what it has in hand, what is queued, and
         // sends still waiting to get into its queue. Nothing can add to
@@ -520,6 +643,10 @@ impl ChangeDoor {
             .map_err(KernelError::from)?;
 
         let version = planned.base_version + 1;
+        let converted: Vec<String> = replaced_state
+            .iter()
+            .map(|replaced| replaced.node_id.clone())
+            .collect();
         let to_json = |ops: &[Op]| serde_json::to_value(ops).expect("operations are valid JSON");
         // A node that asked is told, in the same record, unless the change
         // removed it.
@@ -558,7 +685,7 @@ impl ChangeDoor {
                 charges: charges_for(planned, submission.reverts.is_some()),
                 edge_grounds: grounds,
                 outcome_message: outcome,
-                replaced_state: Vec::new(),
+                replaced_state,
             }),
         )?;
         Ok(ChangeReceipt {
@@ -568,6 +695,7 @@ impl ChangeDoor {
             dead_lettered,
             undelivered,
             cancelled_timers,
+            converted,
             reverts: submission.reverts,
             warnings: planned.warnings.clone(),
         })

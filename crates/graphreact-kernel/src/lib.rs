@@ -47,10 +47,10 @@ pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 #[cfg(feature = "test-clock")]
 pub use kernel::skew_clock_for_tests;
 pub use kernel::{
-    read_model, ArchiveReport, ClockAtOnce, Component, Components, ControlError, Kernel,
-    KernelConfig, KernelError, ResendError, SendError, Started, CLOCK, DEFAULT_EFFECT_DEADLINE,
-    DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DEFAULT_SUSPEND_AFTER, DOOR,
-    EFFECT, FLOW, INGRESS,
+    read_model, ArchiveReport, ClockAtOnce, Component, Components, ControlError, Converter, Kernel,
+    KernelConfig, KernelError, NodeState, ResendError, SendError, Started, CLOCK,
+    DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP,
+    DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS,
 };
 pub use model::{
     is_timer, DeadLetter, FullSince, HoldTerms, HostHold, Interruption, ItemRef, Model, ModelError,

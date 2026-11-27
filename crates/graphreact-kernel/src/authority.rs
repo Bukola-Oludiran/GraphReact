@@ -200,6 +200,22 @@ pub fn authorize(
                     )));
                 }
             }
+            Op::ChangeVersion { id, .. } => {
+                // The host, and a node with authority over the node, may
+                // move it to another version. The node itself may not:
+                // what code a node runs is for whoever answers for it to
+                // say.
+                let asks_for_itself = matches!(requester, Party::Node(asker) if asker == id);
+                if !base.has_authority(requester, id) {
+                    refusals.push(no_authority(format!(
+                        "{requester} has no authority over `{id}` and cannot change its version"
+                    )));
+                } else if asks_for_itself {
+                    refusals.push(no_authority(format!(
+                        "`{id}` cannot change its own version: its funder, anything above it, or the host must ask"
+                    )));
+                }
+            }
             Op::RemoveSchedule { id, .. } => {
                 if !base.has_authority(requester, id) {
                     refusals.push(no_authority(format!(
@@ -750,6 +766,33 @@ mod tests {
         assert_eq!(
             kinds(authorize(&wide, &queue, &node_party("side"), false)),
             vec![RefusalKind::NoAuthority]
+        );
+    }
+    #[test]
+    fn a_nodes_version_is_changed_by_whoever_answers_for_it_and_never_by_itself() {
+        let base = funded_tree(9);
+        let other = Contract::new().accepts(["anything"]);
+        let to_two = |id: &str| Changeset::new().change_version(id, "2", other.clone(), false);
+        // The host, the node's funder, and whatever funds that.
+        assert!(check(&base, &to_two("leaf"), &Party::Host).is_ok());
+        assert!(check(&base, &to_two("leaf"), &node_party("mid")).is_ok());
+        assert!(check(&base, &to_two("leaf"), &node_party("top")).is_ok());
+        // Not the node itself, though it has authority over itself for
+        // other things, and says why.
+        let refused = check(&base, &to_two("leaf"), &node_party("leaf")).unwrap_err();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+        assert!(refused[0].detail.contains("cannot change its own version"));
+        // Nor a node with no authority over it.
+        for stranger in ["side", "outsider"] {
+            let refused = check(&base, &to_two("leaf"), &node_party(stranger)).unwrap_err();
+            assert_eq!(refused[0].kind, RefusalKind::NoAuthority);
+            assert!(refused[0].detail.contains("has no authority over `leaf`"));
+        }
+        // It gives no edge a ground: none is added.
+        assert_eq!(
+            check(&base, &to_two("leaf"), &Party::Host).unwrap(),
+            Vec::new()
         );
     }
 }

@@ -15,7 +15,7 @@ use graphreact_persistence::{BudgetEntry, BudgetEntryKind, DeploymentDigest, Par
 use serde::{Deserialize, Serialize};
 
 use crate::structure::{
-    EdgeSpec, NodeSpec, ScheduleSpec, Structure, ValidationError, ValidationWarning,
+    Contract, EdgeSpec, NodeSpec, ScheduleSpec, Structure, ValidationError, ValidationWarning,
 };
 
 /// What happens to the nodes a removed node funded.
@@ -86,6 +86,20 @@ pub enum Op {
     RemoveSchedule {
         id: String,
         name: String,
+    },
+    /// Move a node to another version of its component. The node keeps
+    /// its id, its state, its mail and its seats, and the new version's
+    /// code handles everything from the node's next activation. It
+    /// costs nothing.
+    ///
+    /// The operation carries what the new version declares, because the
+    /// structure holds each node's contract and nothing that reads the
+    /// log has a registry to look one up in.
+    ChangeVersion {
+        id: String,
+        version: String,
+        contract: Contract,
+        judge: bool,
     },
 }
 
@@ -186,6 +200,32 @@ impl Changeset {
         self
     }
 
+    /// Move a node to another version of its component, which declares
+    /// this contract and is or is not a judge. The node keeps its state,
+    /// its mail and its seats. See [`Op::ChangeVersion`].
+    ///
+    /// The change is refused while the node has anything, in hand, in its
+    /// queue, waiting to get in, or still to come back to it, of a type
+    /// the new contract does not accept. The way to move a busy node is
+    /// to drain it first: once it is empty it stays closed, the change
+    /// goes through, and it is resumed.
+    #[must_use]
+    pub fn change_version(
+        mut self,
+        id: impl Into<String>,
+        version: impl Into<String>,
+        contract: Contract,
+        judge: bool,
+    ) -> Self {
+        self.ops.push(Op::ChangeVersion {
+            id: id.into(),
+            version: version.into(),
+            contract,
+            judge,
+        });
+        self
+    }
+
     /// Let this many messages wait in a node's queue.
     #[must_use]
     pub fn set_queue_limit(mut self, id: impl Into<String>, limit: u32) -> Self {
@@ -202,7 +242,9 @@ impl Changeset {
     /// limit is moved or resized, and keeps its mail and state. A node
     /// that differs in any other way is removed and added again, which
     /// loses both; the nodes it funds are handed over and then moved
-    /// back.
+    /// back. That goes for a node at another version of its component
+    /// too: this never asks for a change of version, which keeps a
+    /// node's mail and state and has to be asked for by name.
     #[must_use]
     pub fn between(from: &Structure, to: &Structure) -> Self {
         let mut changeset = Self::new();
@@ -321,6 +363,8 @@ pub enum PlanError {
     ScheduleUnchanged { node: String, name: String },
     #[error("node `{node}` has no schedule `{name}`")]
     ScheduleNotFound { node: String, name: String },
+    #[error("node `{0}` is already at that version, with that contract")]
+    VersionUnchanged(String),
     #[error("node `{0}` already exists")]
     NodeExists(String),
     #[error("node `{0}` does not exist")]
@@ -377,7 +421,8 @@ impl Touched {
                 | Op::SetCapacity { id, .. }
                 | Op::SetQueueLimit { id, .. }
                 | Op::SetSchedule { id, .. }
-                | Op::RemoveSchedule { id, .. } => {
+                | Op::RemoveSchedule { id, .. }
+                | Op::ChangeVersion { id, .. } => {
                     touched.nodes.insert(id.clone());
                 }
                 Op::AddEdge { edge } | Op::RemoveEdge { edge } => {
@@ -631,6 +676,33 @@ fn apply_one(structure: &mut Structure, op: &Op) -> Result<Done, PlanError> {
                 )],
             })
         }
+        Op::ChangeVersion {
+            id,
+            version,
+            contract,
+            judge,
+        } => {
+            let Some(node) = structure.nodes.get_mut(id) else {
+                return Err(PlanError::NodeNotFound(id.clone()));
+            };
+            if node.version == *version && node.contract == *contract && node.judge == *judge {
+                return Err(PlanError::VersionUnchanged(id.clone()));
+            }
+            // Taking it back is a change of version the other way.
+            let inverse = Op::ChangeVersion {
+                id: id.clone(),
+                version: node.version.clone(),
+                contract: node.contract.clone(),
+                judge: node.judge,
+            };
+            node.version.clone_from(version);
+            node.contract.clone_from(contract);
+            node.judge = *judge;
+            Ok(Done {
+                inverse,
+                charges: Vec::new(),
+            })
+        }
         Op::RemoveNode { id, .. } => {
             let Some(node) = structure.nodes.get(id).cloned() else {
                 return Err(PlanError::NodeNotFound(id.clone()));
@@ -866,6 +938,11 @@ fn order(base: &Structure, ops: &mut [Op]) {
         Op::SetCapacity { .. } | Op::SetQueueLimit { .. } => (4, 1),
         Op::RemoveSchedule { .. } => (4, 2),
         Op::SetSchedule { .. } => (4, 3),
+        // A node changes version where it stands, after the edges that
+        // go have gone and before the edges that come are added, so that
+        // one changeset can take away an edge the new contract would
+        // break, and add one that only the new contract allows.
+        Op::ChangeVersion { .. } => (4, 4),
         Op::AddEdge { .. } => (5, 0),
     });
 }
@@ -900,11 +977,14 @@ pub fn plan(base: &Structure, base_version: u64, changeset: &Changeset) -> Plan 
                         removed_nodes.insert(id.clone());
                     }
                     // Its seats or its queue change, so the node is held
-                    // while they do.
+                    // while they do. So is a node whose version changes:
+                    // the code that handles its mail changes, and nothing
+                    // of it is running when it does.
                     Op::SetCapacity { id, .. }
                     | Op::SetQueueLimit { id, .. }
                     | Op::SetSchedule { id, .. }
-                    | Op::RemoveSchedule { id, .. } => {
+                    | Op::RemoveSchedule { id, .. }
+                    | Op::ChangeVersion { id, .. } => {
                         touched.insert(id.clone());
                     }
                     // Who funds a node does not affect its mail, so a
@@ -977,6 +1057,7 @@ mod tests {
                 Op::SetQueueLimit { id, limit } => format!("queue {id} {limit}"),
                 Op::SetSchedule { id, name, .. } => format!("schedule {id} {name}"),
                 Op::RemoveSchedule { id, name } => format!("unschedule {id} {name}"),
+                Op::ChangeVersion { id, version, .. } => format!("version {id} {version}"),
             })
             .collect()
     }
@@ -1844,5 +1925,124 @@ mod tests {
         assert_eq!(planned.errors, Vec::new());
         assert_eq!(planned.target, replaced);
         assert_eq!(planned.removed_nodes, BTreeSet::from(["mid".into()]));
+    }
+    #[test]
+    fn a_change_of_version_keeps_the_node_and_its_inverse_is_a_change_back() {
+        let base = pipeline();
+        let wider = Contract::new()
+            .accepts_external(["brief", "note"])
+            .emits(["draft"]);
+        let changeset = Changeset::new().change_version("builder", "2", wider.clone(), false);
+        let planned = plan(&base, 1, &changeset);
+        assert_eq!(planned.errors, Vec::new());
+        // The node is the node it was but for what the version declares.
+        let before = &base.nodes["builder"];
+        let after = &planned.target.nodes["builder"];
+        assert_eq!((after.version.as_str(), &after.contract), ("2", &wider));
+        assert_eq!(
+            (
+                &after.component,
+                after.capacity,
+                after.queue_limit,
+                &after.funder,
+                &after.props
+            ),
+            (
+                &before.component,
+                before.capacity,
+                before.queue_limit,
+                &before.funder,
+                &before.props
+            )
+        );
+        assert_ne!(planned.target_digest, planned.base_digest);
+        // It removes nothing, costs nothing, and holds the one node.
+        assert!(planned.removed_nodes.is_empty());
+        assert_eq!(planned.charges, Vec::new());
+        assert_eq!(planned.touched, BTreeSet::from(["builder".to_owned()]));
+        assert_eq!(
+            Touched::of(&planned.ops).nodes,
+            BTreeSet::from(["builder".to_owned()])
+        );
+        // The inverse is a change of version back, with the contract the
+        // node had, and applying it gives the base again.
+        assert_eq!(
+            planned.inverse.ops,
+            [Op::ChangeVersion {
+                id: "builder".into(),
+                version: before.version.clone(),
+                contract: before.contract.clone(),
+                judge: false,
+            }]
+        );
+        assert_eq!(
+            apply_ops(&planned.target, &planned.inverse.ops).unwrap(),
+            base
+        );
+
+        // To the version and contract it has is no change, and a node
+        // that is not there cannot be moved.
+        let same = Changeset::new().change_version(
+            "builder",
+            before.version.clone(),
+            before.contract.clone(),
+            false,
+        );
+        assert!(plan(&base, 1, &same)
+            .errors
+            .contains(&PlanError::VersionUnchanged("builder".into())));
+        let nobody = Changeset::new().change_version("nobody", "2", wider.clone(), false);
+        assert!(plan(&base, 1, &nobody)
+            .errors
+            .contains(&PlanError::NodeNotFound("nobody".into())));
+
+        // A version that no longer emits what an edge of the node
+        // carries breaks that edge, and the plan says so.
+        let silent = Contract::new().accepts_external(["brief"]);
+        let breaks = Changeset::new().change_version("builder", "3", silent.clone(), false);
+        assert!(plan(&base, 1, &breaks).errors.iter().any(|error| matches!(
+            error,
+            PlanError::Invalid(ValidationError::CarriesNotEmitted { source_id, .. })
+                if source_id == "builder"
+        )));
+        // With the edge taken away by the same changeset it fits: edges
+        // that go, go first.
+        let both = Changeset::new()
+            .change_version("builder", "3", silent, false)
+            .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"));
+        let planned = plan(&base, 1, &both);
+        assert!(matches!(planned.ops[0], Op::RemoveEdge { .. }));
+        // The shipper still requires a draft from somewhere, which is
+        // another matter, and is all that is wrong with it.
+        assert!(planned.errors.iter().all(|error| matches!(
+            error,
+            PlanError::Invalid(ValidationError::RequiredInputWithoutSource { node, .. })
+                if node == "shipper"
+        )));
+    }
+
+    #[test]
+    fn between_never_asks_for_a_change_of_version() {
+        // Two structures that differ only in the version of one node.
+        let from = pipeline();
+        let mut to = from.clone();
+        to.nodes.get_mut("builder").unwrap().version = "2".into();
+        let changeset = Changeset::between(&from, &to);
+        assert!(!changeset
+            .ops
+            .iter()
+            .any(|op| matches!(op, Op::ChangeVersion { .. })));
+        // It replaces the node, which loses its mail and state.
+        assert!(changeset.ops.contains(&Op::RemoveNode {
+            id: "builder".into(),
+            funded: Funded::HandOver
+        }));
+        assert!(changeset.ops.iter().any(
+            |op| matches!(op, Op::AddNode { node } if node.id == "builder" && node.version == "2")
+        ));
+        assert_eq!(
+            apply_ops(&from, &plan(&from, 1, &changeset).ops).unwrap(),
+            to
+        );
     }
 }

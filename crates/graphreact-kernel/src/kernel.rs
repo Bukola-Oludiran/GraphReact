@@ -206,12 +206,23 @@ impl Component {
     }
 }
 
+/// What a node's state is, key by key.
+pub type NodeState = BTreeMap<String, serde_json::Value>;
+
+/// Turns the state a node kept under one version of its component into
+/// the state another version expects. It is given the whole state and
+/// gives the whole state back. An error refuses the change of version.
+pub type Converter = Arc<dyn Fn(NodeState) -> Result<NodeState, String> + Send + Sync>;
+
 /// The components a kernel can run, by name and version. Several versions
 /// of one component can be registered side by side, so that a structure
 /// can be replayed with a node moved from one to another.
 #[derive(Clone, Default)]
 pub struct Components {
     map: BTreeMap<String, BTreeMap<String, Component>>,
+    /// Converters for a component's state, by the component and the two
+    /// versions: from, and to.
+    converters: BTreeMap<(String, String, String), Converter>,
 }
 
 impl Components {
@@ -244,6 +255,63 @@ impl Components {
     #[must_use]
     pub fn get(&self, name: &str, version: &str) -> Option<&Component> {
         self.map.get(name)?.get(version)
+    }
+
+    /// Register a converter for the state of a component's nodes, from
+    /// one version to another.
+    ///
+    /// When a node is moved from the first version to the second, the
+    /// door calls the converter once, with the node held, and the state
+    /// it gives is recorded with the change. A node moved between two
+    /// versions with no converter registered for that direction keeps
+    /// its state as it is. Taking a change of version back is a change
+    /// the other way, and uses the converter for that direction if
+    /// there is one.
+    ///
+    /// A converter is the host's code, and runs inside the door. It is
+    /// given the node's state and nothing else, and must not call the
+    /// kernel: a call to the door or to a host control from inside it is
+    /// refused, as from a handler.
+    #[must_use]
+    pub fn with_converter(
+        mut self,
+        component: impl Into<String>,
+        from: impl Into<String>,
+        to: impl Into<String>,
+        convert: impl Fn(NodeState) -> Result<NodeState, String> + Send + Sync + 'static,
+    ) -> Self {
+        self.converters.insert(
+            (component.into(), from.into(), to.into()),
+            Arc::new(convert),
+        );
+        self
+    }
+
+    /// The converter registered for a component's state from one
+    /// version to another, if there is one.
+    pub(crate) fn converter(&self, component: &str, from: &str, to: &str) -> Option<Converter> {
+        self.converters
+            .get(&(component.to_owned(), from.to_owned(), to.to_owned()))
+            .cloned()
+    }
+
+    /// The change that moves a node to a registered version of a
+    /// component: the version, with the contract it declares and whether
+    /// it is a judge. `None` if no such version is registered.
+    #[must_use]
+    pub fn change_to(
+        &self,
+        node: impl Into<String>,
+        component: &str,
+        version: &str,
+    ) -> Option<crate::changeset::Changeset> {
+        let registered = self.get(component, version)?;
+        Some(crate::changeset::Changeset::new().change_version(
+            node,
+            registered.version.clone(),
+            registered.contract.clone(),
+            registered.judge,
+        ))
     }
 
     /// The one registered version of a component, if there is exactly one.
@@ -2536,7 +2604,7 @@ fn cancel_refused(model: &Model, run: &RunId) -> Option<ControlError> {
 /// The two lists are separate, and a type may be in one and not the
 /// other. Judging outside mail by the second list would dead-letter, on
 /// recovery, every outside message that was still waiting at a crash.
-fn accepts_by_its_route(node: &NodeSpec, message: &DurableMessage) -> bool {
+pub(crate) fn accepts_by_its_route(node: &NodeSpec, message: &DurableMessage) -> bool {
     let types = if message.from == INGRESS {
         &node.contract.accepts_external
     } else {

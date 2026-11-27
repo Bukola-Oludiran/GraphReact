@@ -26,9 +26,9 @@ use graphreact_persistence::{
 use serde::{Deserialize, Serialize};
 
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
-use crate::kernel::CLOCK;
+use crate::kernel::{CLOCK, INGRESS};
 use crate::replay::call_key;
-use crate::structure::Structure;
+use crate::structure::{Contract, Structure};
 
 /// A value carried as JSON text inside an encoding that cannot carry
 /// JSON of any shape as it is.
@@ -1931,6 +1931,26 @@ impl Model {
         if next.digest() != change.digest_after {
             return Err(ModelError::DigestMismatch { version });
         }
+        // The state a change of version replaced is read before anything
+        // is changed, so that a record that cannot be read changes
+        // nothing.
+        let mut replaced_state = Vec::with_capacity(change.replaced_state.len());
+        for replaced in &change.replaced_state {
+            let serde_json::Value::Object(entries) = &replaced.state else {
+                return Err(ModelError::UnreadableChange {
+                    version,
+                    detail: format!(
+                        "the state it records for `{}` is not a JSON object",
+                        replaced.node_id
+                    ),
+                });
+            };
+            let state: BTreeMap<String, serde_json::Value> = entries
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            replaced_state.push((replaced.node_id.clone(), state));
+        }
 
         let balances = self.balances_after(change, &ops, &next)?;
 
@@ -2040,8 +2060,18 @@ impl Model {
                 Op::SetCapacity { id, .. } | Op::SetQueueLimit { id, .. } => {
                     self.refill_and_settle(id, applied);
                 }
+                // A node moved to another version is other code under
+                // the same id. If the old code had the node suspended,
+                // that is over, and its failures are counted afresh.
+                // Its state, its mail and its seats are as they were.
+                Op::ChangeVersion { id, .. } => self.resume_node(id, applied),
                 _ => {}
             }
+        }
+        // Where the host supplied a converter, the record carries the
+        // state it gave, and the node's state is that from here on.
+        for (node, state) in replaced_state {
+            self.state.insert(node, state);
         }
         // A run that was waiting only on a removed node's timer has
         // ended. It is looked at here, once the node's mail has been
@@ -2097,6 +2127,103 @@ impl Model {
         Ok(())
     }
 
+    /// What a node has, or has still to come back to it, of a type that
+    /// `contract` does not accept: what would be left with nobody to
+    /// handle it if the node moved to a version with that contract.
+    /// Each is described, for the refusal that names it.
+    ///
+    /// The door asks this with the node held, so nothing of the node is
+    /// running, though mail may still arrive for it.
+    #[must_use]
+    pub fn not_accepted_under(&self, node: &str, contract: &Contract) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        let mut add = |what: String| {
+            if !found.contains(&what) {
+                found.push(what);
+            }
+        };
+        let takes = |message_type: &String| contract.accepts.contains(message_type);
+        for message in self.mail_for(node) {
+            // A message from outside is judged by the types the node
+            // takes from outside, any other by the types it takes.
+            let accepted = if message.from == INGRESS {
+                contract.accepts_external.contains(&message.message_type)
+            } else {
+                takes(&message.message_type)
+            };
+            if !accepted {
+                let place = match self.place_of(&message.id) {
+                    Some((_, Place::Queued)) => "in its queue",
+                    Some((_, Place::WaitingToLeave)) => "waiting to get into its queue",
+                    _ => "in its hand",
+                };
+                add(format!("a `{}` {place}", message.message_type));
+            }
+        }
+        // What is still to come back to it.
+        for pending in self
+            .effects
+            .values()
+            .filter(|pending| pending.intent.node_id == node && pending.orphaned_in.is_none())
+        {
+            for answer in [&pending.intent.result_type, &pending.intent.error_type] {
+                if !takes(answer) {
+                    add(format!(
+                        "the `{answer}` that an effect it asked for, `{}`, may answer by",
+                        pending.intent.key
+                    ));
+                }
+            }
+        }
+        for pending in self
+            .requests
+            .iter()
+            .filter(|pending| pending.node_id == node)
+        {
+            for answer in [
+                &pending.request.committed_type,
+                &pending.request.refused_type,
+            ] {
+                if !takes(answer) {
+                    add(format!(
+                        "the `{answer}` that a change it asked for may be answered by"
+                    ));
+                }
+            }
+        }
+        let told_of_a_hold = graphreact_persistence::HOLD_EXPIRED.to_owned();
+        if self.seats(node).iter().any(|seat| seat.held) && !takes(&told_of_a_hold) {
+            add(format!(
+                "the `{told_of_a_hold}` it is told by when a hold of its runs out"
+            ));
+        }
+        // Word of a send of its that is given up, where it would be
+        // told as it now stands.
+        let told_of_a_send = graphreact_persistence::SEND_UNDELIVERED.to_owned();
+        let is_told_now = self
+            .structure
+            .nodes
+            .get(node)
+            .is_some_and(|spec| spec.contract.accepts.contains(&told_of_a_send));
+        let has_a_send_waiting = self
+            .waiting_sends()
+            .any(|sent| sent.message.from == node && sent.item.is_some());
+        if is_told_now && has_a_send_waiting && !takes(&told_of_a_send) {
+            add(format!(
+                "the `{told_of_a_send}` it is told by if a send of its that is waiting is given up"
+            ));
+        }
+        for ((asker, queue), watch) in self.watches() {
+            if asker == node && !takes(&watch.notice_type) {
+                add(format!(
+                    "the `{}` it asked to be told by when the queue of `{queue}` stays full",
+                    watch.notice_type
+                ));
+            }
+        }
+        found
+    }
+
     /// Work out every balance after a change from the entries recorded
     /// with it, and check the result against the new structure.
     ///
@@ -2133,7 +2260,10 @@ impl Model {
                 Op::SetCapacity { id, .. }
                 | Op::SetSchedule { id, .. }
                 | Op::RemoveSchedule { id, .. } => (1, id.as_str()),
-                Op::AddEdge { .. } | Op::RemoveEdge { .. } | Op::SetQueueLimit { .. } => continue,
+                Op::AddEdge { .. }
+                | Op::RemoveEdge { .. }
+                | Op::SetQueueLimit { .. }
+                | Op::ChangeVersion { .. } => continue,
             };
             for _ in 0..count {
                 let entry = entries.next().ok_or_else(|| mismatch(about))?;
@@ -3560,5 +3690,107 @@ mod tests {
         enqueue(&mut model, &message(&RunId::new(), "__ingress__", "w"));
         let applied = control(&mut model, graphreact_persistence::NodeControl::Drain);
         assert_eq!(applied.delivered_to, Vec::<String>::new());
+    }
+    #[test]
+    fn what_a_node_has_that_another_contract_would_not_take_is_named_one_by_one() {
+        // a sends to r, which takes one item and has no room to wait.
+        let takes_all = Contract::new().accepts_external(["draft"]).accepts([
+            "draft",
+            "built",
+            "build_failed",
+            graphreact_persistence::HOLD_EXPIRED,
+            graphreact_persistence::SEND_UNDELIVERED,
+            "queue.full",
+        ]);
+        let node = |id: &str| crate::structure::fixtures::node(id, "Plain", takes_all.clone());
+        let structure = Structure::new()
+            .with_node(node("a").with_capacity(4).with_budget(5))
+            .with_node(
+                node("r")
+                    .funded_by("a")
+                    .with_capacity(1)
+                    .with_queue_limit(0),
+            );
+        let mut model = Model::genesis(structure);
+        let run = RunId::new();
+        // Under the contract it has, a takes everything it has.
+        assert_eq!(
+            model.not_accepted_under("a", &takes_all),
+            Vec::<String>::new()
+        );
+
+        // r is busy, so a send of a's waits to leave.
+        enqueue(&mut model, &message(&run, "__ingress__", "r"));
+        let sends = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &sends);
+        handle(&mut model, &sends, vec![message(&run, "a", "r")]);
+        // An item a holds, and an effect it asked for.
+        let holds = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &holds);
+        let mut held = commit(&holds, Vec::new());
+        held.flow.held = true;
+        held.flow.hold_ms = Some(1_000);
+        held.effect_intents = vec![effect(&holds)];
+        // And it asks to be told when r's queue stays full.
+        held.flow.full_asks = vec![graphreact_persistence::FullAsk {
+            queue: "r".into(),
+            after_ms: Some(10),
+            notice_type: "queue.full".into(),
+        }];
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(held))
+            .unwrap();
+        // One more message from outside, not yet handled.
+        enqueue(&mut model, &message(&run, "__ingress__", "a"));
+
+        // A contract that takes none of it: each thing is named, once.
+        let takes_nothing = Contract::new();
+        let named = model.not_accepted_under("a", &takes_nothing);
+        assert_eq!(
+            named,
+            [
+                "a `draft` in its hand",
+                "the `built` that an effect it asked for, `call`, may answer by",
+                "the `build_failed` that an effect it asked for, `call`, may answer by",
+                "the `hold.expired` it is told by when a hold of its runs out",
+                "the `send.undelivered` it is told by if a send of its that is waiting is given up",
+                "the `queue.full` it asked to be told by when the queue of `r` stays full",
+            ]
+        );
+        // One that takes drafts from an edge and not from outside still
+        // leaves the draft that came from outside.
+        let from_edges_only = Contract::new().accepts([
+            "draft",
+            "built",
+            "build_failed",
+            graphreact_persistence::HOLD_EXPIRED,
+            graphreact_persistence::SEND_UNDELIVERED,
+            "queue.full",
+        ]);
+        assert_eq!(
+            model.not_accepted_under("a", &from_edges_only),
+            ["a `draft` in its hand"]
+        );
+        // Mail for r that is still waiting to get in is r's to take.
+        assert_eq!(
+            model.not_accepted_under("r", &Contract::new().accepts_external(["draft"])),
+            ["a `draft` waiting to get into its queue"]
+        );
+        // A node that is not told of its sends as it stands loses
+        // nothing by a contract that does not take the word either.
+        let untold = Contract::new()
+            .accepts_external(["draft"])
+            .accepts(["draft"]);
+        let node = |id: &str| crate::structure::fixtures::node(id, "Plain", untold.clone());
+        let structure = Structure::new()
+            .with_node(node("a"))
+            .with_node(node("r").with_capacity(1).with_queue_limit(0));
+        let mut model = Model::genesis(structure);
+        enqueue(&mut model, &message(&run, "__ingress__", "r"));
+        let sends = message(&run, "__ingress__", "a");
+        enqueue(&mut model, &sends);
+        handle(&mut model, &sends, vec![message(&run, "a", "r")]);
+        assert_eq!(model.waiting_sends().count(), 1);
+        assert_eq!(model.not_accepted_under("a", &untold), Vec::<String>::new());
     }
 }
