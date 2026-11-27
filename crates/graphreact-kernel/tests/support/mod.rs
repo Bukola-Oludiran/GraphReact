@@ -1020,7 +1020,8 @@ pub const FLAKY_TOKENS: u64 = 7;
 
 /// An adapter that fails the first calls it gets under a name, as many
 /// as the call's input says, and then succeeds. Every call counts seven
-/// tokens, whether it fails or not.
+/// tokens, whether it fails or not. A call's input may say from which
+/// call on a failure is final: `final_from`.
 pub struct Flaky {
     policy: ReplayPolicy,
     calls: Mutex<std::collections::BTreeMap<String, usize>>,
@@ -1086,10 +1087,14 @@ impl DurableEffectAdapter for Flaky {
                 tokio::task::block_in_place(|| self.gate.pass());
             }
             let report = if call as u64 <= input["fail"].as_u64().unwrap_or(0) {
-                EffectReport::err(graphreact_persistence::EffectAdapterError::Operation {
+                let error = graphreact_persistence::EffectAdapterError::Operation {
                     operation: operation.to_owned(),
                     message: format!("call {call} of `{name}` failed"),
-                })
+                };
+                match input["final_from"].as_u64() {
+                    Some(from) if call as u64 >= from => EffectReport::err_final(error),
+                    _ => EffectReport::err(error),
+                }
             } else {
                 EffectReport::ok(json!({ "name": name, "call": call }))
             };
@@ -1177,16 +1182,22 @@ fn caller(
                     let attempts = u32::try_from(attempts).unwrap_or(u32::MAX);
                     terms = terms.retrying(attempts.saturating_add(more), wait);
                 }
+                let mut input = json!({
+                    "name": said["name"],
+                    "fail": said["fail"],
+                    "wait": said["wait"],
+                });
+                // Passed on only where it is said, so that a call with
+                // no word of it is the call it always was.
+                if let Some(from) = said.get("final_from") {
+                    input["final_from"] = from.clone();
+                }
                 ctx.effect_with(
                     EffectRequest {
                         key: "call".into(),
                         adapter: said["adapter"].as_str().unwrap_or("flaky").to_owned(),
                         operation: "call".into(),
-                        input: json!({
-                            "name": said["name"],
-                            "fail": said["fail"],
-                            "wait": said["wait"],
-                        }),
+                        input,
                         result_type: "done".into(),
                         error_type: "failed".into(),
                     },

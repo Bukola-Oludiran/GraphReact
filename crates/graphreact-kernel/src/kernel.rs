@@ -23,7 +23,8 @@ use graphreact_persistence::{
     FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, NodeControl,
     PersistenceEngine, PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId,
     RunStatus, RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend,
-    WhenFull, HOLD_EXPIRED, NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
+    WhenFull, FINAL_FAILURE, HOLD_EXPIRED, NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH,
+    SEND_UNDELIVERED, TIMED_OUT,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -1440,9 +1441,10 @@ impl Shared {
     /// A failure that may be tried again is recorded as a failed
     /// attempt, with when the next is due, and the node is told
     /// nothing. Anything else settles the effect: a success, the
-    /// failure of the last attempt, a call that was not made because
-    /// the store is a branch, or any failure in a run that has been
-    /// stopped. The node is then told, once.
+    /// failure of the last attempt, a failure its adapter reported as
+    /// final, a call that was not made because the store is a branch,
+    /// or any failure in a run that has been stopped. The node is then
+    /// told, once.
     fn settle_attempt(
         &self,
         inner: &mut Inner,
@@ -1458,8 +1460,12 @@ impl Shared {
             EffectOutcome::Failed { code, message } => {
                 // Nothing was called, so there is nothing to try again.
                 let was_made = code != NOT_AVAILABLE_ON_BRANCH;
+                // The adapter said that trying again would fail the
+                // same way. That settles the effect, whatever attempts
+                // the request allows.
+                let is_final = code == FINAL_FAILURE;
                 let tries_left = attempt < intent.max_attempts;
-                if was_made && tries_left && !inner.model.is_stopped(&intent.run_id) {
+                if was_made && !is_final && tries_left && !inner.model.is_stopped(&intent.run_id) {
                     // A reused attempt called nothing, and there is
                     // nothing to wait for before the next.
                     let wait = if source == EffectSource::Reused {
@@ -1482,10 +1488,13 @@ impl Shared {
                     )?;
                     return Ok(());
                 }
-                // The node can tell "not available on a branch", and
-                // "did not come back in time", from an adapter's own
-                // failure by the kind.
-                let payload = if code == NOT_AVAILABLE_ON_BRANCH || code == TIMED_OUT {
+                // The node can tell "not available on a branch", "did
+                // not come back in time" and "failed for good" from any
+                // other failure of an adapter by the kind.
+                let payload = if code == NOT_AVAILABLE_ON_BRANCH
+                    || code == TIMED_OUT
+                    || code == FINAL_FAILURE
+                {
                     serde_json::json!({ "error": message, "kind": code })
                 } else {
                     serde_json::json!({ "error": message })
@@ -2050,8 +2059,15 @@ impl Shared {
                     };
                     let outcome = match report.result {
                         Ok(value) => EffectOutcome::Succeeded(value),
+                        // A failure is final only where its adapter
+                        // says so. The code is what records it, and
+                        // what a replay that reuses the result reads.
                         Err(error) => EffectOutcome::Failed {
-                            code: "adapter_error".into(),
+                            code: if report.final_failure {
+                                FINAL_FAILURE.into()
+                            } else {
+                                "adapter_error".into()
+                            },
                             message: error.to_string(),
                         },
                     };

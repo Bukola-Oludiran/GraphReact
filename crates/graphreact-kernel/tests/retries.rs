@@ -14,7 +14,7 @@ use graphreact_kernel::{
 };
 use graphreact_persistence::{
     EffectAdapterRegistry, EffectOutcome, EffectSource, RunId, RunStatus, RuntimeRecordV1,
-    NOT_AVAILABLE_ON_BRANCH, TIMED_OUT,
+    FINAL_FAILURE, NOT_AVAILABLE_ON_BRANCH, TIMED_OUT,
 };
 use serde_json::{json, Value};
 use support::{
@@ -622,4 +622,124 @@ fn on_a_branch_recorded_attempts_are_reused_in_order_without_waiting() {
     );
     assert_eq!(here.flaky.total_calls(), 0);
     assert_eq!(noted(&branch, "caller", "failed").len(), 1);
+}
+
+#[test]
+fn a_failure_its_adapter_reports_as_final_is_never_tried_again_whatever_the_request_asks() {
+    let (dir, kernel, adapters) = start(1);
+    // Five attempts are asked for. The first failure is final.
+    let run = call(
+        &kernel,
+        json!({ "name": "f", "fail": 9, "final_from": 1, "attempts": 5, "wait_ms": 10 }),
+    );
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    let log = kernel.log().unwrap();
+    // One attempt, and it settles the effect: no attempt is recorded as
+    // failed and to be followed by another.
+    assert_eq!(attempts(&log), [1]);
+    assert_eq!(failures(&log), Vec::new());
+    let asked = log
+        .iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) => commit.effect_intents.first().cloned(),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        asked.max_attempts, 5,
+        "the request is recorded as it was asked"
+    );
+    // The record says the failure was final, by its code.
+    assert!(matches!(
+        completions(&log).as_slice(),
+        [EffectOutcome::Failed { code, message }] if code == FINAL_FAILURE && message.contains("call 1")
+    ));
+    // The node is given it once, and told its kind.
+    let told = noted(&kernel, "caller", "failed");
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0]["kind"], FINAL_FAILURE);
+    assert!(told[0]["error"].as_str().unwrap().contains("call 1"));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(adapters.flaky.calls("f"), 1);
+    assert_eq!(kernel.meter("caller").unwrap().failed_attempts, 0);
+
+    // A failure that is not final is tried again as before, and one
+    // that is final settles the effect where it comes: here the first
+    // attempt fails, the second fails for good, and three are left
+    // unmade.
+    let run = call(
+        &kernel,
+        json!({ "name": "g", "fail": 9, "final_from": 2, "attempts": 5, "wait_ms": 10 }),
+    );
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    let log = kernel.log().unwrap();
+    assert_eq!(attempts(&log), [1, 1, 2]);
+    let failed = failures(&log);
+    assert_eq!(failed.len(), 1);
+    assert_eq!(
+        (failed[0].attempt, failed[0].code.as_str()),
+        (1, "adapter_error")
+    );
+    assert!(matches!(
+        completions(&log).last(),
+        Some(EffectOutcome::Failed { code, message }) if code == FINAL_FAILURE && message.contains("call 2")
+    ));
+    assert_eq!(adapters.flaky.calls("g"), 2);
+    // An ordinary failure of the last attempt is not called final: the
+    // kind is for what the adapter said, not for attempts running out.
+    let run = call(
+        &kernel,
+        json!({ "name": "h", "fail": 9, "attempts": 2, "wait_ms": 10 }),
+    );
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    let told = noted(&kernel, "caller", "failed");
+    assert_eq!(told.len(), 3);
+    assert_eq!(told[2].get("kind"), None);
+    kernel.shutdown();
+    // The log reads back the same.
+    assert!(read_model(dir.path()).unwrap().pending_effects().is_empty());
+}
+
+#[test]
+fn a_recorded_final_failure_is_reused_as_final_on_a_branch() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let adapters = Adapters::new();
+    let parent = start_at(&parent_root, &adapters, 1);
+    // The recording: one failed attempt, then one that failed for good,
+    // with three attempts left unmade.
+    let run = call(
+        &parent,
+        json!({ "name": "g", "fail": 9, "final_from": 2, "attempts": 5, "wait_ms": 10 }),
+    );
+    assert_eq!(ended(&parent, &run), Some(RunStatus::Succeeded));
+    let recorded = noted(&parent, "caller", "failed");
+    parent.shutdown();
+
+    // Replayed, the second attempt reuses the recorded failure, and is
+    // final here as it was there: the record's code says so. Nothing is
+    // called, and no third attempt is made, though the request allows
+    // five.
+    let here = Adapters::new();
+    let (branch, _) = replay(
+        &parent_root,
+        &dir.path().join("branch"),
+        &BranchPlan::new("no change", [run]),
+        &here,
+        EffectAdapterRegistry::default(),
+    );
+    let log = branch.log().unwrap();
+    assert_eq!(attempts(&log), [1, 2]);
+    assert!(dispatches(&log)
+        .iter()
+        .all(|(_, source, _)| *source == EffectSource::Reused));
+    assert_eq!(failures(&log).len(), 1);
+    assert!(matches!(
+        completions(&log).as_slice(),
+        [EffectOutcome::Failed { code, .. }] if code == FINAL_FAILURE
+    ));
+    assert_eq!(here.flaky.total_calls(), 0);
+    assert_eq!(noted(&branch, "caller", "failed"), recorded);
+    let followed = branch.followed().unwrap();
+    assert!(followed.reproduced(), "{followed}");
 }

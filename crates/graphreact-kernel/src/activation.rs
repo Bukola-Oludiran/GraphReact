@@ -583,6 +583,10 @@ impl<'a> ActivationCtx<'a> {
     /// is, is its adapter's word, which a handler does not know. A
     /// request for retries on an effect that is not safe to repeat is
     /// taken, recorded as one attempt, and made once.
+    ///
+    /// A failure that the adapter reports as final is not followed by
+    /// another attempt, however many were asked for. The node is given
+    /// it by the request's error type, with the kind `final_failure`.
     pub fn effect_with(
         &mut self,
         request: EffectRequest,
