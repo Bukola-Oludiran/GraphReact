@@ -10,7 +10,8 @@ use graphreact_kernel::{
     HandlerError, Incoming, Kernel, KernelConfig, Structure, Submission,
 };
 use graphreact_persistence::{
-    ActivationFlow, DurableMessage, MessageId, RunId, RunStatus, RuntimeRecordV1, HOLD_EXPIRED,
+    ActivationFlow, DurableMessage, EffectAdapterRegistry, MessageId, RunId, RunStatus,
+    RuntimeRecordV1, HOLD_EXPIRED,
 };
 use serde_json::{json, Value};
 use support::{desk_registry, eventually, note, AnswerOnDrop, Desk, Gate, OpenOnDrop, PATIENCE};
@@ -850,4 +851,78 @@ fn following_ends_where_the_recording_lets_a_hold_run_out_that_is_not_a_hold_her
     assert_eq!(expired(&branch), Vec::<Value>::new());
     assert_eq!(branch.run_status(&held), Some(RunStatus::Succeeded));
     assert_eq!(branch.fault(), None);
+}
+
+#[test]
+fn a_hold_that_runs_out_at_a_paused_node_is_recorded_when_it_is_due_and_its_word_waits() {
+    let (_dir, kernel, _desk, _guard) = start_with(2, Duration::from_millis(300));
+    let run = part(&kernel, "p1");
+    assert!(eventually(|| held_seats(&kernel) == [true]));
+    kernel.pause_node("pairer").unwrap();
+    // The hold runs out on time: that is the clock's doing, not the
+    // node's. The item is held no longer. The word waits, since a
+    // paused node handles nothing, and the item keeps its seat until
+    // the word is handled.
+    assert!(eventually(|| expiries(&kernel).len() == 1));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(expired(&kernel), Vec::<Value>::new());
+    assert_eq!(held_seats(&kernel), [false]);
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Running));
+    kernel.resume_node("pairer").unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(expired(&kernel).len(), 1);
+    assert_eq!(held_seats(&kernel), Vec::<bool>::new());
+}
+
+#[test]
+fn a_hold_that_runs_out_at_a_suspended_node_is_recorded_when_it_is_due_and_its_word_waits() {
+    // No desk is registered here, so a part that asks the desk
+    // something fails its handler.
+    let components = components();
+    let structure = Structure::new().with_node(
+        components
+            .node("pairer", "Pairer")
+            .unwrap()
+            .with_capacity(2),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()).with_hold_deadline(Duration::from_millis(700)),
+        components,
+        EffectAdapterRegistry::default(),
+        structure,
+    )
+    .unwrap();
+    // One part is held. Three more fail, one after the other, in the
+    // other seat, and the third failure suspends the node.
+    let run = part(&kernel, "p1");
+    assert!(eventually(|| held_seats(&kernel) == [true]));
+    for index in 0..3 {
+        let bad = kernel
+            .send(
+                "pairer",
+                "part",
+                json!({ "name": format!("bad-{index}"), "ask": true }),
+            )
+            .unwrap();
+        assert!(kernel.wait_until(PATIENCE, |model| {
+            model.run_status(&bad) == Some(RunStatus::Failed)
+        }));
+    }
+    assert!(kernel.wait_until(Duration::ZERO, |model| model.suspension("pairer").is_some()));
+    assert_eq!(expiries(&kernel).len(), 0, "not due yet");
+
+    // The hold runs out when it is due, though its node is suspended,
+    // and the word waits.
+    assert!(eventually(|| expiries(&kernel).len() == 1));
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(expired(&kernel), Vec::<Value>::new());
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Running));
+    kernel.resume_node("pairer").unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&run) == Some(RunStatus::Succeeded)
+    }));
+    assert_eq!(expired(&kernel).len(), 1);
 }

@@ -1131,45 +1131,62 @@ pub fn callers() -> Components {
 
 /// These components, and a caller: see [`callers`].
 pub fn with_caller(components: Components) -> Components {
-    components.with(
-        "Caller",
-        Contract::new()
-            .accepts_external(["call"])
-            .accepts(["done", "failed"]),
-        |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
-            match message.message_type.as_str() {
-                "call" => {
-                    let said = &message.payload;
-                    let mut terms = EffectTerms::default();
-                    if let Some(ms) = said["deadline_ms"].as_u64() {
-                        terms = terms.within(Duration::from_millis(ms));
-                    }
-                    if let Some(attempts) = said["attempts"].as_u64() {
-                        let wait = Duration::from_millis(said["wait_ms"].as_u64().unwrap_or(0));
-                        terms = terms.retrying(u32::try_from(attempts).unwrap_or(u32::MAX), wait);
-                    }
-                    ctx.effect_with(
-                        EffectRequest {
-                            key: "call".into(),
-                            adapter: said["adapter"].as_str().unwrap_or("flaky").to_owned(),
-                            operation: "call".into(),
-                            input: json!({
-                                "name": said["name"],
-                                "fail": said["fail"],
-                                "wait": said["wait"],
-                            }),
-                            result_type: "done".into(),
-                            error_type: "failed".into(),
-                        },
-                        terms,
-                    )?;
+    components.with("Caller", caller_contract(), caller(0))
+}
+
+/// These components, and a keen caller: one that asks for two more
+/// attempts at every call than its message says. It stands for a change
+/// under test that asks for more attempts than a recording made.
+pub fn with_keen_caller(components: Components) -> Components {
+    components.with("Keen", caller_contract(), caller(2))
+}
+
+fn caller_contract() -> Contract {
+    Contract::new()
+        .accepts_external(["call"])
+        .accepts(["done", "failed"])
+}
+
+/// What a caller does. `more` is how many attempts it asks for beyond
+/// those its message names.
+fn caller(
+    more: u32,
+) -> impl Fn(&mut ActivationCtx<'_>, &Incoming) -> Result<(), HandlerError> + Send + Sync + 'static
+{
+    move |ctx: &mut ActivationCtx<'_>, message: &Incoming| -> Result<(), HandlerError> {
+        match message.message_type.as_str() {
+            "call" => {
+                let said = &message.payload;
+                let mut terms = EffectTerms::default();
+                if let Some(ms) = said["deadline_ms"].as_u64() {
+                    terms = terms.within(Duration::from_millis(ms));
                 }
-                "done" => note(ctx, "done", message.payload.clone()),
-                _ => note(ctx, "failed", message.payload.clone()),
+                if let Some(attempts) = said["attempts"].as_u64() {
+                    let wait = Duration::from_millis(said["wait_ms"].as_u64().unwrap_or(0));
+                    let attempts = u32::try_from(attempts).unwrap_or(u32::MAX);
+                    terms = terms.retrying(attempts.saturating_add(more), wait);
+                }
+                ctx.effect_with(
+                    EffectRequest {
+                        key: "call".into(),
+                        adapter: said["adapter"].as_str().unwrap_or("flaky").to_owned(),
+                        operation: "call".into(),
+                        input: json!({
+                            "name": said["name"],
+                            "fail": said["fail"],
+                            "wait": said["wait"],
+                        }),
+                        result_type: "done".into(),
+                        error_type: "failed".into(),
+                    },
+                    terms,
+                )?;
             }
-            Ok(())
-        },
-    )
+            "done" => note(ctx, "done", message.payload.clone()),
+            _ => note(ctx, "failed", message.payload.clone()),
+        }
+        Ok(())
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -1180,7 +1197,9 @@ pub fn with_caller(components: Components) -> Components {
 
 /// A worker that does the jobs it is given, and fails on a bad one. A
 /// mender does every job. A lead funds the worker and is told when it is
-/// suspended; what it does then is its policy. A feeder sends jobs on to
+/// suspended; what it does then is its policy: nothing, `resume` it,
+/// `replace` it, or `resume:` and the name of some other node to resume
+/// instead. A feeder sends jobs on to
 /// the worker. A stranger funds nothing and takes no word of suspension.
 pub fn crew() -> Components {
     let open = Gate::default();
@@ -1291,9 +1310,18 @@ pub fn crew_with(gate: &Gate) -> Components {
                     graphreact_persistence::NODE_SUSPENDED => {
                         note(ctx, "told", message.payload.clone());
                         let node = message.payload["node"].as_str().unwrap_or_default();
-                        let policy = ctx.state("policy").and_then(Value::as_str).unwrap_or("");
-                        match policy {
+                        let policy = ctx
+                            .state("policy")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_owned();
+                        match policy.as_str() {
                             "resume" => ctx.resume_node(node),
+                            // Told of one node, resume another: the one
+                            // the policy names.
+                            other if other.starts_with("resume:") => {
+                                ctx.resume_node(other.trim_start_matches("resume:"));
+                            }
                             "replace" => {
                                 ctx.request_change(graphreact_kernel::ChangeAsk {
                                     changeset: crew_replacement(),

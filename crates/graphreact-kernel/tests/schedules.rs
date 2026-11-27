@@ -573,3 +573,32 @@ fn a_schedule_changed_while_its_firing_waits_for_room_counts_afresh_and_the_slot
     );
     assert!(eventually(|| ticks(&kernel) == [json!({ "n": 2 })]));
 }
+
+#[test]
+fn a_firing_waits_while_its_node_is_draining_and_one_firing_stands_for_the_slots_that_passed() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = Desk::default();
+    let _guard = AnswerOnDrop(desk.clone());
+    let kernel = start_at(
+        dir.path(),
+        &desk,
+        floor(5, |ticker| {
+            ticker.with_schedule("beat", every_second(json!({ "n": 1 })))
+        }),
+    );
+    assert!(eventually(|| firings(&kernel).len() == 1));
+    // Draining, the ticker takes in nothing new, and a firing is new
+    // work. It waits for room, as it does at a node that is full.
+    kernel.drain_node("ticker").unwrap();
+    std::thread::sleep(Duration::from_millis(2_400));
+    assert_eq!(firings(&kernel).len(), 1);
+    assert_eq!(noted(&kernel, "ticker", "ticks").len(), 1);
+    // Resumed, it is sent one firing, for the latest slot, which stands
+    // for every slot that came due meanwhile.
+    kernel.resume_node("ticker").unwrap();
+    assert!(eventually(|| firings(&kernel).len() == 2));
+    let fired = firings(&kernel).remove(1);
+    assert!(fired.covers >= 2, "it covers {} slot(s)", fired.covers);
+    assert_eq!(fired.slot, 1 + fired.covers);
+    assert!(eventually(|| noted(&kernel, "ticker", "ticks").len() == 2));
+}
