@@ -20,12 +20,12 @@ use std::path::Path;
 use std::time::Duration;
 
 use graphreact_kernel::{
-    is_timer, read_model, Branch, BranchPlan, Changeset, HostHold, Kernel, KernelConfig,
-    ScheduleSpec, Submission,
+    is_timer, read_model, Branch, BranchError, BranchPlan, Changeset, HostHold, Kernel,
+    KernelConfig, ScheduleSpec, Submission,
 };
 use graphreact_persistence::{
-    store_format, EffectAdapterRegistry, Judge, Measure, RunStatus, RuntimeRecordV1, ScoreSubject,
-    FORMAT_VERSION, MIGRATES_FROM,
+    migrate_store, store_format, EffectAdapterRegistry, Judge, Measure, PersistenceError,
+    RunStatus, RuntimeRecordV1, ScoreSubject, FORMAT_VERSION, MIGRATES_FROM,
 };
 use serde_json::{json, Value};
 use support::sample::{
@@ -578,4 +578,83 @@ fn a_kernel_starts_on_a_copy_of_the_stored_sample_and_goes_on_from_it() {
         &BranchPlan::new("again", chosen),
     )
     .unwrap();
+}
+
+#[test]
+fn a_branch_and_its_parent_in_different_formats_cannot_be_replayed_and_the_error_says_so() {
+    let untouched = everything_in(&sample_dir());
+    let (old_parent, old_branch) = (sample_dir().join("parent"), sample_dir().join("branch"));
+    let copy = copy_of_the_sample();
+    let (new_parent, new_branch) = (copy.path().join("parent"), copy.path().join("branch"));
+
+    // The branch migrated and its parent left as it was. The branch is
+    // read, and what it replayed cannot be checked against a parent
+    // this code does not read. The error names the two formats and
+    // says what to do.
+    let is_the_parents_format = |error: &BranchError| {
+        matches!(
+            error,
+            BranchError::ParentInAnotherFormat { parent, branch }
+                if (*parent, *branch) == (MIGRATES_FROM, FORMAT_VERSION)
+        )
+    };
+    let refused = Branch::check_reproduction(&old_parent, &new_branch).unwrap_err();
+    assert!(is_the_parents_format(&refused), "{refused}");
+    let said = refused.to_string();
+    assert!(
+        said.contains(&format!("the parent is in log format {MIGRATES_FROM}"))
+            && said.contains(&format!("is in format {FORMAT_VERSION}"))
+            && said.contains("migrate the parent by copy"),
+        "{said}"
+    );
+    // Nor can the branch be opened to run against that parent.
+    let refused = Branch::open(
+        &KernelConfig::new(&new_branch),
+        &old_parent,
+        components(),
+        registry(),
+        EffectAdapterRegistry::default(),
+    )
+    .err()
+    .expect("a branch opened against a parent in another format");
+    assert!(is_the_parents_format(&refused), "{refused}");
+    // Nor a new branch taken of a parent in the old format, and nothing
+    // is made where it would have gone.
+    let chosen = read_model(&new_branch)
+        .unwrap()
+        .origin()
+        .unwrap()
+        .chosen
+        .clone();
+    let another = copy.path().join("another");
+    let refused =
+        Branch::create(&old_parent, &another, &BranchPlan::new("again", chosen)).unwrap_err();
+    assert!(is_the_parents_format(&refused), "{refused}");
+    assert!(!another.exists());
+
+    // The other way about: the parent migrated, and the branch left as
+    // it was. The branch is the store that is not read, and the error
+    // names it and its format.
+    let refused = Branch::check_reproduction(&new_parent, &old_branch).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            BranchError::Persistence(PersistenceError::NeedsMigration { root, found, supported })
+                if root == &old_branch && (*found, *supported) == (MIGRATES_FROM, FORMAT_VERSION)
+        ),
+        "{refused}"
+    );
+
+    // A branch migrated by itself is a branch of the parent migrated by
+    // itself: the hash its origin names is made again from its own
+    // records, which are the parent's, so the two fit however they were
+    // brought over.
+    let apart = tempfile::tempdir().unwrap();
+    let (parent_alone, branch_alone) = (apart.path().join("parent"), apart.path().join("branch"));
+    migrate_store(&old_parent, &parent_alone).unwrap();
+    migrate_store(&old_branch, &branch_alone).unwrap();
+    assert!(Branch::check_reproduction(&parent_alone, &branch_alone)
+        .unwrap()
+        .reproduced());
+    assert_eq!(everything_in(&sample_dir()), untouched);
 }
