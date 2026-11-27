@@ -1,379 +1,919 @@
 {
   "log_format": 7,
-  "records": 32,
-  "record_kinds": {
-    "ActivationCommitted": 6,
-    "EffectAttemptFailed": 1,
-    "EffectDispatched": 2,
-    "MessageDeadLettered": 3,
-    "MessageResent": 1,
-    "NodeControlled": 2,
-    "Resumed": 1,
-    "RunCancelled": 1,
-    "RunStarted": 12,
-    "ScheduleFired": 1,
-    "StructureChanged": 1,
-    "SuspensionNoticed": 1
-  },
-  "state": {
-    "version": 2,
-    "digest": "1afb6a7c47fc1040c98401e2cfa79bd5d0f0a5901c4a93737b805e8a9b5e2929",
-    "versions": 2,
-    "as_of_ms": 1795288830244,
-    "balances": {
-      "caller": 0,
-      "clockwork": 0,
-      "feeder": 0,
-      "lead": 2,
-      "stranger": 5,
-      "worker": 0
+  "parent": {
+    "records": 70,
+    "record_kinds": {
+      "ActivationCommitted": 19,
+      "ChangeRefused": 1,
+      "EffectAttemptFailed": 2,
+      "EffectCompleted": 1,
+      "EffectDispatched": 4,
+      "HoldExpired": 1,
+      "MessageDeadLettered": 6,
+      "MessageResent": 1,
+      "NodeControlled": 4,
+      "Resumed": 1,
+      "RunCancelled": 1,
+      "RunStarted": 23,
+      "ScheduleFired": 1,
+      "ScoreRecorded": 1,
+      "StructureChanged": 2,
+      "SuspensionNoticed": 2
     },
-    "nodes": {
-      "caller": {
-        "component": "Caller",
-        "version": "1",
-        "funder": null,
-        "capacity": 1,
-        "queue_limit": 100,
-        "schedules": [],
-        "seats": [
-          {
-            "item": "01a1ff8d-90b0-78a1-b0d8-85e7bacb2e0d",
-            "run": "01a1ff8d-90b0-78a1-b0d8-85d293a68532",
-            "outstanding": 1,
-            "held": false
-          }
-        ],
-        "queue": [],
-        "mail": [],
-        "host_hold": "open",
-        "suspended": null,
-        "failures_in_a_row": 0,
-        "state": {},
-        "meter": {
-          "activations": 1,
-          "failed_activations": 0,
-          "effect_dispatches": 1,
-          "failed_attempts": 1,
-          "counters": {
-            "tokens": 7
-          }
-        }
-      },
-      "clockwork": {
-        "component": "Mender",
-        "version": "1",
-        "funder": "lead",
-        "capacity": 1,
-        "queue_limit": 100,
-        "schedules": [
-          "beat"
-        ],
-        "seats": [
-          {
-            "item": "01a1ff8d-909f-72d3-b405-e8cb02230f1d",
-            "run": "01a1ff8d-909f-72d3-b405-e8b84fefc89c",
-            "outstanding": 1,
-            "held": false
-          }
-        ],
-        "queue": [
-          "01a1ff8d-90ac-7a83-977c-0c308355d66f"
-        ],
-        "mail": [],
-        "host_hold": "open",
-        "suspended": null,
-        "failures_in_a_row": 0,
-        "state": {
-          "done": [
-            "beat",
-            "napper"
-          ]
+    "state": {
+      "version": 3,
+      "digest": "f27918b1e72bbbf6cc2679c59c39cbe25e589f67708b2d20a48ef6e463afeee6",
+      "versions": 3,
+      "history": [
+        {
+          "version": 1,
+          "digest": "bbbfa59772793a9e0a34e246ce189335806365cb205c564e4f0b992ac61b67f3",
+          "author": "",
+          "reason": "first structure",
+          "asked_in": null
         },
-        "meter": {
-          "activations": 2,
-          "failed_activations": 0,
-          "effect_dispatches": 1,
-          "failed_attempts": 0,
-          "counters": {}
-        }
-      },
-      "feeder": {
-        "component": "Feeder",
-        "version": "1",
-        "funder": null,
-        "capacity": 4,
-        "queue_limit": 100,
-        "schedules": [],
-        "seats": [
-          {
-            "item": "01a1ff8d-910a-72b0-b4b8-6f82431ee4a7",
-            "run": "01a1ff8d-910a-72b0-b4b8-6f7429280e8c",
-            "outstanding": 1,
-            "held": false
-          }
-        ],
-        "queue": [],
-        "mail": [],
-        "host_hold": "draining",
-        "suspended": null,
-        "failures_in_a_row": 0,
-        "state": {
-          "fed": [
-            "waiting to leave"
-          ]
+        {
+          "version": 2,
+          "digest": "3701f7ade9aefc7c8ee1dc4c22ef2be4502a92d40b1ad76851e871c39b97fe17",
+          "author": "sample",
+          "reason": "hourly from here on",
+          "asked_in": null
         },
-        "meter": {
-          "activations": 1,
-          "failed_activations": 0,
-          "effect_dispatches": 0,
-          "failed_attempts": 0,
-          "counters": {}
+        {
+          "version": 3,
+          "digest": "f27918b1e72bbbf6cc2679c59c39cbe25e589f67708b2d20a48ef6e463afeee6",
+          "author": "node founder",
+          "reason": "an annex of the founder's own",
+          "asked_in": "01a21e27-c30e-78a1-be25-38ae8127c293"
         }
+      ],
+      "as_of_ms": 1795802252868,
+      "balances": {
+        "annex": 0,
+        "caller": 0,
+        "clockwork": 0,
+        "feeder": 0,
+        "founder": 2,
+        "keeper": 0,
+        "lead": 2,
+        "marker": 0,
+        "stranger": 5,
+        "worker": 0
       },
-      "lead": {
-        "component": "Lead",
-        "version": "1",
-        "funder": null,
-        "capacity": 1,
-        "queue_limit": 100,
-        "schedules": [],
-        "seats": [],
-        "queue": [],
-        "mail": [],
-        "host_hold": "open",
-        "suspended": null,
-        "failures_in_a_row": 0,
-        "state": {
-          "told": [
+      "nodes": {
+        "annex": {
+          "component": "Mender",
+          "version": "1",
+          "funder": "founder",
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "caller": {
+          "component": "Caller",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
             {
-              "node": "worker",
-              "failures": 3,
-              "reason": "handler failed: this job cannot be done"
+              "item": "01a21e27-c52a-7403-aef0-3fd0e69edecb",
+              "run": "01a21e27-c52a-7403-aef0-3fc8ed1172e3",
+              "outstanding": 1,
+              "held": false
             }
-          ]
+          ],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              {
+                "name": "twice",
+                "call": 2
+              }
+            ]
+          },
+          "meter": {
+            "activations": 3,
+            "failed_activations": 0,
+            "effect_dispatches": 3,
+            "failed_attempts": 2,
+            "counters": {
+              "tokens": 21
+            }
+          }
         },
-        "meter": {
-          "activations": 1,
-          "failed_activations": 0,
-          "effect_dispatches": 0,
-          "failed_attempts": 0,
-          "counters": {}
+        "clockwork": {
+          "component": "Mender",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [
+            "beat"
+          ],
+          "seats": [
+            {
+              "item": "01a21e27-c4ff-7f33-8d92-b51d1eb0e690",
+              "run": "01a21e27-c4ff-7f33-8d92-b50f628662e4",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [
+            "01a21e27-c51c-7d03-8a7c-a6dc472669b8"
+          ],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              "beat",
+              "napper"
+            ]
+          },
+          "meter": {
+            "activations": 2,
+            "failed_activations": 0,
+            "effect_dispatches": 1,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "feeder": {
+          "component": "Feeder",
+          "version": "1",
+          "funder": null,
+          "capacity": 4,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21e27-c608-7183-8848-c0b9aadcda99",
+              "run": "01a21e27-c608-7183-8848-c0ad0084d1ab",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [],
+          "mail": [],
+          "host_hold": "draining",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "fed": [
+              "waiting to leave"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "founder": {
+          "component": "Founder",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "outcomes": [
+              "founded",
+              "not.founded"
+            ]
+          },
+          "meter": {
+            "activations": 4,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "keeper": {
+          "component": "Keeper",
+          "version": "1",
+          "funder": null,
+          "capacity": 2,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21e27-c4e3-71a0-a499-7fb7347ba37b",
+              "run": "01a21e27-c4e3-71a0-a499-7fa7969d16ca",
+              "outstanding": 0,
+              "held": true
+            }
+          ],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "kept": [
+              "brief",
+              "kept"
+            ],
+            "ran out": [
+              200
+            ]
+          },
+          "meter": {
+            "activations": 3,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "lead": {
+          "component": "Lead",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "policy": "nothing",
+            "told": [
+              {
+                "node": "worker",
+                "failures": 3,
+                "reason": "handler failed: this job cannot be done"
+              },
+              {
+                "node": "worker",
+                "failures": 3,
+                "reason": "handler failed: this job cannot be done"
+              }
+            ]
+          },
+          "meter": {
+            "activations": 4,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "marker": {
+          "component": "Marker",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "stranger": {
+          "component": "Stranger",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21e27-c637-7c40-974e-4856fa17b15a",
+              "run": "01a21e27-c637-7c40-974e-484fe7b1844e",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [],
+          "mail": [
+            "01a21e27-c637-7c40-974e-4856fa17b15a"
+          ],
+          "host_hold": "paused",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "worker": {
+          "component": "Worker",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 2,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21e27-c5ee-7d70-8a93-6d2386f4832c",
+              "run": "01a21e27-c5ee-7d70-8a93-6d1fb53953bf",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [
+            "01a21e27-c5f7-7351-a844-345470d8ab60",
+            "01a21e27-c601-7403-930c-41fb9e810f93"
+          ],
+          "mail": [
+            "01a21e27-c5ee-7d70-8a93-6d2386f4832c"
+          ],
+          "host_hold": "open",
+          "suspended": {
+            "since_ms": 1795802252758,
+            "failures": 3,
+            "told": true
+          },
+          "failures_in_a_row": 3,
+          "state": {
+            "done": [
+              "done before"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 6,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
         }
       },
-      "stranger": {
-        "component": "Stranger",
-        "version": "1",
-        "funder": null,
-        "capacity": 1,
-        "queue_limit": 100,
-        "schedules": [],
-        "seats": [
-          {
-            "item": "01a1ff8d-911c-77b3-bf8b-70f496d95a60",
-            "run": "01a1ff8d-911c-77b3-bf8b-70e6104d1280",
-            "outstanding": 1,
-            "held": false
-          }
-        ],
-        "queue": [],
-        "mail": [
-          "01a1ff8d-911c-77b3-bf8b-70f496d95a60"
-        ],
-        "host_hold": "paused",
-        "suspended": null,
-        "failures_in_a_row": 0,
-        "state": {},
-        "meter": null
-      },
-      "worker": {
-        "component": "Worker",
-        "version": "1",
-        "funder": "lead",
-        "capacity": 1,
-        "queue_limit": 2,
-        "schedules": [],
-        "seats": [
-          {
-            "item": "01a1ff8d-90fb-7273-8cfc-dbb102212bf1",
-            "run": "01a1ff8d-90fb-7273-8cfc-dbaf893bb22b",
-            "outstanding": 1,
-            "held": false
-          }
-        ],
-        "queue": [
-          "01a1ff8d-9100-77a2-9a68-01ad0630eeef",
-          "01a1ff8d-9106-7ef0-91a9-7ae9b9a185fd"
-        ],
-        "mail": [
-          "01a1ff8d-90fb-7273-8cfc-dbb102212bf1"
-        ],
-        "host_hold": "open",
-        "suspended": {
-          "since_ms": 1795288830186,
-          "failures": 3,
-          "told": true
+      "waiting_sends": [
+        {
+          "message": "a7d1caa9-a566-80ef-8335-c2353562bb07",
+          "from": "feeder",
+          "to": "worker",
+          "since_ms": 1795802252816,
+          "wait_ms": 600000
+        }
+      ],
+      "pending_effects": [
+        {
+          "id": "02e1f974-f2ff-8c0f-9f5e-67de1cd9e11b",
+          "node": "clockwork",
+          "timer": true,
+          "dispatched": true,
+          "attempt": 1,
+          "max_attempts": 1,
+          "retry_at_ms": null,
+          "due_at_ms": 2111162252553
         },
-        "failures_in_a_row": 3,
-        "state": {
-          "done": [
-            "done before"
+        {
+          "id": "9c2002d4-2cbc-8311-a35d-28d6b72652a3",
+          "node": "caller",
+          "timer": false,
+          "dispatched": false,
+          "attempt": 2,
+          "max_attempts": 3,
+          "retry_at_ms": 2111162252616,
+          "due_at_ms": null
+        }
+      ],
+      "dead_letters": [
+        {
+          "message": "01a21e27-c56b-7da2-9570-4fb152145ff1",
+          "run": "01a21e27-c56b-7da2-9570-4fab5814e4ea",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": [
+            "01a21e27-c5ee-7d70-8a93-6d1fb53953bf"
           ]
         },
-        "meter": {
-          "activations": 1,
-          "failed_activations": 3,
-          "effect_dispatches": 0,
-          "failed_attempts": 0,
-          "counters": {}
+        {
+          "message": "01a21e27-c57f-7c62-871e-7946ceeaacb7",
+          "run": "01a21e27-c57f-7c62-871e-7935383bce7c",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21e27-c58a-7450-a783-db49a301dfa1",
+          "run": "01a21e27-c58a-7450-a783-db3abea52263",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21e27-c5ad-7932-90f1-d34ac17846c9",
+          "run": "01a21e27-c5ad-7932-90f1-d3389ea8fd48",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21e27-c5b7-70e1-aaf4-d4c48609270d",
+          "run": "01a21e27-c5b7-70e1-aaf4-d4bbe1cc5571",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21e27-c5ca-7103-804b-c20de8e62bcc",
+          "run": "01a21e27-c5ca-7103-804b-c1fd4d4ab57f",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21e27-c63d-7510-bf3c-5ff773c91feb",
+          "run": "01a21e27-c63d-7510-bf3c-5fec49d2c99b",
+          "node": "stranger",
+          "reason": "run cancelled by the host",
+          "sent_again_as": []
         }
-      }
+      ],
+      "runs": [
+        {
+          "run": "01a21e27-c159-7971-a54c-3dc02e6a97dd",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c179-7dc2-b290-a9697f46be21",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c1b3-7133-8728-49d94726e91b",
+          "status": "Succeeded",
+          "steps": 4
+        },
+        {
+          "run": "01a21e27-c274-7950-9df9-6b893f577dad",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c30e-78a1-be25-389625d4ff1c",
+          "status": "Succeeded",
+          "steps": 2
+        },
+        {
+          "run": "01a21e27-c3ad-7350-9f5c-557904641e3f",
+          "status": "Succeeded",
+          "steps": 2
+        },
+        {
+          "run": "01a21e27-c3eb-71a2-accb-5ce0de28ad76",
+          "status": "Succeeded",
+          "steps": 2
+        },
+        {
+          "run": "01a21e27-c4e3-71a0-a499-7fa7969d16ca",
+          "status": "Waiting",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c4ff-7f33-8d92-b50f628662e4",
+          "status": "Waiting",
+          "steps": 2
+        },
+        {
+          "run": "01a21e27-c51c-7d03-8a7c-a6cc3ea0be63",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c52a-7403-aef0-3fc8ed1172e3",
+          "status": "Waiting",
+          "steps": 2
+        },
+        {
+          "run": "01a21e27-c557-76c2-9af2-0142532fdc6f",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c56b-7da2-9570-4fab5814e4ea",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c57f-7c62-871e-7935383bce7c",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c58a-7450-a783-db3abea52263",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c596-7372-830c-6e8cf15768e1",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c5a2-73f0-b105-e83c4f621b8b",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c5ad-7932-90f1-d3389ea8fd48",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c5b7-70e1-aaf4-d4bbe1cc5571",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c5ca-7103-804b-c1fd4d4ab57f",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c5df-7f72-a3fb-444954584da0",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c5ee-7d70-8a93-6d1fb53953bf",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c5f7-7351-a844-344afd0bca93",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c601-7403-930c-41ea10637900",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c608-7183-8848-c0ad0084d1ab",
+          "status": "Running",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c637-7c40-974e-484fe7b1844e",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21e27-c63d-7510-bf3c-5fec49d2c99b",
+          "status": "Cancelled",
+          "steps": 0
+        }
+      ],
+      "schedules": {
+        "clockwork/beat": {
+          "anchor_ms": 1795802252017,
+          "last_slot": 0
+        }
+      },
+      "scores": [
+        {
+          "subject": "run 01a21e27-c1b3-7133-8728-49d94726e91b",
+          "judge": "host, sample",
+          "measures": {
+            "good": 1.0
+          },
+          "ran_under": [
+            "bbbfa59772793a9e0a34e246ce189335806365cb205c564e4f0b992ac61b67f3"
+          ]
+        },
+        {
+          "subject": "run 01a21e27-c1b3-7133-8728-49d94726e91b",
+          "judge": "node marker, Marker 1",
+          "measures": {
+            "good": 1.0,
+            "quality": 0.75
+          },
+          "ran_under": [
+            "bbbfa59772793a9e0a34e246ce189335806365cb205c564e4f0b992ac61b67f3"
+          ]
+        }
+      ],
+      "refused_scores": 0,
+      "pending_requests": 0,
+      "origin": null,
+      "host_changed_since_origin": true,
+      "replay_interruptions": 0
+    }
+  },
+  "branch": {
+    "records": 15,
+    "record_kinds": {
+      "ActivationCommitted": 4,
+      "BranchStarted": 1,
+      "EffectAttemptFailed": 1,
+      "EffectCompleted": 1,
+      "EffectDispatched": 2,
+      "Resumed": 1,
+      "RunStarted": 2,
+      "ScheduleFired": 1,
+      "ScoreRecorded": 1,
+      "StructureChanged": 1
     },
-    "waiting_sends": [
-      {
-        "message": "2e40548a-8247-819d-936a-d440e1a89ffd",
-        "from": "feeder",
-        "to": "worker",
-        "since_ms": 1795288830222,
-        "wait_ms": 600000
-      }
-    ],
-    "pending_effects": [
-      {
-        "id": "546f27ee-0d6c-8e9c-8f8e-b7710b76594e",
-        "node": "clockwork",
-        "timer": true,
-        "dispatched": true,
-        "attempt": 1,
-        "max_attempts": 1,
-        "retry_at_ms": null,
-        "due_at_ms": 2110648830115
+    "state": {
+      "version": 2,
+      "digest": "877e4ea7aa1ce8bf0abaf03d64d044cd1cb7568a956f749713704c3e944759c5",
+      "versions": 2,
+      "history": [
+        {
+          "version": 1,
+          "digest": "bbbfa59772793a9e0a34e246ce189335806365cb205c564e4f0b992ac61b67f3",
+          "author": "",
+          "reason": "first structure",
+          "asked_in": null
+        },
+        {
+          "version": 2,
+          "digest": "877e4ea7aa1ce8bf0abaf03d64d044cd1cb7568a956f749713704c3e944759c5",
+          "author": "branch",
+          "reason": "the change under test: sample",
+          "asked_in": null
+        }
+      ],
+      "as_of_ms": 1795802253452,
+      "balances": {
+        "caller": 0,
+        "clockwork": 0,
+        "feeder": 0,
+        "founder": 3,
+        "keeper": 0,
+        "lead": 2,
+        "marker": 0,
+        "stranger": 5,
+        "worker": 0
       },
-      {
-        "id": "c935c83f-751d-8ec8-a983-3783f9c85d60",
-        "node": "caller",
-        "timer": false,
-        "dispatched": false,
-        "attempt": 2,
-        "max_attempts": 3,
-        "retry_at_ms": 2110648830142,
-        "due_at_ms": null
-      }
-    ],
-    "dead_letters": [
-      {
-        "message": "01a1ff8d-90ce-7f23-9b38-9027f15d21f1",
-        "run": "01a1ff8d-90ce-7f23-9b38-901426f033c5",
-        "node": "worker",
-        "reason": "handler failed: this job cannot be done",
-        "sent_again_as": [
-          "01a1ff8d-90fb-7273-8cfc-dbaf893bb22b"
-        ]
+      "nodes": {
+        "caller": {
+          "component": "Caller",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 7,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              {
+                "name": "twice",
+                "call": 2
+              }
+            ]
+          },
+          "meter": {
+            "activations": 2,
+            "failed_activations": 0,
+            "effect_dispatches": 2,
+            "failed_attempts": 1,
+            "counters": {
+              "tokens": 14
+            }
+          }
+        },
+        "clockwork": {
+          "component": "Mender",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [
+            "beat"
+          ],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              "beat"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "feeder": {
+          "component": "Feeder",
+          "version": "1",
+          "funder": null,
+          "capacity": 4,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "founder": {
+          "component": "Founder",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "keeper": {
+          "component": "Keeper",
+          "version": "1",
+          "funder": null,
+          "capacity": 2,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "lead": {
+          "component": "Lead",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "marker": {
+          "component": "Marker",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "stranger": {
+          "component": "Stranger",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "worker": {
+          "component": "Worker",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 2,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              "done before"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        }
       },
-      {
-        "message": "01a1ff8d-90d9-7972-a491-129527e87d7c",
-        "run": "01a1ff8d-90d9-7972-a491-128ebee423dd",
-        "node": "worker",
-        "reason": "handler failed: this job cannot be done",
-        "sent_again_as": []
+      "waiting_sends": [],
+      "pending_effects": [],
+      "dead_letters": [],
+      "runs": [
+        {
+          "run": "01a21e27-c159-7971-a54c-3dc02e6a97dd",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c179-7dc2-b290-a9697f46be21",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21e27-c1b3-7133-8728-49d94726e91b",
+          "status": "Succeeded",
+          "steps": 4
+        }
+      ],
+      "schedules": {
+        "clockwork/beat": {
+          "anchor_ms": 1795802250608,
+          "last_slot": 1
+        }
       },
-      {
-        "message": "01a1ff8d-90e3-7d81-b9f0-e707b992e8ba",
-        "run": "01a1ff8d-90e3-7d81-b9f0-e6fd6c54ec82",
-        "node": "worker",
-        "reason": "handler failed: this job cannot be done",
-        "sent_again_as": []
+      "scores": [
+        {
+          "subject": "run 01a21e27-c1b3-7133-8728-49d94726e91b",
+          "judge": "host, sample",
+          "measures": {
+            "good": 1.0
+          },
+          "ran_under": [
+            "877e4ea7aa1ce8bf0abaf03d64d044cd1cb7568a956f749713704c3e944759c5"
+          ]
+        }
+      ],
+      "refused_scores": 0,
+      "pending_requests": 0,
+      "origin": {
+        "parent": "01a21e27-bd59-7161-9d2d-81ab1ffe8d76",
+        "position": 5,
+        "label": "sample",
+        "chosen": [
+          "01a21e27-c1b3-7133-8728-49d94726e91b"
+        ],
+        "reuse": true,
+        "follow": true
       },
-      {
-        "message": "01a1ff8d-9120-7101-a992-12e19e60b0c1",
-        "run": "01a1ff8d-9120-7101-a992-12d84aa079ab",
-        "node": "stranger",
-        "reason": "run cancelled by the host",
-        "sent_again_as": []
-      }
-    ],
-    "runs": [
-      {
-        "run": "01a1ff8d-9083-7f33-ba27-4bf9d318be6a",
-        "status": "Succeeded",
-        "steps": 1
-      },
-      {
-        "run": "01a1ff8d-909f-72d3-b405-e8b84fefc89c",
-        "status": "Waiting",
-        "steps": 2
-      },
-      {
-        "run": "01a1ff8d-90ac-7a83-977c-0c2fe277ef0e",
-        "status": "Running",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-90b0-78a1-b0d8-85d293a68532",
-        "status": "Waiting",
-        "steps": 2
-      },
-      {
-        "run": "01a1ff8d-90c4-7aa2-bd99-b1bae0eaeca8",
-        "status": "Succeeded",
-        "steps": 1
-      },
-      {
-        "run": "01a1ff8d-90ce-7f23-9b38-901426f033c5",
-        "status": "Failed",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-90d9-7972-a491-128ebee423dd",
-        "status": "Failed",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-90e3-7d81-b9f0-e6fd6c54ec82",
-        "status": "Failed",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-90ef-7a33-aac6-76100aaaef3a",
-        "status": "Succeeded",
-        "steps": 1
-      },
-      {
-        "run": "01a1ff8d-90fb-7273-8cfc-dbaf893bb22b",
-        "status": "Running",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-9100-77a2-9a68-019f7a829d56",
-        "status": "Running",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-9106-7ef0-91a9-7ad327bd751e",
-        "status": "Running",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-910a-72b0-b4b8-6f7429280e8c",
-        "status": "Running",
-        "steps": 1
-      },
-      {
-        "run": "01a1ff8d-911c-77b3-bf8b-70e6104d1280",
-        "status": "Running",
-        "steps": 0
-      },
-      {
-        "run": "01a1ff8d-9120-7101-a992-12d84aa079ab",
-        "status": "Cancelled",
-        "steps": 0
-      }
-    ],
-    "schedules": {
-      "clockwork/beat": {
-        "anchor_ms": 1795288830106,
-        "last_slot": 0
-      }
+      "host_changed_since_origin": true,
+      "replay_interruptions": 0
     }
   }
 }
