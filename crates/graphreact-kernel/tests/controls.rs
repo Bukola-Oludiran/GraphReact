@@ -1363,7 +1363,11 @@ fn a_replay_into_a_new_store_does_what_the_host_did_too() {
         registry(&desk, &flaky),
         floor(2, None),
         recording,
-        &graphreact_kernel::ReplayOptions::default(),
+        // A short wait, so that a replay that is stuck fails soon.
+        &graphreact_kernel::ReplayOptions {
+            follow: true,
+            wait: Duration::from_secs(10),
+        },
     )
     .unwrap();
     again.replay().unwrap();
