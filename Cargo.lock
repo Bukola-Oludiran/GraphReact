@@ -1783,6 +1783,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "graphreact-grx-parser",
+ "graphreact-kernel",
  "graphreact-persistence",
  "parking_lot",
  "serde",
