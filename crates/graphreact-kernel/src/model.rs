@@ -12,8 +12,8 @@ mod flow;
 pub(crate) use flow::told_of;
 use flow::{Flow, Removed, Sender, TimedOut};
 pub use flow::{
-    FullSince, HoldTerms, HostHold, ItemRef, Passage, Place, ScheduleState, Seat, Suspension,
-    Undelivered, UndeliveredWhy, WaitingSend, Watch,
+    FullSince, HoldTerms, HostHold, ItemRef, NoRoom, Passage, Place, ScheduleState, Seat,
+    Suspension, Undelivered, UndeliveredWhy, WaitingSend, Watch,
 };
 
 use graphreact_persistence::{
@@ -3300,5 +3300,197 @@ mod tests {
             model.apply(&RuntimeRecordV1::branch_started(origin(vec![draft], Vec::new()))),
             Err(ModelError::BranchLeftWork(what)) if what == "an effect"
         ));
+    }
+    fn failed_handler(model: &mut Model, node: &str, suspends: bool) -> DurableMessage {
+        let run = RunId::new();
+        let work = message(&run, "__ingress__", node);
+        enqueue(model, &work);
+        model
+            .apply(&RuntimeRecordV1::MessageDeadLettered {
+                message_id: work.id.clone(),
+                run_id: run,
+                node_id: node.to_owned(),
+                reason: "handler failed: no".into(),
+                resulting_status: RunStatus::Failed,
+                dead_lettered_at_ms: 9,
+                cause: DeadLetterCause::HandlerFailed,
+                suspends_node: suspends,
+            })
+            .unwrap();
+        work
+    }
+
+    #[test]
+    fn whether_a_failure_suspends_its_node_is_the_records_word_whatever_the_count() {
+        // How many failures suspend a node is a setting of the kernel
+        // that wrote the record, and the model does not know it. Five
+        // failures in a row whose records do not say so suspend nothing.
+        let mut model = Model::genesis(sized(&[("w", 1, 9)]));
+        for _ in 0..5 {
+            failed_handler(&mut model, "w", false);
+        }
+        assert_eq!(model.failures_in_a_row("w"), 5);
+        assert!(model.suspension("w").is_none() && model.works("w"));
+
+        // A first failure whose record says it suspends, does.
+        let mut model = Model::genesis(sized(&[("w", 1, 9)]));
+        failed_handler(&mut model, "w", true);
+        let suspension = model.suspension("w").expect("the record said so");
+        assert_eq!(suspension.failures, 1);
+        assert_eq!(suspension.reason, "handler failed: no");
+        assert!(!suspension.told && !model.works("w"));
+
+        // Only a failed handler counts. A message set aside for any
+        // other cause is no failure of its node, whatever its record
+        // says, and suspends nothing.
+        let mut model = Model::genesis(sized(&[("w", 1, 9)]));
+        let run = RunId::new();
+        let work = message(&run, "__ingress__", "w");
+        enqueue(&mut model, &work);
+        model
+            .apply(&RuntimeRecordV1::MessageDeadLettered {
+                message_id: work.id.clone(),
+                run_id: run,
+                node_id: "w".into(),
+                reason: "its run was stopped at its cap".into(),
+                resulting_status: RunStatus::Failed,
+                dead_lettered_at_ms: 9,
+                cause: DeadLetterCause::RunStopped,
+                suspends_node: true,
+            })
+            .unwrap();
+        assert_eq!(model.failures_in_a_row("w"), 0);
+        assert!(model.suspension("w").is_none());
+    }
+
+    #[test]
+    fn a_watched_queue_is_timed_while_it_is_full_and_not_while_the_host_has_stopped_its_node() {
+        // top funds w, which has one seat and room for one to wait, and
+        // asks to be told when w's queue stays full.
+        let structure = Structure::new()
+            .with_node(plain("top").with_budget(5))
+            .with_node(
+                plain("w")
+                    .funded_by("top")
+                    .with_capacity(1)
+                    .with_queue_limit(1),
+            );
+        let mut model = Model::genesis(structure);
+        let run = RunId::new();
+        let ask = message(&run, "__ingress__", "top");
+        enqueue(&mut model, &ask);
+        let mut asked = commit(&ask, Vec::new());
+        asked.flow.full_asks = vec![graphreact_persistence::FullAsk {
+            queue: "w".into(),
+            after_ms: Some(10),
+            notice_type: "queue.full".into(),
+        }];
+        model
+            .apply(&RuntimeRecordV1::ActivationCommitted(asked))
+            .unwrap();
+        let control = |model: &mut Model, control, at_ms| {
+            model
+                .apply(&RuntimeRecordV1::NodeControlled {
+                    node_id: "w".into(),
+                    control,
+                    at_ms,
+                })
+                .unwrap();
+        };
+        let since = |model: &Model| model.full_since("w").map(|full| full.since_ms);
+
+        // One in its seat: it has room, and is not timed.
+        let first = message(&run, "__ingress__", "w");
+        enqueue(&mut model, &first);
+        assert_eq!((model.no_room("w"), since(&model)), (None, None));
+        // One more, in its queue: it is full, and timed from here.
+        enqueue(&mut model, &message(&run, "__ingress__", "w"));
+        assert_eq!(model.no_room("w"), Some(NoRoom::Full));
+        assert!(model.is_full("w") && model.takes_no_more("w"));
+        assert_eq!(since(&model), Some(0));
+
+        // Paused, it takes no more, and that is the pause: it is not
+        // full, and the spell is over.
+        control(&mut model, graphreact_persistence::NodeControl::Pause, 100);
+        assert_eq!(model.no_room("w"), Some(NoRoom::Paused));
+        assert!(!model.is_full("w") && model.takes_no_more("w"));
+        assert_eq!(since(&model), None);
+        // Resumed with its seat and its queue still taken, it is full
+        // again, in a spell that begins at the resume.
+        control(&mut model, graphreact_persistence::NodeControl::Resume, 200);
+        assert_eq!(model.no_room("w"), Some(NoRoom::Full));
+        assert_eq!(since(&model), Some(200));
+        // Draining ends the spell the same way.
+        control(&mut model, graphreact_persistence::NodeControl::Drain, 300);
+        assert_eq!(model.no_room("w"), Some(NoRoom::Draining));
+        assert!(!model.is_full("w"));
+        assert_eq!(since(&model), None);
+        control(&mut model, graphreact_persistence::NodeControl::Resume, 400);
+        assert_eq!(since(&model), Some(400));
+
+        // A draining node with room to spare still takes nothing, and
+        // is still not full.
+        let mut roomy = Model::genesis(sized(&[("w", 1, 9)]));
+        control(&mut roomy, graphreact_persistence::NodeControl::Drain, 5);
+        assert_eq!(roomy.no_room("w"), Some(NoRoom::Draining));
+        assert!(!roomy.is_full("w"));
+
+        // A queue that has filled behind a suspended node is not called
+        // full either, but it is still timed: the node that funds it is
+        // told of the suspension, and of the queue as well.
+        model
+            .apply(&RuntimeRecordV1::MessageDeadLettered {
+                message_id: first.id.clone(),
+                run_id: run.clone(),
+                node_id: "w".into(),
+                reason: "handler failed: no".into(),
+                resulting_status: RunStatus::Failed,
+                dead_lettered_at_ms: 500,
+                cause: DeadLetterCause::HandlerFailed,
+                suspends_node: true,
+            })
+            .unwrap();
+        // The failed message left its seat to the one that was queued.
+        assert_eq!((model.no_room("w"), since(&model)), (None, None));
+        let mut late = message(&run, "__ingress__", "w");
+        late.created_at_ms = 600;
+        enqueue(&mut model, &late);
+        assert_eq!(model.no_room("w"), Some(NoRoom::Suspended));
+        assert!(!model.is_full("w"));
+        assert_eq!(since(&model), Some(600));
+        // Paused as well, it is the host's doing that is named, and the
+        // queue is timed no longer.
+        control(&mut model, graphreact_persistence::NodeControl::Pause, 700);
+        assert_eq!(model.no_room("w"), Some(NoRoom::Paused));
+        assert_eq!(since(&model), None);
+    }
+
+    #[test]
+    fn draining_a_paused_node_says_its_mail_may_be_handled_now() {
+        let mut model = Model::genesis(sized(&[("w", 1, 9)]));
+        let control = |model: &mut Model, control| {
+            model
+                .apply(&RuntimeRecordV1::NodeControlled {
+                    node_id: "w".into(),
+                    control,
+                    at_ms: 5,
+                })
+                .unwrap()
+        };
+        control(&mut model, graphreact_persistence::NodeControl::Pause);
+        enqueue(&mut model, &message(&RunId::new(), "__ingress__", "w"));
+        assert!(!model.works("w"));
+        // A draining node works. The record that makes a paused node a
+        // draining one is what lets its mail be handled, so it has to
+        // say so: nothing else will come to wake the node.
+        let applied = control(&mut model, graphreact_persistence::NodeControl::Drain);
+        assert!(model.works("w"));
+        assert_eq!(applied.delivered_to, ["w".to_owned()]);
+        // Draining a node that was not paused changes nothing about
+        // what it may handle.
+        let mut model = Model::genesis(sized(&[("w", 1, 9)]));
+        enqueue(&mut model, &message(&RunId::new(), "__ingress__", "w"));
+        let applied = control(&mut model, graphreact_persistence::NodeControl::Drain);
+        assert_eq!(applied.delivered_to, Vec::<String>::new());
     }
 }

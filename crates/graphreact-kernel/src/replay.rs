@@ -151,11 +151,15 @@ pub(crate) fn run_of(
         | RuntimeRecordV1::RunStopped { run_id, .. }
         | RuntimeRecordV1::SendGivenUp { run_id, .. }
         | RuntimeRecordV1::HoldExpired { run_id, .. }
-        | RuntimeRecordV1::EffectReturnedLate { run_id, .. } => Some(run_id.clone()),
-        // What the host did to a node or a run is the host's, and belongs
-        // to no run, even where it is about one: a replay does not
-        // repeat it. So a `NodeControlled` and a `RunCancelled` fall to
-        // the last arm.
+        | RuntimeRecordV1::EffectReturnedLate { run_id, .. }
+        // The host's cancel of a run is a record of that run: it is in
+        // the run's recording where it fell, and a replay that is
+        // following applies it there.
+        | RuntimeRecordV1::RunCancelled { run_id, .. } => Some(run_id.clone()),
+        // What the host did to a node belongs to no run, so a
+        // `NodeControlled` falls to the last arm. A recording takes in
+        // those that fell while its runs were going: see
+        // [`Recording::of`].
         //
         // A change a node asked for belongs to the run that asked. One the
         // host made belongs to no run.
@@ -375,7 +379,10 @@ pub struct Recording {
     normalised: Vec<RuntimeRecordV1>,
     outside: Vec<Outside>,
     host_changes: usize,
-    host_controls: usize,
+    /// How many runs that are not in the recording the host cancelled
+    /// while the recording's runs were going. No replay applies these:
+    /// those runs are not replayed.
+    cancels_elsewhere: usize,
     /// The results a replay may reuse, by what identifies the call,
     /// which of the calls so identified it was, and which attempt at it,
     /// counted from one.
@@ -402,13 +409,16 @@ impl Recording {
         // many of those came before the last record of a chosen run.
         let mut host_changes_seen = 0;
         let mut host_changes = 0;
-        // What else the host did after the first chosen run began: nodes
-        // paused, drained and resumed, and runs cancelled. Counted the
-        // same way. A cancel of a chosen run counts wherever it falls:
-        // nothing of that run may follow it.
-        let mut host_controls_seen = 0;
-        let mut host_controls = 0;
-        let mut chosen_cancelled = 0;
+        // What else the host did after the first chosen run began. A
+        // cancel of a chosen run is a record of that run. A pause, drain
+        // or resume of a node goes into the recording where it fell,
+        // once a later record of a chosen run shows that it fell while
+        // the chosen runs were going: a replay that is following
+        // applies it there. A cancel of a run that is not chosen is
+        // only counted, the same way as the host's changes.
+        let mut node_controls_since: Vec<RuntimeRecordV1> = Vec::new();
+        let mut cancels_elsewhere_seen = 0;
+        let mut cancels_elsewhere = 0;
         // The chosen runs' calls: which call each effect was, and the
         // result of each that a replay may reuse.
         let mut counts: HashMap<[u8; 32], u64> = HashMap::new();
@@ -594,19 +604,19 @@ impl Recording {
                     }
                     _ => {}
                 }
+                records.append(&mut node_controls_since);
                 records.push(record.clone());
                 host_changes = host_changes_seen;
-                host_controls = host_controls_seen;
+                cancels_elsewhere = cancels_elsewhere_seen;
             } else if position.is_some() {
                 match record {
                     RuntimeRecordV1::StructureChanged(change) if change.cause.is_none() => {
                         host_changes_seen += 1;
                     }
-                    RuntimeRecordV1::RunCancelled { run_id, .. } if chosen.contains(run_id) => {
-                        chosen_cancelled += 1;
+                    RuntimeRecordV1::NodeControlled { .. } => {
+                        node_controls_since.push(record.clone());
                     }
-                    RuntimeRecordV1::NodeControlled { .. }
-                    | RuntimeRecordV1::RunCancelled { .. } => host_controls_seen += 1,
+                    RuntimeRecordV1::RunCancelled { .. } => cancels_elsewhere_seen += 1,
                     _ => {}
                 }
             }
@@ -629,7 +639,7 @@ impl Recording {
             records,
             outside,
             host_changes,
-            host_controls: host_controls + chosen_cancelled,
+            cancels_elsewhere,
             results,
         })
     }
@@ -679,12 +689,30 @@ impl Recording {
     }
 
     /// How many times the host paused, drained or resumed a node, or
-    /// cancelled a run, while the chosen runs were going. A replay does
-    /// not repeat these either, so a recording with any may not be
-    /// reproduced. A cancel of a chosen run is always counted.
+    /// cancelled a run, while the chosen runs were going. A cancel of a
+    /// chosen run is always counted.
+    ///
+    /// A replay that is following applies each of these where the
+    /// recording has it, but for a cancel of a run that is not chosen.
+    /// Once following has ended it applies none. A replay's report says
+    /// how many it did not apply.
     #[must_use]
     pub fn host_controls(&self) -> usize {
-        self.host_controls
+        self.host_controls_from(0)
+    }
+
+    /// How many of the host's pauses, drains, resumes and cancels a
+    /// replay that matched the first `followed` records did not apply:
+    /// those the recording has after that, and every cancel of a run
+    /// that is not chosen.
+    fn host_controls_from(&self, followed: usize) -> usize {
+        self.cancels_elsewhere
+            + self
+                .records
+                .iter()
+                .skip(followed)
+                .filter(|record| is_host_control(record))
+                .count()
     }
 
     /// Compare a replay's log with this recording, record by record,
@@ -697,7 +725,8 @@ impl Recording {
         let chosen: HashSet<&RunId> = self.runs.iter().collect();
         // Effects are attributed through the commits that asked for them.
         let mut effect_runs = std::collections::HashMap::new();
-        let mut replayed = Vec::new();
+        let mut followed = 0;
+        let mut difference = None;
         for record in replayed_log {
             if let RuntimeRecordV1::ActivationCommitted(commit) = record {
                 for intent in &commit.effect_intents {
@@ -705,32 +734,46 @@ impl Recording {
                 }
             }
             let run = run_of(record, |effect| effect_runs.get(effect).cloned());
-            if run.as_ref().is_some_and(|run| chosen.contains(run)) {
-                replayed.push(record);
-            }
-        }
-        let mut report = FollowReport {
-            recorded: self.records.len(),
-            followed: 0,
-            difference: None,
-            host_changes: self.host_changes,
-            host_controls: self.host_controls,
-        };
-        for index in 0..self.records.len().max(replayed.len()) {
-            let expected = self.normalised.get(index);
-            let found = replayed.get(index).map(|record| normalised(record));
-            if expected == found.as_ref() {
-                report.followed += 1;
+            let of_a_chosen_run = run.as_ref().is_some_and(|run| chosen.contains(run));
+            let next = self.normalised.get(followed) == Some(&normalised(record));
+            // What was done to a node counts only where it is what the
+            // recording has next. Anywhere else it is passed over, as a
+            // record of a run that was not replayed is.
+            if matches!(record, RuntimeRecordV1::NodeControlled { .. }) {
+                if next {
+                    followed += 1;
+                }
                 continue;
             }
-            report.difference = Some(Difference {
-                position: index,
-                expected: self.records.get(index).cloned(),
-                found: replayed.get(index).map(|record| (*record).clone()),
+            if !of_a_chosen_run {
+                continue;
+            }
+            if next {
+                followed += 1;
+                continue;
+            }
+            difference = Some(Difference {
+                position: followed,
+                expected: self.records.get(followed).cloned(),
+                found: Some(record.clone()),
             });
             break;
         }
-        report
+        // The replay wrote less than the recording has.
+        if difference.is_none() && followed < self.records.len() {
+            difference = Some(Difference {
+                position: followed,
+                expected: self.records.get(followed).cloned(),
+                found: None,
+            });
+        }
+        FollowReport {
+            recorded: self.records.len(),
+            followed,
+            difference,
+            host_changes: self.host_changes,
+            host_controls: self.host_controls_from(followed),
+        }
     }
 }
 
@@ -759,8 +802,10 @@ pub struct FollowReport {
     /// replay differs.
     pub host_changes: usize,
     /// Times the host paused, drained or resumed a node, or cancelled a
-    /// run, during the recording. A replay does not repeat these
-    /// either.
+    /// run, during the recording, that the replay did not apply. A
+    /// replay applies each where the recording has it for as long as it
+    /// is following. It applies none once following has ended, and
+    /// never a cancel of a run that is not being replayed.
     pub host_controls: usize,
 }
 
@@ -793,7 +838,7 @@ impl std::fmt::Display for FollowReport {
         if self.host_controls > 0 {
             write!(
                 f,
-                "; the host paused, drained or resumed a node, or cancelled a run, {} time(s) during the recording, which a replay does not repeat",
+                "; the host paused, drained or resumed a node, or cancelled a run, {} time(s) during the recording that the replay did not apply",
                 self.host_controls
             )?;
         }
@@ -1051,14 +1096,17 @@ impl ReplayState {
     }
 
     /// Whether word that a timed-out call came back late may be written
-    /// now.
-    pub fn may_note_late(&self, intent: &EffectIntent) -> bool {
+    /// now: the call that was this attempt at this effect. Two attempts
+    /// at one effect may both have come back late, and each is written
+    /// in its own place.
+    pub fn may_note_late(&self, intent: &EffectIntent, attempt: u32) -> bool {
         if self.free(&intent.run_id) {
             return true;
         }
         matches!(
             self.expecting(),
-            Some(RuntimeRecordV1::EffectReturnedLate { effect_id, .. }) if *effect_id == intent.id
+            Some(RuntimeRecordV1::EffectReturnedLate { effect_id, attempt: recorded, .. })
+                if *effect_id == intent.id && *recorded == attempt
         )
     }
 
@@ -1071,13 +1119,18 @@ impl ReplayState {
     /// queued that the recording handles next, and one that gave it more
     /// room lets in a send the recording gives up next. Following would
     /// wait for ever. So this counts as a difference.
-    pub fn stalled(&self, model: &Model) -> bool {
+    ///
+    /// `running` are the nodes with an activation in progress.
+    pub fn stalled(&self, model: &Model, running: &HashSet<String>) -> bool {
         // A message that is queued or waiting to leave cannot be
         // handled. Nor can one in the hand of a node that is not
-        // working here.
+        // working here, unless the node is handling something this
+        // moment: a node that was stopped while its handler ran still
+        // commits what that handler did, and this is looked at again
+        // when it has.
         let not_in_hand = |id: &MessageId| match model.place_of(id) {
             Some((_, Place::Queued | Place::WaitingToLeave)) => true,
-            Some((node, Place::Ready)) => !model.works(node),
+            Some((node, Place::Ready)) => !model.works(node) && !running.contains(node),
             None => false,
         };
         match self.expecting() {
@@ -1109,14 +1162,40 @@ impl ReplayState {
     /// be the one the recording has next; if it is not, following ends
     /// here.
     pub fn observe(&mut self, record: &RuntimeRecordV1, run: Option<&RunId>) {
-        if !self.following || !run.is_some_and(|run| self.chosen.contains(run)) {
+        if !self.following {
             return;
         }
-        if self.recording.normalised.get(self.cursor) == Some(&normalised(record)) {
+        let next = self.recording.normalised.get(self.cursor) == Some(&normalised(record));
+        // What is done to a node belongs to no run. It counts here only
+        // where it is what the recording has next: then it is the
+        // recorded pause, drain or resume, applied. Any other is passed
+        // over, as a record of a run that is not being replayed is.
+        if matches!(record, RuntimeRecordV1::NodeControlled { .. }) {
+            if next {
+                self.cursor += 1;
+            }
+            return;
+        }
+        if !run.is_some_and(|run| self.chosen.contains(run)) {
+            return;
+        }
+        if next {
             self.cursor += 1;
             return;
         }
         self.differed(Some(record.clone()));
+    }
+
+    /// The host's pause, drain, resume or cancel that the recording has
+    /// next, while following. The kernel applies it before any other
+    /// step is taken.
+    pub fn control_due(&self) -> Option<&RuntimeRecordV1> {
+        self.expecting().filter(|record| is_host_control(record))
+    }
+
+    /// How many of the recording's records have been matched.
+    pub fn followed(&self) -> usize {
+        self.cursor
     }
 
     /// Stop following and note where. `found` is what was written in
@@ -1139,9 +1218,18 @@ impl ReplayState {
             followed: self.cursor,
             difference: self.difference.clone(),
             host_changes: self.recording.host_changes,
-            host_controls: self.recording.host_controls,
+            host_controls: self.recording.host_controls_from(self.cursor),
         }
     }
+}
+
+/// Whether a record is something the host did to a node or a run that
+/// is not a structural change: a pause, a drain, a resume or a cancel.
+fn is_host_control(record: &RuntimeRecordV1) -> bool {
+    matches!(
+        record,
+        RuntimeRecordV1::NodeControlled { .. } | RuntimeRecordV1::RunCancelled { .. }
+    )
 }
 
 #[cfg(test)]
@@ -1464,7 +1552,7 @@ mod tests {
         // Replayed where the builder has one seat.
         let mut here = Model::genesis(crate::structure::fixtures::pipeline());
         for record in &log[..2] {
-            assert!(!replay.stalled(&here));
+            assert!(!replay.stalled(&here, &HashSet::new()));
             here.apply(record).unwrap();
             replay.observe(record, run_of(record, |_| None).as_ref());
         }
@@ -1474,13 +1562,13 @@ mod tests {
             here.place_of(&briefs[1].id),
             Some(("builder", Place::Queued))
         );
-        assert!(replay.stalled(&here));
+        assert!(replay.stalled(&here, &HashSet::new()));
         // Where it is in hand, the step can be taken.
         let mut roomy = Model::genesis(two_seat_pipeline());
         for record in &log[..2] {
             roomy.apply(record).unwrap();
         }
-        assert!(!replay.stalled(&roomy));
+        assert!(!replay.stalled(&roomy, &HashSet::new()));
     }
 
     #[test]

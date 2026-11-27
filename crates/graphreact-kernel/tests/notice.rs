@@ -624,3 +624,108 @@ fn a_notice_whose_handler_failed_still_counts_as_the_notice_for_its_spell() {
     assert_eq!(dead_letters_of(&kernel).len(), 1);
     assert_eq!(notices(&kernel), Vec::<Value>::new());
 }
+
+fn full_since(kernel: &Kernel, queue: &str) -> Option<u64> {
+    let mut since = None;
+    kernel.wait_until(Duration::ZERO, |model| {
+        since = model.full_since(queue).map(|full| full.since_ms);
+        true
+    });
+    since
+}
+
+#[test]
+fn a_queue_at_its_limit_behind_a_node_the_host_paused_is_not_a_full_queue_and_nobody_is_told() {
+    let (_dir, kernel, desk, _guard) = start((1, 100));
+    watch(&kernel, 150);
+    // The reviewer is paused before anything arrives. One draft takes
+    // its seat and one its queue, and it takes no more. That is the
+    // pause's doing, and it is not full.
+    kernel.pause_node("reviewer").unwrap();
+    draft(&kernel, "d1");
+    draft(&kernel, "d2");
+    assert!(matches!(
+        kernel.send("reviewer", "draft", json!({ "name": "d3" })),
+        Err(graphreact_kernel::SendError::Paused(_))
+    ));
+    // Well past the time the lead set, nobody has been told, and the
+    // queue is not being timed.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(noticed_records(&kernel).len(), 0);
+    assert_eq!(full_since(&kernel, "reviewer"), None);
+
+    // Resumed, the reviewer works. The first draft goes to the desk
+    // and stays there, so the queue is at its limit still, and now it
+    // is full. The spell is counted from the resume, not from when the
+    // queue filled.
+    let resumed = std::time::Instant::now();
+    kernel.resume_node("reviewer").unwrap();
+    assert!(desk.wait_asked("d1"));
+    assert!(eventually(|| notices(&kernel).len() == 1));
+    assert!(resumed.elapsed() >= Duration::from_millis(150));
+    let told = notices(&kernel).remove(0);
+    let full_for = told["full_for_ms"].as_u64().unwrap();
+    assert!(
+        (150..450).contains(&full_for),
+        "told it had been full for {full_for} ms"
+    );
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+}
+
+#[test]
+fn draining_a_node_ends_its_queues_spell_of_fullness_and_resuming_it_begins_another() {
+    let (_dir, kernel, desk, _guard) = start((1, 100));
+    watch(&kernel, 200);
+    // One draft at the desk and one waiting: the reviewer is full, and
+    // the queue is being timed.
+    draft(&kernel, "d1");
+    draft(&kernel, "d2");
+    assert!(desk.wait_asked("d1"));
+    assert!(full_since(&kernel, "reviewer").is_some());
+    // The host drains it before the lead's time is up. A draining node
+    // is not full: the spell ends there, and nobody is told of it.
+    kernel.drain_node("reviewer").unwrap();
+    assert_eq!(full_since(&kernel, "reviewer"), None);
+    assert!(matches!(
+        kernel.send("reviewer", "draft", json!({ "name": "d3" })),
+        Err(graphreact_kernel::SendError::Draining(_))
+    ));
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(noticed_records(&kernel).len(), 0);
+
+    // Resumed with its seat and its queue still taken, it is full, in a
+    // spell that begins at the resume. The lead is told of that one.
+    kernel.resume_node("reviewer").unwrap();
+    assert!(full_since(&kernel, "reviewer").is_some());
+    assert!(eventually(|| notices(&kernel).len() == 1));
+    let full_for = notices(&kernel).remove(0)["full_for_ms"].as_u64().unwrap();
+    assert!(
+        (200..500).contains(&full_for),
+        "told it had been full for {full_for} ms"
+    );
+    assert_eq!(noticed_records(&kernel).len(), 1);
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+}
+
+#[test]
+fn a_notice_waits_while_the_node_it_is_for_is_draining_and_is_sent_when_that_node_is_resumed() {
+    let (_dir, kernel, desk, _guard) = start((1, 100));
+    watch(&kernel, 80);
+    // The lead is draining: it takes in nothing new, a notice included.
+    kernel.drain_node("lead").unwrap();
+    draft(&kernel, "d1");
+    draft(&kernel, "d2");
+    assert!(desk.wait_asked("d1"));
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(noticed_records(&kernel).len(), 0);
+    // The reviewer's queue has been full all the while, and is still
+    // being timed. When the lead is resumed it is told, and of how long.
+    assert!(full_since(&kernel, "reviewer").is_some());
+    kernel.resume_node("lead").unwrap();
+    assert!(eventually(|| notices(&kernel).len() == 1));
+    assert!(notices(&kernel)[0]["full_for_ms"].as_u64().unwrap() >= 400);
+    desk.answer_everyone();
+    assert!(kernel.wait_idle(PATIENCE));
+}

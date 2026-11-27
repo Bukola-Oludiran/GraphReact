@@ -225,6 +225,23 @@ pub enum HostHold {
     Draining,
 }
 
+/// Why a node takes nothing more just now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRoom {
+    /// Every seat is taken and its queue is at its limit, and nothing
+    /// has stopped the node: it will make room as it works.
+    Full,
+    /// The host is draining it. It takes in nothing new, however much
+    /// room it has, until the host resumes it.
+    Draining,
+    /// The host paused it and its queue has filled. It makes no room
+    /// until the host resumes it.
+    Paused,
+    /// It is suspended and its queue has filled. It makes no room until
+    /// it is resumed or replaced.
+    Suspended,
+}
+
 /// A node that takes no work because its handler failed too many times
 /// in a row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,11 +412,42 @@ impl Model {
         self.room_behind_waiting(node)
     }
 
-    /// Whether a node can take no more: every seat is taken and its
-    /// queue is at its limit.
+    /// Whether a node takes nothing more just now, for whatever reason:
+    /// it has no room, or the host is draining it. [`Self::no_room`]
+    /// says which.
+    #[must_use]
+    pub fn takes_no_more(&self, node: &str) -> bool {
+        self.structure.nodes.contains_key(node) && self.room(node) == 0
+    }
+
+    /// Why a node takes nothing more just now, if it does not.
+    ///
+    /// A node is full only when nothing has stopped it. One that the
+    /// host is draining takes nothing however much room it has. One
+    /// that is paused or suspended takes mail until its queue is at its
+    /// limit, and then it is the pause or the suspension that keeps it
+    /// so, and that is what is said. Where more than one holds, what the
+    /// host did is named before a suspension.
+    #[must_use]
+    pub fn no_room(&self, node: &str) -> Option<NoRoom> {
+        if !self.takes_no_more(node) {
+            return None;
+        }
+        Some(match self.host_hold(node) {
+            HostHold::Draining => NoRoom::Draining,
+            HostHold::Paused => NoRoom::Paused,
+            HostHold::Open if self.flow.suspended.contains_key(node) => NoRoom::Suspended,
+            HostHold::Open => NoRoom::Full,
+        })
+    }
+
+    /// Whether a node is full: every seat is taken and its queue is at
+    /// its limit, and nothing but its work keeps it so. A node that is
+    /// draining, paused or suspended is not full, though it may take
+    /// nothing more: see [`Self::no_room`].
     #[must_use]
     pub fn is_full(&self, node: &str) -> bool {
-        self.structure.nodes.contains_key(node) && self.room(node) == 0
+        self.no_room(node) == Some(NoRoom::Full)
     }
 
     /// The items a node has in hand, oldest first.
@@ -580,9 +628,15 @@ impl Model {
                 }
             }
             NodeControl::Drain => {
-                self.flow
+                let before = self
+                    .flow
                     .host_holds
                     .insert(node.to_owned(), HostHold::Draining);
+                // A draining node works, which a paused one did not:
+                // what it has in its mail may be handled now.
+                if before == Some(HostHold::Paused) {
+                    self.note_mail_to_handle(node, applied);
+                }
             }
             // The host's resume ends whatever stopped the node: its own
             // pause or drain, and a suspension.
@@ -599,6 +653,13 @@ impl Model {
     pub(super) fn resume_node(&mut self, node: &str, applied: &mut Applied) {
         self.flow.suspended.remove(node);
         self.flow.failures.remove(node);
+        self.note_mail_to_handle(node, applied);
+    }
+
+    /// A node that was not working may be working now. If it has mail,
+    /// say so, so that whoever applied the record looks at the node
+    /// again.
+    fn note_mail_to_handle(&self, node: &str, applied: &mut Applied) {
         let has_mail = self
             .mailboxes
             .get(node)
@@ -1098,7 +1159,12 @@ impl Model {
             .full_since
             .retain(|queue, _| watched.contains(queue));
         for queue in watched {
-            if self.is_full(&queue) {
+            // A queue that takes nothing because the host paused its
+            // node, or is draining it, is not a full queue: the spell
+            // ends there, and whoever asked is not told of it. A queue
+            // that has filled behind a suspended node is still timed.
+            let counts = matches!(self.no_room(&queue), Some(NoRoom::Full | NoRoom::Suspended));
+            if counts {
                 let since = FullSince {
                     since_ms: self.flow.now_ms,
                     downtime_before_ms: self.flow.downtime_ms,

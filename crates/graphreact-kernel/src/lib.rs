@@ -50,9 +50,9 @@ pub use kernel::{
 };
 pub use model::{
     is_timer, DeadLetter, FullSince, HoldTerms, HostHold, Interruption, ItemRef, Model, ModelError,
-    NodeMeter, Passage, PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter, RunSteps,
-    ScheduleState, Seat, Suspension, Undelivered, UndeliveredWhy, VersionEntry, WaitingSend, Watch,
-    GENESIS_VERSION,
+    NoRoom, NodeMeter, Passage, PendingRequest, Place, RefusedScoreEntry, RetiredMeter, RunMeter,
+    RunSteps, ScheduleState, Seat, Suspension, Undelivered, UndeliveredWhy, VersionEntry,
+    WaitingSend, Watch, GENESIS_VERSION,
 };
 pub use replay::{
     normalised, Difference, Fired, FollowReport, Outside, Recording, RecordingError, ReplayError,

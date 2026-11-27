@@ -203,11 +203,12 @@ fn a_suspended_node_still_takes_mail_until_it_is_full_and_then_senders_wait() {
         job(&kernel, name, false);
     }
     assert_eq!(kernel.mailbox_len("worker"), 3);
-    // Then it is full. The host is refused, and a node's send waits to
+    // Then it takes no more. The host is refused, and told that the node
+    // is suspended and not that it is full. A node's send waits to
     // leave, keeping its seat at the sender.
     assert!(matches!(
         kernel.send("worker", "job", json!({ "name": "d" })),
-        Err(SendError::Full(node)) if node == "worker"
+        Err(SendError::Suspended(node)) if node == "worker"
     ));
     let fed = kernel
         .send("feeder", "feed", json!({ "name": "e" }))

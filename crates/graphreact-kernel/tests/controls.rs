@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use graphreact_kernel::{
     flow_view, read_model, ActivationCtx, Branch, BranchPlan, Changeset, Components, Contract,
-    ControlError, HandlerError, HostHold, Incoming, Kernel, KernelConfig, ReplayError, ResendError,
-    SendError, Structure, Submission, DEFAULT_STEP_CAP, EFFECT,
+    ControlError, HandlerError, HostHold, Incoming, Kernel, KernelConfig, NoRoom, ReplayError,
+    ResendError, SendError, Structure, Submission, DEFAULT_STEP_CAP, EFFECT,
 };
 use graphreact_persistence::{
     DeadLetterCause, EffectAdapterRegistry, MessageId, NodeControl, RunId, RunStatus,
@@ -149,6 +149,16 @@ fn hold_of(kernel: &Kernel, node: &str) -> HostHold {
     hold
 }
 
+/// Whether the model calls a node full, and why it takes nothing more.
+fn no_room(kernel: &Kernel, node: &str) -> (bool, Option<NoRoom>) {
+    let mut found = (false, None);
+    kernel.wait_until(Duration::ZERO, |model| {
+        found = (model.is_full(node), model.no_room(node));
+        true
+    });
+    found
+}
+
 fn suspended(kernel: &Kernel, node: &str) -> bool {
     let mut suspended = false;
     kernel.wait_until(Duration::ZERO, |model| {
@@ -185,16 +195,17 @@ fn a_paused_node_handles_nothing_and_still_takes_mail_until_it_is_full() {
     assert_eq!(noted(kernel, "worker", "answered"), Vec::<Value>::new());
     assert_eq!(kernel.run_status(&asking), Some(RunStatus::Running));
 
-    // Mail still enters its queue, until that is full. Then the host is
-    // refused, as at any full node.
+    // Mail still enters its queue, until that is at its limit. Then the
+    // host is refused, and told that the node is paused: a node the
+    // host paused is not full.
     let queued = [
         job(kernel, json!({ "name": "b" })),
         job(kernel, json!({ "name": "c" })),
     ];
-    assert!(matches!(
-        kernel.send("worker", "job", json!({ "name": "d" })),
-        Err(SendError::Full(node)) if node == "worker"
-    ));
+    let refused = kernel.send("worker", "job", json!({ "name": "d" }));
+    assert!(matches!(&refused, Err(SendError::Paused(node)) if node == "worker"));
+    assert!(refused.unwrap_err().to_string().contains("is paused"));
+    assert_eq!(no_room(kernel, "worker"), (false, Some(NoRoom::Paused)));
     let view = flow_view(dir.path()).unwrap();
     assert!(view.nodes["worker"].paused && !view.nodes["worker"].draining);
     assert_eq!(view.nodes["worker"].queue_depth, 2);
@@ -248,12 +259,13 @@ fn a_draining_node_finishes_what_it_has_and_takes_in_nothing_new() {
     kernel.drain_node("worker").unwrap();
     assert_eq!(hold_of(kernel, "worker"), HostHold::Draining);
 
-    // It takes in nothing new, as if it were full. The host is refused,
-    // and a node's send waits to leave.
-    assert!(matches!(
-        kernel.send("worker", "job", json!({ "name": "x" })),
-        Err(SendError::Full(node)) if node == "worker"
-    ));
+    // It takes in nothing new, though it has room. The host is refused,
+    // and told that the node is draining and not that it is full. A
+    // node's send waits to leave.
+    let refused = kernel.send("worker", "job", json!({ "name": "x" }));
+    assert!(matches!(&refused, Err(SendError::Draining(node)) if node == "worker"));
+    assert!(refused.unwrap_err().to_string().contains("is draining"));
+    assert_eq!(no_room(kernel, "worker"), (false, Some(NoRoom::Draining)));
     let fed = kernel
         .send("feeder", "feed", json!({ "name": "f" }))
         .unwrap();
@@ -275,7 +287,7 @@ fn a_draining_node_finishes_what_it_has_and_takes_in_nothing_new() {
     assert_eq!(kernel.mailbox_len("worker"), 0);
     assert!(matches!(
         kernel.send("worker", "job", json!({ "name": "y" })),
-        Err(SendError::Full(_))
+        Err(SendError::Draining(_))
     ));
     assert!(matches!(
         kernel.drain_node("worker"),
@@ -580,7 +592,8 @@ fn sending_again_is_refused_and_nothing_is_written_where_the_message_could_not_b
         kernel.resend(&unknown),
         Err(ResendError::NotSetAside(id)) if id == unknown
     ));
-    // Its node is full: paused, with its seat and its queue taken.
+    // Its node takes no more: paused, with its seat and its queue taken.
+    // The error says paused, not full.
     kernel.pause_node("worker").unwrap();
     for name in ["a", "b", "c"] {
         job(kernel, json!({ "name": name }));
@@ -588,7 +601,7 @@ fn sending_again_is_refused_and_nothing_is_written_where_the_message_could_not_b
     let before_full = records();
     assert!(matches!(
         kernel.resend(&letter.message_id),
-        Err(ResendError::Full(node)) if node == "worker"
+        Err(ResendError::Paused(node)) if node == "worker"
     ));
     assert_eq!(records(), before_full);
     assert!(before_full > before);
@@ -727,68 +740,143 @@ fn replay(parent: &Path, root: &Path, plan_for: &BranchPlan) -> (Kernel, Result<
     (branch, replayed)
 }
 
-#[test]
-fn what_the_host_does_to_nodes_and_runs_is_not_replayed_and_the_check_counts_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let parent_root = dir.path().join("parent");
-    let (parent, desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
-    let _answer = AnswerOnDrop(desk.clone());
-    // The recording: a job done, the worker paused, a job that waits,
-    // and the worker resumed.
-    let first = job(&parent, json!({ "name": "a" }));
-    assert_eq!(ended(&parent, &first), Some(RunStatus::Succeeded));
+/// A parent whose host paused the worker between two jobs and resumed
+/// it while the second waited, and cancelled a third run while its call
+/// was out. Returns the three runs.
+fn parent_with_controls(parent: &Kernel, desk: &Desk) -> [RunId; 3] {
+    let first = job(parent, json!({ "name": "a" }));
+    assert_eq!(ended(parent, &first), Some(RunStatus::Succeeded));
     parent.pause_node("worker").unwrap();
-    let second = job(&parent, json!({ "name": "b" }));
+    let second = job(parent, json!({ "name": "b" }));
     parent.resume_node("worker").unwrap();
-    assert_eq!(ended(&parent, &second), Some(RunStatus::Succeeded));
-    // And a run that the host cancels while its call is out.
-    let third = job(&parent, json!({ "name": "c", "ask": true }));
+    assert_eq!(ended(parent, &second), Some(RunStatus::Succeeded));
+    let third = job(parent, json!({ "name": "c", "ask": true }));
     assert!(desk.wait_asked("c"));
     parent.cancel_run(&third).unwrap();
     desk.answer("c");
     assert!(eventually(|| parent.dead_letters().len() == 1));
     assert!(parent.wait_idle(PATIENCE));
+    [first, second, third]
+}
+
+#[test]
+fn a_replay_that_is_following_does_what_the_host_did_where_the_recording_has_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    let _answer = AnswerOnDrop(desk.clone());
+    let [first, second, third] = parent_with_controls(&parent, &desk);
     // The pause and the resume fell while the first two runs were
-    // going, and are counted for them. Neither is one of their records.
+    // going. They are in the recording, where they fell: the second job
+    // arrived between them.
     let recording = parent.recording(&[first.clone(), second.clone()]).unwrap();
     assert_eq!(recording.host_controls(), 2);
-    assert!(!recording.records().iter().any(|record| matches!(
-        record,
-        RuntimeRecordV1::NodeControlled { .. } | RuntimeRecordV1::RunCancelled { .. }
-    )));
-    // A cancel of a chosen run is counted wherever it falls.
+    let kinds: Vec<&str> = recording
+        .records()
+        .iter()
+        .map(|record| match record {
+            RuntimeRecordV1::RunStarted { .. } => "started",
+            RuntimeRecordV1::ActivationCommitted(_) => "committed",
+            RuntimeRecordV1::NodeControlled {
+                control: NodeControl::Pause,
+                ..
+            } => "paused",
+            RuntimeRecordV1::NodeControlled {
+                control: NodeControl::Resume,
+                ..
+            } => "resumed",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "started",
+            "committed",
+            "paused",
+            "started",
+            "resumed",
+            "committed"
+        ]
+    );
+    // A cancel of a chosen run is a record of that run, wherever it
+    // falls.
     let with_cancel = parent.recording(std::slice::from_ref(&third)).unwrap();
     assert_eq!(with_cancel.host_controls(), 1);
-    // Even where it is the last thing that happened to the run, with
-    // no record of the run after it: a message that a paused node never
-    // handled.
+    assert!(with_cancel.records().iter().any(
+        |record| matches!(record, RuntimeRecordV1::RunCancelled { run_id, .. } if *run_id == third)
+    ));
+    // Even where it is the last thing that happened to the run: a
+    // message that a paused node never handled.
     parent.pause_node("stranger").unwrap();
     let fourth = parent
         .send("stranger", "resume", json!({ "node": "nobody" }))
         .unwrap();
     parent.cancel_run(&fourth).unwrap();
-    let last_of_all = parent.recording(&[fourth]).unwrap();
-    assert_eq!(last_of_all.records().len(), 1, "its arrival, and no more");
+    let last_of_all = parent.recording(std::slice::from_ref(&fourth)).unwrap();
+    assert_eq!(last_of_all.records().len(), 2, "its arrival and its cancel");
     assert_eq!(last_of_all.host_controls(), 1);
+    // A pause that no record of a chosen run comes after did not fall
+    // while they were going, and is no part of their recording. Nor is
+    // the cancel of a run that is not chosen, though that is counted.
+    parent.pause_node("lead").unwrap();
+    let fifth = job(&parent, json!({ "name": "e" }));
+    assert_eq!(ended(&parent, &fifth), Some(RunStatus::Succeeded));
+    let around = parent
+        .recording(&[first.clone(), second.clone(), fifth.clone()])
+        .unwrap();
+    assert!(!around
+        .records()
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::RunCancelled { .. })));
+    // Two pauses and a resume of nodes in it, and two cancels beside it.
+    assert_eq!(
+        controls(around.records()).len(),
+        4,
+        "the worker's two, the stranger's and the lead's"
+    );
+    assert_eq!(around.host_controls(), 6);
+    // For the first two runs alone, all that came after the second is
+    // no part of the recording, and is not counted.
+    let recording = parent.recording(&[first.clone(), second.clone()]).unwrap();
+    assert_eq!(
+        controls(recording.records()),
+        [
+            ("worker".to_owned(), NodeControl::Pause),
+            ("worker".to_owned(), NodeControl::Resume)
+        ]
+    );
+    assert_eq!(recording.host_controls(), 2);
     parent.shutdown();
 
-    // Replayed, the worker is never paused. These two runs come to the
-    // same records all the same, and the check says what was left out.
+    // Replayed, the worker is paused and resumed where it was, by one
+    // record each as the host's own are, and the check has nothing left
+    // to count.
+    let followed_root = dir.path().join("followed");
     let (branch, replayed) = replay(
         &parent_root,
-        &dir.path().join("paused"),
-        &BranchPlan::new("no change", [first, second]),
+        &followed_root,
+        &BranchPlan::new("no change", [first.clone(), second.clone()]),
     );
     replayed.unwrap();
-    assert_eq!(controls(&branch.log().unwrap()), Vec::new());
+    assert_eq!(
+        controls(&branch.log().unwrap()),
+        [
+            ("worker".to_owned(), NodeControl::Pause),
+            ("worker".to_owned(), NodeControl::Resume)
+        ]
+    );
     let followed = branch.followed().unwrap();
-    assert!(followed.reproduced());
-    assert_eq!((followed.host_controls, followed.host_changes), (2, 0));
+    assert!(followed.reproduced(), "{followed}");
+    assert_eq!((followed.host_controls, followed.host_changes), (0, 0));
+    assert_eq!(hold_of(&branch, "worker"), HostHold::Open);
     branch.shutdown();
+    let check = Branch::check_reproduction(&parent_root, &followed_root).unwrap();
+    assert!(check.reproduced());
+    assert_eq!(check.host_controls, 0);
 
-    // The cancelled run is not cancelled here, so its answer is
-    // handled, where the recording set it aside. The check shows the
-    // difference and says why there may be one.
+    // The cancelled run is cancelled here too, where it was: its answer
+    // is set aside and never handled.
     let cancelled_root = dir.path().join("cancelled");
     let (branch, replayed) = replay(
         &parent_root,
@@ -796,13 +884,181 @@ fn what_the_host_does_to_nodes_and_runs_is_not_replayed_and_the_check_counts_it(
         &BranchPlan::new("no change", [third.clone()]),
     );
     replayed.unwrap();
-    assert_eq!(branch.run_status(&third), Some(RunStatus::Succeeded));
-    assert_eq!(noted(&branch, "worker", "answered").len(), 1);
+    assert_eq!(branch.run_status(&third), Some(RunStatus::Cancelled));
+    assert_eq!(noted(&branch, "worker", "answered"), Vec::<Value>::new());
+    assert_eq!(
+        cancelled(&branch.log().unwrap(), &third).map(|set_aside| set_aside.len()),
+        Some(0)
+    );
+    assert_eq!(branch.dead_letters().len(), 1);
     branch.shutdown();
     let check = Branch::check_reproduction(&parent_root, &cancelled_root).unwrap();
+    assert!(check.reproduced(), "{check}");
+    assert_eq!(check.host_controls, 0);
+}
+
+#[test]
+fn once_following_has_ended_nothing_the_host_did_is_applied_and_the_check_counts_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    let _answer = AnswerOnDrop(desk.clone());
+    let [first, second, third] = parent_with_controls(&parent, &desk);
+    parent.shutdown();
+
+    // A replay that does not follow applies none of it. The worker is
+    // never paused, the two jobs are done all the same, and the check
+    // says what was left out.
+    let free_root = dir.path().join("free");
+    let (branch, replayed) = replay(
+        &parent_root,
+        &free_root,
+        &BranchPlan::new("no change", [first.clone(), second.clone()]).without_following(),
+    );
+    replayed.unwrap();
+    assert_eq!(controls(&branch.log().unwrap()), Vec::new());
+    for run in [&first, &second] {
+        assert_eq!(branch.run_status(run), Some(RunStatus::Succeeded));
+    }
+    let followed = branch.followed().unwrap();
+    assert_eq!((followed.followed, followed.host_controls), (0, 2));
+    branch.shutdown();
+    // Read from the two stores, the replay matches the recording up to
+    // the pause, which it does not have.
+    let check = Branch::check_reproduction(&parent_root, &free_root).unwrap();
     assert!(!check.reproduced());
-    assert_eq!(check.host_controls, 1);
-    assert!(check.to_string().contains("cancelled a run, 1 time(s)"));
+    assert_eq!((check.followed, check.host_controls), (2, 2));
+    assert!(matches!(
+        check
+            .difference
+            .as_ref()
+            .and_then(|difference| difference.expected.as_ref()),
+        Some(RuntimeRecordV1::NodeControlled {
+            control: NodeControl::Pause,
+            ..
+        })
+    ));
+    assert!(check
+        .to_string()
+        .contains("2 time(s) during the recording that the replay did not apply"));
+
+    // A cancelled run that is not followed is not cancelled: its answer
+    // is handled, where the recording set it aside.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("uncancelled"),
+        &BranchPlan::new("no change", [third.clone()]).without_following(),
+    );
+    replayed.unwrap();
+    assert_eq!(branch.run_status(&third), Some(RunStatus::Succeeded));
+    assert_eq!(noted(&branch, "worker", "answered").len(), 1);
+    assert_eq!(branch.followed().unwrap().host_controls, 1);
+    branch.shutdown();
+}
+
+#[test]
+fn a_replay_that_differed_applies_nothing_the_host_did_after_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    // The recording: three failures suspend the worker, the host
+    // resumes it, and it does a job.
+    let mut runs = fail(&parent, 3);
+    parent.resume_node("worker").unwrap();
+    let good = job(&parent, json!({ "name": "g" }));
+    assert_eq!(ended(&parent, &good), Some(RunStatus::Succeeded));
+    runs.push(good);
+    assert_eq!(parent.recording(&runs).unwrap().host_controls(), 1);
+    parent.shutdown();
+
+    // With no change, the replay follows all of it: the same failures
+    // suspend the worker, the recorded resume is applied, and the job is
+    // done.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("same"),
+        &BranchPlan::new("no change", runs.clone()),
+    );
+    replayed.unwrap();
+    let followed = branch.followed().unwrap();
+    assert!(followed.reproduced(), "{followed}");
+    assert_eq!(followed.host_controls, 0);
+    assert_eq!(
+        controls(&branch.log().unwrap()),
+        [("worker".to_owned(), NodeControl::Resume)]
+    );
+    assert!(!suspended(&branch, "worker"));
+    branch.shutdown();
+
+    // Under a mender the first job is done where the recording has it
+    // fail. Following ends there. The resume that the recording has
+    // later is not applied, and the check counts it.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("mended"),
+        &BranchPlan::new("a mender", runs.clone()).with_changeset(crew_replacement()),
+    );
+    replayed.unwrap();
+    let followed = branch.followed().unwrap();
+    assert_eq!(followed.followed, 1, "the first job's arrival");
+    assert!(matches!(
+        followed
+            .difference
+            .as_ref()
+            .and_then(|difference| difference.found.as_ref()),
+        Some(RuntimeRecordV1::ActivationCommitted(_))
+    ));
+    assert_eq!(followed.host_controls, 1);
+    assert_eq!(controls(&branch.log().unwrap()), Vec::new());
+    for run in &runs {
+        assert_eq!(branch.run_status(run), Some(RunStatus::Succeeded));
+    }
+}
+
+#[test]
+fn a_recorded_pause_that_cannot_be_applied_here_ends_following() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    // The recording: a job, the stranger paused, a job, the stranger
+    // resumed, a job.
+    let first = job(&parent, json!({ "name": "a" }));
+    assert_eq!(ended(&parent, &first), Some(RunStatus::Succeeded));
+    parent.pause_node("stranger").unwrap();
+    let second = job(&parent, json!({ "name": "b" }));
+    assert_eq!(ended(&parent, &second), Some(RunStatus::Succeeded));
+    parent.resume_node("stranger").unwrap();
+    let third = job(&parent, json!({ "name": "c" }));
+    assert_eq!(ended(&parent, &third), Some(RunStatus::Succeeded));
+    parent.shutdown();
+
+    // The change under test takes the stranger away. The recording
+    // pauses it next, and here there is no such node to pause. That is
+    // a step that cannot be taken: following ends there, with nothing
+    // written in its place, and the resume that comes later is not
+    // applied either.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("branch"),
+        &BranchPlan::new("no stranger", [first, second.clone(), third.clone()])
+            .with_changeset(Changeset::new().remove_node("stranger")),
+    );
+    replayed.unwrap();
+    let followed = branch.followed().unwrap();
+    assert_eq!(followed.followed, 2, "the first job and no more");
+    let difference = followed.difference.clone().unwrap();
+    assert!(matches!(
+        &difference.expected,
+        Some(RuntimeRecordV1::NodeControlled { node_id, control: NodeControl::Pause, .. })
+            if node_id == "stranger"
+    ));
+    assert_eq!(difference.found, None);
+    assert_eq!(followed.host_controls, 2);
+    assert_eq!(controls(&branch.log().unwrap()), Vec::new());
+    // The rest of the replay goes on without following.
+    for run in [&second, &third] {
+        assert_eq!(branch.run_status(run), Some(RunStatus::Succeeded));
+    }
 }
 
 #[test]
@@ -893,29 +1149,33 @@ fn a_branch_keeps_suspension_and_the_count_of_failures_and_drops_the_hosts_pause
 fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_working_here() {
     let dir = tempfile::tempdir().unwrap();
     let parent_root = dir.path().join("parent");
-    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
-    // The recording: three failures suspend the worker, the host
-    // resumes it, and it does a job.
-    let mut runs = fail(&parent, 3);
-    parent.resume_node("worker").unwrap();
+    let (parent, _desk, _flaky, parent_gate) = rig_at(&parent_root, 2, None);
+    // The recording: a job that waits at the gate and is done, and then
+    // another job.
+    parent_gate.open();
+    let slow = job(&parent, json!({ "name": "w", "wait": true }));
+    assert_eq!(ended(&parent, &slow), Some(RunStatus::Succeeded));
     let good = job(&parent, json!({ "name": "g" }));
     assert_eq!(ended(&parent, &good), Some(RunStatus::Succeeded));
-    runs.push(good.clone());
     parent.shutdown();
 
-    // Replayed, the same failures suspend it, and nobody resumes it:
-    // what the host did is not replayed. The recording handles the job
-    // next. Here the job is in the hand of a node that is not working,
-    // and no record would ever show that. Following ends there, at
-    // once, and not when the replay has waited as long as it may.
+    // Replayed, the first job stands at the gate, and while it does the
+    // host pauses the worker on the branch: a pause the recording does
+    // not have. The first job is finished and the second arrives, as
+    // recorded. The recording handles the second job next. Here it is
+    // in the hand of a node that is not working, and no record would
+    // ever show that. Following ends there, at once, and not when the
+    // replay has waited as long as it may.
     let branch_root = dir.path().join("branch");
     Branch::create(
         &parent_root,
         &branch_root,
-        &BranchPlan::new("no change", runs).with_wait(Duration::from_secs(3)),
+        &BranchPlan::new("no change", [slow.clone(), good.clone()])
+            .with_wait(Duration::from_secs(3)),
     )
     .unwrap();
     let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
+    let _open = OpenOnDrop(vec![gate.clone()]);
     let branch = Branch::open(
         &KernelConfig::new(&branch_root),
         &parent_root,
@@ -925,8 +1185,11 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
     )
     .unwrap();
     std::thread::scope(|scope| {
-        let began = std::time::Instant::now();
         let replaying = scope.spawn(|| branch.replay());
+        assert!(gate.wait_entered(1));
+        branch.pause_node("worker").unwrap();
+        let began = std::time::Instant::now();
+        gate.open();
         assert!(eventually(|| branch
             .followed()
             .unwrap()
@@ -944,10 +1207,12 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
             Some(RuntimeRecordV1::ActivationCommitted(commit)) if commit.run_id == good
         ));
         assert_eq!(difference.found, None);
-        // Three failures and the job's arrival were matched.
-        assert_eq!(followed.followed, 7);
-        assert_eq!(followed.host_controls, 1);
-        assert!(suspended(&branch, "worker"));
+        // The first job, start to finish, and the second job's arrival
+        // were matched. The host's own pause here is no record of a
+        // replayed run, and was passed over.
+        assert_eq!(followed.followed, 3);
+        assert_eq!(followed.host_controls, 0);
+        assert_eq!(hold_of(&branch, "worker"), HostHold::Paused);
         // The job is never done, so in the end the replay gives up on
         // its run.
         assert!(matches!(
@@ -955,6 +1220,7 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
             Err(ReplayError::TimedOut { waiting_on, .. }) if waiting_on == [good.clone()]
         ));
     });
+    assert_eq!(branch.run_status(&slow), Some(RunStatus::Succeeded));
     assert_eq!(branch.run_status(&good), Some(RunStatus::Running));
 }
 

@@ -34,8 +34,8 @@ use crate::activation::{
 use crate::changeset::PlanError;
 use crate::door::ChangeDoor;
 use crate::model::{
-    is_timer, told_of, Applied, DeadLetter, HostHold, ItemRef, Model, ModelError, NodeMeter,
-    RefusedScoreEntry, RetiredMeter, RunSteps, UndeliveredWhy, VersionEntry,
+    is_timer, told_of, Applied, DeadLetter, HostHold, ItemRef, Model, ModelError, NoRoom,
+    NodeMeter, RefusedScoreEntry, RetiredMeter, RunSteps, UndeliveredWhy, VersionEntry,
 };
 use crate::replay::{
     run_of, FollowReport, Outside, RecordedResult, Recording, RecordingError, ReplayError,
@@ -456,8 +456,30 @@ pub enum SendError {
     NotAcceptedFromOutside { node: String, message_type: String },
     #[error("node `{0}` is full: every seat is taken and its queue is at its limit")]
     Full(String),
+    #[error("node `{0}` is draining: it takes in nothing new until the host resumes it")]
+    Draining(String),
+    #[error(
+        "node `{0}` is paused and its queue is at its limit: it handles nothing until the host resumes it"
+    )]
+    Paused(String),
+    #[error(
+        "node `{0}` is suspended and its queue is at its limit: it handles nothing until it is resumed or replaced"
+    )]
+    Suspended(String),
     #[error(transparent)]
     Kernel(#[from] KernelError),
+}
+
+impl SendError {
+    fn no_room(node: &str, why: NoRoom) -> Self {
+        let node = node.to_owned();
+        match why {
+            NoRoom::Full => Self::Full(node),
+            NoRoom::Draining => Self::Draining(node),
+            NoRoom::Paused => Self::Paused(node),
+            NoRoom::Suspended => Self::Suspended(node),
+        }
+    }
 }
 
 /// Why the host could not do something to a node or a run.
@@ -494,12 +516,34 @@ pub enum ResendError {
     NotAccepted { node: String, message_type: String },
     #[error("node `{0}` is full: every seat is taken and its queue is at its limit")]
     Full(String),
+    #[error("node `{0}` is draining: it takes in nothing new until the host resumes it")]
+    Draining(String),
+    #[error(
+        "node `{0}` is paused and its queue is at its limit: it handles nothing until the host resumes it"
+    )]
+    Paused(String),
+    #[error(
+        "node `{0}` is suspended and its queue is at its limit: it handles nothing until it is resumed or replaced"
+    )]
+    Suspended(String),
     #[error(
         "sending a message again was asked for from inside a node's handler; it is the host's"
     )]
     CalledFromHandler,
     #[error(transparent)]
     Kernel(#[from] KernelError),
+}
+
+impl ResendError {
+    fn no_room(node: &str, why: NoRoom) -> Self {
+        let node = node.to_owned();
+        match why {
+            NoRoom::Full => Self::Full(node),
+            NoRoom::Draining => Self::Draining(node),
+            NoRoom::Paused => Self::Paused(node),
+            NoRoom::Suspended => Self::Suspended(node),
+        }
+    }
 }
 
 pub(crate) struct Inner {
@@ -563,7 +607,7 @@ impl Inner {
         let stalled = self
             .replay
             .as_ref()
-            .is_some_and(|replay| replay.stalled(&self.model));
+            .is_some_and(|replay| replay.stalled(&self.model, &self.running));
         if stalled {
             if let Some(replay) = self.replay.as_mut() {
                 replay.differed(None);
@@ -572,10 +616,10 @@ impl Inner {
         stalled
     }
 
-    fn may_note_late(&self, intent: &EffectIntent) -> bool {
+    fn may_note_late(&self, intent: &EffectIntent, attempt: u32) -> bool {
         self.replay
             .as_ref()
-            .is_none_or(|replay| replay.may_note_late(intent))
+            .is_none_or(|replay| replay.may_note_late(intent, attempt))
     }
 
     /// Whether a run's steps are being held to a recording just now.
@@ -1632,6 +1676,71 @@ impl Shared {
         Ok(())
     }
 
+    /// While a recording is being followed, do what the host did where
+    /// the recording has it: pause, drain or resume a node, or cancel a
+    /// run. Each is written as the host's own would be, one record.
+    ///
+    /// The recording holds every other step back until this is done, so
+    /// the pause or the cancel falls here where it fell there. One that
+    /// cannot be done here, because the node is not there, or is already
+    /// so, or the run has ended, is a step the recording has that
+    /// cannot be taken: following ends there. Once following has ended,
+    /// nothing the host did is applied.
+    fn apply_recorded_controls(self: &Arc<Self>, inner: &mut Inner) -> Result<(), KernelError> {
+        loop {
+            let Some(replay) = inner.replay.as_ref() else {
+                return Ok(());
+            };
+            let Some(due) = replay.control_due().cloned() else {
+                return Ok(());
+            };
+            let before = replay.followed();
+            let can_be_done = match &due {
+                RuntimeRecordV1::NodeControlled {
+                    node_id, control, ..
+                } => control_refused(&inner.model, node_id, *control).is_none(),
+                RuntimeRecordV1::RunCancelled { run_id, .. } => {
+                    cancel_refused(&inner.model, run_id).is_none()
+                }
+                _ => false,
+            };
+            if can_be_done {
+                match due {
+                    RuntimeRecordV1::NodeControlled {
+                        node_id, control, ..
+                    } => {
+                        self.commit(
+                            inner,
+                            RuntimeRecordV1::NodeControlled {
+                                node_id,
+                                control,
+                                at_ms: unix_time_ms(),
+                            },
+                        )?;
+                    }
+                    RuntimeRecordV1::RunCancelled { run_id, .. } => {
+                        self.end_run(inner, &run_id, true)?;
+                    }
+                    _ => {}
+                }
+            }
+            // Applied, the record was matched and the recording has
+            // moved on, or it differed and following has ended. If
+            // neither, the step could not be taken here.
+            let moved_on = inner
+                .replay
+                .as_ref()
+                .is_some_and(|replay| !replay.is_following() || replay.followed() > before);
+            if !moved_on {
+                if let Some(replay) = inner.replay.as_mut() {
+                    replay.differed(None);
+                }
+                self.changed.notify_all();
+                return Ok(());
+            }
+        }
+    }
+
     /// Do whatever the clock says is due, and say when the next thing
     /// falls due. Called by the clock thread, with the lock held.
     fn settle_what_is_due(self: &Arc<Self>, inner: &mut Inner) -> Result<Option<u64>, KernelError> {
@@ -1699,7 +1808,7 @@ impl Shared {
                         continue;
                     }
                     // Any change wakes this thread to look again.
-                    if inner.model.is_full(node_id) {
+                    if inner.model.takes_no_more(node_id) {
                         continue;
                     }
                     let covers = due_slot - state.last_slot;
@@ -1832,7 +1941,7 @@ impl Shared {
                 // place in the queue. If the node to be told is itself
                 // full, it is told when it has room, if the queue is
                 // still full then. Any change wakes this thread to look.
-                if inner.model.is_full(&asker) {
+                if inner.model.takes_no_more(&asker) {
                     continue;
                 }
                 self.notice(inner, &asker, &queue, &watch.notice_type, full_for_ms)?;
@@ -1862,7 +1971,7 @@ impl Shared {
                     continue;
                 };
                 if !funder.contract.accepts.contains(NODE_SUSPENDED)
-                    || inner.model.is_full(&funder.id)
+                    || inner.model.takes_no_more(&funder.id)
                 {
                     continue;
                 }
@@ -2063,7 +2172,7 @@ impl Shared {
             if inner.shutdown {
                 return;
             }
-            if inner.may_note_late(intent) {
+            if inner.may_note_late(intent, attempt) {
                 break;
             }
             self.changed.wait(&mut inner);
@@ -2260,6 +2369,41 @@ impl Shared {
     }
 }
 
+/// Why a pause, drain or resume of a node would be refused, if it would.
+/// A node that is not there cannot be stopped or started. A control that
+/// would change nothing is refused, so that every record of one says
+/// something happened.
+fn control_refused(model: &Model, node: &str, control: NodeControl) -> Option<ControlError> {
+    if !model.structure().nodes.contains_key(node) {
+        return Some(ControlError::UnknownNode(node.to_owned()));
+    }
+    let already = |state| ControlError::Already {
+        node: node.to_owned(),
+        state,
+    };
+    match (control, model.host_hold(node)) {
+        (NodeControl::Pause, HostHold::Paused) => Some(already("paused")),
+        (NodeControl::Drain, HostHold::Draining) => Some(already("draining")),
+        (NodeControl::Resume, HostHold::Open) if model.suspension(node).is_none() => {
+            Some(ControlError::NotStopped(node.to_owned()))
+        }
+        _ => None,
+    }
+}
+
+/// Why a cancel of a run would be refused, if it would: the store does
+/// not know the run, or it has ended.
+fn cancel_refused(model: &Model, run: &RunId) -> Option<ControlError> {
+    match model.run_status(run) {
+        None => Some(ControlError::UnknownRun(run.clone())),
+        Some(status) if status.is_terminal() => Some(ControlError::RunEnded {
+            run: run.clone(),
+            status,
+        }),
+        Some(_) => None,
+    }
+}
+
 /// Whether a node takes a message, by the route the message came by. One
 /// from outside must be of a type the node accepts from outside. Any
 /// other, along an edge or back from an effect or the door, must be of a
@@ -2415,10 +2559,14 @@ fn clock_loop(shared: &Arc<Shared>) {
         if inner.shutdown {
             return;
         }
+        // If either of these fails the kernel has stopped and recorded
+        // why.
+        if shared.apply_recorded_controls(&mut inner).is_err() {
+            return;
+        }
         if inner.note_stall() {
             shared.changed.notify_all();
         }
-        // If this fails the kernel has stopped and recorded why.
         let Ok(next) = shared.settle_what_is_due(&mut inner) else {
             return;
         };
@@ -2662,10 +2810,11 @@ impl Kernel {
                 message_type: message_type.to_owned(),
             });
         }
-        // The host is not made to wait: a full node refuses, and nothing
-        // is written.
-        if inner.model.is_full(target) {
-            return Err(SendError::Full(target.to_owned()));
+        // The host is not made to wait: a node that takes nothing more
+        // refuses, and nothing is written. The error says whether the
+        // node is full or has been stopped.
+        if let Some(why) = inner.model.no_room(target) {
+            return Err(SendError::no_room(target, why));
         }
         let run_id = RunId::new();
         let message = DurableMessage {
@@ -2889,9 +3038,20 @@ impl Kernel {
             // The host would have been refused. A replay has to send the
             // message all the same, so that the run is seen here, and
             // seen to have failed.
-            Some(_) if inner.model.is_full(&message.to) => Some((
+            // The cause is the one for a message that found no room.
+            // The reason says whether the node is full or was stopped.
+            Some(_) if inner.model.takes_no_more(&message.to) => Some((
                 DeadLetterCause::Full,
-                format!("node `{}` is full here", message.to),
+                format!(
+                    "node `{}` is {} here",
+                    message.to,
+                    match inner.model.no_room(&message.to) {
+                        Some(NoRoom::Draining) => "draining",
+                        Some(NoRoom::Paused) => "paused, with its queue at its limit,",
+                        Some(NoRoom::Suspended) => "suspended, with its queue at its limit,",
+                        Some(NoRoom::Full) | None => "full",
+                    }
+                ),
             )),
             Some(_) => None,
         };
@@ -2954,8 +3114,10 @@ impl Kernel {
     }
 
     /// Pause a node. It handles nothing until it is resumed. Mail still
-    /// enters its queue until that is full, and then senders wait and
-    /// the host is refused, as at any full node.
+    /// enters its queue until that is at its limit, and then senders
+    /// wait and the host is refused, with an error that says the node is
+    /// paused. A node the host paused is not full, and nobody who asked
+    /// to be told of a full queue is told of this one.
     ///
     /// Pausing, draining and resuming are the host's, and each is one
     /// record. None is a structural change: the structure and its
@@ -2966,9 +3128,11 @@ impl Kernel {
     }
 
     /// Drain a node. It handles what it has in hand and in its queue,
-    /// and takes in nothing new, as if it were full: senders wait, and
-    /// the host is refused. Once it is empty it stays closed until it
-    /// is resumed.
+    /// and takes in nothing new: senders wait, and the host is refused,
+    /// with an error that says the node is draining. Once it is empty
+    /// it stays closed until it is resumed. A draining node is not
+    /// full, and nobody who asked to be told of a full queue is told of
+    /// this one.
     pub fn drain_node(&self, node: &str) -> Result<(), ControlError> {
         self.control(node, NodeControl::Drain)
     }
@@ -2986,23 +3150,8 @@ impl Kernel {
         }
         let mut inner = self.shared.inner.lock();
         inner.check_alive()?;
-        if !inner.model.structure().nodes.contains_key(node) {
-            return Err(ControlError::UnknownNode(node.to_owned()));
-        }
-        // A control that would change nothing is refused, so that every
-        // record of one says something happened.
-        let hold = inner.model.host_hold(node);
-        let already = |state| ControlError::Already {
-            node: node.to_owned(),
-            state,
-        };
-        match (control, hold) {
-            (NodeControl::Pause, HostHold::Paused) => return Err(already("paused")),
-            (NodeControl::Drain, HostHold::Draining) => return Err(already("draining")),
-            (NodeControl::Resume, HostHold::Open) if inner.model.suspension(node).is_none() => {
-                return Err(ControlError::NotStopped(node.to_owned()));
-            }
-            _ => {}
+        if let Some(refused) = control_refused(&inner.model, node, control) {
+            return Err(refused);
         }
         self.shared.commit(
             &mut inner,
@@ -3027,15 +3176,8 @@ impl Kernel {
         }
         let mut inner = self.shared.inner.lock();
         inner.check_alive()?;
-        match inner.model.run_status(run) {
-            None => return Err(ControlError::UnknownRun(run.clone())),
-            Some(status) if status.is_terminal() => {
-                return Err(ControlError::RunEnded {
-                    run: run.clone(),
-                    status,
-                });
-            }
-            Some(_) => {}
+        if let Some(refused) = cancel_refused(&inner.model, run) {
+            return Err(refused);
         }
         self.shared.end_run(&mut inner, run, true)?;
         Ok(())
@@ -3090,8 +3232,8 @@ impl Kernel {
                 message_type: body.message_type.clone(),
             });
         }
-        if inner.model.is_full(&body.to) {
-            return Err(ResendError::Full(body.to.clone()));
+        if let Some(why) = inner.model.no_room(&body.to) {
+            return Err(ResendError::no_room(&body.to, why));
         }
         let run_id = RunId::new();
         let again = DurableMessage {
@@ -3597,5 +3739,227 @@ mod tests {
         let _inside = HandlerScope::enter();
         let elsewhere = std::thread::spawn(in_handler).join().unwrap();
         assert!(!elsewhere);
+    }
+    /// Makes a record around the message it is given.
+    type Make = Box<dyn Fn(DurableMessage) -> RuntimeRecordV1>;
+
+    #[test]
+    fn the_body_of_a_message_is_found_in_whichever_kind_of_record_carries_it() {
+        use graphreact_persistence::{
+            ChangeRequestId, CorrelationId, RefusalKind, StructureChange,
+        };
+        let run = RunId::new();
+        let message = || DurableMessage {
+            id: MessageId::new(),
+            run_id: run.clone(),
+            attempt_id: AttemptId::new(),
+            correlation_id: CorrelationId::new(),
+            from: INGRESS.into(),
+            to: "worker".into(),
+            message_type: "job".into(),
+            payload: serde_json::json!({ "n": 1 }),
+            ttl: 0,
+            created_at_ms: 5,
+            direct: false,
+        };
+        let digest = DeploymentDigest::of(b"structure");
+        // One record of every kind that carries a message, each made
+        // around the message it is given.
+        let commit = |emitted: Vec<DurableMessage>, flow: ActivationFlow| {
+            RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+                flow,
+                run_id: RunId::new(),
+                attempt_id: AttemptId::new(),
+                input_message_id: MessageId::new(),
+                state_writes: Vec::new(),
+                emitted_messages: emitted,
+                timers_scheduled: Vec::new(),
+                timers_cancelled: Vec::new(),
+                effect_intents: Vec::new(),
+                artifacts: Vec::new(),
+                resulting_status: RunStatus::Running,
+                blocked_emits: Vec::new(),
+                change_requests: Vec::new(),
+                edge_responses: Vec::new(),
+                scores: Vec::new(),
+                refused_scores: Vec::new(),
+            })
+        };
+        let other = message();
+        let kinds: Vec<(&str, Make)> = vec![
+            (
+                "a message from outside",
+                Box::new(|message| RuntimeRecordV1::RunStarted {
+                    message,
+                    step_cap: 9,
+                }),
+            ),
+            (
+                "notice of a full queue",
+                Box::new(|message| RuntimeRecordV1::QueueFullNoticed {
+                    message,
+                    step_cap: 9,
+                    queue: "q".into(),
+                    full_for_ms: 1,
+                }),
+            ),
+            (
+                "the firing of a schedule",
+                Box::new(|message| RuntimeRecordV1::ScheduleFired {
+                    message,
+                    step_cap: 9,
+                    schedule: "beat".into(),
+                    slot: 1,
+                    covers: 1,
+                }),
+            ),
+            (
+                "word of a suspension",
+                Box::new(|message| RuntimeRecordV1::SuspensionNoticed {
+                    message,
+                    step_cap: 9,
+                    node: "worker".into(),
+                }),
+            ),
+            (
+                "a message sent again",
+                Box::new(|message| RuntimeRecordV1::MessageResent {
+                    message,
+                    step_cap: 9,
+                    original: MessageId::new(),
+                    original_run: RunId::new(),
+                }),
+            ),
+            (
+                "an enqueued message",
+                Box::new(RuntimeRecordV1::MessageEnqueued),
+            ),
+            (
+                "word that a hold ran out",
+                Box::new(|told| RuntimeRecordV1::HoldExpired {
+                    message_id: MessageId::new(),
+                    run_id: RunId::new(),
+                    node_id: "worker".into(),
+                    held_ms: 1,
+                    told,
+                    expired_at_ms: 6,
+                }),
+            ),
+            (
+                "a send, second of two",
+                Box::new({
+                    let other = other.clone();
+                    move |sent| commit(vec![other.clone(), sent], ActivationFlow::default())
+                }),
+            ),
+            (
+                "a send refused at once",
+                Box::new({
+                    let other = other.clone();
+                    move |refused| {
+                        let flow = ActivationFlow {
+                            undelivered: vec![UndeliveredSend {
+                                message: refused,
+                                told: Some(other.clone()),
+                            }],
+                            ..ActivationFlow::default()
+                        };
+                        commit(Vec::new(), flow)
+                    }
+                }),
+            ),
+            (
+                "word that a send was refused",
+                Box::new({
+                    let other = other.clone();
+                    move |told| {
+                        let flow = ActivationFlow {
+                            undelivered: vec![UndeliveredSend {
+                                message: other.clone(),
+                                told: Some(told),
+                            }],
+                            ..ActivationFlow::default()
+                        };
+                        commit(Vec::new(), flow)
+                    }
+                }),
+            ),
+            (
+                "the result of an effect",
+                Box::new(|result| RuntimeRecordV1::EffectCompleted {
+                    effect_id: EffectId::new(),
+                    outcome: EffectOutcome::Succeeded(serde_json::Value::Null),
+                    result_message: Some(result),
+                    completed_at_ms: 6,
+                    counters: BTreeMap::new(),
+                    source: EffectSource::Called,
+                }),
+            ),
+            (
+                "word that a change was made",
+                Box::new(move |outcome| {
+                    RuntimeRecordV1::structure_changed(StructureChange {
+                        version: 2,
+                        digest_before: digest,
+                        digest_after: digest,
+                        changeset: serde_json::json!([]),
+                        inverse: serde_json::json!([]),
+                        author: "test".into(),
+                        reason: "test".into(),
+                        reverts: None,
+                        dead_lettered: Vec::new(),
+                        committed_at_ms: 6,
+                        requested_by: graphreact_persistence::Party::Host,
+                        cause: None,
+                        charges: Vec::new(),
+                        edge_grounds: Vec::new(),
+                        outcome_message: Some(outcome),
+                    })
+                }),
+            ),
+            (
+                "word that a change was refused",
+                Box::new(|outcome| RuntimeRecordV1::ChangeRefused {
+                    request_id: ChangeRequestId::new(),
+                    node_id: "worker".into(),
+                    run_id: RunId::new(),
+                    input_message_id: MessageId::new(),
+                    kind: RefusalKind::Invalid,
+                    detail: "no".into(),
+                    outcome_message: Some(outcome),
+                    refused_at_ms: 6,
+                }),
+            ),
+            (
+                "word that a send was given up",
+                Box::new(|told| RuntimeRecordV1::SendGivenUp {
+                    message_id: MessageId::new(),
+                    run_id: RunId::new(),
+                    from: "feeder".into(),
+                    to: "worker".into(),
+                    waited_ms: 1,
+                    told: Some(told),
+                    resulting_status: RunStatus::Running,
+                    given_up_at_ms: 6,
+                }),
+            ),
+        ];
+        assert_eq!(kinds.len(), 14);
+        for (what, make) in &kinds {
+            let wanted = message();
+            let record = make(wanted.clone());
+            assert_eq!(body_in(&record, &wanted.id), Some(&wanted), "{what}");
+            // A record that carries some other message does not hold
+            // this one.
+            assert_eq!(body_in(&record, &MessageId::new()), None, "{what}");
+        }
+        // A record that carries no message holds none.
+        let dispatched = RuntimeRecordV1::EffectDispatched {
+            effect_id: EffectId::new(),
+            dispatched_at_ms: 6,
+            source: EffectSource::Called,
+            attempt: 1,
+        };
+        assert_eq!(body_in(&dispatched, &other.id), None);
     }
 }

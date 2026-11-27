@@ -386,7 +386,7 @@ fn test_4_a_node_that_fails_three_times_is_suspended_and_its_funder_told_as_back
     // keeping its seat.
     assert!(matches!(
         kernel.send("worker", "job", json!({ "name": "d" })),
-        Err(SendError::Full(_))
+        Err(SendError::Suspended(_))
     ));
     kernel
         .send("feeder", "feed", json!({ "name": "e" }))
@@ -498,7 +498,7 @@ fn test_6_pause_resume_drain_cancel_and_re_send_behave_as_described() {
     kernel.drain_node("worker").unwrap();
     assert!(matches!(
         kernel.send("worker", "job", json!({ "name": "x" })),
-        Err(SendError::Full(_))
+        Err(SendError::Draining(_))
     ));
     let fed = kernel
         .send("feeder", "feed", json!({ "name": "f" }))
@@ -763,7 +763,7 @@ fn test_7_all_of_it_survives_a_crash() {
     // Draining still: it takes in nothing new.
     assert!(matches!(
         kernel.send("caller", "call", json!({ "name": "new" })),
-        Err(SendError::Full(_))
+        Err(SendError::Draining(_))
     ));
 
     // The call of the cancelled run was cut off by the kill. It is not
