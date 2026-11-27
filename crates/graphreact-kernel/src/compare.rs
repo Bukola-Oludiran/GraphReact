@@ -25,14 +25,15 @@
 //! give an average and a range, not a test of significance.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use graphreact_persistence::{
-    DeploymentDigest, Judge, PersistenceError, RunId, RunStatus, Score, ScoreSubject, StoreReader,
+    DeploymentDigest, Judge, PersistenceError, RunId, RunStatus, Score, ScoreSubject,
 };
 
-use crate::kernel::{read_model_from, KernelError};
+use crate::kernel::KernelError;
 use crate::model::Model;
+use crate::snapshot::StorePlace;
 
 /// What a group of runs was a test of.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -467,20 +468,19 @@ fn judge_spread(model: &Model, runs: &HashSet<RunId>) -> Vec<JudgeSpread> {
 /// branches chose from it, so that like is compared with like, or every
 /// run it holds if none of the given branches was taken from it.
 ///
-/// Every store is read through a reader that changes nothing.
-pub fn compare<P: AsRef<Path>>(
+/// Every store is read through a reader that changes nothing, as a
+/// kernel reads one on starting: from its newest snapshot that can be
+/// used and the records after it. So a store whose old segments are
+/// archived, and even gone, can still be compared.
+pub fn compare<P: Into<StorePlace>>(
     stores: impl IntoIterator<Item = P>,
 ) -> Result<Comparison, CompareError> {
     let mut read = Vec::new();
-    for root in stores {
-        let reader = StoreReader::open(root.as_ref())?;
-        let log = reader.read_log()?;
-        let model = read_model_from(&reader, &log.records)?;
-        read.push((
-            root.as_ref().to_owned(),
-            reader.deployment_id().clone(),
-            model,
-        ));
+    for store in stores {
+        let place: StorePlace = store.into();
+        let reader = place.reader()?;
+        let model = crate::snapshot::load(&reader)?.model;
+        read.push((place.root.clone(), reader.deployment_id().clone(), model));
     }
 
     let mut order: Vec<Tested> = Vec::new();

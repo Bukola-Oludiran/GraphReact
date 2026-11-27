@@ -71,4 +71,7 @@ pub use structure::{
     StructureError, ValidationError, ValidationWarning, DEFAULT_CAPACITY,
     DEFAULT_COMPONENT_VERSION, DEFAULT_QUEUE_LIMIT, MIN_SCHEDULE_INTERVAL_MS,
 };
-pub use views::{flow_view, FlowView, MessageStanding, NodeFlow, Standing, Suspended};
+pub use views::{
+    flow_view, run_participants, FlowView, MessageStanding, NodeFlow, Participant, Standing,
+    Suspended,
+};

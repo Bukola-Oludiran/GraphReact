@@ -3584,8 +3584,13 @@ impl Kernel {
     /// in it has been read back and checked: the file is whole by its
     /// checksum, the model in it reads, and the log still holds the
     /// record it was taken after. The newest snapshot that passes is
-    /// used, and the report says which. The last segment, which is being
-    /// written to, is never moved.
+    /// used, and the report says which.
+    ///
+    /// Two segments stay whatever the snapshot stands in for. The last,
+    /// which is being written to. And the one that holds the record the
+    /// snapshot was taken after: a snapshot is checked against that
+    /// record every time it is used, so the store cannot start from the
+    /// snapshot without it.
     ///
     /// The host may afterwards move the archive directory away. A kernel
     /// started on the store then has to be told where it went to read
@@ -3597,7 +3602,11 @@ impl Kernel {
         let Some(snapshot_position) = position else {
             return Err(KernelError::NoSnapshot(passed_over));
         };
-        let moved = self.shared.engine.archive_segments(snapshot_position)?;
+        // Everything before the record the snapshot was taken after.
+        let moved = self
+            .shared
+            .engine
+            .archive_segments(snapshot_position.saturating_sub(1))?;
         Ok(ArchiveReport {
             snapshot_position,
             moved,
@@ -3866,31 +3875,6 @@ pub(crate) fn genesis_of(reader: &StoreReader) -> Result<Structure, KernelError>
         .read_bundle(reader.deployment_digest())?
         .ok_or(KernelError::MissingGenesis)?;
     Ok(Structure::from_bundle(&genesis)?)
-}
-
-/// Fold records already read from a store into a model, and check that
-/// the store holds the structure they arrive at.
-pub(crate) fn read_model_from(
-    reader: &StoreReader,
-    records: &[RuntimeRecordV1],
-) -> Result<Model, KernelError> {
-    if reader.has_snapshot()? {
-        return Err(KernelError::SnapshotUnsupported);
-    }
-    let mut model = Model::genesis(genesis_of(reader)?);
-    for record in records {
-        model.apply(record)?;
-    }
-    let stored = reader
-        .read_bundle(model.digest())?
-        .map(|bundle| Structure::from_bundle(&bundle))
-        .transpose()?;
-    if stored.as_ref() != Some(&**model.structure()) {
-        return Err(KernelError::LineageBroken {
-            version: model.version(),
-        });
-    }
-    Ok(model)
 }
 
 /// A structure can run when it is valid and every node's component is
