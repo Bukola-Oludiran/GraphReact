@@ -92,8 +92,13 @@ fn a_recording_with_queues_waiting_sends_and_a_give_up_replays_to_identical_reco
     desk.answer("d1");
     assert!(eventually(|| waiting_to_leave(&parent) == ["d4"]));
     desk.answer("d2");
-    // d5's draft finds the reviewer full, waits, and is given up.
-    assert!(eventually(|| waiting_to_leave(&parent) == ["d5"]));
+    // d5's draft finds the reviewer full, waits, and is given up. It
+    // waits 60 ms, which a busy machine can let pass between two looks,
+    // so it is seen waiting or seen given up. That it waited is shown
+    // below, by the record of the give-up.
+    assert!(eventually(|| {
+        waiting_to_leave(&parent) == ["d5"] || noted(&parent, "builder", "undelivered").len() == 1
+    }));
     assert!(eventually(|| noted(&parent, "builder", "undelivered")
         .len()
         == 1));

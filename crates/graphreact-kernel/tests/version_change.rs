@@ -337,6 +337,31 @@ fn a_change_of_version_whose_contract_breaks_an_edge_is_refused() {
     submit(kernel, together).unwrap();
     assert_eq!(kernel.structure().nodes["teller"].version, "3");
     assert!(kernel.structure().edges.is_empty());
+
+    // And the other way about. Version 3 sends no tallies, so the edge
+    // cannot be added while the teller is at it.
+    let tallies = || EdgeSpec::new("teller", "sink", "tallies").carrying(["tally"]);
+    assert!(matches!(
+        submit(kernel, Changeset::new().add_edge(tallies())),
+        Err(ChangeError::Rejected(_))
+    ));
+    // Added in the same change that moves the teller to a version that
+    // does send them, it goes through: a change is judged on the
+    // structure it comes to.
+    let back = Changeset {
+        ops: Changeset::new()
+            .add_edge(tallies())
+            .ops
+            .into_iter()
+            .chain(to_version("2").ops)
+            .collect(),
+    };
+    submit(kernel, back).unwrap();
+    assert_eq!(kernel.structure().nodes["teller"].version, "2");
+    assert_eq!(kernel.structure().edges.len(), 1);
+    let run = count(kernel, json!({ "name": "b", "tally": true }));
+    assert_eq!(ended(kernel, &run), Some(RunStatus::Succeeded));
+    assert_eq!(noted(kernel, "sink", "tallies"), [json!("a"), json!("b")]);
 }
 
 #[test]
