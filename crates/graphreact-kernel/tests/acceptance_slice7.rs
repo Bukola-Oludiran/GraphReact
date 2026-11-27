@@ -4,6 +4,11 @@
 //! Tests 1, 3 and 8 kill a real process. The test binary runs itself
 //! again as a child, the child works until it says it is ready or until
 //! the test chooses, and the test kills it outright.
+//!
+//! Test 5, and the end of test 8, set the clock every kernel in the
+//! process reads to the stored sample's own time. The others run
+//! kernels by the true time, and keep the clock true while they do: see
+//! `support::sample::by_the_true_time`.
 
 mod support;
 
@@ -303,7 +308,8 @@ fn migrate_worker(root: &Path) {
         if target.exists() {
             continue;
         }
-        std::fs::write(root.join("migrating"), round.to_string()).unwrap();
+        // Written whole: the test reads it after the kill.
+        put(&root.join("migrating"), round.to_string().as_bytes());
         migrate_store(&sample_dir().join("parent"), &target).unwrap();
     }
 }
@@ -362,6 +368,7 @@ fn run_and_kill(mode: &str, root: &Path) -> Value {
 
 #[test]
 fn test_1_start_up_from_a_snapshot_and_what_follows_equals_replaying_the_whole_log() {
+    let _true_time = sample::by_the_true_time();
     let dir = tempfile::tempdir().unwrap();
     // A process fills a store, takes a snapshot, does more, and is
     // killed.
@@ -407,6 +414,7 @@ fn test_1_start_up_from_a_snapshot_and_what_follows_equals_replaying_the_whole_l
 
 #[test]
 fn test_2_a_snapshot_written_while_the_kernel_runs_does_not_hold_it_up() {
+    let _true_time = sample::by_the_true_time();
     let dir = tempfile::tempdir().unwrap();
     let kernel = Kernel::create(
         &KernelConfig::new(dir.path()),
@@ -482,6 +490,7 @@ fn test_2_a_snapshot_written_while_the_kernel_runs_does_not_hold_it_up() {
 
 #[test]
 fn test_3_the_kernel_starts_with_old_segments_archived() {
+    let _true_time = sample::by_the_true_time();
     let dir = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     // A process fills a store, takes a snapshot, does more, archives
@@ -541,6 +550,7 @@ fn place_log(place: &StorePlace) -> graphreact_persistence::ReadLog {
 #[test]
 fn test_4_a_branch_is_made_and_replayed_from_an_archived_point_and_a_judged_runs_participants_worked_out(
 ) {
+    let _true_time = sample::by_the_true_time();
     let dir = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
     let parent_root = dir.path().join("parent");
@@ -732,6 +742,7 @@ fn test_5_a_stored_sample_of_the_previous_format_is_migrated_by_copy_and_starts_
 
 #[test]
 fn test_6_a_version_change_keeps_state_mail_and_seats_and_the_new_version_takes_over() {
+    let _true_time = sample::by_the_true_time();
     let dir = tempfile::tempdir().unwrap();
     let desk = Desk::default();
     let _answer = AnswerOnDrop(desk.clone());
@@ -806,6 +817,7 @@ fn test_6_a_version_change_keeps_state_mail_and_seats_and_the_new_version_takes_
 
 #[test]
 fn test_7_a_version_change_whose_contract_breaks_an_existing_edge_is_refused() {
+    let _true_time = sample::by_the_true_time();
     let dir = tempfile::tempdir().unwrap();
     let desk = Desk::default();
     let kernel = Kernel::create(
@@ -882,6 +894,7 @@ fn next(seed: &mut u64) -> u64 {
 fn test_8_a_kill_during_a_snapshot_write_or_a_migration_leaves_a_usable_store() {
     const KILLS: u64 = 20;
     let mut seed = 7_u64;
+    let true_time = sample::by_the_true_time();
 
     // Twenty times: a child works and takes snapshots in a loop, and
     // is killed at a moment of the test's choosing. A quarter of the
@@ -1011,6 +1024,7 @@ fn test_8_a_kill_during_a_snapshot_write_or_a_migration_leaves_a_usable_store() 
                 .is_some_and(|name| name.to_string_lossy().starts_with("out-"))
         })
         .unwrap();
+    drop(true_time);
     let _clock = at_the_samples_own_time();
     let kernel = Kernel::recover(
         &KernelConfig::new(&last),

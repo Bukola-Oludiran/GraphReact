@@ -462,13 +462,32 @@ pub fn copy_of_the_sample() -> tempfile::TempDir {
 }
 
 /// Puts the clock right again, whatever becomes of the test. The clock
-/// is one for the whole process, so tests that set it take turns: this
-/// holds the turn.
+/// a kernel reads is one for the whole process, so a test that sets it
+/// has it to itself: this holds it.
 pub struct ClockPutRight {
-    _turn: std::sync::MutexGuard<'static, ()>,
+    _alone: std::sync::RwLockWriteGuard<'static, ()>,
 }
 
-static CLOCK_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// Who may read the clock as what. A test that sets the clock holds
+/// this alone. A test that runs a kernel by the true time, in a test
+/// binary where another test sets the clock, holds it with the others
+/// like it: see [`by_the_true_time`].
+static CLOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Keep the clock true for as long as this is held.
+///
+/// A test of a sample sets the clock back to the sample's own time, for
+/// every kernel in the process, and puts it right when it ends. A
+/// kernel of another test that has a call out at either moment sees the
+/// call's deadline pass by hours in an instant, and the call time out.
+/// So every test that runs a kernel in the same binary as such a test
+/// holds this while it does, and the test that sets the clock waits for
+/// them. Tests that hold this run alongside each other as before.
+pub fn by_the_true_time() -> std::sync::RwLockReadGuard<'static, ()> {
+    CLOCK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 impl Drop for ClockPutRight {
     fn drop(&mut self) {
@@ -488,8 +507,8 @@ pub fn at_the_samples_own_time() -> ClockPutRight {
 
 /// The same, for any sample, by what was written beside it.
 pub fn at_the_time_of(expected: &Value) -> ClockPutRight {
-    let turn = CLOCK_TURN
-        .lock()
+    let alone = CLOCK
+        .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let last = ["parent", "branch"]
         .iter()
@@ -502,5 +521,5 @@ pub fn at_the_time_of(expected: &Value) -> ClockPutRight {
         .as_millis();
     let back = i64::try_from(now).unwrap() - i64::try_from(last + 1_000).unwrap();
     skew_clock_for_tests(-back);
-    ClockPutRight { _turn: turn }
+    ClockPutRight { _alone: alone }
 }
