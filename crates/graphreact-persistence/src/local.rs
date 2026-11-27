@@ -204,7 +204,9 @@ impl LocalConfig {
         self
     }
 
-    /// Say where this store's archived segments are.
+    /// Say where archived segments of this store were taken to, if they
+    /// are not all in the store's own archive directory. Both places are
+    /// then read.
     #[must_use]
     pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
         self.archive = Some(dir.into());
@@ -213,12 +215,6 @@ impl LocalConfig {
 
     fn segments_dir(&self) -> PathBuf {
         self.root.join(SEGMENTS_DIR)
-    }
-
-    fn archive_dir(&self) -> PathBuf {
-        self.archive
-            .clone()
-            .unwrap_or_else(|| self.root.join(ARCHIVE_DIR))
     }
 
     /// Discover deployment identity from the immutable bundle in an existing
@@ -367,7 +363,8 @@ impl LocalPersistence {
             None => {
                 // A new store. One whose live segments are all gone while
                 // its archive is not cannot say where its log had got to.
-                if !list_dir_segments(&cfg.archive_dir(), true)?.is_empty() {
+                // With no live segment, whatever is listed is archived.
+                if !list_segments(&cfg)?.is_empty() {
                     return Err(PersistenceError::Configuration(format!(
                         "{} has archived segments and no live one; the last segment of a log is never archived",
                         cfg.root.display()
@@ -877,8 +874,9 @@ impl StoreReader {
         })
     }
 
-    /// Say where this store's archived segments are, if they are not in
-    /// the store's own `archive` directory.
+    /// Say where archived segments of this store were taken to, if they
+    /// are not all in the store's own `archive` directory. Both places
+    /// are then read.
     #[must_use]
     pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
         self.cfg.archive = Some(dir.into());
@@ -1062,19 +1060,30 @@ fn list_dir_segments(dir: &Path, archived: bool) -> crate::Result<Vec<SegmentFil
 }
 
 /// Every segment of a store's log that can be found, oldest first: the
-/// archived ones and the live ones. A segment that is in both places is
-/// taken from among the live ones.
+/// archived ones and the live ones.
+///
+/// Archived segments are looked for in the store's own archive
+/// directory, which is where archiving puts them, and in the place the
+/// store was told of, if it was told of one. A store whose host took its
+/// archive away goes on archiving into its own directory, so it can
+/// have segments in both. A segment found in more than one place is
+/// taken once: from among the live ones first, and then from the
+/// store's own archive.
 fn list_segments(cfg: &LocalConfig) -> crate::Result<Vec<SegmentFile>> {
-    let live = list_dir_segments(&cfg.segments_dir(), false)?;
-    let mut segments: Vec<SegmentFile> = list_dir_segments(&cfg.archive_dir(), true)?
-        .into_iter()
-        .filter(|archived| {
-            !live
+    let mut segments = list_dir_segments(&cfg.segments_dir(), false)?;
+    let own = cfg.root.join(ARCHIVE_DIR);
+    let mut places = vec![own.clone()];
+    places.extend(cfg.archive.iter().filter(|told| **told != own).cloned());
+    for place in places {
+        for archived in list_dir_segments(&place, true)? {
+            if !segments
                 .iter()
                 .any(|segment| segment.first_sequence == archived.first_sequence)
-        })
-        .collect();
-    segments.extend(live);
+            {
+                segments.push(archived);
+            }
+        }
+    }
     segments.sort_by_key(|segment| segment.first_sequence);
     Ok(segments)
 }
@@ -1991,9 +2000,60 @@ mod tests {
 
         // Told where the archive went, a writer and a reader both read
         // the whole log again.
-        let store = LocalPersistence::open(cfg.with_archive(&away)).unwrap();
+        let told = cfg.with_archive(&away);
+        let store = LocalPersistence::open(told.clone()).unwrap();
         assert_eq!(store.replay(0).await.unwrap(), records);
         store.verify().await.unwrap();
+
+        // Archiving again puts segments in the store's own archive, not
+        // in the place it was told of. The log is then in three places,
+        // and all of it is found, each segment once.
+        for _ in 0..4 {
+            let more = record();
+            store.commit(1, std::slice::from_ref(&more)).await.unwrap();
+            records.push(more);
+        }
+        let moved = store.archive_segments(10).unwrap();
+        assert_eq!(firsts(&moved), [(6, true), (8, true)]);
+        assert!(moved
+            .iter()
+            .all(|segment| segment.path.starts_with(dir.path().join("archive"))));
+        assert_eq!(
+            firsts(&store.segments().unwrap()),
+            [
+                (0, true),
+                (2, true),
+                (4, true),
+                (6, true),
+                (8, true),
+                (10, false),
+                (12, false)
+            ]
+        );
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        // A segment the host copied to the other place and has not yet
+        // taken out of the store is in both, and is read once.
+        std::fs::copy(&moved[0].path, away.join(segment_file_name(6))).unwrap();
+        assert_eq!(store.segments().unwrap().len(), 7);
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        // A writer not told finds what the store itself holds.
+        let untold = LocalConfig {
+            archive: None,
+            ..told.clone()
+        };
+        assert_eq!(
+            firsts(&list_segments(&untold).unwrap()),
+            [(6, true), (8, true), (10, false), (12, false)]
+        );
+        drop(store);
+        // A writer cannot open a store that has archived segments, in
+        // either place, and no live one.
+        std::fs::remove_dir_all(dir.path().join(SEGMENTS_DIR)).unwrap();
+        std::fs::remove_dir_all(dir.path().join(ARCHIVE_DIR)).unwrap();
+        assert!(matches!(
+            LocalPersistence::open(told),
+            Err(PersistenceError::Configuration(detail)) if detail.contains("no live one")
+        ));
     }
 
     #[tokio::test]

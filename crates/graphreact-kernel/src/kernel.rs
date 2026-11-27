@@ -452,8 +452,10 @@ impl KernelConfig {
         }
     }
 
-    /// Say where the store's archived segments are, if the directory was
-    /// moved away from the store.
+    /// Say where archived segments of the store were taken to, if the
+    /// host moved them away from the store. That place is read as well
+    /// as the store's own archive directory, which is where archiving
+    /// goes on putting them.
     #[must_use]
     pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
         self.archive = Some(dir.into());
@@ -3663,7 +3665,8 @@ impl Kernel {
     /// The host may afterwards move the archive directory away. A kernel
     /// started on the store then has to be told where it went to read
     /// what is in it: to send again a message whose body is there, or to
-    /// read the whole log.
+    /// read the whole log. Such a kernel still archives into the store's
+    /// own directory, and reads both places.
     pub fn archive(&self) -> Result<ArchiveReport, KernelError> {
         let reader = self.shared.place.reader()?;
         let (position, passed_over) = snapshot::newest_that_reads_back(&reader)?;

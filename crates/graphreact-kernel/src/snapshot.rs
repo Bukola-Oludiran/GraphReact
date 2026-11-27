@@ -57,8 +57,10 @@ fn checksum_of(header: &[u8], payload: &[u8]) -> [u8; 32] {
 const SNAPSHOT_DIR: &str = "snapshots";
 const EXTENSION: &str = "grxksnap";
 
-/// Where a store is, and where its archived segments are if they are not
-/// in the store's own `archive` directory.
+/// Where a store is, and where archived segments of it were taken to if
+/// they are not all in the store's own `archive` directory. Both places
+/// are read: a store whose host took its archive away goes on archiving
+/// into its own directory.
 ///
 /// Anything that names a path names a store whose archive is where
 /// archiving put it.
@@ -76,8 +78,8 @@ impl StorePlace {
         }
     }
 
-    /// Say where the store's archived segments are, if the directory was
-    /// moved away from the store.
+    /// Say where archived segments of the store were taken to, if the
+    /// host moved them away from the store.
     #[must_use]
     pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
         self.archive = Some(dir.into());

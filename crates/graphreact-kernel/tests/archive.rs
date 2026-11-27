@@ -269,6 +269,82 @@ fn a_kernel_starts_with_its_old_segments_archived_and_taken_away() {
 }
 
 #[test]
+fn a_kernel_told_where_its_archive_went_archives_again_and_all_of_the_log_is_still_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let kernel = studio_kernel(dir.path());
+    let early = brief(&kernel, "a");
+    kernel.snapshot().unwrap();
+    brief(&kernel, "b");
+    assert!(!kernel.archive().unwrap().moved.is_empty());
+    kernel.shutdown();
+
+    // The host takes the archive away, and tells the kernel where.
+    let away = move_archive_away(dir.path(), elsewhere.path());
+    let taken_away = segments_in(&away);
+    let told = config(dir.path()).with_archive(&away);
+    let kernel = studio_again(&told).unwrap();
+    brief(&kernel, "c");
+    let second = kernel.snapshot().unwrap();
+    brief(&kernel, "d");
+
+    // It archives again. The segments go into the store's own archive
+    // directory, as they did before: a move within the store, so each
+    // is whole in one place or the other. The place the host took the
+    // first lot to is not written to.
+    let report = kernel.archive().unwrap();
+    assert_eq!(report.snapshot_position, second.position);
+    assert!(!report.moved.is_empty());
+    assert!(report
+        .moved
+        .iter()
+        .all(|segment| segment.path.starts_with(dir.path().join("archive"))));
+    assert_eq!(archived(dir.path()).len(), report.moved.len());
+    assert_eq!(segments_in(&away), taken_away);
+
+    // The log is in three places now: where the host took the first
+    // lot, the store's own archive, and its live segments. A kernel
+    // told of the first reads all of it.
+    let records = kernel.log().unwrap().len() as u64;
+    kernel.shutdown();
+    // So does a reader told the same, and nothing is read twice.
+    let reader = StoreReader::open(dir.path()).unwrap().with_archive(&away);
+    let read = reader.read_log().unwrap();
+    assert_eq!((read.first_sequence, read.next_sequence()), (0, records));
+    let found = reader.segments().unwrap();
+    assert_eq!(
+        found.len(),
+        taken_away.len() + archived(dir.path()).len() + live(dir.path()).len()
+    );
+    assert_eq!(found.len() as u64, records);
+    // And what needs the whole log has it: a run from before the first
+    // archiving has its participants worked out.
+    let place = StorePlace::new(dir.path()).with_archive(&away);
+    assert!(run_participants(place.clone(), &early).unwrap().is_some());
+
+    // One not told finds what is in the store, and says where that
+    // begins.
+    let untold = StoreReader::open(dir.path()).unwrap().read_log().unwrap();
+    assert_eq!(
+        untold.first_sequence,
+        first_of(archived(dir.path()).keys().next().unwrap())
+    );
+    assert!(matches!(
+        run_participants(dir.path(), &early),
+        Err(KernelError::LogIncomplete { .. })
+    ));
+
+    // The kernel starts again, from the second snapshot.
+    let kernel = studio_again(&told).unwrap();
+    assert_eq!(
+        kernel.started().unwrap().from_snapshot,
+        Some(second.position)
+    );
+    assert_eq!(kernel.fault(), None);
+    kernel.shutdown();
+}
+
+#[test]
 fn a_set_aside_messages_body_is_read_from_the_archive_and_cannot_be_sent_again_without_it() {
     let dir = tempfile::tempdir().unwrap();
     let elsewhere = tempfile::tempdir().unwrap();
