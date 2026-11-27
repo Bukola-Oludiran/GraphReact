@@ -20,7 +20,14 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[features]
+# Adds a hidden call that shifts the kernel's reading of the machine's
+# clock, for tests of what a clock set forward or back does. Off unless
+# asked for. The kernel's own tests ask for it below.
+test-clock = []
+
 [dev-dependencies]
+graphreact-kernel = { path = ".", features = ["test-clock"] }
 tempfile = "3"
 
 [lints]

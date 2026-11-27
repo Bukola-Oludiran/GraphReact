@@ -41,6 +41,7 @@ pub use compare::{
 };
 pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 #[doc(hidden)]
+#[cfg(feature = "test-clock")]
 pub use kernel::skew_clock_for_tests;
 pub use kernel::{
     read_model, ClockAtOnce, Component, Components, ControlError, Kernel, KernelConfig,

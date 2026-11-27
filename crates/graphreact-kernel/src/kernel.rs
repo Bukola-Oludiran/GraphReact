@@ -139,6 +139,7 @@ pub(crate) fn in_handler() -> bool {
 
 /// How far the kernel's reading of the machine's clock is shifted, in
 /// milliseconds. Nought, except in a test that shifts it.
+#[cfg(feature = "test-clock")]
 static CLOCK_SKEW_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 
 /// Shift every kernel's reading of the machine's clock in this process,
@@ -146,18 +147,22 @@ static CLOCK_SKEW_MS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI6
 ///
 /// This is for tests of what a kernel does when the machine's clock is
 /// set forward or back, which a test cannot do to the machine. Nothing
-/// else should call it.
+/// else should call it. It exists only with the `test-clock` feature,
+/// which is off unless asked for: the kernel's own tests ask for it.
+#[cfg(feature = "test-clock")]
 #[doc(hidden)]
 pub fn skew_clock_for_tests(by_ms: i64) {
     CLOCK_SKEW_MS.store(by_ms, std::sync::atomic::Ordering::SeqCst);
 }
 
 pub(crate) fn unix_time_ms() -> u64 {
-    std::time::SystemTime::now()
+    let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or_default()
-        .saturating_add_signed(CLOCK_SKEW_MS.load(std::sync::atomic::Ordering::Relaxed))
+        .unwrap_or_default();
+    #[cfg(feature = "test-clock")]
+    let now = now.saturating_add_signed(CLOCK_SKEW_MS.load(std::sync::atomic::Ordering::Relaxed));
+    now
 }
 
 /// A registered component: the contract its nodes have, the code they
