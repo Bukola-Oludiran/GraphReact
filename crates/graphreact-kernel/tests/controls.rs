@@ -26,14 +26,19 @@ use support::{
 /// A kernel on the crew's floor with a caller beside it, and handles on
 /// what its nodes wait at.
 struct Rig {
-    dir: tempfile::TempDir,
+    // The two guards come first. A struct's fields are dropped in the
+    // order they are written, and the kernel cannot stop while one of
+    // its handlers waits at a gate or one of its calls at the desk. If a
+    // test fails part-way, the guards let those go before the kernel is
+    // dropped, so the test fails instead of hanging.
+    _answer: AnswerOnDrop,
+    _open: OpenOnDrop,
     kernel: Kernel,
+    dir: tempfile::TempDir,
     desk: Desk,
     flaky: Arc<Flaky>,
     /// Where a job that says to wait is held.
     gate: Gate,
-    _answer: AnswerOnDrop,
-    _open: OpenOnDrop,
 }
 
 fn components(gate: &Gate) -> Components {
@@ -885,6 +890,8 @@ fn a_replay_that_is_following_does_what_the_host_did_where_the_recording_has_it(
     );
     replayed.unwrap();
     assert_eq!(branch.run_status(&third), Some(RunStatus::Cancelled));
+    // A cancelled run has ended though its call is still to come back.
+    assert!(eventually(|| branch.dead_letters().len() == 1));
     assert_eq!(noted(&branch, "worker", "answered"), Vec::<Value>::new());
     assert_eq!(
         cancelled(&branch.log().unwrap(), &third).map(|set_aside| set_aside.len()),
@@ -1175,7 +1182,6 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
     )
     .unwrap();
     let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
-    let _open = OpenOnDrop(vec![gate.clone()]);
     let branch = Branch::open(
         &KernelConfig::new(&branch_root),
         &parent_root,
@@ -1184,6 +1190,8 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
         EffectAdapterRegistry::default(),
     )
     .unwrap();
+    // Declared after the branch, so that it is dropped before it.
+    let _open = OpenOnDrop(vec![gate.clone()]);
     std::thread::scope(|scope| {
         let replaying = scope.spawn(|| branch.replay());
         assert!(gate.wait_entered(1));
@@ -1222,6 +1230,98 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
     });
     assert_eq!(branch.run_status(&slow), Some(RunStatus::Succeeded));
     assert_eq!(branch.run_status(&good), Some(RunStatus::Running));
+}
+
+#[test]
+fn a_recorded_resume_of_a_node_that_was_paused_before_the_branch_point_cannot_be_applied() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    // The stranger is paused before the runs to be replayed begin, and
+    // resumed while they are going.
+    parent.pause_node("stranger").unwrap();
+    let first = job(&parent, json!({ "name": "a" }));
+    assert_eq!(ended(&parent, &first), Some(RunStatus::Succeeded));
+    parent.resume_node("stranger").unwrap();
+    let second = job(&parent, json!({ "name": "b" }));
+    assert_eq!(ended(&parent, &second), Some(RunStatus::Succeeded));
+    parent.shutdown();
+
+    // A branch drops the host's pauses, so the stranger is not paused
+    // there. The recording resumes it, and here there is nothing to
+    // resume: following ends at that step.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("branch"),
+        &BranchPlan::new("no change", [first, second.clone()]),
+    );
+    replayed.unwrap();
+    assert_eq!(hold_of(&branch, "stranger"), HostHold::Open);
+    let followed = branch.followed().unwrap();
+    assert_eq!(followed.followed, 2);
+    assert!(matches!(
+        followed
+            .difference
+            .as_ref()
+            .and_then(|difference| difference.expected.as_ref()),
+        Some(RuntimeRecordV1::NodeControlled {
+            control: NodeControl::Resume,
+            ..
+        })
+    ));
+    assert_eq!(followed.host_controls, 1);
+    // The pause is among the records the branch copied, and the origin
+    // record that follows it drops it. No resume was written.
+    assert_eq!(
+        controls(&branch.log().unwrap()),
+        [("stranger".to_owned(), NodeControl::Pause)]
+    );
+    assert_eq!(branch.run_status(&second), Some(RunStatus::Succeeded));
+}
+
+#[test]
+fn a_replay_into_a_new_store_does_what_the_host_did_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first_store, desk, _flaky, _gate) = rig_at(&dir.path().join("first"), 2, None);
+    let _answer = AnswerOnDrop(desk.clone());
+    let [first, second, third] = parent_with_controls(&first_store, &desk);
+    let recording = first_store
+        .recording(&[first, second, third.clone()])
+        .unwrap();
+    assert_eq!(recording.host_controls(), 3);
+    first_store.shutdown();
+
+    // The same structure, a store with nothing in it, and the same
+    // recording: not a branch. The call is made afresh here, and the
+    // desk answers at once. The worker is paused and resumed, and the
+    // third run cancelled, where the recording has them.
+    let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
+    gate.open();
+    desk.answer_everyone();
+    let again = Kernel::create_replaying(
+        &KernelConfig::new(dir.path().join("again")),
+        components(&gate),
+        registry(&desk, &flaky),
+        floor(2, None),
+        recording,
+        &graphreact_kernel::ReplayOptions::default(),
+    )
+    .unwrap();
+    again.replay().unwrap();
+    // The replay is over when its runs have ended, and a cancelled run
+    // has ended though its call is still to come back. The recording
+    // has that too, so the replay has reproduced it only once it has.
+    assert!(eventually(|| again.followed().unwrap().reproduced()));
+    let followed = again.followed().unwrap();
+    assert_eq!(followed.host_controls, 0);
+    assert_eq!(
+        controls(&again.log().unwrap()),
+        [
+            ("worker".to_owned(), NodeControl::Pause),
+            ("worker".to_owned(), NodeControl::Resume)
+        ]
+    );
+    assert_eq!(again.run_status(&third), Some(RunStatus::Cancelled));
 }
 
 type Leaked = Arc<Mutex<Option<Arc<Kernel>>>>;

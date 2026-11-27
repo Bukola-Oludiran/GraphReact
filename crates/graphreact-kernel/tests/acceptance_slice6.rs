@@ -118,11 +118,16 @@ fn floor() -> Structure {
 
 /// A kernel on a new store under `root`, and what its nodes wait at.
 struct Rig {
+    // The two guards come first. A struct's fields are dropped in the
+    // order they are written, and the kernel cannot stop while one of
+    // its handlers waits at a gate or one of its calls at the desk. If a
+    // test fails part-way, the guards let those go before the kernel is
+    // dropped, so the test fails instead of hanging.
+    _answer: AnswerOnDrop,
+    _open: OpenOnDrop,
     kernel: Kernel,
     adapters: Adapters,
     gate: Gate,
-    _answer: AnswerOnDrop,
-    _open: OpenOnDrop,
 }
 
 fn start(root: &Path) -> Rig {

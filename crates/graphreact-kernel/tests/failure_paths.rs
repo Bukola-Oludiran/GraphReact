@@ -34,14 +34,19 @@ use support::{
 /// A kernel on the crew's floor with a caller beside it, and handles on
 /// what its nodes wait at.
 struct Rig {
-    dir: tempfile::TempDir,
+    // The two guards come first. A struct's fields are dropped in the
+    // order they are written, and the kernel cannot stop while one of
+    // its handlers waits at a gate or one of its calls at the desk. If a
+    // test fails part-way, the guards let those go before the kernel is
+    // dropped, so the test fails instead of hanging.
+    _answer: (AnswerOnDrop, AnswerOnDrop),
+    _open: OpenOnDrop,
     kernel: Kernel,
+    dir: tempfile::TempDir,
     desk: Desk,
     flaky: Arc<Flaky>,
     /// Where a job that says to wait is held.
     gate: Gate,
-    _answer: (AnswerOnDrop, AnswerOnDrop),
-    _open: OpenOnDrop,
 }
 
 /// The adapters a node may name, and handles on them.
