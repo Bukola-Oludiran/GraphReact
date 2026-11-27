@@ -35,13 +35,14 @@ use sha2::{Digest, Sha256};
 use crate::changeset::{plan, Changeset, Op, PlanError};
 use crate::door::{ChangeError, Submission};
 use crate::kernel::{
-    check_runnable, fold, genesis_of, note_a_replay_found_part_way, unix_time_ms, Components,
-    Kernel, KernelConfig, KernelError,
+    check_runnable, genesis_of, note_a_replay_found_part_way, unix_time_ms, Components, Kernel,
+    KernelConfig, KernelError,
 };
 use crate::model::{Model, ModelError};
 use crate::replay::{
     FollowReport, Recording, RecordingError, ReplayOptions, ReplayState, DEFAULT_REPLAY_WAIT,
 };
+use crate::snapshot::StorePlace;
 
 /// What to branch for: which runs to replay, under what change, and how.
 #[derive(Debug, Clone)]
@@ -117,6 +118,10 @@ pub enum BranchError {
     NotABranch(PathBuf),
     #[error("the store given as the parent is not the one this branch was taken from: {0}")]
     ParentMismatch(String),
+    #[error(
+        "the parent is in log format {parent} and this code, and any branch it reads, is in format {branch}: a branch and its parent must be in one format to be replayed; migrate the parent by copy"
+    )]
+    ParentInAnotherFormat { parent: u16, branch: u16 },
     #[error("the changeset does not fit the structure at the branch point: {}", .0.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))]
     Rejected(Vec<PlanError>),
     #[error("the branch's changeset was refused by the change door: {0}")]
@@ -134,6 +139,34 @@ pub enum BranchError {
         path: PathBuf,
         source: std::io::Error,
     },
+}
+
+/// A reader on a branch's parent. A parent that is in the log format
+/// before this one cannot be replayed from, and the error says so.
+fn parent_reader(parent: &StorePlace) -> Result<StoreReader, BranchError> {
+    match parent.reader() {
+        Err(PersistenceError::NeedsMigration {
+            found, supported, ..
+        }) => Err(BranchError::ParentInAnotherFormat {
+            parent: found,
+            branch: supported,
+        }),
+        other => Ok(other?),
+    }
+}
+
+/// A store's log from its first record, or an error that says which
+/// records could not be found.
+fn whole_log(reader: &StoreReader) -> Result<graphreact_persistence::ReadLog, BranchError> {
+    let log = reader.read_log()?;
+    if log.first_sequence != 0 {
+        return Err(KernelError::LogIncomplete {
+            first_available: log.first_sequence,
+            passed_over: Vec::new(),
+        }
+        .into());
+    }
+    Ok(log)
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> BranchError + '_ {
@@ -165,7 +198,7 @@ impl Branch {
     /// under another name and moved into place once its origin record is
     /// on disk, so `root` never holds a half-made branch.
     pub fn create(
-        parent: impl AsRef<Path>,
+        parent: impl Into<StorePlace>,
         root: impl AsRef<Path>,
         plan_for: &BranchPlan,
     ) -> Result<BranchOrigin, BranchError> {
@@ -173,11 +206,15 @@ impl Branch {
         if root.exists() && root.read_dir().map_err(io(root))?.next().is_some() {
             return Err(BranchError::AlreadyExists(root.to_owned()));
         }
-        let reader = StoreReader::open(parent.as_ref())?;
+        let parent: StorePlace = parent.into();
+        let reader = parent_reader(&parent)?;
         if reader.has_snapshot()? {
             return Err(KernelError::SnapshotUnsupported.into());
         }
-        let log = reader.read_log()?;
+        // A branch copies the parent's records from the first, so the
+        // parent's whole log is read: its archived segments too, where
+        // the archive is.
+        let log = whole_log(&reader)?;
         let genesis = genesis_of(&reader)?;
         let recording = Recording::of(&genesis, &log.records, &plan_for.runs)?;
         let position = usize::try_from(recording.position()).unwrap_or(usize::MAX);
@@ -316,19 +353,22 @@ impl Branch {
     /// available here.
     pub fn open(
         config: &KernelConfig,
-        parent: impl AsRef<Path>,
+        parent: impl Into<StorePlace>,
         components: Components,
         adapters: EffectAdapterRegistry,
         stand_ins: EffectAdapterRegistry,
     ) -> Result<Kernel, BranchError> {
-        let store = LocalConfig::discover(&config.root)?;
+        let parent: StorePlace = parent.into();
+        let store = config.store(LocalConfig::discover(&config.root)?);
         let fencing = store.fencing_token;
         let engine = LocalPersistence::open(store)?;
-        let mut model = fold(&engine)?;
+        let loaded = crate::snapshot::load(&config.place().reader()?)?;
+        let started = crate::kernel::Started::of(&loaded);
+        let mut model = loaded.model;
         let Some(origin) = model.origin().cloned() else {
             return Err(BranchError::NotABranch(config.root.clone()));
         };
-        let recording = Self::recording_for(&origin, parent.as_ref())?;
+        let recording = Self::recording_for(&origin, &parent)?;
         check_runnable(model.structure(), &components)?;
 
         // Following starts from the beginning of the recording. If some
@@ -359,6 +399,7 @@ impl Branch {
             model,
             Some(replay),
         )?;
+        kernel.note_started(started);
         if apply_changeset {
             let ops: Vec<Op> = serde_json::from_value(origin.changeset.clone())
                 .map_err(|error| ChangeError::Unreadable(error.to_string()))?;
@@ -373,8 +414,8 @@ impl Branch {
 
     /// Read from the parent the recording a branch is to replay, having
     /// checked that it is the store the branch was taken from.
-    fn recording_for(origin: &BranchOrigin, parent: &Path) -> Result<Recording, BranchError> {
-        let reader = StoreReader::open(parent)?;
+    fn recording_for(origin: &BranchOrigin, parent: &StorePlace) -> Result<Recording, BranchError> {
+        let reader = parent_reader(parent)?;
         if *reader.deployment_id() != origin.parent {
             return Err(BranchError::ParentMismatch(format!(
                 "it is store {}, and the branch was taken from store {}",
@@ -382,7 +423,7 @@ impl Branch {
                 origin.parent
             )));
         }
-        let log = reader.read_log()?;
+        let log = whole_log(&reader)?;
         let position = usize::try_from(origin.position).unwrap_or(usize::MAX);
         let same_prefix = log
             .prefix_bytes(position)
@@ -403,11 +444,12 @@ impl Branch {
     /// parent recorded for them, by reading the two stores. Nothing runs
     /// and neither store is written to.
     pub fn check_reproduction(
-        parent: impl AsRef<Path>,
-        root: impl AsRef<Path>,
+        parent: impl Into<StorePlace>,
+        root: impl Into<StorePlace>,
     ) -> Result<FollowReport, BranchError> {
-        let root = root.as_ref();
-        let log = StoreReader::open(root)?.read_log()?;
+        let (parent, place): (StorePlace, StorePlace) = (parent.into(), root.into());
+        let root = place.root.as_path();
+        let log = whole_log(&place.reader()?)?;
         let origin = log
             .records
             .iter()
@@ -417,7 +459,7 @@ impl Branch {
                 _ => None,
             })
             .ok_or_else(|| BranchError::NotABranch(root.to_owned()))?;
-        let recording = Self::recording_for(origin, parent.as_ref())?;
+        let recording = Self::recording_for(origin, &parent)?;
         Ok(recording.compare(&log.records))
     }
 }

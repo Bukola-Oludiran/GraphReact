@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use graphreact_persistence::{
     ChangeRequestId, DurableMessage, EffectId, MessageId, NodeControl, RunId, SEND_UNDELIVERED,
 };
+use serde::{Deserialize, Serialize};
 
 use super::{Applied, Model, ModelError};
 use crate::kernel::FLOW;
 use crate::structure::Structure;
 
 /// Where an undelivered message is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Place {
     /// With its node, to be handled next or soon: a work message in hand,
     /// or the answer to something the node asked for.
@@ -29,7 +30,7 @@ pub enum Place {
 }
 
 /// One item a node has in hand.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Seat {
     /// The work message that took the seat.
     pub item: MessageId,
@@ -51,7 +52,7 @@ pub struct Seat {
 }
 
 /// Since when an item has been held, and how long the hold may last.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HoldTerms {
     pub since_ms: u64,
     pub for_ms: u64,
@@ -79,14 +80,14 @@ impl HoldTerms {
 }
 
 /// An item at a node: what a seat is kept for.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ItemRef {
     pub node: String,
     pub item: MessageId,
 }
 
 /// A message its sender has committed to and its target has no room for.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WaitingSend {
     pub message: DurableMessage,
     /// The item at the sender that keeps its seat until this goes
@@ -102,7 +103,7 @@ pub struct WaitingSend {
 
 /// When a work message arrived, got a seat and gave it up. Each time is
 /// the stamp of the record that caused it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passage {
     /// The node it was for.
     pub node: String,
@@ -121,7 +122,7 @@ pub struct Passage {
     pub freed_at_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UndeliveredWhy {
     /// The sender asked to be refused at once, and the target was full.
     RefusedFull,
@@ -175,7 +176,7 @@ pub(crate) fn told_of(message: &DurableMessage, why: UndeliveredWhy, at_ms: u64)
 }
 
 /// A send that did not reach its target and will not.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Undelivered {
     pub message: DurableMessage,
     pub why: UndeliveredWhy,
@@ -185,14 +186,14 @@ pub struct Undelivered {
 }
 
 /// A node's standing ask to be told when a queue it funds stays full.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Watch {
     pub after_ms: u64,
     pub notice_type: String,
 }
 
 /// Since when a watched queue has been full without a break.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FullSince {
     pub since_ms: u64,
     pub(super) downtime_before_ms: u64,
@@ -200,7 +201,7 @@ pub struct FullSince {
 
 /// Where a schedule stands: from when its slots are counted, and the
 /// last slot a firing has covered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScheduleState {
     /// The stamp its slots are counted from: that of the change that
     /// added the schedule or last changed it. For a schedule in the
@@ -212,7 +213,7 @@ pub struct ScheduleState {
 }
 
 /// What the host has done to a node that is not a structural change.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum HostHold {
     /// Nothing. The node takes mail and handles it.
     #[default]
@@ -244,7 +245,7 @@ pub enum NoRoom {
 
 /// A node that takes no work because its handler failed too many times
 /// in a row.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Suspension {
     /// The stamp of the failure that suspended it.
     pub since_ms: u64,
@@ -259,7 +260,7 @@ pub struct Suspension {
 
 /// An effect the kernel settled as timed out, kept so that what its call
 /// counts if it comes back late goes to the right meter.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct TimedOut {
     pub node: String,
     pub orphaned_in: Option<u64>,
@@ -281,7 +282,7 @@ pub(super) struct Sender {
     pub wait_ms: u64,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Flow {
     /// Work waiting for a seat, per node, oldest first.
     pub queues: BTreeMap<String, VecDeque<DurableMessage>>,

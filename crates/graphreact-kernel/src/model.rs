@@ -23,15 +23,66 @@ use graphreact_persistence::{
     StructureChange, WhenFull, TIMED_OUT,
 };
 
+use serde::{Deserialize, Serialize};
+
 use crate::changeset::{apply_ops, Changeset, Op, PlanError, Touched};
 use crate::kernel::CLOCK;
 use crate::replay::call_key;
 use crate::structure::Structure;
 
+/// A value carried as JSON text inside an encoding that cannot carry
+/// JSON of any shape as it is.
+mod as_json {
+    use serde::de::DeserializeOwned;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: Serialize,
+        S: Serializer,
+    {
+        let bytes = serde_json::to_vec(value).map_err(serde::ser::Error::custom)?;
+        serializer.serialize_bytes(&bytes)
+    }
+
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
+    where
+        T: DeserializeOwned,
+        D: Deserializer<'de>,
+    {
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        serde_json::from_slice(&bytes).map_err(serde::de::Error::custom)
+    }
+}
+
+/// The same, for a value that is shared.
+mod json_arc {
+    use std::sync::Arc;
+
+    use serde::de::DeserializeOwned;
+    use serde::{Deserializer, Serialize, Serializer};
+
+    pub fn serialize<T, S>(value: &Arc<T>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: Serialize,
+        S: Serializer,
+    {
+        super::as_json::serialize(&**value, serializer)
+    }
+
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<Arc<T>, D::Error>
+    where
+        T: DeserializeOwned,
+        D: Deserializer<'de>,
+    {
+        super::as_json::deserialize(deserializer).map(Arc::new)
+    }
+}
+
 /// The first structure is version 1. It has no change record.
 pub const GENESIS_VERSION: u64 = 1;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VersionEntry {
     pub version: u64,
     pub digest: DeploymentDigest,
@@ -49,7 +100,7 @@ pub struct VersionEntry {
     pub asked_in: Option<MessageId>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeadLetter {
     pub message_id: MessageId,
     pub run_id: RunId,
@@ -57,7 +108,7 @@ pub struct DeadLetter {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingEffect {
     pub intent: EffectIntent,
     /// Whether a dispatch record is in the log. If it is, the adapter may
@@ -106,7 +157,7 @@ fn timer_due_at(intent: &EffectIntent, asked_at_ms: u64) -> Option<u64> {
 }
 
 /// A score a node tried to give that was not accepted.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RefusedScoreEntry {
     /// The node that tried.
     pub node_id: String,
@@ -115,7 +166,7 @@ pub struct RefusedScoreEntry {
 
 /// The structure versions a run or a message lived through: from the
 /// record that began it to the record that ended it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Span {
     first: u64,
     /// `None` while the run is going, or the message is still waiting.
@@ -123,7 +174,7 @@ struct Span {
 }
 
 /// What a node has done, counted from the log. Recorded, never enforced.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeMeter {
     /// Activations that committed.
     pub activations: u64,
@@ -157,7 +208,7 @@ pub struct NodeMeter {
 }
 
 /// One time the replay on a store was interrupted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Interruption {
     pub kind: ReplayInterruption,
     /// Chosen runs whose outside messages had not been sent.
@@ -167,7 +218,7 @@ pub struct Interruption {
 }
 
 /// What one run has spent on outside work, counted from the log.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunMeter {
     /// Effect dispatches: every call the run asked for, each time it was
     /// dispatched, however it was settled.
@@ -191,7 +242,7 @@ pub struct RunMeter {
 }
 
 /// The meter of a node that has been removed.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RetiredMeter {
     pub node_id: String,
     /// The version that removed the node.
@@ -200,7 +251,7 @@ pub struct RetiredMeter {
 }
 
 /// A change a node asked for that the door has not yet settled.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PendingRequest {
     pub request: ChangeRequest,
     /// The node that asked.
@@ -215,7 +266,7 @@ pub struct PendingRequest {
     pub asked_under: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct RunState {
     /// Messages of this run that are somewhere: in hand, queued, or
     /// waiting to leave their sender.
@@ -245,7 +296,7 @@ impl RunState {
 }
 
 /// How far a run has got against its cap.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunSteps {
     /// Activations committed plus effects dispatched, repeats included.
     pub steps: u64,
@@ -356,10 +407,16 @@ fn worse(a: RunStatus, b: RunStatus) -> RunStatus {
     }
 }
 
-#[derive(Debug)]
+/// Everything below is written into a snapshot, and read back from one.
+/// Three fields hold JSON of any shape, which the snapshot's encoding
+/// cannot carry as it is: they are carried as JSON text.
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct Model {
+    #[serde(with = "json_arc")]
     structure: Arc<Structure>,
+    #[serde(with = "as_json")]
     history: Vec<VersionEntry>,
+    #[serde(with = "as_json")]
     state: HashMap<String, BTreeMap<String, serde_json::Value>>,
     /// What each node may handle now, oldest first: the work it has in
     /// hand and not yet handled, and the answers to what it asked for.
@@ -418,6 +475,16 @@ pub struct Model {
 }
 
 impl Model {
+    /// The whole model as bytes, for a snapshot.
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        postcard::to_stdvec(self).map_err(|error| error.to_string())
+    }
+
+    /// A model from the bytes [`Self::encode`] gave.
+    pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        postcard::from_bytes(bytes).map_err(|error| error.to_string())
+    }
+
     #[must_use]
     pub fn genesis(structure: Structure) -> Self {
         let digest = structure.digest();

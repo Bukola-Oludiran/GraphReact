@@ -822,6 +822,20 @@ mod tests {
             })
         ));
 
+        // Nor for a log of which only a later record says so.
+        let mut mixed = log.clone();
+        let second = log.len() / 2;
+        mixed[second + 8..second + 10].copy_from_slice(&6_u16.to_be_bytes());
+        std::fs::write(old.join(OLD_LOG_FILE), &mixed).unwrap();
+        assert!(matches!(
+            migrate_store(&old, &dir.path().join("new")),
+            Err(PersistenceError::UnsupportedVersion {
+                found: 6,
+                supported: 7
+            })
+        ));
+        assert_eq!(leftovers(), Vec::<String>::new());
+
         // A record cut short at the end is what a crash leaves. It is
         // not carried over, and the report says how much was not.
         let mut torn = log.clone();

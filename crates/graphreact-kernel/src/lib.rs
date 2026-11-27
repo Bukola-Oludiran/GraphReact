@@ -15,6 +15,8 @@
 //! - [`branch`]: a new store that replays a parent's runs under a change.
 //! - [`compare`]: what replays under different changes came to, read from
 //!   their stores.
+//! - [`snapshot`]: the model at a place in the log, in a file beside it,
+//!   so that a store need not be read from its first record.
 
 pub mod activation;
 pub mod authority;
@@ -25,6 +27,7 @@ pub mod door;
 pub mod kernel;
 pub mod model;
 pub mod replay;
+pub mod snapshot;
 pub mod structure;
 pub mod views;
 
@@ -44,9 +47,10 @@ pub use door::{ChangeDoor, ChangeError, ChangeReceipt, Submission};
 #[cfg(feature = "test-clock")]
 pub use kernel::skew_clock_for_tests;
 pub use kernel::{
-    read_model, ClockAtOnce, Component, Components, ControlError, Kernel, KernelConfig,
-    KernelError, ResendError, SendError, CLOCK, DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE,
-    DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS,
+    read_model, ArchiveReport, ClockAtOnce, Component, Components, ControlError, Kernel,
+    KernelConfig, KernelError, ResendError, SendError, Started, CLOCK, DEFAULT_EFFECT_DEADLINE,
+    DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP, DEFAULT_SUSPEND_AFTER, DOOR,
+    EFFECT, FLOW, INGRESS,
 };
 pub use model::{
     is_timer, DeadLetter, FullSince, HoldTerms, HostHold, Interruption, ItemRef, Model, ModelError,
@@ -57,6 +61,10 @@ pub use model::{
 pub use replay::{
     normalised, Difference, Fired, FollowReport, Outside, Recording, RecordingError, ReplayError,
     ReplayOptions, ReplayReport, Resent, DEFAULT_REPLAY_WAIT, REPLAY_WAIT_MARGIN,
+};
+pub use snapshot::{
+    list_snapshots, write_snapshot, Loaded, SnapshotFile, SnapshotInfo, StorePlace,
+    SNAPSHOT_VERSION,
 };
 pub use structure::{
     Consent, Contract, Declared, EdgeSpec, EmitDenied, NodeSpec, ScheduleSpec, Structure,

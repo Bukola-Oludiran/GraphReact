@@ -844,6 +844,21 @@ impl ReadLog {
         }
     }
 
+    /// The checksum of the record at this place among those read, as
+    /// its frame holds it: the hash of the record's encoded bytes. It
+    /// tells one record from another that has the same sequence in
+    /// another telling of the log.
+    #[must_use]
+    pub fn record_checksum(&self, index: usize) -> Option<[u8; 32]> {
+        let end = *self.ends.get(index)?;
+        let start = match index {
+            0 => 0,
+            index => self.ends[index - 1],
+        };
+        let frame = &self.bytes[start..end];
+        frame.get(62..HEADER_BYTES)?.try_into().ok()
+    }
+
     /// The sequence the next record to be written will have, as far as
     /// this reading goes: one past the last record read.
     #[must_use]
@@ -2052,8 +2067,18 @@ mod tests {
         let store = LocalPersistence::open(cfg.clone()).unwrap();
         assert_eq!(store.replay(0).await.unwrap(), records);
         drop(store);
-        // One that is not the last: the log cannot be trusted.
+        // One that is not the last: the log cannot be trusted. A reading
+        // says so, and takes nothing after the torn record for the log.
+        let store = LocalPersistence::open(cfg.clone()).unwrap();
         tear(&segments[0].path);
+        assert!(matches!(
+            store.replay(0).await,
+            Err(PersistenceError::Codec(detail)) if detail.contains("not the last segment")
+        ));
+        // What comes after that segment can still be read.
+        assert_eq!(store.replay(2).await.unwrap(), records[2..]);
+        drop(store);
+        // And a writer will not open it.
         assert!(matches!(
             LocalPersistence::open(cfg),
             Err(PersistenceError::Codec(detail)) if detail.contains("not the last segment")

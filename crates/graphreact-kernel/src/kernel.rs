@@ -22,9 +22,9 @@ use graphreact_persistence::{
     EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectReport, EffectSource,
     FullAsk, Judge, LocalConfig, LocalPersistence, Measure, MessageId, NodeControl,
     PersistenceEngine, PersistenceError, RefusedScore, ReplayInterruption, ReplayPolicy, RunId,
-    RunStatus, RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, StoreReader, UndeliveredSend,
-    WhenFull, FINAL_FAILURE, HOLD_EXPIRED, NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH,
-    SEND_UNDELIVERED, TIMED_OUT,
+    RunStatus, RuntimeRecordV1, Score, ScoreRefusal, ScoreSubject, SegmentFile, StoreReader,
+    UndeliveredSend, WhenFull, FINAL_FAILURE, HOLD_EXPIRED, NODE_SUSPENDED,
+    NOT_AVAILABLE_ON_BRANCH, SEND_UNDELIVERED, TIMED_OUT,
 };
 use parking_lot::{Condvar, Mutex};
 
@@ -42,6 +42,7 @@ use crate::replay::{
     run_of, FollowReport, Outside, RecordedResult, Recording, RecordingError, ReplayError,
     ReplayOptions, ReplayReport, ReplayState,
 };
+use crate::snapshot::{self, SnapshotInfo, StorePlace};
 use crate::structure::{
     Contract, Declared, NodeSpec, ScheduleSpec, Structure, StructureError,
     DEFAULT_COMPONENT_VERSION,
@@ -358,6 +359,13 @@ pub struct KernelConfig {
     /// How many times in a row a node's handler may fail before the
     /// node is suspended. See [`DEFAULT_SUSPEND_AFTER`].
     pub suspend_after: u32,
+    /// Where the store's archived segments are, if the store's own
+    /// `archive` directory was moved away. `None` means they are where
+    /// archiving put them.
+    pub archive: Option<PathBuf>,
+    /// How large a segment of the log may grow before the next record
+    /// begins a new one. `None` leaves it to the store's own figure.
+    pub segment_target_bytes: Option<u64>,
 }
 
 impl KernelConfig {
@@ -371,7 +379,46 @@ impl KernelConfig {
             default_effect_deadline: DEFAULT_EFFECT_DEADLINE,
             default_hold_deadline: DEFAULT_HOLD_DEADLINE,
             suspend_after: DEFAULT_SUSPEND_AFTER,
+            archive: None,
+            segment_target_bytes: None,
         }
+    }
+
+    /// Say where the store's archived segments are, if the directory was
+    /// moved away from the store.
+    #[must_use]
+    pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.archive = Some(dir.into());
+        self
+    }
+
+    /// Begin a new segment of the log once the current one has reached
+    /// this size.
+    #[must_use]
+    pub fn with_segment_target(mut self, bytes: u64) -> Self {
+        self.segment_target_bytes = Some(bytes);
+        self
+    }
+
+    /// Where the store is, with where its archive is.
+    #[must_use]
+    pub fn place(&self) -> StorePlace {
+        StorePlace {
+            root: self.root.clone(),
+            archive: self.archive.clone(),
+        }
+    }
+
+    /// The store's own settings, with what this configuration says of
+    /// them.
+    pub(crate) fn store(&self, mut local: LocalConfig) -> LocalConfig {
+        if let Some(archive) = &self.archive {
+            local = local.with_archive(archive);
+        }
+        if let Some(bytes) = self.segment_target_bytes {
+            local = local.with_segment_target(bytes);
+        }
+        local
     }
 
     /// Suspend a node when its handler has failed this many times in a
@@ -433,8 +480,24 @@ pub enum KernelError {
     ReservedAdapter(String),
     #[error("{0} already holds a store; recover it instead of creating a new one")]
     AlreadyExists(PathBuf),
-    #[error("the store has a snapshot, which this kernel does not read yet")]
+    #[error("the store has a snapshot of the old runtime's kind, which this kernel does not read")]
     SnapshotUnsupported,
+    #[error(
+        "the store's log cannot be read from its beginning: its records before {first_available} are in none of its segments and in no archive this was told of, and no snapshot could be used in their place{}",
+        passed_over_text(.passed_over)
+    )]
+    LogIncomplete {
+        first_available: u64,
+        /// Snapshots that could not be used, newest first, each with why.
+        passed_over: Vec<(u64, String)>,
+    },
+    #[error("the snapshot could not be taken: {0}")]
+    Snapshot(String),
+    #[error(
+        "nothing was archived: the store has no snapshot that reads back, and a segment is archived only once a snapshot taken after it has been read back and checked{}",
+        passed_over_text(.0)
+    )]
+    NoSnapshot(Vec<(u64, String)>),
     #[error("the store has no first bundle")]
     MissingGenesis,
     #[error(
@@ -447,6 +510,33 @@ pub enum KernelError {
     ShuttingDown,
     #[error("could not start the effect runtime: {0}")]
     Runtime(std::io::Error),
+}
+
+/// The snapshots that were passed over, as words for an error.
+fn passed_over_text(passed_over: &[(u64, String)]) -> String {
+    use std::fmt::Write as _;
+    passed_over
+        .iter()
+        .fold(String::new(), |mut text, (position, why)| {
+            let _ = write!(
+                text,
+                "; the snapshot at record {position} was passed over: {why}"
+            );
+            text
+        })
+}
+
+/// What archiving did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ArchiveReport {
+    /// The snapshot that stands in for what was archived: how many
+    /// records it holds.
+    pub snapshot_position: u64,
+    /// The segments that were moved into the archive, oldest first.
+    pub moved: Vec<SegmentFile>,
+    /// Snapshots newer than that one that could not be read back, each
+    /// with why.
+    pub passed_over: Vec<(u64, String)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -575,6 +665,22 @@ pub(crate) struct Inner {
     /// has written none. A replay gives up only when nothing has been
     /// written for as long as it may wait.
     last_record_at: Instant,
+    /// How this kernel's model was read when it started on a store that
+    /// was already there: from which snapshot, and how many records
+    /// after it. `None` for a kernel that made its store.
+    pub(crate) started: Option<Started>,
+}
+
+/// How a kernel's model was read when the kernel started.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// The snapshot the reading began from, by how many records it
+    /// holds. `None` if the log was read from its first record.
+    pub from_snapshot: Option<u64>,
+    /// How many records were read and applied after that.
+    pub records_applied: u64,
+    /// Snapshots that could not be used, newest first, each with why.
+    pub passed_over: Vec<(u64, String)>,
 }
 
 impl Inner {
@@ -760,6 +866,8 @@ struct Job {
 }
 
 pub(crate) struct Shared {
+    /// Where the store is, and its archive.
+    pub place: StorePlace,
     pub engine: Arc<LocalPersistence>,
     pub fencing: u64,
     pub components: Components,
@@ -2677,8 +2785,11 @@ impl Kernel {
         check_runnable(&genesis, &components)?;
         let deployment_id = DeploymentId::new();
         let bundle = genesis.to_bundle(deployment_id.clone());
-        let engine =
-            LocalPersistence::open(LocalConfig::new(&config.root, deployment_id, bundle.digest))?;
+        let engine = LocalPersistence::open(config.store(LocalConfig::new(
+            &config.root,
+            deployment_id,
+            bundle.digest,
+        )))?;
         futures::executor::block_on(engine.put_bundle(&bundle))?;
         Self::start(
             config,
@@ -2697,15 +2808,30 @@ impl Kernel {
         components: Components,
         adapters: EffectAdapterRegistry,
     ) -> Result<Self, KernelError> {
-        let store = LocalConfig::discover(&config.root)?;
+        let store = config.store(LocalConfig::discover(&config.root)?);
         let fencing = store.fencing_token;
+        // Opening the store cuts off a record that a crash left half
+        // written. The model is read after that, from the newest
+        // snapshot that can be used and the records after it.
         let engine = LocalPersistence::open(store)?;
-        let mut model = fold(&engine)?;
+        let loaded = snapshot::load(&config.place().reader()?)?;
+        let started = Started::of(&loaded);
+        let mut model = loaded.model;
         check_runnable(model.structure(), &components)?;
         // A branch opened this way is still a branch. If its replay was
         // left part-way, the log is made to say so here too.
         note_a_replay_found_part_way(&engine, fencing, &mut model)?;
-        Self::start(config, engine, fencing, components, adapters, model, None)
+        let kernel = Self::start(config, engine, fencing, components, adapters, model, None)?;
+        kernel.shared.inner.lock().started = Some(started);
+        Ok(kernel)
+    }
+
+    /// How this kernel's model was read when it started on its store:
+    /// from which snapshot, and how many records after it. `None` for a
+    /// kernel that made its store.
+    #[must_use]
+    pub fn started(&self) -> Option<Started> {
+        self.shared.inner.lock().started.clone()
     }
 
     pub(crate) fn start(
@@ -2727,6 +2853,7 @@ impl Kernel {
             .build()
             .map_err(KernelError::Runtime)?;
         let shared = Arc::new(Shared {
+            place: config.place(),
             engine: Arc::new(engine),
             fencing,
             components,
@@ -2744,6 +2871,7 @@ impl Kernel {
                 retrying: HashSet::new(),
                 late_counts_to_write: 0,
                 last_record_at: Instant::now(),
+                started: None,
             }),
             changed: Condvar::new(),
             door: Mutex::new(()),
@@ -3230,8 +3358,27 @@ impl Kernel {
             message: message.clone(),
             detail,
         };
-        let log = self.log().map_err(|error| unreadable(error.to_string()))?;
-        let Some(body) = log.iter().find_map(|record| body_in(record, message)) else {
+        // Every segment that can be found is read: the live ones, and
+        // the archived ones where the archive is.
+        let log = self
+            .shared
+            .place
+            .reader()
+            .and_then(|reader| reader.read_log())
+            .map_err(|error| unreadable(error.to_string()))?;
+        let Some(body) = log
+            .records
+            .iter()
+            .find_map(|record| body_in(record, message))
+        else {
+            // Not in what could be read. If that was not the whole log,
+            // it is in a segment that could not be found.
+            if log.first_sequence > 0 {
+                return Err(unreadable(format!(
+                    "records before {} of the log are in no segment of the store and in no archive this kernel was told of, and the message is not among the records that are",
+                    log.first_sequence
+                )));
+            }
             return Err(unreadable(
                 "no record holds it; word that a send was dropped with its target is worked out from the change record and never written"
                     .to_owned(),
@@ -3422,7 +3569,55 @@ impl Kernel {
         self.shared.inner.lock().fault.clone()
     }
 
-    /// Every record in the log, in order.
+    /// Take a snapshot of this kernel's store, as far as its log has
+    /// been written. See [`crate::write_snapshot`]: the log is read as
+    /// any reader reads it, outside the kernel's lock, so the kernel goes
+    /// on working meanwhile, and one file is added to the store.
+    pub fn snapshot(&self) -> Result<SnapshotInfo, KernelError> {
+        snapshot::write_snapshot(self.shared.place.clone())
+    }
+
+    /// Move the segments of the log that the store can start without
+    /// into its `archive` directory. Nothing is deleted.
+    ///
+    /// A segment is moved only once a snapshot taken after every record
+    /// in it has been read back and checked: the file is whole by its
+    /// checksum, the model in it reads, and the log still holds the
+    /// record it was taken after. The newest snapshot that passes is
+    /// used, and the report says which. The last segment, which is being
+    /// written to, is never moved.
+    ///
+    /// The host may afterwards move the archive directory away. A kernel
+    /// started on the store then has to be told where it went to read
+    /// what is in it: to send again a message whose body is there, or to
+    /// read the whole log.
+    pub fn archive(&self) -> Result<ArchiveReport, KernelError> {
+        let reader = self.shared.place.reader()?;
+        let (position, passed_over) = snapshot::newest_that_reads_back(&reader)?;
+        let Some(snapshot_position) = position else {
+            return Err(KernelError::NoSnapshot(passed_over));
+        };
+        let moved = self.shared.engine.archive_segments(snapshot_position)?;
+        Ok(ArchiveReport {
+            snapshot_position,
+            moved,
+            passed_over,
+        })
+    }
+
+    pub(crate) fn note_started(&self, started: Started) {
+        self.shared.inner.lock().started = Some(started);
+    }
+
+    /// Where this kernel's store is, and its archive.
+    #[must_use]
+    pub fn place(&self) -> StorePlace {
+        self.shared.place.clone()
+    }
+
+    /// Every record in the log, in order. An error if the log cannot be
+    /// read from its beginning: its early segments were archived and the
+    /// archive is not where this kernel was told.
     pub fn log(&self) -> Result<Vec<RuntimeRecordV1>, KernelError> {
         Ok(futures::executor::block_on(self.shared.engine.replay(0))?)
     }
@@ -3632,40 +3827,37 @@ pub(crate) fn note_a_replay_found_part_way(
     Ok(())
 }
 
-/// Rebuild the model from a store: the first bundle, then every record.
-pub(crate) fn fold(engine: &LocalPersistence) -> Result<Model, KernelError> {
-    if futures::executor::block_on(engine.read_snapshot())?.is_some() {
-        return Err(KernelError::SnapshotUnsupported);
+impl Started {
+    pub(crate) fn of(loaded: &snapshot::Loaded) -> Self {
+        Self {
+            from_snapshot: loaded.began_from,
+            records_applied: loaded.records_applied,
+            passed_over: loaded.passed_over.clone(),
+        }
     }
-    let genesis =
-        futures::executor::block_on(engine.read_bundle())?.ok_or(KernelError::MissingGenesis)?;
-    let mut model = Model::genesis(Structure::from_bundle(&genesis)?);
-    for record in futures::executor::block_on(engine.replay(0))? {
-        model.apply(&record)?;
-    }
-    // The lineage must hold the structure the log arrived at.
-    let stored = futures::executor::block_on(engine.read_bundle_by_digest(model.digest()))?
-        .map(|bundle| Structure::from_bundle(&bundle))
-        .transpose()?;
-    if stored.as_ref() != Some(&**model.structure()) {
-        return Err(KernelError::LineageBroken {
-            version: model.version(),
-        });
-    }
-    Ok(model)
 }
 
-/// Read what a store's log says, without starting a kernel on it: the
+/// Read a store into the model: from the newest snapshot that can be
+/// used and the records after it, or from the first record.
+pub(crate) fn fold(place: &StorePlace) -> Result<Model, KernelError> {
+    Ok(snapshot::load(&place.reader()?)?.model)
+}
+
+/// Read what a store says, without starting a kernel on it: the
 /// structure and its version, balances, meters, mailboxes, runs.
 ///
 /// Nothing is written and nothing runs: the store is read through a
 /// [`StoreReader`], which takes no lock and changes nothing. The store may
 /// be open elsewhere, and a kernel may be running on it; what comes back
 /// is the log as far as it had been written.
-pub fn read_model(root: impl AsRef<std::path::Path>) -> Result<Model, KernelError> {
-    let reader = StoreReader::open(root.as_ref())?;
-    let log = reader.read_log()?;
-    read_model_from(&reader, &log.records)
+///
+/// It is read as a kernel reads it on starting: from the newest snapshot
+/// that can be used and the records after it. A store whose early
+/// segments are archived somewhere else is named with that place:
+/// `StorePlace::new(root).with_archive(dir)`.
+pub fn read_model(store: impl Into<StorePlace>) -> Result<Model, KernelError> {
+    let place: StorePlace = store.into();
+    fold(&place)
 }
 
 /// The first structure of the store a reader is on.

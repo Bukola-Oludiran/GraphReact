@@ -356,7 +356,7 @@ pub enum PlanError {
 /// This is what makes a node's request stale: if a change committed after
 /// the node asked touched any of the same things, the node asked about a
 /// structure that is no longer there.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Touched {
     pub nodes: BTreeSet<String>,
     /// Edges by source, target and kind.
