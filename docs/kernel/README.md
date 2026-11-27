@@ -9,7 +9,7 @@ The first draft came from reading the code, not running it. It was then checked 
 1. `pictures.md`: three diagrams of the scheduler, one activation, and a structural change.
 2. `target.md`: requirements, principles, the twelve parts, walkthroughs, costs.
 3. `comparison.md`: the target against the current crates, known issues, and the thinnest slice.
-4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with its rulings and what was settled while building it, the designs of time, failure and lasting for months with their rulings and what was settled while building the first two, and the limits.
+4. This file: what is built, how it behaves, what is decided and not built, the design of judging and replay with its rulings, the design of capacity and flow with its rulings and what was settled while building it, the designs of time, failure and lasting for months with their rulings and what was settled while building each, and the limits.
 
 ## Where things stand
 
@@ -28,7 +28,7 @@ The working tree had an uncommitted scheduler split when this was written: `crat
 
 ## What is built
 
-Six slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4`, the fifth on `kernel/slice-5` and the sixth on `kernel/slice-6`, each continuing from the one before. None is pushed.
+Seven slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4`, the fifth on `kernel/slice-5`, the sixth on `kernel/slice-6` and the seventh on `kernel/slice-7`, each continuing from the one before. None is pushed.
 
 | Part | Where | Tests |
 | --- | --- | --- |
@@ -70,6 +70,15 @@ Six slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/sl
 | Slice 6 acceptance: tests 1 to 8 under "Failure" | | `tests/acceptance_slice6.rs` |
 | The paths of failure that the sixth slice had no test for | | `tests/failure_paths.rs`, and tests in `tests/holds.rs`, `tests/notice.rs`, `tests/schedules.rs`, `src/model.rs` and `src/kernel.rs` |
 | A stored sample of a store in log format 7, and of a branch of it | `tests/samples/log-format-7` | `tests/sample_store.rs` |
+| The log in segments, the archive, and reading from both | `graphreact-persistence/src/local.rs` | unit tests in the file |
+| Migration by copy from log format 7 | `graphreact-persistence/src/migrate.rs` | unit tests in the file, `tests/sample_store.rs` |
+| A failure its adapter reports as final | `src/kernel.rs`, `graphreact-persistence/src/adapter.rs` | `tests/retries.rs` |
+| Snapshots, and starting from one | `src/snapshot.rs`, `src/model.rs`, `src/kernel.rs` | `tests/snapshots.rs`, unit tests in `src/snapshot.rs` and `src/model.rs` |
+| Archiving behind a snapshot, and what reads the archive: sending again, branching, a run's participants | `src/kernel.rs`, `src/branch.rs`, `src/views.rs` | `tests/archive.rs` |
+| Changing a node's component version, and converting its state | `src/changeset.rs`, `src/authority.rs`, `src/door.rs`, `src/model.rs`, `src/kernel.rs` | `tests/version_change.rs`, unit tests in those files |
+| Slice 7 acceptance: tests 1 to 8 under "Lasting for months" | | `tests/acceptance_slice7.rs` |
+| What the model and a snapshot cost for each run and each message | | `tests/growth.rs` |
+| A stored sample of a store in log format 8, and of a branch of it | `tests/samples/log-format-8` | `tests/sample_store.rs` |
 
 The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
@@ -82,10 +91,10 @@ The slice 2 acceptance tests, each a test in `tests/acceptance_slice2.rs`:
 
 Supporting changes outside the kernel crate:
 
-- `graphreact-persistence`: log format 7, with the five records and the fields that failure added; before that, log format 6, with the two records and the fields that time added, and a method by which an adapter says how long its calls may take; before that, log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
-- `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged.
+- `graphreact-persistence`: log format 8, with the log laid out in segments and an archive beside them, the state a change of version replaced on a change record, and a code for a failure that is final; a migration by copy from format 7, `migrate_store` and `migrate_together`; a way for an adapter to report a failure as final; before that, log format 7, with the five records and the fields that failure added; before that, log format 6, with the two records and the fields that time added, and a method by which an adapter says how long its calls may take; before that, log format 5; the structure-change, refusal, run-start, run-stop, host-score and branch-origin records, and the four that capacity and flow added; a lineage of bundles in the local store; `StoreReader`, which reads a store without writing to it; ids derived from their cause; and the effect adapter trait and registry, moved here from `graphreact-durable-runtime`, with a method by which an adapter says whether it is safe on a branch.
+- `graphreact-durable-runtime`: updated to compile against the new record fields and the adapter trait. Its behaviour is unchanged. It shares the store's code, so its log is in segments too.
 
-Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. After the rulings of 21 November, 15 more were broken: seven for the two rulings that were changed, and eight for the seven paths that had no test. A test failed every time. In the sixth slice 70 rules were broken in the steps that added them: 21 for retries, 22 for suspension and 27 for what the host can do. A test failed at once for 64. For the other six a test was missing or looked the wrong way, each was put right, and then a test failed every time. They were: the count of failures starting again at a resume, a message sent again on a replay, which message a record's body is, a cancel that is the last thing to happen to a run, a node that takes a paused node's id, and how soon following ends at a node that is not working. Twenty-two were broken again against `tests/acceptance_slice6.rs`, at least one for each of the eight tests, and a test failed for 20. The other two are rules that test 6 does not look at, and that `tests/controls.rs` does. After the rulings of 27 November, 41 more were broken: 15 for the stopped node that is not full, 13 for the replay that does what the host did, two for faults found on the way, and 11 for the paths that had no test. A test failed every time. Two things came of breaking them. Where a broken rule left a replay stuck, its test failed only when the replay had waited its eleven minutes, so the tests that replay now give their replays ten seconds. And two tests hung instead of failing, which was the order in which their rigs were dropped: see "Failure: found while building". What has no test is listed under "Limits".
+Each new check in the third slice was broken once and its test seen to fail, both in the step that added it and again against `tests/acceptance_slice3.rs`. The same was done in the fourth: 76 rules broken in the steps that added them, and 14 again against `tests/acceptance_slice4.rs`, at least one for each of the ten tests. A test failed every time. After the rulings of 20 November, 60 more were broken: 30 for the four rulings that were changed, 22 for the paths that had no test and the faults found on the way, and 8 for the idle wait and the notice that does not count. A test failed for 59. The other passes because it changes nothing the kernel does: it loosens a condition on a hold that the check beside it makes anyway. In the fifth slice 53 rules were broken in the steps that added them, and 15 again against `tests/acceptance_slice5.rs`, at least one for each of the seven tests. Twice a rule had no test that failed at first: which of two default deadlines a replay's wait follows, and a schedule added together with its node. A test was added for each, and then a test failed every time. After the rulings of 21 November, 15 more were broken: seven for the two rulings that were changed, and eight for the seven paths that had no test. A test failed every time. In the sixth slice 70 rules were broken in the steps that added them: 21 for retries, 22 for suspension and 27 for what the host can do. A test failed at once for 64. For the other six a test was missing or looked the wrong way, each was put right, and then a test failed every time. They were: the count of failures starting again at a resume, a message sent again on a replay, which message a record's body is, a cancel that is the last thing to happen to a run, a node that takes a paused node's id, and how soon following ends at a node that is not working. Twenty-two were broken again against `tests/acceptance_slice6.rs`, at least one for each of the eight tests, and a test failed for 20. The other two are rules that test 6 does not look at, and that `tests/controls.rs` does. After the rulings of 27 November, 41 more were broken: 15 for the stopped node that is not full, 13 for the replay that does what the host did, two for faults found on the way, and 11 for the paths that had no test. A test failed every time. Two things came of breaking them. Where a broken rule left a replay stuck, its test failed only when the replay had waited its eleven minutes, so the tests that replay now give their replays ten seconds. And two tests hung instead of failing, which was the order in which their rigs were dropped: see "Failure: found while building". In the seventh slice 86 rules were broken in the steps that added them: 24 for the log in segments and the migration, four for a failure that is final, 19 for snapshots, eight for archiving, one for a branch and its parent in two formats, and 30 for a change of version. A test failed at once for 72. For 12 no test failed: a log older than format 7 offered to the migration, a record cut short in the middle of the log read through a writer, a whole snapshot of another snapshot version, one of another log format, a snapshot written in place and not moved there, a store started from a snapshot and not checked against its stored structure, a snapshot further on than the log now reaches, a file of another name taken for a snapshot, where a change of version stands among the operations of a record, a converter called for a change that would be refused, the answers to a change a node asked for among what a new contract must take, and a change record whose converted state is not an object. A test was written for each, and then a test failed every time. The other two hung where they should have failed, and now fail: see "Lasting for months: found while building". Writing the list of rules to break also showed a refusal with no test, a branch against a parent in another format, and writing the limits showed a fault with no test, a second archiving after the archive was taken away. Each has a test now, and that last was seen to fail before the fault was put right. What has no test is listed under "Limits".
 
 ## How the kernel behaves
 
@@ -93,7 +102,7 @@ Everything in this section is built and tested. It is the decisions of 19 Novemb
 
 ### Records
 
-- The log is format 7. A log written in an earlier format is refused on open with `UnsupportedVersion`. The structure bundle is format 6, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step for judging and replay, each went to 5 in one step for capacity and flow, and each went to 6 in one step for time. The log went to 7 in one step for failure, which changed nothing in the bundle.
+- The log is format 8. A store laid out as format 7 laid it out, with its log in one file, is refused on open with `NeedsMigration`, which says to migrate it by copy. A record in any other format is refused with `UnsupportedVersion`. The structure bundle is format 6, and a bundle in an earlier format is refused. The two are separate numbers. Both went to 4 in one step for judging and replay, each went to 5 in one step for capacity and flow, and each went to 6 in one step for time. The log went to 7 in one step for failure, which changed nothing in the bundle. It went to 8 in one step for lasting for months: the log is laid out in segments, a `StructureChange` carries the state that a change of a node's version replaced, and a failed outcome has a code for a failure that is final. That added no kind of record and changed nothing in the bundle.
 - A commit of several records is not atomic on this log: a crash can keep a prefix. So anything that must happen together is one record.
 - The kernel writes twenty-two kinds of record: `RunStarted`, `ActivationCommitted`, `EffectDispatched`, `EffectCompleted`, `MessageDeadLettered`, `StructureChanged`, `ChangeRefused`, `RunStopped`, `ScoreRecorded`, `BranchStarted`, `ReplayInterrupted`, `SendGivenUp`, `QueueFullNoticed`, `EffectReturnedLate`, `Resumed`, `HoldExpired`, `ScheduleFired`, `EffectAttemptFailed`, `SuspensionNoticed`, `NodeControlled`, `RunCancelled` and `MessageResent`. The format also has kinds left from the old runtime, for a timer fired, a timer cancelled, a cancellation asked for and a snapshot installed. The kernel writes none of them: a timer is an effect, and its firing is an `EffectCompleted`.
 - An activation's commit carries a clock stamp since format 5, and what the activation did about flow: what each send does if its target is full, sends refused at once, a hold, releases, and asks to be told of a full queue.
@@ -256,6 +265,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - Each attempt has the effect's deadline to itself, measured from its own dispatch.
 - A call that comes back after the kernel stopped waiting for it is late and discarded, whatever is out by then: the next attempt, or nothing. `EffectReturnedLate` says which attempt came back, and what it counted is metered as late.
 - A call that is not made because the store is a branch is not tried again: nothing was called, and not calling it again would come to the same. Nor is anything tried again in a run that has been stopped or cancelled.
+- An adapter may report a failure as final, with `EffectReport::err_final`: trying again would fail the same way. A final failure is never tried again, whatever the request asks. It settles the effect at that attempt, by an `EffectCompleted` whose failed outcome has the code `final_failure`. The node is given it by the request's error type, with that code as its `kind`, which tells it apart from a failure that ran out of attempts. Because the record says the failure was final, a replay that reuses it stops where the recording stopped, though the change under test asks for more attempts.
 
 ### Suspension
 
@@ -282,21 +292,73 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - **Cancel a run.** As stopping at the cap, with the status `Cancelled`. The run's waiting mail is set aside in the record, by id, including the input of any activation in progress, whose work is discarded. Its seats are freed and its timers cancelled, and an effect of it that was waiting between attempts goes with it. Calls it has out are asked to stop, where their adapter can. One that comes back is recorded and its result set aside. A send of the run that was waiting to leave is set aside with the rest, and its sender is not told. A change the run asked for that the door has not yet settled is refused when the door comes to it, and nobody is told. A run that has ended, or that the store does not know, cannot be cancelled.
 - **Send a set-aside message again.** Every dead letter is set aside, whatever set it aside. `Kernel::resend` takes its id. It starts a new run with the default cap, by a record that carries the message and names the first one and its run. The run the message was first part of stays as it ended. The message stays set aside, and can be sent again.
 - The message sent is the body of the first under a new id. It is work: it needs a seat or room in the queue even if it was first an answer, because the item it answered is gone. It is judged by the route it first came by: one that came from outside by the types the node accepts from outside, any other by the types it accepts.
-- The model does not keep the bodies of set-aside messages. The body is read from the log, without holding the kernel up. Sending again is refused, with nothing written, if the body cannot be read, or if the message's node is gone, no longer takes the type, or takes nothing more. In the last case the error says whether the node is full, draining, paused or suspended.
+- The model does not keep the bodies of set-aside messages. The body is read from the log, the archive included, without holding the kernel up. Sending again is refused, with nothing written, if the body cannot be read, or if the message's node is gone, no longer takes the type, or takes nothing more. Where the body is in a segment that was archived and taken away, and the kernel was not told where, the error says which records could not be found. In the last case the error says whether the node is full, draining, paused or suspended.
 
 
 ### The store
 
 - The frame header keeps the first structure's digest as the store's identity. Later structures are stored as further bundles under their own digests, and each change record names the digest before and after.
 - A kernel that is shut down lets go of its store though a call it made is still out, so the store can be opened again at once. The result of such a call, if it ever comes, goes nowhere. Its dispatch is in the log, and the next kernel to open the store settles the effect from that.
-- `read_model` folds a store's log into the kernel's model without starting anything. It reads through `StoreReader`, which opens nothing for writing, takes no lock, creates nothing and leaves a torn tail alone, so it never changes the store and can read one a kernel is running on.
+- `read_model` reads a store into the kernel's model without starting anything. It reads through `StoreReader`, which opens nothing for writing, takes no lock, creates nothing and leaves a torn tail alone, so it never changes the store and can read one a kernel is running on. It reads as a kernel does on starting: from the newest snapshot that can be used and the records after it.
+- A store is named by its path. One whose archived segments were taken somewhere else is named with that place as well: `StorePlace::new(root).with_archive(dir)`, or `KernelConfig::with_archive` for a kernel.
+
+### Segments and the archive
+
+- The log is a row of files under the store's `segments` directory, each named by the sequence of its first record, in twenty digits. A record is never split across two files, and nor is a commit of several records. The first commit after a segment has reached its size begins the next. The size is 64 MiB unless the kernel is given another with `KernelConfig::with_segment_target`.
+- Only the last segment is written to. A writer that opens a store cuts a record that was cut short off the end of the last segment. A record cut short anywhere else is an error, for a writer and for a reader.
+- `Kernel::archive` moves the segments the store can start without into the store's `archive` directory. Nothing is deleted, by this or by anything else in the kernel. A segment is moved by a rename, so it is whole in one place or the other at every moment.
+- A segment is moved only behind a snapshot that has been read back and checked: the file is whole by its checksum, the model in it reads, and the log still holds the record it was taken after. The newest snapshot that passes is used, and the report says which, and which newer ones were passed over and why. With no snapshot that passes, nothing is moved and the call is refused.
+- Two segments stay whatever the snapshot stands in for. The last, which is being written to. And the one that holds the record the snapshot was taken after: a snapshot is checked against that record every time it is used, so the store could not start from the snapshot without it.
+- The host may move the `archive` directory away. Whatever then has to read old records is told where it went. The store's own `archive` directory and the place it was told of are both read, because a kernel whose archive was taken away goes on archiving into its own directory. A segment found in more than one place is read once.
+- What needs the archive: reading the whole log, sending a set-aside message again when its body is there, making or replaying a branch, checking a branch against its parent, and working out a run's participants. Each says which records it could not find. What does not: starting, running, taking a snapshot, the flow view, and comparing.
+
+### Snapshots
+
+- A snapshot is the kernel's whole model at a place in the log, in one file under the store's `snapshots` directory, named by how many records it holds.
+- It is taken by reading. `write_snapshot(store)` takes one of any store, and `Kernel::snapshot` is the same call on the kernel's own. Whoever takes one holds no lock and opens nothing of the store for writing: the log is read, and one file is added. A kernel running on the store is not held up, and the snapshot is of the log as far as it had been written when it was read. Reading begins from the newest snapshot that can be used, so taking one reads only what is new.
+- The file is written under another name, synced, and moved into place, so a snapshot is whole or it is not there. One taken again at the same place in the log takes the place of the file that stood there, and does not write into it. A writer that is cut off leaves a file of another name, which nothing reads.
+- The file says what it is: the version of the snapshot file itself, the log format it was taken of, the store it is of, how many records it holds, the checksum of the last of them, and a checksum over all of that and the model.
+- Start-up loads the newest snapshot that can be used and applies the records after it. A snapshot can be used if its file is whole by its checksum; it is of this store, this snapshot version and this log format; the log still holds the record it was taken after, and that record is the same one; and every record after it can be found. One that cannot is passed over for the next newest, with the reason kept.
+- With no snapshot that can be used, the log is read from its first record. If that cannot be found either, the kernel does not start. The error says where the log that could be found begins, and names each snapshot that was passed over with why.
+- A store started from a snapshot is checked as one started from its first record is: it must still hold the stored structure its log arrives at.
+- `Kernel::started` says how the kernel started: from which snapshot, how many records it applied after it, and what it passed over.
+- The snapshot is a file kind of the kernel's own. The old runtime's snapshot, with its pointer file, is another thing, and the kernel still refuses a store that has one.
+- Nobody takes a snapshot unless asked, and nothing removes one.
+
+### Migration
+
+- A store in log format 7 is migrated by copy. `migrate_store(from, to)`, in `graphreact-persistence`, reads the old store and writes a new one in format 8 somewhere else. The old store is not changed in any way, so a migration that fails or is cut short has lost nothing, and is run again.
+- The new store is built beside its place under another name and moved there by one rename once everything in it is on disk. Its place holds nothing, or a whole store, at every moment.
+- A migration is the same for the same input: two stores that held the same records come out holding the same bytes. So a branch still fits its parent whether the two are migrated together or one at a time.
+- A branch's origin record holds a hash of the records the branch copied from its parent. Those records are other bytes after a migration, so the hash is made again over the migrated records.
+- `migrate_together` migrates several stores, a store and its branches, and takes away what it made if one of them cannot be migrated.
+- A branch and its parent in different formats cannot be replayed, and the error says so. With the parent left in the old format, checking the branch against it, opening the branch, and taking another branch of the parent are each refused with an error that names the two formats and says to migrate the parent. With the branch left in the old format, the branch is the store that is not read, and is refused as any store in the old format is.
+- Carried over: every whole record, the bundles, and artifacts and the old runtime's snapshots as they are. Not carried over: the lock file, and a record cut short at the end of the old log, which the report counts.
+- A kernel's own snapshot says which log format it was taken of. One that a later migration carries over is passed over at start-up, and the migrated store starts from its first record until a snapshot of it is taken.
+- There is no migration from a format before 7.
+- Each change of format from here on ships with a stored sample of the format it replaces. `tests/samples/log-format-7` is what the migration to 8 is tested on. `tests/samples/log-format-8` waits for the next.
 
 ### Components and versions
 
 - A component is registered under its name and the version it declares. Several versions of one component can be registered at once.
 - A node names its component and its version, and says whether it is a judge. All three are in the structure and in its digest, so a digest says exactly which code every node runs.
 - The kernel will not start on a structure, and the door will not add a node, where a node disagrees with what is registered: a version nobody registered, a different contract, or a different answer about being a judge.
-- Moving a node to another version of its component is a remove and an add, like any replacement. Its mail and state go.
+- A node is moved to another version of its component by the operation for that, and keeps what it has. See "Changing a node's version". `Changeset::between` does not ask for that operation: where two structures differ in a node's version it removes the node and adds it, and the node's mail and state go.
+
+### Changing a node's version
+
+- The operation names the node, the version, the contract that version declares, and whether it is a judge. `Changeset::change_version` asks for it. `Components::change_to(node, component, version)` builds the changeset from what is registered.
+- The node keeps its id, its state, its mail, its seats, its funder, its budget and its schedules. From its next activation the new version's code handles everything: mail that was queued for the old version, and the answer to an effect the old version asked for.
+- It is refused, as any changeset that does not fit is, where the version and contract are the ones the node has, where the version is not registered or is not as the operation says, and where an edge of the node carries a type the new contract does not emit or accept. An edge that would break may be taken away by the same changeset, and one that only the new contract allows may be added by it: a changeset is judged on the structure it comes to.
+- The host may ask, and so may a node with authority over the node. The node itself may not. It costs nothing.
+- It is refused while the node has, or has still to come back to it, anything of a type the new contract does not accept, and the refusal names each: mail in its hand, in its queue or waiting to get in, where a message from outside is judged by the types the contract takes from outside; the answers an effect it asked for may give; the answers a change it asked for may be given; `hold.expired`, if it holds an item; `send.undelivered`, if a send of its is waiting and it is told of such as it stands; and the notice it asked for of a queue that stays full.
+- **The way to upgrade a busy node is to drain it first.** Drain it, let it finish what it has, change its version, and resume it. A change of version does not end a drain or a pause: the host began those, and the host ends them.
+- A host that wants the state changed registers a converter with the components, for one component from one version to another: `Components::with_converter`. The door calls it once, as the change commits, with the node held and nothing of it running, and the change record carries the state that results. The model takes the state from the record and never calls a converter, so a restart, a reader and a replay come to the same state with no converter registered. With no converter for that pair of versions the state passes as it is.
+- A converter that returns an error, or panics, refuses the change, and nothing is changed. No state is converted for a change that is going to be refused.
+- The converter runs with the kernel's lock let go, so every other node goes on working however long it takes. What arrives for the held node meanwhile is looked at again as the change commits. Inside a converter the door and the host's controls refuse, as they do inside a handler.
+- Taking a change of version back is a change of version the other way. The state passes as it is unless a converter is registered for that direction.
+- A change of version ends a suspension and starts the node's count of failures again: it is other code under the same id.
+- The receipt says which nodes had their state converted.
 
 ### Judges and scores
 
@@ -337,6 +399,8 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - A branch opened part-way through its replay does not follow: there is no beginning to follow from. It sends the outside messages not yet sent and lets the scheduler run.
 - A branch can itself be branched. Its log then holds each origin record in turn, and what it wrote for a run is the recording its own branches replay.
 - A branch is a store like any other and can be recovered like one. The rule about calls below still holds then.
+- A branch is made from its parent's whole log, replayed against it and checked against it, the archive included. A parent whose archive was taken away is named with where it went. Without it each of the three is refused, and the error says which records could not be found.
+- A branch and its parent must be in one log format. See "Migration".
 
 ### Calls on a branch
 
@@ -476,6 +540,7 @@ There are no token budgets, no rates and no per-node caps on work. This narrows 
 - Also by node: whether the host has paused it or is draining it, how many times in a row its handler has failed, and, if it is suspended, since when, after how many failures, which node funds it, and whether that funder has been told. A suspended node the host funds is shown with no funder and nobody told.
 - Beside that, the average and longest time the node's sends spent waiting to leave it, and how many sends that is over. Every send that has got in to its target is counted, at nought if it found room at once. So is every send that stopped waiting without getting in, because it was given up or dropped. A send that is still waiting is not in the figure yet, and one refused at once never waited.
 - By run: every message queued, in hand or waiting to be sent, at which node and since when. A message waiting to be sent is shown at its sender.
+- `run_participants` says who took part in a run: every node that handled one of its messages, failed on one, or had an effect of it dispatched, in the order they first took part, each with the component and version it then was, the structures it took part under, and how many of each of the three it did. A node that was replaced under its id, or moved to another version, while the run was going is two participants. It reads the store's records from the first, the archive included, so that it can be worked out for a run however old.
 
 ## Rulings on what the decisions did not state
 
@@ -870,12 +935,12 @@ Given on 20 November as the rest of gap 3: three slices, to be built in this ord
 | Slice | Branch | State |
 | --- | --- | --- |
 | Time | `kernel/slice-5`, off `kernel/slice-4` | Built, and ruled on |
-| Failure | `kernel/slice-6`, off `kernel/slice-5` | Built, and ruled on. One ruling, on a failure an adapter calls final, waits for the seventh slice's change to the log |
-| Lasting for months | `kernel/slice-7` | Ruled on. Not built |
+| Failure | `kernel/slice-6`, off `kernel/slice-5` | Built, and ruled on. The ruling on a failure an adapter calls final is built in the seventh slice, with its change to the log |
+| Lasting for months | `kernel/slice-7`, off `kernel/slice-6` | Built. What was settled while building it waits to be ruled on |
 
 This section keeps the three designs as they were given, and the rulings on the points raised from reading them against the code, each other and themselves. Those rulings are part of the designs. After the rulings the fifth slice is built and reported, Bukola rules on what was settled while building it, the sixth is built, and the same for the seventh.
 
-Three statements elsewhere in this file are overturned by these designs as given. Two went with the fifth slice: that there are no timers a node can set, and that an effect with no deadline is waited for without limit. The third stands until the seventh is built: that there is no operation to move a node to another version of its component.
+Three statements elsewhere in this file are overturned by these designs as given. Two went with the fifth slice: that there are no timers a node can set, and that an effect with no deadline is waited for without limit. The third went with the seventh: that there is no operation to move a node to another version of its component. The seventh also overturned two that the designs did not name: that recovery reads the whole log, and that the views read the whole log each time. Both now begin from a snapshot where there is one.
 
 ### Time
 
@@ -1038,7 +1103,7 @@ And one in the tests themselves. Three test rigs kept the guards that open a gat
 
 ### Failure: rulings on what was settled while building
 
-Thirty-five points came up while building and were settled the narrowest way. Bukola ruled on them on 27 November. Thirty-two stand as built. Points 5, 25 and 32 were changed. Points 25 and 32 are built as ruled, on the sixth slice's branch, and needed nothing in the log. Point 5 needs the log to say that a failure was final, so that a replay which reuses it stops where the recording stopped. It goes into the seventh slice's one change to the log format, as ruled, and is not built yet. Each point below reads as ruled.
+Thirty-five points came up while building and were settled the narrowest way. Bukola ruled on them on 27 November. Thirty-two stand as built. Points 5, 25 and 32 were changed. Points 25 and 32 are built as ruled, on the sixth slice's branch, and needed nothing in the log. Point 5 needs the log to say that a failure was final, so that a replay which reuses it stops where the recording stopped. It went into the seventh slice's one change to the log format, as ruled, and is built there: see "Retries". Each point below reads as ruled.
 
 The log format:
 
@@ -1049,7 +1114,7 @@ The log format:
 Retries:
 
 4. **How a handler asks.** `ctx.effect_with(request, terms)`, where the terms are an optional deadline and optional retries. `effect` and `effect_within` stay as they were. Fewer than one attempt is taken as one.
-5. **Which failures are tried again.** Any failure the adapter reports, a time-out, and a call to an adapter that is not registered. Not a call that was not made because the store is a branch. And not a failure its adapter reports as final: an adapter may say so, and a final failure is never tried again, whatever the request asks. Changed by the ruling: as first built, an adapter could not say that a failure was final. Not built yet: see above.
+5. **Which failures are tried again.** Any failure the adapter reports, a time-out, and a call to an adapter that is not registered. Not a call that was not made because the store is a branch. And not a failure its adapter reports as final: an adapter may say so, and a final failure is never tried again, whatever the request asks. Changed by the ruling: as first built, an adapter could not say that a failure was final. Built in the seventh slice.
 6. **The wait is the same after every attempt.** There is no back-off and no limit on the whole.
 7. **What the node is told of the last failure** is what it is told of any failure. Nothing in it says how many attempts were made.
 8. **A failed attempt that was reused is followed at once.** One that a stand-in made waits as the request says.
@@ -1104,7 +1169,7 @@ On a stopped node:
 3. **A paused or suspended node with room still takes mail, and nothing is refused.** The error names the pause or the suspension only once the queue is at its limit. A draining node is refused at once.
 4. **"No notice for a node that is draining or paused" is built as: its queue is not timed while it is.** The spell of fullness ends at the pause or the drain. If the queue is still at its limit at the resume, a new spell begins there, and time the queue was full before the pause is not carried into it. The other reading was to go on timing and hold the notice back, which would have the funder told the moment the host resumed.
 5. **A queue behind a suspended node is still timed, and its funder told.** The ruling names draining and paused only.
-6. **The cause in the log for a recorded message that finds a stopped node is still the one for a full queue.** The reason says which it was. A cause of its own would be a change to the log format. It could go into the seventh slice's, and has not.
+6. **The cause in the log for a recorded message that finds a stopped node is still the one for a full queue.** The reason says which it was. A cause of its own would be a change to the log format. It did not go into the seventh slice's.
 7. **The names.** On the model, `no_room` says why a node takes nothing more, `takes_no_more` says whether, and `is_full` now means full and nothing else. `SendError` and `ResendError` each gained `Draining`, `Paused` and `Suspended`.
 
 On a replay doing what the host did:
@@ -1163,6 +1228,143 @@ Tests:
 6. A version change keeps state, mail and seats; the next activation is the new behaviour; the result of an effect the old version asked for is handled by the new one; and a converter is applied.
 7. A version change whose contract breaks an existing edge is refused.
 8. A kill during a snapshot write or a migration leaves a usable store.
+
+### Lasting for months: as built
+
+All eight tests pass, in `tests/acceptance_slice7.rs`. How the kernel behaves is under "How the kernel behaves": "Segments and the archive", "Snapshots", "Migration", "Changing a node's version", and what was added to "Records", "Retries", "What the host can do", "The store", "Components and versions", "Branches" and "Views".
+
+Built in six steps, and then three more that came of checking them:
+
+1. Log format 8, in one step, with the migration from 7: the log in segments with an archive, the state a change of version replaced on a change record, and a code for a failure that is final.
+2. A failure its adapter reports as final, which the ruling of 27 November left to this slice's change to the log.
+3. Snapshots, and starting from one.
+4. Archiving, and reading what was archived.
+5. The operation that changes a node's version.
+6. The eight acceptance tests.
+7. The test of what the model and a snapshot cost, which ruling 23 asked for.
+8. A stored sample of a store in log format 8.
+9. Tests for the checks that breaking them did not fail, and this file.
+
+Tests 1, 3 and 8 kill a real process. The test binary runs itself again as a child, and the test kills the child outright.
+
+As the slice ends, the three crates the kernel work touches have 507 tests that pass and eight that are left out of a plain run: the child-process workers, and the test that writes a sample. They were run together three times, and the kernel's alone six times at 24 threads. One of those runs failed, in a test of the fourth slice: see the last paragraph of this section. Clippy and fmt are clean, and the CLI, the observer and `graphreact-dist` compile.
+
+- **Test 1.** A child fills a store, takes a snapshot, does more, and is killed. The store is read from the snapshot and what follows, and again from its first record with the snapshot taken away, and the two are the same model: queues, seats, waiting sends, timers, balances and the rest. A kernel then starts on it from the snapshot and goes on.
+- **Test 2.** A kernel does one job after another while snapshots of its store are taken from another thread. The test passes when a snapshot is seen to have been taken while the kernel wrote: a record stamped strictly inside the time the snapshot took. The kernel stamps a record under its lock, so a snapshot that held the kernel up would have none. The store read from that snapshot is then the store read from its first record.
+- **Test 3.** As test 1, with the segments behind the snapshot archived before the kill, and then with the archive taken away.
+- **Test 4.** A run is judged, more runs follow, everything of the first is archived and the archive taken away. Without the archive a branch cannot be made and the run's participants cannot be worked out, and each error says which records are missing. Told where the archive went, a branch is made from before the judged run and replayed, the replay reproduces the recording, and the judged run's participants are worked out with the components and versions they were.
+- **Test 5.** The stored sample of format 7, a store and a branch of it, is migrated by copy. The sample is untouched, byte for byte, and is still refused where it lies. Each copy holds the records and comes to the state written beside the sample when it was made, the branch still reproduces its parent's recording, and a kernel starts on the migrated store and goes on from where the sample stopped.
+- **Test 6.** A node with state, two items in hand with a question out for each, and mail in its queue is moved to another version with a converter. Its state is the converter's, its mail and seats are as they were, the next activation is the new version's, and the answers to the old version's questions are handled by the new one.
+- **Test 7.** A change to a version whose contract no longer emits what an edge of the node carries is refused, with nothing changed and nothing written.
+- **Test 8.** Twenty times, a child works and takes snapshots in a loop and is killed: a quarter of the kills aimed at the moment a snapshot file is there under its other name, a quarter at a snapshot in the taking, the rest at times chosen by a fixed sequence. After each the store starts, and what it starts as equals a replay of its whole log. Twenty times more, a child migrates the sample to one place after another and is killed. After each the sample is untouched, every place a migration reached holds a whole store in the sample's state, and the place it did not reach is migrated again. In addition, a snapshot file is cut short at every length under its own name, and start-up passes over each.
+
+Where the kills in test 8 land is counted and printed, and not asserted: a kill from outside cannot be aimed at a moment inside a write. As run here, five or six of the twenty left a snapshot half written under its other name, and sixteen to nineteen of the twenty came while a migrated store was being built.
+
+Four tests from before changed, none in what it asserts of the kernel. Two named the log's one file, to cut a record short or to copy a store, and now name the last segment. The tests of the sample of format 7 now migrate it before they read it, since this code no longer reads that format where it lies. And a test of the fourth slice, in `tests/flow_replay.rs`, looked for a send in the 60 ms it waits before it is given up. Run with everything else at 24 threads it missed that once in three runs. It now takes the send as seen waiting or seen given up, and the record of the give-up, which it already asserted, is what shows the send waited.
+
+### Lasting for months: what the model keeps for ever, and what it costs
+
+Nothing is trimmed, as ruled in point 23. This is what the model keeps for as long as the store lives, and so what every snapshot holds and every start loads:
+
+- **For every run:** how it ended, what it had taken of its cap when it ended, the versions of the structure it lived through, what it spent on outside work, and its place in the order runs began.
+- **For every message:** which run it belongs to and the versions of the structure it lived through. For every message that was work, also when it arrived, when it got a seat and when it gave the seat up.
+- **For every message that was set aside:** the message's id, its run, its node and why, and the runs that came of sending it again. Not its body.
+- **Every send that was not delivered,** and every effect that timed out.
+- **Every score,** and every score that was refused.
+- **Every version of the structure:** who made it, why, what it touched, and the changeset that would take it back.
+- **The meter of every node that was removed.**
+- **On a branch,** each origin record with its list of what was dropped, each interruption of its replay, and how many calls of each kind have been asked for.
+
+What goes when its work is done: mail, queues, seats, sends that wait, effects that are out, change requests not yet settled, and the working figures of a run that has not ended.
+
+`tests/growth.rs` measures the cost, with an allocator that counts for the model in memory and the size of the file for a snapshot. It runs runs of one message and runs of four, 150 and then 150 more of each, and checks that each run costs what the one before it did. A run of four messages is a run of one and three messages more, which gives the two figures apart.
+
+| Kept for ever, in bytes | For each run | For each message |
+| --- | --- | --- |
+| Model, in memory | 388 | 651 |
+| Snapshot, on disk | 165 | 215 |
+| Log, on disk | 103 | 414 |
+
+So a run of one message keeps 1,039 bytes of model and 380 of snapshot, and a run of four keeps 2,993 and 1,025. A store that has seen a million runs of four messages has a model of about 3 GB in memory and a snapshot of about 1 GB, loaded whole at every start and written whole at every snapshot. The messages here are small, with a payload of a dozen bytes, and nothing in them is kept by a node. State a node keeps, and scores, are on top. The test fails if any figure stops being steady or grows several times over, so these figures cannot go out of date unnoticed. How long a start or a snapshot takes at such a size was not measured.
+
+### Lasting for months: found while building
+
+- **A snapshot's header was not covered by its checksum.** The checksum was of the model alone, so a file whose header had one byte changed, in the checksum of the record it was taken after, read as whole. The test that spoils every byte of a file found it. The checksum is now over the header and the model.
+- **Archiving moved the segment a snapshot is checked against.** A snapshot is used only if the log still holds the record it was taken after. Archiving everything before the snapshot's place moved that record's segment, and with the archive taken away the store could not start from the very snapshot that had let the segment go. Archiving now stops one record short.
+- **A kernel told where its archive went lost sight of what it archived next.** Archiving always moves segments into the store's own directory, and a reader told of another place looked only there. After a second archiving the records just moved were in neither place it looked, and everything that reads the whole log was refused, though nothing was lost. A reader now looks in both. Found while writing the limits below, not by a test: there was none, and there is one now.
+- **The reason given for passing over a snapshot was wrong where the log had lost its end.** It spoke of records after the snapshot that could not be found. The records lost were before it. It now says how far the log goes.
+- **A comment said the order of operations was what let one changeset take an edge away and change a version.** It is not: a changeset is judged on the structure it comes to. The order is the order they are recorded in. Breaking it failed no test, which is how it was found. The comment is corrected and the order is pinned by a test.
+- **A test of mine claimed two snapshots of one place are the same bytes.** They are not: see the limits. It passed because its store had one run. The claim is gone.
+
+And four in the tests themselves:
+
+- **Two tests hung where they should have failed,** when the check each is for was broken: a converter that is let into the door waits there for the change it is part of, for ever, and so does a kernel that stays locked while a converter runs. Each now asks from a thread of its own and waits only so long.
+- **A test that sets the clock failed other tests in the same binary, and only once the sample was some hours old.** The tests of a sample set the clock every kernel in the process reads back to the sample's own time, and put it right when they end. A kernel of another test with a call out at either moment saw the call's ten-minute deadline pass in an instant, the call timed out, and its run failed. While the sample was minutes old the clock moved by less than the deadline and nothing showed. Now a test that sets the clock has it alone, and every test that runs a kernel in the same binary keeps the clock true while it does.
+- **A test of a kill in the middle of a migration read a marker file its child had not finished writing.** The child now writes it whole.
+- **One refusal had no test at all,** a branch against a parent in another format.
+
+### Lasting for months: settled while building, not ruled on
+
+These came up while building and were settled the narrowest way. They are built as described and listed to be ruled on. None is decided.
+
+The log format:
+
+1. **How segments are named and when one ends.** `segments/<sequence of its first record, in twenty digits>.grxlog`. A commit is never split, so a segment can run past its size by one commit. The size is a setting, 64 MiB by default, and is not in the log: a store may be opened with another.
+2. **A store in the old layout is told apart by its one log file,** and refused with `NeedsMigration`. A record of another format inside a segment is `UnsupportedVersion`.
+3. **A final failure is a code on a failed outcome,** `final_failure`, not a new field or a new kind of record. An adapter reports one with `EffectReport::err_final`. The node is told by the `kind` of the message it gets, as it is for a time-out.
+4. **The state a change of version replaced** is a list on the change record of node ids, each with the whole state that took the place of the node's.
+5. **The new operation is written in a change record's list of operations as JSON,** as the others are. It was added after the step that made format 8, with no change to the format's number: a store written before it has no such operation in it.
+6. **The bundle format did not change,** and the cluster block's version went to 8 with the log's.
+
+Migration:
+
+7. **The one changed kind of record is read by its old shape and written by its new.** Every other record is carried as the bytes it was, under a new frame.
+8. **A record cut short at the end of the old log is not carried over,** and the report counts its bytes. The lock file is not copied. Artifacts and the old runtime's snapshots are copied as they are.
+9. **`migrate_together` takes away what it made if one store fails.** A single migration that fails leaves nothing at its place.
+10. **Nothing migrates a store where it lies,** and nothing takes the old store away afterwards. That is the host's.
+
+Snapshots:
+
+11. **The file's name, header and version.** `snapshots/kernel-<records, in twenty digits>.grxksnap`. The snapshot has a version of its own, beside the log format's, for how the model is laid out in it.
+12. **A snapshot of another version or another log format is passed over, not converted.**
+13. **The checksum of the last record,** and the rule that the log must still hold that record. Ruling 24 asks that a snapshot's later segments be there. This also asks for the record before them, so that a log that lost its end and was written on from there is not taken for the log the snapshot was taken of.
+14. **Taking a snapshot begins from the newest usable one.**
+15. **`write_snapshot` makes the `snapshots` directory if the store has none.** A store that was only ever copied may not. That is the one thing other than the file that taking a snapshot may add.
+16. **Nothing is ever removed:** not an old snapshot, and not the file a cut-off writer left.
+17. **`Kernel::started`** says how a kernel started, and the views and the comparison read a store the way a kernel starts on it.
+
+Archiving:
+
+18. **The call is on the kernel,** not on a reader, because it moves files the writer owns. A store with no kernel on it cannot be archived.
+19. **Two segments are always kept:** the last, and the one that holds the record the snapshot was taken after.
+20. **Segments always go into the store's own `archive` directory,** wherever the kernel was told an earlier archive went, and a reader looks in both places. A segment that is in more than one place is taken from among the live ones first, then from the store's own archive.
+21. **`StorePlace`.** Whatever read a store by its path now takes a path, or a path with the place its archive went.
+22. **A branch needs its parent's whole log,** as before, and so its archive. Nothing was done to let a branch be made from a snapshot of the parent.
+
+A run's participants:
+
+23. **What "participants" means.** The design says a judged run's participants can be worked out from the archive, and does not say what they are. Built as: every node that handled a message of the run, failed on one, or had an effect of it dispatched, as the component and version it then was. A node that only received mail it never handled, and the judge that scored the run from outside it, are not among them.
+24. **`run_participants` reads the log from its first record,** not from a snapshot: the model does not keep who handled what.
+
+Changing a version:
+
+25. **What counts as something the new version does not take.** Ruling 28 names what is in the node's hand or queue, waiting to get in, or still to come back to it. Built as the six things listed under "Changing a node's version". The last three are read into "still to come back": word that a hold ran out, word of a send given up, and a notice the node asked for.
+26. **A message from outside is judged by the types the new contract takes from outside,** any other by the types it takes.
+27. **The converter runs with the kernel's lock let go,** and the change is looked at again when it commits. So a change can be refused after its converter has run, for mail that came meanwhile.
+28. **A converter that panics refuses the change,** as one that returns an error does. Inside a converter the door and the host's controls refuse.
+29. **No state is converted for a change that will be refused.**
+30. **A change of version does not end a drain or a pause.** Ruling 30 says it ends a suspension.
+31. **Where the operation stands among the others in a record:** after the edges that go and before the edges that come.
+32. **A node's request for a change of version that is refused because it would strand the node, or because the converter refused, is refused with the kind `Invalid`.** No kind of its own was added.
+33. **`Components::change_to`,** and the receipt's list of the nodes whose state was converted.
+34. **The operation's cost is nothing in the record as well:** no budget entry is written for it.
+
+The tests and the sample:
+
+35. **Where the kills in test 8 land is printed, not asserted.**
+36. **The sample of format 8** is written by the kernel as it stands at the end of this slice, by the same test that wrote the sample of format 7, with a teller at two versions added to its floor. It keeps the store's snapshot and its archive as well as its segments and bundles.
+37. **A test reads the sample of the present format,** so that it is known to be whole while it waits. That test will have to change if the snapshot's version changes before the log format does: the sample is not written again.
+38. **A test that sets the clock for a sample has the clock alone,** since it is one for the whole process: the tests that run kernels by the true time in the same binary wait for it, and it for them.
 
 ### Out of scope for the three
 
@@ -1264,12 +1466,12 @@ The kernel as a whole:
 - **A stopped kernel lets go of its store when the last handle to it is dropped.** A call that is out no longer holds it. An effect task that is inside the kernel at the instant it stops lets go a moment later, and a door handle the host has kept holds the store until the host drops it.
 - **The meter counts attempts,** and keeps retired meters for as long as the process lives. It is reachable only through the kernel's own calls.
 - **Refusals grow the log.** A node that keeps asking for what it will not get writes a record each time. The per-run cap bounds how often within one run.
-- **Recovery reads the whole log.** There are no snapshots, artifacts or supervision trees.
+- **There are no artifacts or supervision trees.** Start-up reads a snapshot and what follows it, where there is one that can be used. See the limits under "Lasting for months".
 - **Six crash tests copy the store instead of killing a process,** four of them in the fourth slice, acceptance test 7 among them. They hold the kernel still at the moment wanted and copy the directory. That is what a crash would leave only because every record is synced to disk as it is written. The earlier crash tests kill a child process outright.
-- **The model keeps something for every run and every message the log has seen:** when each began and ended, which run a message belonged to, what each run spent, when each work message arrived, got a seat and gave it up, every send that was not delivered, and every effect that timed out. That is what scoring, comparing and the views read, and it grows with the log.
-- **Replacing a node loses its mail and state.** There is no operation to change props, code or a contract. `Changeset::between` removes and adds, unless only the funder, the seats or the queue limit differ. Moving a node to another version of its component is such a replacement.
+- **The model keeps something for every run and every message the log has seen:** when each began and ended, which run a message belonged to, what each run spent, when each work message arrived, got a seat and gave it up, every send that was not delivered, and every effect that timed out. That is what scoring, comparing and the views read, and it grows with the log. What is kept, and what each run and message costs, is under "Lasting for months: what the model keeps for ever, and what it costs".
+- **Replacing a node loses its mail and state.** There is no operation to change props. `Changeset::between` removes and adds, unless only the funder, the seats or the queue limit differ, and so it replaces a node whose version differs. Only the operation asked for by name moves a node to another version and keeps what the node has.
 - **An id no longer says when it was made.** Ids below the outside message are derived, not taken from a clock, so they do not sort by time.
-- **`ClusterPersistence` keeps no lineage.** It still accepts only the first bundle. Its block version goes with the log format and is now 7, so its older blocks are refused.
+- **`ClusterPersistence` keeps no lineage.** It still accepts only the first bundle. Its block version goes with the log format and is now 8, so its older blocks are refused. Nothing migrates them.
 - **The old runtime's adapters report no counters** and say nothing about being safe on a branch. They were wrapped, not extended.
 - **The fuzz targets** under `fuzz/` were not rebuilt against the changed records.
 - **Nothing uses the kernel yet.** The CLI, the observer and `graphreact-dist` are untouched.
@@ -1296,7 +1498,7 @@ Capacity and flow:
 - **A send that may wait longer than a replay does can still outlast it.** The replay's wait is an idle wait, and by default it is eleven minutes against the ten a send may wait by default, so nodes waiting on each other are parted first however late they came to wait. But a kernel given a longer send deadline, or a handler that gives one send a longer wait, leaves nothing written for longer than the replay waits. The replay then gives up first, unless its plan was given a longer wait. The default does not follow the deadline a kernel is given.
 - **An idle wait runs out only when nothing is written.** Any record keeps a replay waiting, whichever run it is for: a message the host sends to the branch while a replay waits there counts too.
 - **On a branch that is not following, asks made before the branch point still raise notices** by the clock. Those start runs the recording does not have.
-- **The views read the whole log each time,** one model in memory for each call. They say how things stood at the last record, not now. Both waits go by record stamps, so time with no process running is in them. The figures are kept by node id: a node added under the id of one that was removed is shown with the old node's waits.
+- **The views read a snapshot and what follows it each time,** or the whole log where there is no snapshot that can be used, one model in memory for each call. They say how things stood at the last record, not now. Both waits go by record stamps, so time with no process running is in them. The figures are kept by node id: a node added under the id of one that was removed is shown with the old node's waits.
 - **Not tested.** A kernel recovered on a store that stopped between a change record and the handling of the word it gave a sender: the fold that recovery uses is tested to work the same word out, and no kernel is run on such a store. The word to a sender while a recording is followed. A recorded time-out on a branch of a branch, and against the same call with no deadline beyond a unit test. The default wait of eleven minutes itself: the test of a replay and a jam uses shorter figures, and the default is checked as a number. A replay kept waiting by records of runs it is not waiting on. The moment in which an effect task is inside a kernel that is stopping. Three rules have no test because no log the kernel writes can reach them: that a new message never gets ahead of sends already waiting for the same node, the part of the stuck-hold check that looks at other mail ready at the node, and a hold refused because the node has no seat for the item.
 
 Time:
@@ -1329,18 +1531,42 @@ Failure:
 - **A suspended or paused node still fills.** Sends that wait for it are given up at their deadlines, ten minutes by default, and those messages are lost unless their senders act.
 - **The kernel reads idle with mail at a node that is not working.**
 - **Cancelling is best effort for what is out.** A call of a cancelled run may still be made and come back. It is recorded and its result set aside.
-- **Sending a message again reads the whole log.** It can be done any number of times, and nothing ties the new run to the old one for a judge: the first run stays failed.
+- **Sending a message again reads the whole log,** the archive included, and is refused where the segment its body is in cannot be found. It can be done any number of times, and nothing ties the new run to the old one for a judge: the first run stays failed.
 - **One message cannot be sent again:** word that a send was dropped with its target, which is in no record.
 - **The host's structural changes are still not replayed.** Its pauses, drains, resumes and cancels are, while a replay is following, and not once following has ended.
 - **A resume the recording has of a node paused before the branch point cannot be applied.** A branch drops the host's pauses and drains, so there is nothing there to resume, and following ends at that step.
 - **A replay can say it is finished before it has reproduced its recording.** It is over when its runs have ended, and a cancelled run has ended though a call of it is still to come back.
 - **Time a queue was full before the host paused or drained its node is lost to the notice.** The spell begins again at the resume.
 - **An effect of a removed node goes on being tried,** each attempt a real call whose result nobody will get.
-- **An adapter cannot yet say that a failure is final.** That is ruled and waits for the seventh slice's change to the log.
+- **A final failure is the adapter's word.** The kernel cannot check it, and a failure wrongly called final is never tried again.
 - **A branch drops the host's pauses and drains.** A node that was paused in the parent works on the branch.
 - **One crash test in this slice kills a real process,** acceptance test 7, with everything in it at once. The other restart tests shut the kernel down cleanly.
-- **The sample is still small:** 70 records and 15. It has no call that timed out, no send given up, no notice of a full queue, no stand-in, and its branch has no branch of its own.
+- **The sample of format 7 is small:** 70 records and 15. It has no call that timed out, no send given up, no notice of a full queue, no stand-in, and its branch has no branch of its own.
 - **Not tested.** A recorded cancel of a run that the branch has already ended. A queue's spell of fullness across a restart with its node paused. Sending again a notice of a full queue or a word of suspension whose handler failed, and a send that was given up with nobody told: the body is found for each by a unit test, and no kernel sends one again. A timer of a suspended node on a replay. The clock call's feature left off in a build that something else depends on: the built library was looked at once, by hand.
+
+Lasting for months:
+
+- **Nothing is trimmed, so memory and start-up time grow without limit.** Archiving bounds the log a start reads. It does not bound the model, and a snapshot is the whole model. As measured, a run keeps 388 bytes of model and 165 of snapshot for ever, and a message 651 and 215: a million runs of four messages is about 3 GB in memory and a snapshot of about 1 GB. What the model may forget is a design of its own.
+- **A snapshot is written whole every time,** though taking one reads only what is new in the log. How long a snapshot or a start takes against the size of a store was not measured.
+- **Nobody takes a snapshot or archives unless asked.** Both are calls the host makes. A store that is never given a snapshot starts from its first record every time, and one that is never archived keeps every segment live.
+- **Nothing is ever removed, and nothing says what may be.** Old snapshots, files a cut-off writer left, archived segments and the store a migration read all stay until the host clears them by hand.
+- **A store cannot start without its archive once no snapshot can be used.** "The kernel no longer needs them" holds only while a snapshot does. A snapshot is passed over if its file is spoiled, or if it is of another snapshot version or log format, and then the whole log is read, the archive included. So the archive has to be kept, and a kernel told where it is.
+- **A snapshot is tied to the code that wrote it.** It is the model as this code lays it out, in an encoding that does not describe itself. A change to what the model keeps needs the snapshot's version raised by hand. Old snapshots are then passed over, not converted, and the first start after it reads the whole log. Nothing but one test checks that the version was raised: the stored sample of format 8 holds a snapshot, and reading it fails if the layout changed with the version left as it was.
+- **Two snapshots of one place in the log are not the same bytes.** The model's tables are written in whatever order they come. Each reads back as the same model. A migration is the same for the same input, and a snapshot is not.
+- **Archiving keeps two segments whatever it is asked,** and can be done only by a kernel running on the store.
+- **A reader is told of one place its archive went.** Archived segments spread over more places than that one and the store's own directory cannot all be found.
+- **A branch still copies everything before its branch point,** and is made from its parent's whole log. A branch from an old point of a long-lived store is as large as the store was then, and making it reads the archive.
+- **A run's participants are worked out by reading the whole log** from its first record, each time.
+- **There is one migration, from format 7.** A store in an older format cannot be brought forward. A store and its branches may be migrated one at a time, and nothing checks that all of them were: a branch left behind is refused when it is opened, by its format.
+- **A migrated store starts from its first record** until a snapshot is taken of it. The kernel's snapshots do not exist in format 7, so the first migration carries none. A later one would carry them and pass them over.
+- **A change of version is refused while the node has anything the new version does not take,** and the kernel does not drain the node for the host. Between the drain and the change, senders wait and the host is refused.
+- **A converter sees one node's state and nothing else.** It cannot change the node's mail, what the node has out, or another node. It runs once, on the host's machine, at the change: a store read later holds the result and no record of the code that made it.
+- **A converter is found by component and the two versions.** One registered for another pair is not used, and a move across two versions at once needs a converter of its own.
+- **A change can be refused after its converter has run,** for mail that came for the node meanwhile. The converter's work is thrown away.
+- **The meter of a node does not start again at a change of version.** It counts under the node's id, across both versions.
+- **Three of the eight acceptance tests kill a real process.** In test 8 a kill cannot be aimed at a moment inside a write: where the kills land is counted and printed, and not asserted.
+- **The sample of format 8 is small:** 84 records in seven segments, and a branch of 15 in two. Its snapshot is at one place, behind three archived segments. It has no call that timed out, no send given up, no notice of a full queue, and its branch has no branch of its own.
+- **Not tested.** A store of more than a few hundred runs: the growth test stops at 300, and nothing starts a kernel on a large snapshot. A snapshot taken by another process while a kernel runs: test 2 takes it from a thread of the same process, by the same call. Archiving while a snapshot is being taken, or while a branch is being made from the store. A segment that is being moved to the archive at the moment a reader lists it, beyond a unit test of a segment found in both places. A disk that fills while a snapshot or a migration is written. A migration of a store that is open for writing. A change of version asked for by a node on a branch, and a change of version of a judge. A kernel started on a store whose archive is on another volume. The host's controls called from inside a converter: they share the door's guard, and only the door is tried. Other tests that look for a state that lasts tens of milliseconds, as the one in `tests/flow_replay.rs` did: `tests/backpressure.rs` has one of 80 ms, which has not been seen to miss.
 
 Judging:
 
@@ -1422,7 +1648,12 @@ That was the prompt for the first slice. Two items in it were changed on review:
 - Supervision: where a new node sits in the supervision tree, and what removing a supervisor does. The kernel has no supervision.
 - Author of a change: it stays a free-text label, and the payer is set by the kernel. Whether the label becomes the identity behind the bearer token is open.
 - Policy rules such as "nothing ships without passing a review".
-- Log growth: snapshots and trimming, without losing old fork points. The seventh slice's design takes this up; what the model itself may forget is still open.
+- What the model may forget. Snapshots and archiving are built and bound the log a start reads, without losing old fork points. They do not bound the model: scoring, comparing and the views read what it keeps for every run and message.
+- Who takes snapshots and archives, and when: now only the host, by a call. And who clears old snapshots and archived segments, and how it is known which are safe to remove.
+- Whether a snapshot should be the same bytes for the same model, as a migration is for the same store.
+- Whether a branch should be made from a snapshot of its parent, where now it copies every record before the branch point.
+- Whether the kernel should drain a node for a change of version, where now the host does it in three calls.
+- What a run's participants are: whether a node that was sent mail it never handled, or the judge that scored the run, is one.
 - What a run is once work is split and joined (the task id in target.md).
 - What makes a difference between two groups of replays mean something: how many repeats, and how many calls made afresh. The comparison warns when there are none of the second and says nothing about the first.
 - Whether a branch should carry its recording with it, so that it can be replayed and checked without its parent.
