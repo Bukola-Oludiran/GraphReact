@@ -17,6 +17,7 @@ use graphreact_persistence::{
 };
 use serde_json::{json, Map, Value};
 
+use super::tellers::{answers, n_to_total, teller};
 use super::{crew_floor, crew_with, note, with_caller, Desk, Flaky, Gate};
 
 /// Ten years, in milliseconds: long enough that nothing set for it comes
@@ -37,6 +38,10 @@ pub fn next_sample_dir() -> PathBuf {
 /// The crew and a caller, and three components of the sample's own: a
 /// keeper that holds what it is given, a founder that asks for a node of
 /// its own, and a marker, a judge that scores the run it is sent.
+///
+/// And, for the sample of format 8 and those after it, a teller at two
+/// versions with a converter from the first to the second. The sample of
+/// format 7 has no teller, and reads the same with these registered.
 pub fn components() -> Components {
     let open = Gate::default();
     open.open();
@@ -95,6 +100,31 @@ pub fn components() -> Components {
             )
             .judge(),
         )
+        .register(
+            "Teller",
+            teller(
+                "1",
+                Contract::new()
+                    .accepts_external(["count", "legacy"])
+                    .accepts(answers()),
+                "v1",
+                "n",
+                true,
+            ),
+        )
+        .register(
+            "Teller",
+            teller(
+                "2",
+                Contract::new()
+                    .accepts_external(["count"])
+                    .accepts(answers()),
+                "v2",
+                "total",
+                false,
+            ),
+        )
+        .with_converter("Teller", "1", "2", n_to_total)
 }
 
 pub fn registry() -> EffectAdapterRegistry {
@@ -370,11 +400,41 @@ pub fn written_beside(store: &Path) -> Value {
 
 /// What was written beside the sample when it was made.
 pub fn expected() -> Value {
-    let path = sample_dir().join("expected.json");
+    expected_in(&sample_dir())
+}
+
+/// What was written beside a sample when it was made.
+pub fn expected_in(sample: &Path) -> Value {
+    let path = sample.join("expected.json");
     serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|error| {
         panic!("{}: {error}", path.display());
     }))
     .unwrap()
+}
+
+/// How a store is laid out on disk: the segments of its log that are
+/// live and those that are archived, each by its first record, and its
+/// snapshots by how many records each holds.
+pub fn layout(store: &Path) -> Value {
+    let reader = graphreact_persistence::StoreReader::open(store).unwrap();
+    let segments = reader.segments().unwrap();
+    let firsts = |archived: bool| -> Vec<u64> {
+        segments
+            .iter()
+            .filter(|segment| segment.archived == archived)
+            .map(|segment| segment.first_sequence)
+            .collect()
+    };
+    let snapshots: Vec<u64> = graphreact_kernel::list_snapshots(store)
+        .unwrap()
+        .iter()
+        .map(|snapshot| snapshot.position)
+        .collect();
+    json!({
+        "live_segments": firsts(false),
+        "archived_segments": firsts(true),
+        "snapshots": snapshots,
+    })
 }
 
 /// The sample, migrated by copy to the present format: both stores,
@@ -401,8 +461,14 @@ pub fn copy_of_the_sample() -> tempfile::TempDir {
     dir
 }
 
-/// Puts the clock right again, whatever becomes of the test.
-pub struct ClockPutRight;
+/// Puts the clock right again, whatever becomes of the test. The clock
+/// is one for the whole process, so tests that set it take turns: this
+/// holds the turn.
+pub struct ClockPutRight {
+    _turn: std::sync::MutexGuard<'static, ()>,
+}
+
+static CLOCK_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 impl Drop for ClockPutRight {
     fn drop(&mut self) {
@@ -417,7 +483,14 @@ impl Drop for ClockPutRight {
 /// the sample was written, and in ten years the timer. A test of the
 /// sample must come to the same thing whenever it is run.
 pub fn at_the_samples_own_time() -> ClockPutRight {
-    let expected = expected();
+    at_the_time_of(&expected())
+}
+
+/// The same, for any sample, by what was written beside it.
+pub fn at_the_time_of(expected: &Value) -> ClockPutRight {
+    let turn = CLOCK_TURN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let last = ["parent", "branch"]
         .iter()
         .filter_map(|store| expected[*store]["state"]["as_of_ms"].as_u64())
@@ -429,5 +502,5 @@ pub fn at_the_samples_own_time() -> ClockPutRight {
         .as_millis();
     let back = i64::try_from(now).unwrap() - i64::try_from(last + 1_000).unwrap();
     skew_clock_for_tests(-back);
-    ClockPutRight
+    ClockPutRight { _turn: turn }
 }

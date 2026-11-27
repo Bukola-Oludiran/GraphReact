@@ -1,0 +1,1026 @@
+{
+  "log_format": 8,
+  "parent": {
+    "records": 84,
+    "record_kinds": {
+      "ActivationCommitted": 24,
+      "ChangeRefused": 1,
+      "EffectAttemptFailed": 3,
+      "EffectCompleted": 2,
+      "EffectDispatched": 6,
+      "HoldExpired": 1,
+      "MessageDeadLettered": 6,
+      "MessageResent": 1,
+      "NodeControlled": 4,
+      "Resumed": 1,
+      "RunCancelled": 1,
+      "RunStarted": 27,
+      "ScheduleFired": 1,
+      "ScoreRecorded": 1,
+      "StructureChanged": 3,
+      "SuspensionNoticed": 2
+    },
+    "state": {
+      "version": 4,
+      "digest": "fc3cf1b3d51abaca4cd73f08fe6cec1ca3374b996e82862091aa56c1deae9975",
+      "versions": 4,
+      "history": [
+        {
+          "version": 1,
+          "digest": "10e2f3c392defd5b75876c0c743f96bae186f1afaa8b3ee2b706271026645a98",
+          "author": "",
+          "reason": "first structure",
+          "asked_in": null
+        },
+        {
+          "version": 2,
+          "digest": "91a46069638aa23ed3cbdd78475fbdc9e08eed5f31bc9518475359d21697e8ea",
+          "author": "sample",
+          "reason": "hourly from here on",
+          "asked_in": null
+        },
+        {
+          "version": 3,
+          "digest": "6ed17ae8b43412d4a17b66246067eef73469ff5bcaa81da8b365395a4e83df2f",
+          "author": "node founder",
+          "reason": "an annex of the founder's own",
+          "asked_in": "01a21ea2-004e-7aa1-9a48-f3cfab9aa17e"
+        },
+        {
+          "version": 4,
+          "digest": "fc3cf1b3d51abaca4cd73f08fe6cec1ca3374b996e82862091aa56c1deae9975",
+          "author": "sample",
+          "reason": "the teller's second version",
+          "asked_in": null
+        }
+      ],
+      "as_of_ms": 1795810264301,
+      "balances": {
+        "annex": 0,
+        "caller": 0,
+        "clockwork": 0,
+        "feeder": 0,
+        "founder": 2,
+        "keeper": 0,
+        "lead": 2,
+        "marker": 0,
+        "stranger": 5,
+        "teller": 0,
+        "worker": 0
+      },
+      "nodes": {
+        "annex": {
+          "component": "Mender",
+          "version": "1",
+          "funder": "founder",
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "caller": {
+          "component": "Caller",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21ea2-03ef-7a30-a73d-d807277d066a",
+              "run": "01a21ea2-03ef-7a30-a73d-d7fd3a244a4e",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              {
+                "name": "twice",
+                "call": 2
+              }
+            ],
+            "failed": [
+              {
+                "error": "effect operation `call` failed: call 2 of `for good` failed",
+                "kind": "final_failure"
+              }
+            ]
+          },
+          "meter": {
+            "activations": 5,
+            "failed_activations": 0,
+            "effect_dispatches": 5,
+            "failed_attempts": 3,
+            "counters": {
+              "tokens": 35
+            }
+          }
+        },
+        "clockwork": {
+          "component": "Mender",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [
+            "beat"
+          ],
+          "seats": [
+            {
+              "item": "01a21ea2-01c6-7ac3-8f61-dd597670ae96",
+              "run": "01a21ea2-01c6-7ac3-8f61-dd4a28459597",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [
+            "01a21ea2-01d9-74c1-b694-dec81ab37f54"
+          ],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              "beat",
+              "napper"
+            ]
+          },
+          "meter": {
+            "activations": 2,
+            "failed_activations": 0,
+            "effect_dispatches": 1,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "feeder": {
+          "component": "Feeder",
+          "version": "1",
+          "funder": null,
+          "capacity": 4,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21ea2-04ba-7ef2-9106-e8354bb0bc5f",
+              "run": "01a21ea2-04ba-7ef2-9106-e8296ba05896",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [],
+          "mail": [],
+          "host_hold": "draining",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "fed": [
+              "waiting to leave"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "founder": {
+          "component": "Founder",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "outcomes": [
+              "founded",
+              "not.founded"
+            ]
+          },
+          "meter": {
+            "activations": 4,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "keeper": {
+          "component": "Keeper",
+          "version": "1",
+          "funder": null,
+          "capacity": 2,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21ea2-01b6-7581-8107-44d5f51fcfbf",
+              "run": "01a21ea2-01b6-7581-8107-44cef184aa95",
+              "outstanding": 0,
+              "held": true
+            }
+          ],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "kept": [
+              "brief",
+              "kept"
+            ],
+            "ran out": [
+              200
+            ]
+          },
+          "meter": {
+            "activations": 3,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "lead": {
+          "component": "Lead",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "policy": "nothing",
+            "told": [
+              {
+                "node": "worker",
+                "failures": 3,
+                "reason": "handler failed: this job cannot be done"
+              },
+              {
+                "node": "worker",
+                "failures": 3,
+                "reason": "handler failed: this job cannot be done"
+              }
+            ]
+          },
+          "meter": {
+            "activations": 4,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "marker": {
+          "component": "Marker",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "stranger": {
+          "component": "Stranger",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21ea2-04e2-7661-a350-cabbf863d859",
+              "run": "01a21ea2-04e2-7661-a350-caaee9f86a4a",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [],
+          "mail": [
+            "01a21ea2-04e2-7661-a350-cabbf863d859"
+          ],
+          "host_hold": "paused",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "teller": {
+          "component": "Teller",
+          "version": "2",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "converted": true,
+            "seen": [
+              "v1:a",
+              "v1:b",
+              "v2:c"
+            ],
+            "total": 3
+          },
+          "meter": {
+            "activations": 3,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "worker": {
+          "component": "Worker",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 2,
+          "schedules": [],
+          "seats": [
+            {
+              "item": "01a21ea2-04a8-7330-9f09-6a8d43e40bc1",
+              "run": "01a21ea2-04a8-7330-9f09-6a76b33a02ac",
+              "outstanding": 1,
+              "held": false
+            }
+          ],
+          "queue": [
+            "01a21ea2-04ad-7a11-9eab-6c5df9c91545",
+            "01a21ea2-04b3-78f3-b86d-b6565cd63db1"
+          ],
+          "mail": [
+            "01a21ea2-04a8-7330-9f09-6a8d43e40bc1"
+          ],
+          "host_hold": "open",
+          "suspended": {
+            "since_ms": 1795810264210,
+            "failures": 3,
+            "told": true
+          },
+          "failures_in_a_row": 3,
+          "state": {
+            "done": [
+              "done before"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 6,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        }
+      },
+      "waiting_sends": [
+        {
+          "message": "e9f228b1-df83-8ddd-aa17-f7782a49f067",
+          "from": "feeder",
+          "to": "worker",
+          "since_ms": 1795810264255,
+          "wait_ms": 600000
+        }
+      ],
+      "pending_effects": [
+        {
+          "id": "5838db8c-9e02-8850-86f5-e7d04f28e002",
+          "node": "caller",
+          "timer": false,
+          "dispatched": false,
+          "attempt": 2,
+          "max_attempts": 3,
+          "retry_at_ms": 2111170264083,
+          "due_at_ms": null
+        },
+        {
+          "id": "b0415749-f1ab-8e96-bcbc-03797bfe7a31",
+          "node": "clockwork",
+          "timer": true,
+          "dispatched": true,
+          "attempt": 1,
+          "max_attempts": 1,
+          "retry_at_ms": null,
+          "due_at_ms": 2111170263500
+        }
+      ],
+      "dead_letters": [
+        {
+          "message": "01a21ea2-041e-7501-a6e1-174e99515dd3",
+          "run": "01a21ea2-041e-7501-a6e1-173f608a8038",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": [
+            "01a21ea2-04a8-7330-9f09-6a76b33a02ac"
+          ]
+        },
+        {
+          "message": "01a21ea2-0436-7d60-8c1e-41f9f0581718",
+          "run": "01a21ea2-0436-7d60-8c1e-41ea50b123b9",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21ea2-0442-74c0-a069-a431e8f2c3ee",
+          "run": "01a21ea2-0442-74c0-a069-a42642b4abc1",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21ea2-046c-7f42-a049-4261f1436723",
+          "run": "01a21ea2-046c-7f42-a049-42560ff1c722",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21ea2-0480-7281-868d-b3cb7c42ecee",
+          "run": "01a21ea2-0480-7281-868d-b3b4c4cab0b4",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21ea2-048c-7090-bdd8-3959d2eec2d1",
+          "run": "01a21ea2-048c-7090-bdd8-394b9add71df",
+          "node": "worker",
+          "reason": "handler failed: this job cannot be done",
+          "sent_again_as": []
+        },
+        {
+          "message": "01a21ea2-04e7-7383-b11f-f8ff1e6ea9b4",
+          "run": "01a21ea2-04e7-7383-b11f-f8e862db048e",
+          "node": "stranger",
+          "reason": "run cancelled by the host",
+          "sent_again_as": []
+        }
+      ],
+      "runs": [
+        {
+          "run": "01a21ea1-ffd0-7c42-a146-436b06d9ab2c",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea1-ffe3-7fa2-9982-fb15f04b4a7e",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea1-ffef-7511-9be2-321714232211",
+          "status": "Succeeded",
+          "steps": 4
+        },
+        {
+          "run": "01a21ea2-002c-7510-82b6-a4e71905861c",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-004e-7aa1-9a48-f3b83279b981",
+          "status": "Succeeded",
+          "steps": 2
+        },
+        {
+          "run": "01a21ea2-0072-7fe1-aeb9-f7826382a0e4",
+          "status": "Succeeded",
+          "steps": 2
+        },
+        {
+          "run": "01a21ea2-00a0-7b33-9eac-b67e2f302b56",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-00b0-7de2-a2ed-aa4a35eeb6fb",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-00cf-70b1-abfd-76732aeee9ab",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-00d9-74c1-b5be-a699813cc7d5",
+          "status": "Succeeded",
+          "steps": 2
+        },
+        {
+          "run": "01a21ea2-01b6-7581-8107-44cef184aa95",
+          "status": "Waiting",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-01c6-7ac3-8f61-dd4a28459597",
+          "status": "Waiting",
+          "steps": 2
+        },
+        {
+          "run": "01a21ea2-01d9-74c1-b694-deba4cf7a247",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-03bb-7323-b427-da4de1d99674",
+          "status": "Succeeded",
+          "steps": 4
+        },
+        {
+          "run": "01a21ea2-03ef-7a30-a73d-d7fd3a244a4e",
+          "status": "Waiting",
+          "steps": 2
+        },
+        {
+          "run": "01a21ea2-03f9-7c00-9fe6-b0cb7f6b8a7a",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-041e-7501-a6e1-173f608a8038",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-0436-7d60-8c1e-41ea50b123b9",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-0442-74c0-a069-a42642b4abc1",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-044c-7662-9378-e45576269b47",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-0458-7512-b26e-0fb0c03eed32",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-046c-7f42-a049-42560ff1c722",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-0480-7281-868d-b3b4c4cab0b4",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-048c-7090-bdd8-394b9add71df",
+          "status": "Failed",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-0498-79d2-b353-546e360eeb97",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-04a8-7330-9f09-6a76b33a02ac",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-04ad-7a11-9eab-6c4cfb34b496",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-04b3-78f3-b86d-b649cdcd1425",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-04ba-7ef2-9106-e8296ba05896",
+          "status": "Running",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea2-04e2-7661-a350-caaee9f86a4a",
+          "status": "Running",
+          "steps": 0
+        },
+        {
+          "run": "01a21ea2-04e7-7383-b11f-f8e862db048e",
+          "status": "Cancelled",
+          "steps": 0
+        }
+      ],
+      "schedules": {
+        "clockwork/beat": {
+          "anchor_ms": 1795810263107,
+          "last_slot": 0
+        }
+      },
+      "scores": [
+        {
+          "subject": "run 01a21ea1-ffef-7511-9be2-321714232211",
+          "judge": "host, sample",
+          "measures": {
+            "good": 1.0
+          },
+          "ran_under": [
+            "10e2f3c392defd5b75876c0c743f96bae186f1afaa8b3ee2b706271026645a98"
+          ]
+        },
+        {
+          "subject": "run 01a21ea1-ffef-7511-9be2-321714232211",
+          "judge": "node marker, Marker 1",
+          "measures": {
+            "good": 1.0,
+            "quality": 0.75
+          },
+          "ran_under": [
+            "10e2f3c392defd5b75876c0c743f96bae186f1afaa8b3ee2b706271026645a98"
+          ]
+        }
+      ],
+      "refused_scores": 0,
+      "pending_requests": 0,
+      "origin": null,
+      "host_changed_since_origin": true,
+      "replay_interruptions": 0
+    }
+  },
+  "branch": {
+    "records": 15,
+    "record_kinds": {
+      "ActivationCommitted": 4,
+      "BranchStarted": 1,
+      "EffectAttemptFailed": 1,
+      "EffectCompleted": 1,
+      "EffectDispatched": 2,
+      "Resumed": 1,
+      "RunStarted": 2,
+      "ScheduleFired": 1,
+      "ScoreRecorded": 1,
+      "StructureChanged": 1
+    },
+    "state": {
+      "version": 2,
+      "digest": "a401d7c906775627f79e89e8e39ff1ef5d0dd2ebb90315ca2b6e9c3ec2fb7bb6",
+      "versions": 2,
+      "history": [
+        {
+          "version": 1,
+          "digest": "10e2f3c392defd5b75876c0c743f96bae186f1afaa8b3ee2b706271026645a98",
+          "author": "",
+          "reason": "first structure",
+          "asked_in": null
+        },
+        {
+          "version": 2,
+          "digest": "a401d7c906775627f79e89e8e39ff1ef5d0dd2ebb90315ca2b6e9c3ec2fb7bb6",
+          "author": "branch",
+          "reason": "the change under test: sample",
+          "asked_in": null
+        }
+      ],
+      "as_of_ms": 1795810264853,
+      "balances": {
+        "caller": 0,
+        "clockwork": 0,
+        "feeder": 0,
+        "founder": 3,
+        "keeper": 0,
+        "lead": 2,
+        "marker": 0,
+        "stranger": 5,
+        "teller": 0,
+        "worker": 0
+      },
+      "nodes": {
+        "caller": {
+          "component": "Caller",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 7,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              {
+                "name": "twice",
+                "call": 2
+              }
+            ]
+          },
+          "meter": {
+            "activations": 2,
+            "failed_activations": 0,
+            "effect_dispatches": 2,
+            "failed_attempts": 1,
+            "counters": {
+              "tokens": 14
+            }
+          }
+        },
+        "clockwork": {
+          "component": "Mender",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [
+            "beat"
+          ],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              "beat"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        },
+        "feeder": {
+          "component": "Feeder",
+          "version": "1",
+          "funder": null,
+          "capacity": 4,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "founder": {
+          "component": "Founder",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "keeper": {
+          "component": "Keeper",
+          "version": "1",
+          "funder": null,
+          "capacity": 2,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "lead": {
+          "component": "Lead",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "marker": {
+          "component": "Marker",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "stranger": {
+          "component": "Stranger",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "teller": {
+          "component": "Teller",
+          "version": "1",
+          "funder": null,
+          "capacity": 1,
+          "queue_limit": 100,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {},
+          "meter": null
+        },
+        "worker": {
+          "component": "Worker",
+          "version": "1",
+          "funder": "lead",
+          "capacity": 1,
+          "queue_limit": 2,
+          "schedules": [],
+          "seats": [],
+          "queue": [],
+          "mail": [],
+          "host_hold": "open",
+          "suspended": null,
+          "failures_in_a_row": 0,
+          "state": {
+            "done": [
+              "done before"
+            ]
+          },
+          "meter": {
+            "activations": 1,
+            "failed_activations": 0,
+            "effect_dispatches": 0,
+            "failed_attempts": 0,
+            "counters": {}
+          }
+        }
+      },
+      "waiting_sends": [],
+      "pending_effects": [],
+      "dead_letters": [],
+      "runs": [
+        {
+          "run": "01a21ea1-ffd0-7c42-a146-436b06d9ab2c",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea1-ffe3-7fa2-9982-fb15f04b4a7e",
+          "status": "Succeeded",
+          "steps": 1
+        },
+        {
+          "run": "01a21ea1-ffef-7511-9be2-321714232211",
+          "status": "Succeeded",
+          "steps": 4
+        }
+      ],
+      "schedules": {
+        "clockwork/beat": {
+          "anchor_ms": 1795810261980,
+          "last_slot": 1
+        }
+      },
+      "scores": [
+        {
+          "subject": "run 01a21ea1-ffef-7511-9be2-321714232211",
+          "judge": "host, sample",
+          "measures": {
+            "good": 1.0
+          },
+          "ran_under": [
+            "a401d7c906775627f79e89e8e39ff1ef5d0dd2ebb90315ca2b6e9c3ec2fb7bb6"
+          ]
+        }
+      ],
+      "refused_scores": 0,
+      "pending_requests": 0,
+      "origin": {
+        "parent": "01a21ea1-fbca-7923-9e2c-efbc2782ceaf",
+        "position": 5,
+        "label": "sample",
+        "chosen": [
+          "01a21ea1-ffef-7511-9be2-321714232211"
+        ],
+        "reuse": true,
+        "follow": true
+      },
+      "host_changed_since_origin": true,
+      "replay_interruptions": 0
+    }
+  },
+  "layout": {
+    "parent": {
+      "live_segments": [
+        36,
+        50,
+        65,
+        79
+      ],
+      "archived_segments": [
+        0,
+        15,
+        23
+      ],
+      "snapshots": [
+        41
+      ]
+    },
+    "branch": {
+      "live_segments": [
+        0,
+        8
+      ],
+      "archived_segments": [],
+      "snapshots": []
+    }
+  }
+}

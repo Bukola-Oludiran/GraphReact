@@ -12,6 +12,14 @@
 //! sample by copy and read the copies: they are the tests of the
 //! migration from 7 to 8.
 //!
+//! The second is of log format 8, the present one, kept under
+//! `tests/samples/log-format-8` for the next change of format to
+//! migrate. It holds what the first holds and what format 8 added: a log
+//! in several segments, some of them archived, a snapshot, a change of a
+//! node's version with the state its converter gave, and a failure that
+//! was final. One test here reads a copy of it, so that it is known to
+//! be whole while it waits.
+//!
 //! A sample is never opened where it lies, and is never written again.
 
 mod support;
@@ -29,10 +37,14 @@ use graphreact_persistence::{
 };
 use serde_json::{json, Value};
 use support::sample::{
-    at_the_samples_own_time, components, copy_of_the_sample, expected, facts, floor,
-    next_sample_dir, registry, sample_dir, written_beside, TEN_YEARS_MS,
+    at_the_samples_own_time, at_the_time_of, components, copy_of_the_sample, expected, expected_in,
+    facts, floor, layout, next_sample_dir, registry, sample_dir, written_beside, TEN_YEARS_MS,
 };
-use support::{eventually, everything_in, noted, PATIENCE};
+use support::{copy_dir, eventually, everything_in, noted, PATIENCE};
+
+/// The size at which the sample's log begins another segment: small, so
+/// that a sample of some ninety records is in several.
+const SAMPLE_SEGMENT_BYTES: u64 = 4_000;
 
 fn ended(kernel: &Kernel, run: &graphreact_persistence::RunId) -> Option<RunStatus> {
     assert!(kernel.wait_until(PATIENCE, |model| {
@@ -56,14 +68,28 @@ fn settled(kernel: &Kernel) -> usize {
     }
 }
 
-/// Copy a store's segments and bundles, and nothing else of it. The
-/// lock file and the empty directories a store also has are made again
-/// when it is opened.
+/// Copy a store's segments, live and archived, its bundles and its
+/// snapshots, and nothing else of it. The lock file and the empty
+/// directories a store also has are made again when it is opened.
 fn keep(store: &Path, target: &Path) {
-    for part in ["segments", "bundles"] {
+    for part in ["segments", "archive", "bundles", "snapshots"] {
+        let Ok(entries) = std::fs::read_dir(store.join(part)) else {
+            continue;
+        };
+        let kept: Vec<std::path::PathBuf> = entries
+            .map(|entry| entry.unwrap().path())
+            // Not a file a writer was cut off in the middle of.
+            .filter(|path| {
+                path.file_name()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .is_some_and(|name| !name.starts_with('.'))
+            })
+            .collect();
+        if kept.is_empty() {
+            continue;
+        }
         std::fs::create_dir_all(target.join(part)).unwrap();
-        for entry in std::fs::read_dir(store.join(part)).unwrap() {
-            let path = entry.unwrap().path();
+        for path in kept {
             std::fs::copy(&path, target.join(part).join(path.file_name().unwrap())).unwrap();
         }
     }
@@ -93,11 +119,12 @@ fn write_the_sample() {
     );
     let dir = tempfile::tempdir().unwrap();
     let parent_root = dir.path().join("parent");
+    // The sample's floor, and a teller at the first of its two versions.
     let kernel = Kernel::create(
-        &KernelConfig::new(&parent_root),
+        &KernelConfig::new(&parent_root).with_segment_target(SAMPLE_SEGMENT_BYTES),
         components(),
         registry(),
-        floor(),
+        floor().with_node(components().node_at("teller", "Teller", "1").unwrap()),
     )
     .unwrap();
     let send = |node: &str, message_type: &str, payload: Value| {
@@ -170,6 +197,26 @@ fn write_the_sample() {
     }
     assert_eq!(kernel.version(), 3);
 
+    // A change of a node's version, which makes a fourth: the teller
+    // counts twice as its first version, is moved to its second, whose
+    // converter gives it another state, and counts once more.
+    for name in ["a", "b"] {
+        let counted = send("teller", "count", json!({ "name": name }));
+        assert_eq!(ended(&kernel, &counted), Some(RunStatus::Succeeded));
+    }
+    let moved = kernel
+        .door()
+        .submit(Submission::new(
+            components().change_to("teller", "Teller", "2").unwrap(),
+            "sample",
+            "the teller's second version",
+        ))
+        .unwrap();
+    assert_eq!(moved.converted, ["teller".to_owned()]);
+    let counted = send("teller", "count", json!({ "name": "c" }));
+    assert_eq!(ended(&kernel, &counted), Some(RunStatus::Succeeded));
+    assert_eq!(kernel.version(), 4);
+
     // A hold that ran out, and a hold that will not for ten years.
     let brief = send("keeper", "part", json!({ "name": "brief", "hold_ms": 200 }));
     assert_eq!(ended(&kernel, &brief), Some(RunStatus::Succeeded));
@@ -185,6 +232,24 @@ fn write_the_sample() {
     );
     assert!(eventually(|| noted(&kernel, "clockwork", "done").len() == 2));
     send("clockwork", "job", json!({ "name": "behind the napper" }));
+
+    // A snapshot, taken with a hold standing, a timer armed and a job
+    // queued. The segments it stands in for are archived, and everything
+    // after this is what a kernel applies on top of it when it starts.
+    settled(&kernel);
+    let snapshot = kernel.snapshot().unwrap();
+    let archived = kernel.archive().unwrap();
+    assert_eq!(archived.snapshot_position, snapshot.position);
+    assert!(archived.moved.len() >= 2, "{archived:?}");
+
+    // A call that failed for good at its second attempt, with five
+    // asked for.
+    let for_good = send(
+        "caller",
+        "call",
+        json!({ "name": "for good", "fail": 9, "final_from": 2, "attempts": 5, "wait_ms": 10 }),
+    );
+    assert!(ended(&kernel, &for_good).is_some());
 
     // A call whose first attempt failed, with the next ten years off.
     send(
@@ -251,7 +316,9 @@ fn write_the_sample() {
     )
     .unwrap();
     let branch = Branch::open(
-        &KernelConfig::new(&branch_root),
+        // The branch's log is a sixth the length of its parent's. Half
+        // the size has it in more than one segment too.
+        &KernelConfig::new(&branch_root).with_segment_target(SAMPLE_SEGMENT_BYTES / 2),
         &parent_root,
         components(),
         registry(),
@@ -278,6 +345,10 @@ fn write_the_sample() {
         "log_format": FORMAT_VERSION,
         "parent": written_beside(&target.join("parent")),
         "branch": written_beside(&target.join("branch")),
+        "layout": {
+            "parent": layout(&target.join("parent")),
+            "branch": layout(&target.join("branch")),
+        },
     });
     std::fs::write(
         target.join("expected.json"),
@@ -657,4 +728,141 @@ fn a_branch_and_its_parent_in_different_formats_cannot_be_replayed_and_the_error
         .unwrap()
         .reproduced());
     assert_eq!(everything_in(&sample_dir()), untouched);
+}
+
+/// The parts of what a store holds that starting a kernel on it leaves
+/// as they were.
+const UNMOVED_BY_STARTING: [&str; 11] = [
+    "version",
+    "digest",
+    "history",
+    "balances",
+    "nodes",
+    "waiting_sends",
+    "pending_effects",
+    "dead_letters",
+    "runs",
+    "schedules",
+    "scores",
+];
+
+#[test]
+fn the_stored_sample_of_this_format_is_whole_and_a_kernel_starts_on_a_copy_of_it() {
+    let sample = next_sample_dir();
+    let expected = expected_in(&sample);
+    assert_eq!(expected["log_format"], json!(FORMAT_VERSION));
+    let untouched = everything_in(&sample);
+    let _clock = at_the_time_of(&expected);
+    let copy = tempfile::tempdir().unwrap();
+    let (parent, branch) = (copy.path().join("parent"), copy.path().join("branch"));
+    for (name, store) in [("parent", &parent), ("branch", &branch)] {
+        copy_dir(&sample.join(name), store);
+        assert_eq!(store_format(store).unwrap(), Some(FORMAT_VERSION));
+        // It holds the records it held, of the kinds it held, and they
+        // come to the state written beside it when it was made, laid
+        // out in the files it was laid out in.
+        assert_eq!(written_beside(store), expected[name], "{name}");
+        assert_eq!(layout(store), expected["layout"][name], "{name}");
+    }
+
+    // The parent has what format 8 added. Its log is in several
+    // segments, the oldest of them archived behind a snapshot.
+    let laid = &expected["layout"]["parent"];
+    let count = |part: &str| laid[part].as_array().map_or(0, Vec::len);
+    assert!(count("archived_segments") >= 2 && count("live_segments") >= 2);
+    assert_eq!(count("snapshots"), 1);
+    // That state is come to from the snapshot and what follows it, and
+    // is the state the whole log comes to with no snapshot.
+    let bare = tempfile::tempdir().unwrap();
+    copy_dir(&parent, bare.path());
+    std::fs::remove_dir_all(bare.path().join("snapshots")).unwrap();
+    assert_eq!(
+        facts(&read_model(bare.path()).unwrap()),
+        expected["parent"]["state"]
+    );
+    let log = graphreact_persistence::StoreReader::open(&parent)
+        .unwrap()
+        .read_log()
+        .unwrap();
+    assert_eq!(log.first_sequence, 0);
+    // A change of version, with the state the converter gave.
+    let converted: Vec<&graphreact_persistence::ReplacedState> = log
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::StructureChanged(change) => Some(&change.replaced_state),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    assert_eq!(converted.len(), 1);
+    assert_eq!(converted[0].node_id, "teller");
+    assert_eq!(
+        (
+            &converted[0].state["total"],
+            &converted[0].state["converted"]
+        ),
+        (&json!(2), &json!(true))
+    );
+    let teller = &expected["parent"]["state"]["nodes"]["teller"];
+    assert_eq!(
+        (&teller["version"], &teller["state"]["total"]),
+        (&json!("2"), &json!(3))
+    );
+    // And a failure that was final: the second attempt of five, so one
+    // attempt failed before it and none was made after.
+    let final_failures: Vec<&graphreact_persistence::EffectId> = log
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectCompleted {
+                effect_id,
+                outcome: graphreact_persistence::EffectOutcome::Failed { code, .. },
+                ..
+            } if code == graphreact_persistence::FINAL_FAILURE => Some(effect_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(final_failures.len(), 1);
+    let attempts_before: Vec<u32> = log
+        .records
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectAttemptFailed {
+                effect_id, attempt, ..
+            } if effect_id == final_failures[0] => Some(*attempt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts_before, [1]);
+
+    // The branch is a branch of that parent, taken at a place that is
+    // in the parent's archive now, and what it replayed reproduces what
+    // the parent recorded.
+    let origin = &expected["branch"]["state"]["origin"];
+    assert!(origin["position"].as_u64() < laid["live_segments"][0].as_u64());
+    assert!(Branch::check_reproduction(&parent, &branch)
+        .unwrap()
+        .reproduced());
+
+    // A kernel starts on the copy, from the snapshot, in the state the
+    // sample was in.
+    let kernel = Kernel::recover(&KernelConfig::new(&parent), components(), registry()).unwrap();
+    assert_eq!(kernel.fault(), None);
+    let started = kernel.started().unwrap();
+    assert_eq!(json!(started.from_snapshot), laid["snapshots"][0]);
+    assert!(started.passed_over.is_empty());
+    let mut started_as = Value::Null;
+    kernel.wait_until(Duration::ZERO, |model| {
+        started_as = facts(model);
+        true
+    });
+    for part in UNMOVED_BY_STARTING {
+        assert_eq!(
+            started_as[part], expected["parent"]["state"][part],
+            "{part}"
+        );
+    }
+    kernel.shutdown();
+    assert_eq!(everything_in(&sample), untouched);
 }
