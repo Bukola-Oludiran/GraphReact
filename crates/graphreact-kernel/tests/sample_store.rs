@@ -82,7 +82,7 @@ fn keep(store: &Path, target: &Path) {
             .filter(|path| {
                 path.file_name()
                     .and_then(std::ffi::OsStr::to_str)
-                    .is_some_and(|name| !name.starts_with('.'))
+                    .is_some_and(|name| !name.contains(".tmp-"))
             })
             .collect();
         if kept.is_empty() {

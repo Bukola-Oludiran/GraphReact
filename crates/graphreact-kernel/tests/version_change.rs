@@ -374,7 +374,19 @@ fn a_version_that_is_not_registered_or_not_as_the_operation_says_is_refused() {
 
 #[test]
 fn a_node_with_mail_or_answers_the_new_version_does_not_take_is_drained_first() {
-    let Rig { kernel, desk, .. } = &rig();
+    // The converters count how often they are called.
+    let called = Arc::new(Mutex::new(Vec::<&str>::new()));
+    let counting = |to: &'static str| {
+        let called = Arc::clone(&called);
+        move |state: NodeState| {
+            called.lock().unwrap().push(to);
+            Ok(state)
+        }
+    };
+    let components = tellers()
+        .with_converter("Teller", "1", "2", counting("2"))
+        .with_converter("Teller", "1", "4", counting("4"));
+    let Rig { kernel, desk, .. } = &rig_with(components, floor(false));
     let [first, second, queued] = busy(kernel, desk);
     let legacy = kernel
         .send("teller", "legacy", json!({ "name": "l" }))
@@ -412,6 +424,8 @@ fn a_node_with_mail_or_answers_the_new_version_does_not_take_is_drained_first() 
     ));
     assert_eq!(kernel.version(), 1);
     assert_eq!(kernel.log().unwrap().len(), records);
+    // No state was converted for a change that was going to be refused.
+    assert_eq!(*called.lock().unwrap(), Vec::<&str>::new());
 
     // So the node is drained. It takes in nothing new, and finishes
     // what it has: the answers come, and the queued mail is handled, by
@@ -429,6 +443,7 @@ fn a_node_with_mail_or_answers_the_new_version_does_not_take_is_drained_first() 
     ));
     submit(kernel, to_version("4")).unwrap();
     assert_eq!(kernel.structure().nodes["teller"].version, "4");
+    assert_eq!(*called.lock().unwrap(), ["4"]);
     // A change of version is not a resume: the host drained it, and the
     // host resumes it.
     let mut hold = HostHold::Open;
@@ -613,7 +628,24 @@ fn a_converter_that_fails_or_panics_refuses_the_change_and_cannot_use_the_door()
             .collect(),
     };
     assert_eq!(failed(third).3, "it panicked");
-    assert_eq!(failed(to_version("4")).3, "the door refused the converter");
+    // A converter let into the door would wait there for the change it
+    // is part of, for ever. So this one is asked from a thread of its
+    // own, and the test waits for it only so long.
+    let (answered, heard) = std::sync::mpsc::channel();
+    let door = kernel.door();
+    std::thread::spawn(move || {
+        let _ =
+            answered.send(door.submit(Submission::new(to_version("4"), "test", "another version")));
+    });
+    match heard
+        .recv_timeout(PATIENCE)
+        .expect("the converter was let into the door, and waits there for its own change")
+    {
+        Err(ChangeError::ConverterFailed { detail, .. }) => {
+            assert_eq!(detail, "the door refused the converter");
+        }
+        other => panic!("expected the converter to refuse the change, got {other:?}"),
+    }
 
     // Nothing was changed by any of them, and nothing written. The
     // teller is not left held: it goes on working.
@@ -644,15 +676,30 @@ fn the_kernel_goes_on_working_while_a_converter_runs_and_what_arrives_meanwhile_
         let changing = scope.spawn(|| submit(kernel, to_version("2")));
         assert!(gate.wait_entered(1));
         // The converter is running. Every other node works: the boss
-        // handles a message from start to finish.
-        kernel
-            .send("boss", "upgrade", json!({ "node": "sink", "to": "2" }))
-            .unwrap();
-        assert!(kernel.wait_until(PATIENCE, |model| {
-            model
-                .meter("boss")
-                .is_some_and(|meter| meter.activations == 1)
-        }));
+        // handles a message from start to finish. That is done from a
+        // thread of its own, and waited for only so long: with the
+        // kernel locked for the converter it would never come back.
+        let (worked, heard) = std::sync::mpsc::channel();
+        scope.spawn(move || {
+            kernel
+                .send("boss", "upgrade", json!({ "node": "sink", "to": "2" }))
+                .unwrap();
+            let handled = kernel.wait_until(PATIENCE, |model| {
+                model
+                    .meter("boss")
+                    .is_some_and(|meter| meter.activations == 1)
+            });
+            let _ = worked.send(handled);
+        });
+        let went_on = heard.recv_timeout(PATIENCE).unwrap_or(false);
+        if !went_on {
+            // Let the converter finish, so that the test can end.
+            gate.open();
+        }
+        assert!(
+            went_on,
+            "the kernel did not go on working while the converter ran"
+        );
         // The teller is held, and takes mail meanwhile: a `legacy`,
         // which version 1 takes and version 2 does not. It is not
         // handled while the node is held.

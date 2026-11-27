@@ -939,9 +939,12 @@ fn order(base: &Structure, ops: &mut [Op]) {
         Op::RemoveSchedule { .. } => (4, 2),
         Op::SetSchedule { .. } => (4, 3),
         // A node changes version where it stands, after the edges that
-        // go have gone and before the edges that come are added, so that
-        // one changeset can take away an edge the new contract would
-        // break, and add one that only the new contract allows.
+        // go have gone and before the edges that come are added. That
+        // is the order the operations are recorded in, and are applied
+        // in by whoever reads the record. It is not what lets one
+        // changeset take away an edge the new contract would break, or
+        // add one that only the new contract allows: whether a changeset
+        // fits is judged on the structure it comes to, all of it applied.
         Op::ChangeVersion { .. } => (4, 4),
         Op::AddEdge { .. } => (5, 0),
     });
@@ -2012,6 +2015,30 @@ mod tests {
             .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"));
         let planned = plan(&base, 1, &both);
         assert!(matches!(planned.ops[0], Op::RemoveEdge { .. }));
+        // And edges that come, come after. However a changeset lists
+        // them, the operations are recorded in one order: an edge goes,
+        // the version changes, an edge comes.
+        let notes = EdgeSpec::new("builder", "shipper", "notes").carrying(["draft"]);
+        let listed_backwards = Changeset::new()
+            .add_edge(notes)
+            .change_version("builder", "2", wider.clone(), false)
+            .remove_edge(EdgeSpec::new("builder", "shipper", "handoff"));
+        let planned = plan(&base, 1, &listed_backwards);
+        assert_eq!(planned.errors, Vec::new());
+        let order: Vec<&str> = planned
+            .ops
+            .iter()
+            .map(|op| match op {
+                Op::RemoveEdge { .. } => "an edge goes",
+                Op::ChangeVersion { .. } => "the version changes",
+                Op::AddEdge { .. } => "an edge comes",
+                _ => "something else",
+            })
+            .collect();
+        assert_eq!(
+            order,
+            ["an edge goes", "the version changes", "an edge comes"]
+        );
         // The shipper still requires a draft from somewhere, which is
         // another matter, and is all that is wrong with it.
         assert!(planned.errors.iter().all(|error| matches!(

@@ -3722,12 +3722,80 @@ mod tests {
         assert_eq!(applied.delivered_to, Vec::<String>::new());
     }
     #[test]
+    fn a_change_of_version_puts_the_state_its_record_carries_in_place_of_the_nodes() {
+        // A builder with state: a count of the briefs it has handled.
+        let run = RunId::new();
+        let brief = message(&run, "__ingress__", "builder");
+        let with_state = || {
+            let mut model = Model::genesis(pipeline());
+            enqueue(&mut model, &brief);
+            let mut counted = commit(&brief, Vec::new());
+            counted
+                .state_writes
+                .push(graphreact_persistence::DurableStateWrite {
+                    node_id: "builder".into(),
+                    key: "n".into(),
+                    value: serde_json::json!(1),
+                });
+            model
+                .apply(&RuntimeRecordV1::ActivationCommitted(counted))
+                .unwrap();
+            model
+        };
+        let model = with_state();
+        assert_eq!(model.node_state("builder")["n"], serde_json::json!(1));
+        let wider = Contract::new()
+            .accepts_external(["brief", "note"])
+            .emits(["draft"]);
+        let to_second = Changeset::new().change_version("builder", "2", wider, false);
+
+        // A record that carries no state leaves the node's as it is.
+        let mut plain = with_state();
+        plain
+            .apply(&RuntimeRecordV1::structure_changed(change_record(
+                &model, &to_second,
+            )))
+            .unwrap();
+        assert_eq!(plain.structure().nodes["builder"].version, "2");
+        assert_eq!(plain.node_state("builder"), model.node_state("builder"));
+
+        // One that carries a state puts it in place of the node's, all
+        // of it: what the old state had and the new does not is gone.
+        let mut converted = with_state();
+        let mut record = change_record(&model, &to_second);
+        record.replaced_state = vec![graphreact_persistence::ReplacedState {
+            node_id: "builder".into(),
+            state: serde_json::json!({ "total": 1 }),
+        }];
+        converted
+            .apply(&RuntimeRecordV1::structure_changed(record.clone()))
+            .unwrap();
+        assert_eq!(
+            converted.node_state("builder"),
+            BTreeMap::from([("total".to_owned(), serde_json::json!(1))])
+        );
+
+        // A state that is not an object is no state. The record is
+        // refused whole, and nothing is changed: not the version, and
+        // not the node's state.
+        record.replaced_state[0].state = serde_json::json!([1, 2]);
+        let mut refused = with_state();
+        assert!(matches!(
+            refused.apply(&RuntimeRecordV1::structure_changed(record)),
+            Err(ModelError::UnreadableChange { version: 2, .. })
+        ));
+        assert!(refused == model);
+    }
+
+    #[test]
     fn what_a_node_has_that_another_contract_would_not_take_is_named_one_by_one() {
         // a sends to r, which takes one item and has no room to wait.
         let takes_all = Contract::new().accepts_external(["draft"]).accepts([
             "draft",
             "built",
             "build_failed",
+            "change_committed",
+            "change_refused",
             graphreact_persistence::HOLD_EXPIRED,
             graphreact_persistence::SEND_UNDELIVERED,
             "queue.full",
@@ -3767,9 +3835,12 @@ mod tests {
             after_ms: Some(10),
             notice_type: "queue.full".into(),
         }];
+        // And it asks for a change, which is not yet answered.
+        held.change_requests = vec![request(&Changeset::new().set_queue_limit("r", 3))];
         model
             .apply(&RuntimeRecordV1::ActivationCommitted(held))
             .unwrap();
+        assert_eq!(model.pending_requests().len(), 1);
         // One more message from outside, not yet handled.
         enqueue(&mut model, &message(&run, "__ingress__", "a"));
 
@@ -3782,6 +3853,8 @@ mod tests {
                 "a `draft` in its hand",
                 "the `built` that an effect it asked for, `call`, may answer by",
                 "the `build_failed` that an effect it asked for, `call`, may answer by",
+                "the `change_committed` that a change it asked for may be answered by",
+                "the `change_refused` that a change it asked for may be answered by",
                 "the `hold.expired` it is told by when a hold of its runs out",
                 "the `send.undelivered` it is told by if a send of its that is waiting is given up",
                 "the `queue.full` it asked to be told by when the queue of `r` stays full",
@@ -3793,6 +3866,8 @@ mod tests {
             "draft",
             "built",
             "build_failed",
+            "change_committed",
+            "change_refused",
             graphreact_persistence::HOLD_EXPIRED,
             graphreact_persistence::SEND_UNDELIVERED,
             "queue.full",

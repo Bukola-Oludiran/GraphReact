@@ -293,6 +293,13 @@ fn load_from(
     let from = read.position.saturating_sub(1);
     let log = match reader.read_log_from(from) {
         Ok(log) => log,
+        // The log ends before the record it was taken after: the
+        // snapshot read records that the disk then lost.
+        Err(PersistenceError::MissingRecords { from, before }) if before < read.position => {
+            return Ok(Err(format!(
+                "the log holds {from} records now, and it was taken after record {before}"
+            )));
+        }
         Err(PersistenceError::MissingRecords { from, before }) => {
             return Ok(Err(format!(
                 "records {from} up to {before} of the log, which come after it, cannot be found"
@@ -479,6 +486,77 @@ mod tests {
         assert!(other.contains("another store"), "{other}");
         let misnamed = read_file(&whole, digest, 8).err().unwrap();
         assert!(misnamed.contains("its name says"), "{misnamed}");
+    }
+
+    /// A snapshot file with some of its header written over, and its
+    /// checksum made again: a whole file that says something else.
+    fn resealed(mut file: Vec<u8>, at: usize, bytes: &[u8]) -> Vec<u8> {
+        file[at..at + bytes.len()].copy_from_slice(bytes);
+        let (header, payload) = file.split_at(HEADER_BYTES);
+        let checksum = checksum_of(header, payload);
+        file[CHECKSUM_AT..HEADER_BYTES].copy_from_slice(&checksum);
+        file
+    }
+
+    #[test]
+    fn a_whole_snapshot_of_another_version_or_log_format_is_refused_and_the_reason_says_which() {
+        let digest = DeploymentDigest::of(b"store");
+        let payload = Model::genesis(pipeline()).encode().unwrap();
+        let whole = frame(digest, 7, [9; 32], &payload);
+        // Resealing changes nothing by itself.
+        assert!(read_file(&resealed(whole.clone(), 8, &[]), digest, 7).is_ok());
+
+        // A snapshot some later code wrote, whole by its checksum. What
+        // is in it may be laid out any way, so it is not read.
+        let newer = resealed(whole.clone(), 8, &(SNAPSHOT_VERSION + 1).to_be_bytes());
+        let why = read_file(&newer, digest, 7).err().unwrap();
+        assert_eq!(
+            why,
+            format!(
+                "it is a snapshot of version {}, and this code reads version {SNAPSHOT_VERSION}",
+                SNAPSHOT_VERSION + 1
+            )
+        );
+        // A snapshot taken of the log in the format before this one. A
+        // store migrated by copy carries its old snapshots with it, and
+        // they are passed over.
+        let older = resealed(whole, 10, &(FORMAT_VERSION - 1).to_be_bytes());
+        let why = read_file(&older, digest, 7).err().unwrap();
+        assert_eq!(
+            why,
+            format!(
+                "it was taken of a log in format {}, and this code reads format {FORMAT_VERSION}",
+                FORMAT_VERSION - 1
+            )
+        );
+    }
+
+    #[test]
+    fn only_files_named_as_the_kernel_names_its_snapshots_are_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        // A store with no snapshot directory has none.
+        assert_eq!(list_snapshots(dir.path()).unwrap(), Vec::new());
+        let snapshots = dir.path().join(SNAPSHOT_DIR);
+        std::fs::create_dir_all(&snapshots).unwrap();
+        for name in [
+            "kernel-00000000000000000012.grxksnap",
+            "kernel-00000000000000000003.grxksnap",
+            // Not twenty digits, not digits, another ending, another
+            // beginning, and a file a writer was cut off in the middle of.
+            "kernel-12.grxksnap",
+            "kernel-0000000000000000001x.grxksnap",
+            "kernel-00000000000000000013.grxsnap",
+            "snapshot-00000000000000000014.grxksnap",
+            "kernel-00000000000000000015.tmp-0192f3a1",
+        ] {
+            std::fs::write(snapshots.join(name), b"").unwrap();
+        }
+        let listed: Vec<u64> = list_snapshots(dir.path())
+            .unwrap()
+            .iter()
+            .map(|snapshot| snapshot.position)
+            .collect();
+        assert_eq!(listed, [3, 12]);
     }
 
     #[test]

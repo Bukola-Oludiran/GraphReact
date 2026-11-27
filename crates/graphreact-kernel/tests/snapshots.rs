@@ -588,3 +588,141 @@ fn a_store_with_the_old_runtimes_kind_of_snapshot_is_still_refused() {
         Err(KernelError::SnapshotUnsupported)
     ));
 }
+
+#[test]
+fn a_snapshot_taken_further_on_than_the_log_now_reaches_is_passed_over_for_one_it_does_reach() {
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = create(dir.path());
+    let first = job(&kernel, json!({ "name": "a" }));
+    assert_eq!(ended(&kernel, &first), Some(RunStatus::Succeeded));
+    let early = kernel.snapshot().unwrap();
+    for name in ["b", "c"] {
+        let run = job(&kernel, json!({ "name": name }));
+        assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    }
+    kernel.shutdown();
+    let late = write_snapshot(dir.path()).unwrap();
+    assert!(late.position >= early.position + 4);
+
+    // The log loses all but one of the records after the early
+    // snapshot. It now ends well short of the record the late snapshot
+    // was taken after.
+    let kept_records = early.position + 1;
+    let log = StoreReader::open(dir.path()).unwrap().read_log().unwrap();
+    let kept = log
+        .prefix_bytes(usize::try_from(kept_records).unwrap())
+        .unwrap()
+        .len();
+    let segment = last_segment(dir.path());
+    let bytes = std::fs::read(&segment).unwrap();
+    std::fs::write(&segment, &bytes[..kept]).unwrap();
+
+    // The late snapshot is passed over, and the reason says how far the
+    // log goes now. The early one is used, with the one record after it.
+    let loaded = load(&StoreReader::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(loaded.began_from, Some(early.position));
+    assert_eq!((loaded.position, loaded.records_applied), (kept_records, 1));
+    assert_eq!(
+        loaded.passed_over,
+        [(
+            late.position,
+            format!(
+                "the log holds {kept_records} records now, and it was taken after record {}",
+                late.position - 1
+            )
+        )]
+    );
+    assert!(loaded.model == folded_from_the_first_record(dir.path()));
+
+    // A kernel starts from the early one, and says what it passed over.
+    let kernel = recover(dir.path());
+    let started = kernel.started().unwrap();
+    assert_eq!(started.from_snapshot, Some(early.position));
+    assert_eq!(started.passed_over.len(), 1);
+    assert_eq!(kernel.fault(), None);
+    kernel.shutdown();
+}
+
+#[test]
+fn a_store_started_from_a_snapshot_must_still_hold_the_structure_its_log_arrives_at() {
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = create(dir.path());
+    kernel
+        .door()
+        .submit(Submission::new(
+            Changeset::new().set_queue_limit("worker", 9),
+            "test",
+            "more room",
+        ))
+        .unwrap();
+    let current = kernel.digest();
+    let run = job(&kernel, json!({ "name": "a" }));
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    kernel.shutdown();
+    let taken = write_snapshot(dir.path()).unwrap();
+    let read = || load(&StoreReader::open(dir.path()).unwrap());
+    assert_eq!(read().unwrap().began_from, Some(taken.position));
+
+    // The stored structure of the version the store is at goes missing.
+    // The snapshot holds that structure, and is not taken in its place:
+    // a store that starts from a snapshot is checked as one that starts
+    // from its first record is.
+    std::fs::remove_file(
+        dir.path()
+            .join("bundles")
+            .join(format!("{}.grxbundle", current.hex())),
+    )
+    .unwrap();
+    assert!(matches!(
+        read(),
+        Err(KernelError::LineageBroken { version: 2 })
+    ));
+    assert!(matches!(
+        Kernel::recover(&KernelConfig::new(dir.path()), components(), registry()),
+        Err(KernelError::LineageBroken { version: 2 })
+    ));
+    // Nor is another snapshot taken of it.
+    assert!(matches!(
+        write_snapshot(dir.path()),
+        Err(KernelError::LineageBroken { version: 2 })
+    ));
+    assert_eq!(list_snapshots(dir.path()).unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_snapshot_is_moved_into_place_whole_and_never_written_into_where_one_stands() {
+    use std::os::unix::fs::MetadataExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let kernel = create(dir.path());
+    let run = job(&kernel, json!({ "name": "a" }));
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    kernel.shutdown();
+    let first = write_snapshot(dir.path()).unwrap();
+    // Something has the file open: a reader part-way through it. A
+    // second name for the same file stands for that reader here.
+    let held = dir.path().join("held");
+    std::fs::hard_link(&first.path, &held).unwrap();
+    let before = std::fs::read(&held).unwrap();
+    let file_at = |path: &Path| std::fs::metadata(path).unwrap().ino();
+    assert_eq!(file_at(&first.path), file_at(&held));
+
+    // A snapshot is taken again at the same place in the log, so under
+    // the same name. The name now leads to another file, written
+    // somewhere else and moved into place. The file that stood there
+    // was not written into: whoever has it still has all of it.
+    let again = write_snapshot(dir.path()).unwrap();
+    assert_eq!(again.path, first.path);
+    assert_ne!(file_at(&again.path), file_at(&held));
+    assert_eq!(std::fs::read(&held).unwrap(), before);
+    // It is the same snapshot, byte for byte: the same records come to
+    // the same file.
+    assert_eq!(std::fs::read(&again.path).unwrap(), before);
+    // And nothing of another name is left beside it.
+    let beside: Vec<PathBuf> = std::fs::read_dir(dir.path().join("snapshots"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(beside, [again.path]);
+}
