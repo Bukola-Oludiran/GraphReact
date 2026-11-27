@@ -1,6 +1,9 @@
 //! Shared pieces for the kernel's behaviour tests.
 #![allow(dead_code)]
 
+pub mod sample;
+pub mod tellers;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
