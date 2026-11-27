@@ -26,6 +26,10 @@ pub type ReportFuture<'a> =
 pub struct EffectReport {
     pub result: Result<serde_json::Value, EffectAdapterError>,
     pub counters: BTreeMap<String, u64>,
+    /// Whether a failure is final: the call failed, and making it again
+    /// would fail the same way. A runtime that would otherwise try the
+    /// effect again does not. It means nothing on a success.
+    pub final_failure: bool,
 }
 
 impl EffectReport {
@@ -37,6 +41,18 @@ impl EffectReport {
     #[must_use]
     pub fn err(error: EffectAdapterError) -> Self {
         Self::from(Err(error))
+    }
+
+    /// A failure that is final: the call failed, and making it again
+    /// would fail the same way. A bad request is one, where a time-out
+    /// or a busy service is not. An effect that reports this is not
+    /// tried again, whatever the request asked for.
+    #[must_use]
+    pub fn err_final(error: EffectAdapterError) -> Self {
+        Self {
+            final_failure: true,
+            ..Self::from(Err(error))
+        }
     }
 
     /// Add to a named counter.
@@ -53,6 +69,7 @@ impl From<Result<serde_json::Value, EffectAdapterError>> for EffectReport {
         Self {
             result,
             counters: BTreeMap::new(),
+            final_failure: false,
         }
     }
 }
@@ -196,5 +213,16 @@ mod tests {
         assert!(EffectReport::from(Ok(serde_json::Value::Null))
             .counters
             .is_empty());
+
+        // A failure is final only where its adapter says so.
+        let operation = || EffectAdapterError::Operation {
+            operation: "complete".into(),
+            message: "no such model".into(),
+        };
+        assert!(!EffectReport::err(operation()).final_failure);
+        assert!(!EffectReport::ok(serde_json::json!(1)).final_failure);
+        let refused = EffectReport::err_final(operation()).with_counter("tokens", 3);
+        assert!(refused.final_failure && refused.result.is_err());
+        assert_eq!(refused.counters["tokens"], 3);
     }
 }

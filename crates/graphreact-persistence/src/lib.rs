@@ -11,6 +11,7 @@ mod engine;
 mod error;
 mod ids;
 mod local;
+mod migrate;
 mod records;
 
 pub use adapter::{
@@ -26,8 +27,12 @@ pub use ids::{
     RunId, TimerId,
 };
 pub use local::{
-    decode_local_frame, encode_local_frame, DecodedLocalFrame, LocalConfig, LocalPersistence,
-    ReadLog, StoreReader,
+    decode_local_frame, encode_local_frame, segment_file_name, write_file_atomically,
+    DecodedLocalFrame, LocalConfig, LocalPersistence, ReadLog, SegmentFile, StoreReader,
+};
+pub use migrate::{
+    migrate_store, migrate_store_with, migrate_together, store_format, MigrationOptions,
+    MigrationReport, MIGRATES_FROM,
 };
 pub use records::{
     canonical_json_bytes, ActivationCommit, ActivationFlow, ArtifactMetadata, BlockedEmit,
@@ -35,9 +40,9 @@ pub use records::{
     ConsentGround, DeadLetterCause, DeploymentBundle, DeploymentDigest, DurableMessage,
     DurableStateWrite, EdgeEnd, EdgeGround, EdgeResponse, EffectIntent, EffectOutcome,
     EffectSource, FullAsk, Judge, Measure, NodeControl, Party, RefusalKind, RefusedScore,
-    ReplayInterruption, ReplayPolicy, RunStatus, RuntimeRecordV1, RuntimeSnapshotV1, Score,
-    ScoreRefusal, ScoreSubject, StructureChange, TimerIntent, UndeliveredSend, WhenFull,
-    FORMAT_VERSION, HOLD_EXPIRED, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES, NODE_SUSPENDED,
-    NOT_AVAILABLE_ON_BRANCH, SEGMENT_TARGET_BYTES, SEND_UNDELIVERED, SNAPSHOT_ACTIVATION_INTERVAL,
-    TIMED_OUT,
+    ReplacedState, ReplayInterruption, ReplayPolicy, RunStatus, RuntimeRecordV1, RuntimeSnapshotV1,
+    Score, ScoreRefusal, ScoreSubject, StructureChange, TimerIntent, UndeliveredSend, WhenFull,
+    FINAL_FAILURE, FORMAT_VERSION, HOLD_EXPIRED, MAX_ARTIFACT_BYTES, MAX_RECORD_BYTES,
+    NODE_SUSPENDED, NOT_AVAILABLE_ON_BRANCH, SEGMENT_TARGET_BYTES, SEND_UNDELIVERED,
+    SNAPSHOT_ACTIVATION_INTERVAL, TIMED_OUT,
 };

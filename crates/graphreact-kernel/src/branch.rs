@@ -257,8 +257,12 @@ impl Branch {
         prefix: &[u8],
         origin: &BranchOrigin,
     ) -> Result<(), BranchError> {
-        std::fs::create_dir_all(building).map_err(io(building))?;
-        let log_path = building.join("runtime.grxlog");
+        // The parent's first records, frame for frame, as the branch's
+        // first segment. Where the parent's own segments ended is no
+        // part of what is copied.
+        let segments = building.join("segments");
+        std::fs::create_dir_all(&segments).map_err(io(&segments))?;
+        let log_path = segments.join(graphreact_persistence::segment_file_name(0));
         let mut log = std::fs::File::create(&log_path).map_err(io(&log_path))?;
         log.write_all(prefix).map_err(io(&log_path))?;
         log.sync_all().map_err(io(&log_path))?;

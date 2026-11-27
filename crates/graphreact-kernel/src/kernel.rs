@@ -3914,6 +3914,7 @@ mod tests {
                         charges: Vec::new(),
                         edge_grounds: Vec::new(),
                         outcome_message: Some(outcome),
+                        replaced_state: Vec::new(),
                     })
                 }),
             ),

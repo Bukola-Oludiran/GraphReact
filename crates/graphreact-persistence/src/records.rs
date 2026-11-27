@@ -46,7 +46,19 @@ use crate::{
 /// on `ActivationFlow`, and the records `EffectAttemptFailed`,
 /// `SuspensionNoticed`, `NodeControlled`, `RunCancelled` and
 /// `MessageResent`.
-pub const FORMAT_VERSION: u16 = 7;
+///
+/// Version 8 changed, in one step, what lasting for months needs, and
+/// what a ruling on failure left to it. The log is laid out in segments,
+/// each a file named by the sequence of its first record, where it was
+/// one file. A `StructureChange` carries the state that a change of a
+/// node's component version replaced. And a failed outcome has a code,
+/// `final_failure`, for a failure its adapter reports as final.
+///
+/// From this version on, a change of format ships with a migration from
+/// the version before, by copy, and a stored sample of that version to
+/// test it against. A store in an older format is refused with an error
+/// that says to migrate it.
+pub const FORMAT_VERSION: u16 = 8;
 pub const MAX_RECORD_BYTES: usize = 16 * 1024 * 1024;
 pub const SEGMENT_TARGET_BYTES: u64 = 64 * 1024 * 1024;
 pub const MAX_ARTIFACT_BYTES: u64 = 64 * 1024 * 1024;
@@ -481,6 +493,12 @@ pub const NOT_AVAILABLE_ON_BRANCH: &str = "not_available_on_branch";
 /// the node receives.
 pub const TIMED_OUT: &str = "timed_out";
 
+/// The `code` of a failed outcome that its adapter reported as final: the
+/// call failed, and making it again would fail the same way. Such a
+/// failure settles its effect whatever attempts the request allows. The
+/// same word is the `kind` in the message the node receives.
+pub const FINAL_FAILURE: &str = "final_failure";
+
 /// The type of the message that tells a node one of its sends did not
 /// reach its target: it was refused at once, or given up at its deadline.
 pub const SEND_UNDELIVERED: &str = "send.undelivered";
@@ -719,6 +737,19 @@ pub enum DeadLetterCause {
     Full,
 }
 
+/// The whole state of a node after a structural change that replaced
+/// it: a change of the node's component version, where the host supplied
+/// a converter. The converter is code and is not run again when the log
+/// is read, so its result is recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReplacedState {
+    pub node_id: String,
+    /// The node's state from this record on, as a JSON object with
+    /// every key the node has. A key that is not in it is gone.
+    #[serde(with = "json_value")]
+    pub state: serde_json::Value,
+}
+
 /// One committed change to the structure: a new version.
 ///
 /// The changeset and its inverse are stored as JSON so that this crate does
@@ -759,6 +790,9 @@ pub struct StructureChange {
     /// Tells the node that asked that its change was committed. Delivered
     /// by virtue of this record, like an effect's result.
     pub outcome_message: Option<DurableMessage>,
+    /// The state of each node whose state this change replaced. Empty
+    /// for a change that replaced none.
+    pub replaced_state: Vec<ReplacedState>,
 }
 
 /// The settings a branch was made with.
@@ -1507,7 +1541,51 @@ mod format_tests {
             }
             other => panic!("expected the frame to be refused, got {other:?}"),
         }
-        assert_eq!(FORMAT_VERSION, 7);
+        assert_eq!(FORMAT_VERSION, 8);
+    }
+
+    #[test]
+    fn a_change_record_carries_the_state_it_replaced_through_the_log_encoding() {
+        let digest = DeploymentDigest::of(b"structure");
+        let change = RuntimeRecordV1::structure_changed(StructureChange {
+            version: 2,
+            digest_before: digest,
+            digest_after: digest,
+            changeset: serde_json::json!([{"op": "change_version", "id": "worker"}]),
+            inverse: serde_json::json!([]),
+            author: "host".into(),
+            reason: "a new version".into(),
+            reverts: None,
+            dead_lettered: Vec::new(),
+            committed_at_ms: 9,
+            requested_by: Party::Host,
+            cause: None,
+            charges: Vec::new(),
+            edge_grounds: Vec::new(),
+            outcome_message: None,
+            replaced_state: vec![ReplacedState {
+                node_id: "worker".into(),
+                state: serde_json::json!({ "done": ["a", "b"], "count": 2, "nested": { "x": null } }),
+            }],
+        });
+        assert_eq!(round_trip(&change), change);
+        // The new field is the last of the change, and an empty one is a
+        // single byte: a change record of the format before this one is
+        // this one's, less that byte.
+        let RuntimeRecordV1::StructureChanged(mut plain) = change else {
+            unreachable!()
+        };
+        plain.replaced_state.clear();
+        let bytes = postcard::to_stdvec(&RuntimeRecordV1::StructureChanged(plain)).unwrap();
+        assert_eq!(bytes.last(), Some(&0));
+    }
+
+    #[test]
+    fn the_code_for_a_final_failure_is_a_word_of_its_own() {
+        assert_eq!(FINAL_FAILURE, "final_failure");
+        for other in [TIMED_OUT, NOT_AVAILABLE_ON_BRANCH] {
+            assert_ne!(FINAL_FAILURE, other);
+        }
     }
 
     #[test]

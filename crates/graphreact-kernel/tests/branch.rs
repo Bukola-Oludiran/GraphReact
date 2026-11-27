@@ -460,7 +460,7 @@ fn the_parent_is_byte_for_byte_unchanged_however_it_was_left() {
 
     // Leave it as a crash might: a record cut short at the end of the
     // log, and no lock file.
-    let log_path = parent_root.join("runtime.grxlog");
+    let log_path = support::last_segment(&parent_root);
     let mut torn = std::fs::read(&log_path).unwrap();
     torn.extend_from_slice(b"GRXLOG01 and then the power went");
     std::fs::write(&log_path, &torn).unwrap();

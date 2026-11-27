@@ -14,6 +14,18 @@ pub enum PersistenceError {
     InvalidMagic { sequence: u64 },
     #[error("unsupported durable format version {found}; supported version is {supported}")]
     UnsupportedVersion { found: u16, supported: u16 },
+    #[error(
+        "the store at {root} is in log format {found}, and this code reads format {supported}; migrate it by copy to a new place and open that"
+    )]
+    NeedsMigration {
+        root: PathBuf,
+        found: u16,
+        supported: u16,
+    },
+    #[error(
+        "records {from} up to {before} of the log cannot be found: they are in no segment of the store, and in no archive this was told of"
+    )]
+    MissingRecords { from: u64, before: u64 },
     #[error("durable record exceeds {cap} bytes: {actual}")]
     RecordTooLarge { actual: usize, cap: usize },
     #[error("artifact exceeds {cap} bytes: {actual}")]

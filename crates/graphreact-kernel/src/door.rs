@@ -558,6 +558,7 @@ impl ChangeDoor {
                 charges: charges_for(planned, submission.reverts.is_some()),
                 edge_grounds: grounds,
                 outcome_message: outcome,
+                replaced_state: Vec::new(),
             }),
         )?;
         Ok(ChangeReceipt {

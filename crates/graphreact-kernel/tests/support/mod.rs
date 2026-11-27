@@ -334,6 +334,17 @@ pub fn everything_in(
     found
 }
 
+/// The last segment of a store's log: the file a writer appends to.
+pub fn last_segment(root: &std::path::Path) -> std::path::PathBuf {
+    let mut segments: Vec<std::path::PathBuf> = std::fs::read_dir(root.join("segments"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "grxlog"))
+        .collect();
+    segments.sort();
+    segments.pop().expect("the store has a segment")
+}
+
 /// Opens its gates when dropped. Declare one after a kernel whose
 /// handlers wait at those gates: if the test fails part-way, the gates
 /// open before the kernel is dropped, and its workers can stop.

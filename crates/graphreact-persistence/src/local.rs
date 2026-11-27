@@ -1,6 +1,6 @@
 use std::fmt::Write as _;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,6 +16,32 @@ use crate::{
 
 const MAGIC: [u8; 8] = *b"GRXLOG01";
 const HEADER_BYTES: usize = 8 + 2 + 32 + 8 + 8 + 4 + 32;
+
+/// Where a store keeps the segments of its log that it still appends to
+/// or may need to read on start-up.
+const SEGMENTS_DIR: &str = "segments";
+/// Where segments are moved to when they are archived.
+const ARCHIVE_DIR: &str = "archive";
+const SEGMENT_EXTENSION: &str = "grxlog";
+/// The one file that held the whole log before log format 8.
+const SINGLE_LOG_FILE: &str = "runtime.grxlog";
+
+/// The name of the segment whose first record has this sequence. The
+/// name sorts as the sequence does.
+#[must_use]
+pub fn segment_file_name(first_sequence: u64) -> String {
+    format!("{first_sequence:020}.{SEGMENT_EXTENSION}")
+}
+
+/// One segment of a store's log: a file of whole frames, named by the
+/// sequence of its first record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SegmentFile {
+    pub first_sequence: u64,
+    pub path: PathBuf,
+    /// Whether it was found in the archive, not among the live segments.
+    pub archived: bool,
+}
 
 /// A verified frame decoded from a local durable log segment.
 #[derive(Debug, Clone, PartialEq)]
@@ -143,6 +169,14 @@ pub struct LocalConfig {
     pub deployment_digest: DeploymentDigest,
     pub fencing_token: u64,
     pub artifact_limit_bytes: u64,
+    /// How large a segment of the log may grow before the next commit
+    /// begins a new one. A commit is never split across two.
+    pub segment_target_bytes: u64,
+    /// Where this store's archived segments are, if they are not in the
+    /// `archive` directory of the store itself. Archiving always moves
+    /// segments into that directory; whoever moves it away afterwards
+    /// says here where it went.
+    pub archive: Option<PathBuf>,
 }
 
 impl LocalConfig {
@@ -158,7 +192,33 @@ impl LocalConfig {
             deployment_digest,
             fencing_token: 1,
             artifact_limit_bytes: MAX_ARTIFACT_BYTES,
+            segment_target_bytes: crate::SEGMENT_TARGET_BYTES,
+            archive: None,
         }
+    }
+
+    /// Begin a new segment once the current one has reached this size.
+    #[must_use]
+    pub fn with_segment_target(mut self, bytes: u64) -> Self {
+        self.segment_target_bytes = bytes.max(1);
+        self
+    }
+
+    /// Say where this store's archived segments are.
+    #[must_use]
+    pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.archive = Some(dir.into());
+        self
+    }
+
+    fn segments_dir(&self) -> PathBuf {
+        self.root.join(SEGMENTS_DIR)
+    }
+
+    fn archive_dir(&self) -> PathBuf {
+        self.archive
+            .clone()
+            .unwrap_or_else(|| self.root.join(ARCHIVE_DIR))
     }
 
     /// Discover deployment identity from the immutable bundle in an existing
@@ -166,6 +226,7 @@ impl LocalConfig {
     /// not need to copy digests out of log headers by hand.
     pub fn discover(root: impl Into<PathBuf>) -> crate::Result<Self> {
         let root = root.into();
+        refuse_single_file_log(&root)?;
         let bundles_dir = root.join("bundles");
         let entries = std::fs::read_dir(&bundles_dir)
             .map_err(|error| PersistenceError::io(&bundles_dir, error))?;
@@ -189,7 +250,7 @@ impl LocalConfig {
         let path = if bundle_paths.len() == 1 {
             path
         } else {
-            let digest = first_frame_digest(&root.join("runtime.grxlog"))?.ok_or_else(|| {
+            let digest = first_frame_digest(&root)?.ok_or_else(|| {
                 PersistenceError::Configuration(format!(
                     "multiple deployment bundles found in {} and the log is empty, so the \
                      store's identity cannot be told apart",
@@ -219,7 +280,11 @@ pub struct LocalPersistence {
 }
 
 struct LocalState {
+    /// The last segment, open for appending.
     log: File,
+    log_path: PathBuf,
+    /// How many bytes that segment holds.
+    segment_bytes: u64,
     next_sequence: u64,
     durable_bytes: u64,
     snapshot_sequence: Option<u64>,
@@ -256,20 +321,68 @@ impl LocalPersistence {
         lock.try_lock_exclusive()
             .map_err(|_| PersistenceError::Locked(lock_path))?;
 
-        let log_path = cfg.root.join("runtime.grxlog");
-        let mut log = OpenOptions::new()
+        refuse_single_file_log(&cfg.root)?;
+        let segments_dir = cfg.segments_dir();
+        std::fs::create_dir_all(&segments_dir)
+            .map_err(|e| PersistenceError::io(&segments_dir, e))?;
+        let live = list_dir_segments(&segments_dir, false)?;
+        // Every live segment is read through on opening, so that a
+        // record that is wrong is found here and not later. Only the
+        // last may end in a record cut short, and that is cut off.
+        let mut expected = live.first().map_or(0, |segment| segment.first_sequence);
+        let mut durable_bytes = 0_u64;
+        let mut segment_bytes = 0_u64;
+        for (index, segment) in live.iter().enumerate() {
+            if segment.first_sequence != expected {
+                return Err(PersistenceError::MissingRecords {
+                    from: expected,
+                    before: segment.first_sequence,
+                });
+            }
+            let bytes =
+                std::fs::read(&segment.path).map_err(|e| PersistenceError::io(&segment.path, e))?;
+            let walk = walk_frames(&bytes, cfg.deployment_digest, cfg.fencing_token, expected)?;
+            if walk.valid_len < bytes.len() {
+                if index + 1 != live.len() {
+                    return Err(PersistenceError::Codec(format!(
+                        "segment {} ends in a record cut short, and it is not the last segment",
+                        segment.path.display()
+                    )));
+                }
+                let file = OpenOptions::new()
+                    .write(true)
+                    .open(&segment.path)
+                    .map_err(|e| PersistenceError::io(&segment.path, e))?;
+                file.set_len(walk.valid_len as u64)
+                    .map_err(|e| PersistenceError::io(&segment.path, e))?;
+                file.sync_data()
+                    .map_err(|e| PersistenceError::io(&segment.path, e))?;
+            }
+            expected = walk.next_sequence;
+            segment_bytes = walk.valid_len as u64;
+            durable_bytes += segment_bytes;
+        }
+        let log_path = match live.last() {
+            Some(last) => last.path.clone(),
+            None => {
+                // A new store. One whose live segments are all gone while
+                // its archive is not cannot say where its log had got to.
+                if !list_dir_segments(&cfg.archive_dir(), true)?.is_empty() {
+                    return Err(PersistenceError::Configuration(format!(
+                        "{} has archived segments and no live one; the last segment of a log is never archived",
+                        cfg.root.display()
+                    )));
+                }
+                segments_dir.join(segment_file_name(0))
+            }
+        };
+        let log = OpenOptions::new()
             .create(true)
             .read(true)
             .append(true)
             .open(&log_path)
             .map_err(|e| PersistenceError::io(&log_path, e))?;
-        let scan = scan_log(
-            &mut log,
-            cfg.deployment_digest,
-            cfg.fencing_token,
-            true,
-            &log_path,
-        )?;
+        sync_dir(&segments_dir)?;
         let snapshot_sequence = read_snapshot_pointer(&cfg.root)?.map(|(seq, _)| seq);
         let artifact_count = std::fs::read_dir(cfg.root.join("artifacts"))
             .map(|it| it.filter_map(std::result::Result::ok).count() as u64)
@@ -279,13 +392,58 @@ impl LocalPersistence {
             _lock: lock,
             state: Mutex::new(LocalState {
                 log,
-                next_sequence: scan.next_sequence,
-                durable_bytes: scan.valid_bytes,
+                log_path,
+                segment_bytes,
+                next_sequence: expected,
+                durable_bytes,
                 snapshot_sequence,
                 artifact_count,
                 lease: None,
             }),
         })
+    }
+
+    /// Move into the store's archive every live segment whose records all
+    /// come before `before_sequence`. The last segment, which is the one
+    /// being appended to, is never moved. Returns what was moved.
+    ///
+    /// Nothing is deleted. A segment is moved by a rename, so it is
+    /// whole in one place or the other at every moment. Whoever calls
+    /// this must first be sure the store can start without the records
+    /// it moves: that is the caller's business, not this method's.
+    pub fn archive_segments(&self, before_sequence: u64) -> crate::Result<Vec<SegmentFile>> {
+        // Held so that a commit does not begin a new segment meanwhile.
+        let _state = self.state.lock().expect("local persistence lock poisoned");
+        let segments_dir = self.cfg.segments_dir();
+        let live = list_dir_segments(&segments_dir, false)?;
+        let archive = self.cfg.root.join(ARCHIVE_DIR);
+        let mut moved = Vec::new();
+        for pair in live.windows(2) {
+            let (segment, next) = (&pair[0], &pair[1]);
+            if next.first_sequence > before_sequence {
+                break;
+            }
+            std::fs::create_dir_all(&archive).map_err(|e| PersistenceError::io(&archive, e))?;
+            let target = archive.join(segment_file_name(segment.first_sequence));
+            std::fs::rename(&segment.path, &target)
+                .map_err(|e| PersistenceError::io(&segment.path, e))?;
+            moved.push(SegmentFile {
+                first_sequence: segment.first_sequence,
+                path: target,
+                archived: true,
+            });
+        }
+        if !moved.is_empty() {
+            sync_dir(&archive)?;
+            sync_dir(&segments_dir)?;
+        }
+        Ok(moved)
+    }
+
+    /// The segments of this store's log that can be found, oldest first:
+    /// those in its archive, where that is, and its live ones.
+    pub fn segments(&self) -> crate::Result<Vec<SegmentFile>> {
+        list_segments(&self.cfg)
     }
 
     fn status_locked(&self, state: &LocalState) -> PersistenceStatus {
@@ -324,6 +482,23 @@ impl PersistenceEngine for LocalPersistence {
                 });
             }
             let mut state = self.state.lock().expect("local persistence lock poisoned");
+            // A segment that has reached its size is closed, and this
+            // commit begins the next. One commit is never split across
+            // two segments.
+            if state.segment_bytes >= self.cfg.segment_target_bytes && !records.is_empty() {
+                let segments_dir = self.cfg.segments_dir();
+                let path = segments_dir.join(segment_file_name(state.next_sequence));
+                let next = OpenOptions::new()
+                    .create_new(true)
+                    .read(true)
+                    .append(true)
+                    .open(&path)
+                    .map_err(|e| PersistenceError::io(&path, e))?;
+                sync_dir(&segments_dir)?;
+                state.log = next;
+                state.log_path = path;
+                state.segment_bytes = 0;
+            }
             let first = state.next_sequence;
             let mut bytes_written = 0_u64;
             for record in records {
@@ -342,17 +517,14 @@ impl PersistenceEngine for LocalPersistence {
                     sequence,
                     &payload,
                 )?;
-                state
-                    .log
-                    .write_all(&frame)
-                    .map_err(|e| PersistenceError::io(self.cfg.root.join("runtime.grxlog"), e))?;
+                let written = state.log.write_all(&frame);
+                written.map_err(|e| PersistenceError::io(&state.log_path, e))?;
                 state.next_sequence += 1;
                 bytes_written += frame.len() as u64;
             }
-            state
-                .log
-                .sync_data()
-                .map_err(|e| PersistenceError::io(self.cfg.root.join("runtime.grxlog"), e))?;
+            let synced = state.log.sync_data();
+            synced.map_err(|e| PersistenceError::io(&state.log_path, e))?;
+            state.segment_bytes += bytes_written;
             state.durable_bytes += bytes_written;
             Ok(CommitReceipt {
                 first_sequence: first,
@@ -365,23 +537,15 @@ impl PersistenceEngine for LocalPersistence {
 
     fn replay(&self, from_sequence: u64) -> BoxFuture<'_, Vec<RuntimeRecordV1>> {
         Box::pin(async move {
-            let path = self.cfg.root.join("runtime.grxlog");
-            let mut file = OpenOptions::new()
-                .read(true)
-                .open(&path)
-                .map_err(|e| PersistenceError::io(&path, e))?;
-            let scan = scan_log(
-                &mut file,
-                self.cfg.deployment_digest,
-                self.cfg.fencing_token,
-                false,
-                &path,
-            )?;
-            Ok(scan
-                .records
-                .into_iter()
-                .filter_map(|(seq, record)| (seq >= from_sequence).then_some(record))
-                .collect())
+            let read = read_segments(&self.cfg, from_sequence)?;
+            if read.first_sequence > from_sequence {
+                return Err(PersistenceError::MissingRecords {
+                    from: from_sequence,
+                    before: read.first_sequence,
+                });
+            }
+            let skip = usize::try_from(from_sequence - read.first_sequence).unwrap_or(usize::MAX);
+            Ok(read.records.into_iter().skip(skip).collect())
         })
     }
 
@@ -625,18 +789,8 @@ impl PersistenceEngine for LocalPersistence {
 
     fn verify(&self) -> BoxFuture<'_, PersistenceStatus> {
         Box::pin(async move {
-            let path = self.cfg.root.join("runtime.grxlog");
-            let mut file = OpenOptions::new()
-                .read(true)
-                .open(&path)
-                .map_err(|e| PersistenceError::io(&path, e))?;
-            let _ = scan_log(
-                &mut file,
-                self.cfg.deployment_digest,
-                self.cfg.fencing_token,
-                false,
-                &path,
-            )?;
+            // Every segment that can be found, archived ones included.
+            read_segments(&self.cfg, 0)?;
             if let Some(snapshot) = self.read_snapshot().await? {
                 if snapshot.deployment_digest != self.cfg.deployment_digest {
                     return Err(PersistenceError::DeploymentDigestMismatch);
@@ -659,10 +813,15 @@ pub struct StoreReader {
     cfg: LocalConfig,
 }
 
-/// A store's log as read by a [`StoreReader`]: every whole record, and the
-/// bytes they were read from.
+/// A store's log as read by a [`StoreReader`]: whole records in order,
+/// and the bytes they were read from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReadLog {
+    /// The sequence of the first record read. Nought when the log was
+    /// read from its beginning. More when the segments before it are
+    /// archived somewhere the reader was not told of, or were not asked
+    /// for.
+    pub first_sequence: u64,
     pub records: Vec<RuntimeRecordV1>,
     bytes: Vec<u8>,
     /// Where each record's frame ends in `bytes`.
@@ -670,23 +829,45 @@ pub struct ReadLog {
 }
 
 impl ReadLog {
-    /// The log's first `records` records exactly as the file holds them.
-    /// `None` if the log has fewer.
+    /// The log's first `records` records exactly as the segments hold
+    /// them, one frame after another. Where one segment ends and the
+    /// next begins is no part of it. `None` if the log has fewer, or was
+    /// not read from its beginning.
     #[must_use]
     pub fn prefix_bytes(&self, records: usize) -> Option<&[u8]> {
+        if self.first_sequence != 0 {
+            return None;
+        }
         match records {
             0 => Some(&[]),
             count => self.ends.get(count - 1).map(|end| &self.bytes[..*end]),
         }
+    }
+
+    /// The sequence the next record to be written will have, as far as
+    /// this reading goes: one past the last record read.
+    #[must_use]
+    pub fn next_sequence(&self) -> u64 {
+        self.first_sequence + self.records.len() as u64
     }
 }
 
 impl StoreReader {
     /// Find the store at `root`. Fails if there is none.
     pub fn open(root: impl Into<PathBuf>) -> crate::Result<Self> {
+        let root = root.into();
+        refuse_single_file_log(&root)?;
         Ok(Self {
             cfg: LocalConfig::discover(root)?,
         })
+    }
+
+    /// Say where this store's archived segments are, if they are not in
+    /// the store's own `archive` directory.
+    #[must_use]
+    pub fn with_archive(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.cfg.archive = Some(dir.into());
+        self
     }
 
     #[must_use]
@@ -705,45 +886,53 @@ impl StoreReader {
         self.cfg.deployment_digest
     }
 
-    /// Every whole record in the log, in order. A missing log is an empty
-    /// one. A record that is whole but wrong, by checksum, digest or
-    /// sequence, is an error; a last record that is cut short is not read.
+    /// Every whole record that can be found, in order: from the archive,
+    /// where that is, and from the live segments. A store with no
+    /// segment has an empty log. A record that is whole but wrong, by
+    /// checksum, digest or sequence, is an error; a last record that is
+    /// cut short is not read.
+    ///
+    /// If the earliest segments are not to be found, what there is is
+    /// read, and [`ReadLog::first_sequence`] says where it begins.
     pub fn read_log(&self) -> crate::Result<ReadLog> {
-        let path = self.cfg.root.join("runtime.grxlog");
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(PersistenceError::io(&path, error)),
-        };
-        let mut records = Vec::new();
-        let mut ends = Vec::new();
-        let mut offset = 0_usize;
-        while bytes.len() - offset >= HEADER_BYTES {
-            let header = decode_frame_header(
-                &bytes[offset..offset + HEADER_BYTES],
-                self.cfg.deployment_digest,
-                self.cfg.fencing_token,
-                records.len() as u64,
-            )?;
-            let payload_start = offset + HEADER_BYTES;
-            let Some(frame_end) = payload_start
-                .checked_add(header.payload_len)
-                .filter(|end| *end <= bytes.len())
-            else {
-                break;
-            };
-            records.push(decode_frame_payload(
-                &header,
-                &bytes[payload_start..frame_end],
-            )?);
-            ends.push(frame_end);
-            offset = frame_end;
+        read_segments(&self.cfg, 0)
+    }
+
+    /// The records from `sequence` on, reading only the segments that
+    /// hold them. An error if any of them cannot be found.
+    pub fn read_log_from(&self, sequence: u64) -> crate::Result<ReadLog> {
+        let mut read = read_segments(&self.cfg, sequence)?;
+        if read.first_sequence > sequence {
+            return Err(PersistenceError::MissingRecords {
+                from: sequence,
+                before: read.first_sequence,
+            });
         }
-        Ok(ReadLog {
-            records,
-            bytes,
-            ends,
-        })
+        if read.next_sequence() < sequence {
+            return Err(PersistenceError::MissingRecords {
+                from: read.next_sequence(),
+                before: sequence,
+            });
+        }
+        let skip = usize::try_from(sequence - read.first_sequence).unwrap_or(usize::MAX);
+        let cut = match skip {
+            0 => 0,
+            count => read.ends[count - 1],
+        };
+        read.records.drain(..skip);
+        read.ends.drain(..skip);
+        for end in &mut read.ends {
+            *end -= cut;
+        }
+        read.bytes.drain(..cut);
+        read.first_sequence = sequence;
+        Ok(read)
+    }
+
+    /// The segments of the log that can be found, oldest first: those in
+    /// the archive, where that is, and the live ones.
+    pub fn segments(&self) -> crate::Result<Vec<SegmentFile>> {
+        list_segments(&self.cfg)
     }
 
     /// Read any bundle in the store's lineage by digest.
@@ -775,76 +964,211 @@ impl StoreReader {
     }
 }
 
-struct ScanResult {
-    records: Vec<(u64, RuntimeRecordV1)>,
+/// The whole frames at the start of some bytes.
+struct Walk {
+    records: Vec<RuntimeRecordV1>,
+    /// Where each record's frame ends.
+    ends: Vec<usize>,
+    /// The sequence the next frame would have.
     next_sequence: u64,
-    valid_bytes: u64,
+    /// How many of the bytes are whole frames. Less than their length
+    /// if they end in a frame cut short.
+    valid_len: usize,
 }
 
-fn scan_log(
-    file: &mut File,
+/// Read frames from the start of `bytes` for as long as they are whole.
+/// A frame that is whole but wrong is an error. One that is cut short
+/// ends the walk.
+fn walk_frames(
+    bytes: &[u8],
     expected_digest: DeploymentDigest,
     expected_fencing_token: u64,
-    repair_tail: bool,
-    path: &Path,
-) -> crate::Result<ScanResult> {
-    file.seek(SeekFrom::Start(0))
-        .map_err(|e| PersistenceError::io(path, e))?;
-    let total_len = file
-        .metadata()
-        .map_err(|e| PersistenceError::io(path, e))?
-        .len();
-    let mut offset = 0_u64;
-    let mut expected_sequence = 0_u64;
-    let mut records = Vec::new();
-    while offset < total_len {
-        let remaining = total_len - offset;
-        if remaining < HEADER_BYTES as u64 {
-            if repair_tail {
-                file.set_len(offset)
-                    .map_err(|e| PersistenceError::io(path, e))?;
-                file.sync_data()
-                    .map_err(|e| PersistenceError::io(path, e))?;
-                break;
-            }
-            return Err(PersistenceError::Codec("torn durable frame header".into()));
-        }
-        let mut header = [0_u8; HEADER_BYTES];
-        file.read_exact(&mut header)
-            .map_err(|e| PersistenceError::io(path, e))?;
-        let decoded_header = decode_frame_header(
-            &header,
+    first_sequence: u64,
+) -> crate::Result<Walk> {
+    let mut walk = Walk {
+        records: Vec::new(),
+        ends: Vec::new(),
+        next_sequence: first_sequence,
+        valid_len: 0,
+    };
+    while bytes.len() - walk.valid_len >= HEADER_BYTES {
+        let offset = walk.valid_len;
+        let header = decode_frame_header(
+            &bytes[offset..offset + HEADER_BYTES],
             expected_digest,
             expected_fencing_token,
-            expected_sequence,
+            walk.next_sequence,
         )?;
-        let payload_len = decoded_header.payload_len;
-        let frame_end = offset + HEADER_BYTES as u64 + payload_len as u64;
-        if frame_end > total_len {
-            if repair_tail {
-                file.set_len(offset)
-                    .map_err(|e| PersistenceError::io(path, e))?;
-                file.sync_data()
-                    .map_err(|e| PersistenceError::io(path, e))?;
-                break;
-            }
-            return Err(PersistenceError::Codec("torn durable frame payload".into()));
-        }
-        let mut payload = vec![0_u8; payload_len];
-        file.read_exact(&mut payload)
-            .map_err(|e| PersistenceError::io(path, e))?;
-        let record = decode_frame_payload(&decoded_header, &payload)?;
-        records.push((decoded_header.sequence, record));
-        expected_sequence += 1;
-        offset = frame_end;
+        let payload_start = offset + HEADER_BYTES;
+        let Some(frame_end) = payload_start
+            .checked_add(header.payload_len)
+            .filter(|end| *end <= bytes.len())
+        else {
+            break;
+        };
+        walk.records.push(decode_frame_payload(
+            &header,
+            &bytes[payload_start..frame_end],
+        )?);
+        walk.ends.push(frame_end);
+        walk.valid_len = frame_end;
+        walk.next_sequence += 1;
     }
-    file.seek(SeekFrom::End(0))
-        .map_err(|e| PersistenceError::io(path, e))?;
-    Ok(ScanResult {
-        records,
-        next_sequence: expected_sequence,
-        valid_bytes: offset,
+    Ok(walk)
+}
+
+/// The segment files in one directory, oldest first. A directory that is
+/// not there holds none. Anything not named as a segment is passed over.
+fn list_dir_segments(dir: &Path, archived: bool) -> crate::Result<Vec<SegmentFile>> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(PersistenceError::io(dir, error)),
+    };
+    let mut segments = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|e| PersistenceError::io(dir, e))?.path();
+        let named = path.extension().is_some_and(|ext| ext == SEGMENT_EXTENSION);
+        let first_sequence = path
+            .file_stem()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|stem| stem.len() == 20 && stem.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|stem| stem.parse::<u64>().ok());
+        if let (true, Some(first_sequence)) = (named, first_sequence) {
+            segments.push(SegmentFile {
+                first_sequence,
+                path,
+                archived,
+            });
+        }
+    }
+    segments.sort_by_key(|segment| segment.first_sequence);
+    Ok(segments)
+}
+
+/// Every segment of a store's log that can be found, oldest first: the
+/// archived ones and the live ones. A segment that is in both places is
+/// taken from among the live ones.
+fn list_segments(cfg: &LocalConfig) -> crate::Result<Vec<SegmentFile>> {
+    let live = list_dir_segments(&cfg.segments_dir(), false)?;
+    let mut segments: Vec<SegmentFile> = list_dir_segments(&cfg.archive_dir(), true)?
+        .into_iter()
+        .filter(|archived| {
+            !live
+                .iter()
+                .any(|segment| segment.first_sequence == archived.first_sequence)
+        })
+        .collect();
+    segments.extend(live);
+    segments.sort_by_key(|segment| segment.first_sequence);
+    Ok(segments)
+}
+
+/// Read a store's log from the segment that holds `from_sequence`, or
+/// from the earliest there is if that is later. Nothing is opened for
+/// writing and nothing is changed.
+///
+/// A segment may be moved to the archive while this reads. It is then
+/// not where the listing said, and the listing is taken again.
+fn read_segments(cfg: &LocalConfig, from_sequence: u64) -> crate::Result<ReadLog> {
+    refuse_single_file_log(&cfg.root)?;
+    let mut moved_away = None;
+    for _ in 0..4 {
+        match read_listed_segments(cfg, from_sequence) {
+            Ok(Ok(read)) => return Ok(read),
+            Ok(Err(path)) => moved_away = Some(path),
+            Err(error) => return Err(error),
+        }
+    }
+    let path = moved_away.unwrap_or_else(|| cfg.segments_dir());
+    Err(PersistenceError::io(
+        &path,
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "a segment kept moving while the log was read",
+        ),
+    ))
+}
+
+/// One attempt at [`read_segments`]. The inner error is a segment that
+/// was listed and then was not there.
+fn read_listed_segments(
+    cfg: &LocalConfig,
+    from_sequence: u64,
+) -> crate::Result<std::result::Result<ReadLog, PathBuf>> {
+    let segments = list_segments(cfg)?;
+    let start = segments
+        .iter()
+        .rposition(|segment| segment.first_sequence <= from_sequence)
+        .unwrap_or(0);
+    let first_sequence = segments
+        .get(start)
+        .map_or(0, |segment| segment.first_sequence);
+    let mut read = ReadLog {
+        first_sequence,
+        records: Vec::new(),
+        bytes: Vec::new(),
+        ends: Vec::new(),
+    };
+    let mut expected = first_sequence;
+    for (index, segment) in segments.iter().enumerate().skip(start) {
+        if segment.first_sequence != expected {
+            return Err(PersistenceError::MissingRecords {
+                from: expected,
+                before: segment.first_sequence,
+            });
+        }
+        let bytes = match std::fs::read(&segment.path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Err(segment.path.clone()));
+            }
+            Err(error) => return Err(PersistenceError::io(&segment.path, error)),
+        };
+        let walk = walk_frames(&bytes, cfg.deployment_digest, cfg.fencing_token, expected)?;
+        // Only the last segment is being written to, so only it may end
+        // in a record cut short.
+        if walk.valid_len < bytes.len() && index + 1 != segments.len() {
+            return Err(PersistenceError::Codec(format!(
+                "segment {} ends in a record cut short, and it is not the last segment",
+                segment.path.display()
+            )));
+        }
+        let base = read.bytes.len();
+        read.bytes.extend_from_slice(&bytes[..walk.valid_len]);
+        read.ends.extend(walk.ends.iter().map(|end| base + end));
+        read.records.extend(walk.records);
+        expected = walk.next_sequence;
+    }
+    Ok(Ok(read))
+}
+
+/// A store written before log format 8 keeps its whole log in one file.
+/// This code does not read that: the store has to be migrated, by copy.
+fn refuse_single_file_log(root: &Path) -> crate::Result<()> {
+    let path = root.join(SINGLE_LOG_FILE);
+    let mut file = match File::open(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(PersistenceError::io(&path, error)),
+    };
+    let mut start = [0_u8; 10];
+    let found = match file.read_exact(&mut start) {
+        Ok(()) if start[..8] == MAGIC => u16::from_be_bytes([start[8], start[9]]),
+        // An empty log, or one that is not a log. It was laid out the
+        // old way, whatever it holds.
+        _ => crate::FORMAT_VERSION - 1,
+    };
+    Err(PersistenceError::NeedsMigration {
+        root: root.to_owned(),
+        found,
+        supported: crate::FORMAT_VERSION,
     })
+}
+
+fn sync_dir(dir: &Path) -> crate::Result<()> {
+    let handle = File::open(dir).map_err(|e| PersistenceError::io(dir, e))?;
+    handle.sync_all().map_err(|e| PersistenceError::io(dir, e))
 }
 
 /// Encode one local durable-log frame using the production checksum and size
@@ -873,6 +1197,13 @@ pub fn encode_local_frame(
     out.extend_from_slice(&checksum);
     out.extend_from_slice(payload);
     Ok(out)
+}
+
+/// Write a file so that it is either wholly there or not there at all:
+/// the bytes go to a file of another name beside it, which is synced and
+/// then renamed into place.
+pub fn write_file_atomically(path: &Path, bytes: &[u8]) -> crate::Result<()> {
+    atomic_write(path, bytes)
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> crate::Result<()> {
@@ -913,25 +1244,34 @@ fn read_snapshot_pointer(root: &Path) -> crate::Result<Option<(u64, String)>> {
     Ok(Some((seq, name.to_string())))
 }
 
-/// Digest in the header of the first log frame, or `None` for an empty log.
-fn first_frame_digest(log_path: &Path) -> crate::Result<Option<DeploymentDigest>> {
-    let mut file = match File::open(log_path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(PersistenceError::io(log_path, error)),
-    };
-    let mut header = [0_u8; 42];
-    match file.read_exact(&mut header) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
-        Err(error) => return Err(PersistenceError::io(log_path, error)),
+/// The digest in the header of a frame of the store's log, or `None` if
+/// the log has no frame to be found. Every frame carries the same one.
+fn first_frame_digest(root: &Path) -> crate::Result<Option<DeploymentDigest>> {
+    refuse_single_file_log(root)?;
+    let mut segments = list_dir_segments(&root.join(SEGMENTS_DIR), false)?;
+    segments.extend(list_dir_segments(&root.join(ARCHIVE_DIR), true)?);
+    for segment in segments {
+        let mut file = match File::open(&segment.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(PersistenceError::io(&segment.path, error)),
+        };
+        let mut header = [0_u8; 42];
+        match file.read_exact(&mut header) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::UnexpectedEof => continue,
+            Err(error) => return Err(PersistenceError::io(&segment.path, error)),
+        }
+        if header[..8] != MAGIC {
+            return Err(PersistenceError::InvalidMagic {
+                sequence: segment.first_sequence,
+            });
+        }
+        return Ok(Some(DeploymentDigest(
+            header[10..42].try_into().expect("digest width"),
+        )));
     }
-    if header[..8] != MAGIC {
-        return Err(PersistenceError::InvalidMagic { sequence: 0 });
-    }
-    Ok(Some(DeploymentDigest(
-        header[10..42].try_into().expect("digest width"),
-    )))
+    Ok(None)
 }
 
 fn parse_digest_hex(value: &str) -> Option<DeploymentDigest> {
@@ -977,6 +1317,11 @@ mod tests {
             DeploymentId::new(),
             DeploymentDigest::of(b"test-deployment"),
         )
+    }
+
+    /// The store's first segment, which in these tests is its only one.
+    fn first_segment(root: &Path) -> PathBuf {
+        root.join(SEGMENTS_DIR).join(segment_file_name(0))
     }
 
     fn record() -> RuntimeRecordV1 {
@@ -1135,6 +1480,10 @@ mod tests {
                     ground: crate::ConsentGround::Rule,
                 }],
                 outcome_message: None,
+                replaced_state: vec![crate::ReplacedState {
+                    node_id: "reviewer".into(),
+                    state: serde_json::json!({"seen": 3, "notes": ["a", "b"]}),
+                }],
             }),
             RuntimeRecordV1::MessageDeadLettered {
                 message_id: crate::MessageId::new(),
@@ -1187,7 +1536,7 @@ mod tests {
             let store = LocalPersistence::open(cfg.clone()).unwrap();
             store.commit(1, &[record()]).await.unwrap();
         }
-        let path = dir.path().join("runtime.grxlog");
+        let path = first_segment(dir.path());
         OpenOptions::new()
             .append(true)
             .open(&path)
@@ -1206,7 +1555,7 @@ mod tests {
             let store = LocalPersistence::open(cfg.clone()).unwrap();
             store.commit(1, &[record()]).await.unwrap();
         }
-        let path = dir.path().join("runtime.grxlog");
+        let path = first_segment(dir.path());
         let mut bytes = std::fs::read(&path).unwrap();
         *bytes.last_mut().unwrap() ^= 0xff;
         std::fs::write(&path, bytes).unwrap();
@@ -1224,7 +1573,7 @@ mod tests {
             let store = LocalPersistence::open(cfg.clone()).unwrap();
             store.commit(1, &[record()]).await.unwrap();
         }
-        let path = dir.path().join("runtime.grxlog");
+        let path = first_segment(dir.path());
         let mut bytes = std::fs::read(&path).unwrap();
         bytes[49] = 2;
         std::fs::write(&path, bytes).unwrap();
@@ -1326,7 +1675,7 @@ mod tests {
         // Leave the store as a crash might, and take away what a writer
         // would put back on opening it: a record cut short at the end of
         // the log, no lock file, no snapshot directory.
-        let log_path = dir.path().join("runtime.grxlog");
+        let log_path = first_segment(dir.path());
         let whole = std::fs::read(&log_path).unwrap();
         let torn =
             encode_local_frame(bundle.digest, 1, 3, b"a record that was never finished").unwrap();
@@ -1396,7 +1745,7 @@ mod tests {
     async fn a_whole_record_that_is_wrong_is_an_error_not_the_end_of_the_log() {
         let dir = tempfile::tempdir().unwrap();
         store_with_three_records(dir.path()).await;
-        let log_path = dir.path().join("runtime.grxlog");
+        let log_path = first_segment(dir.path());
         let mut bytes = std::fs::read(&log_path).unwrap();
         // Spoil one byte of the second record's payload.
         let reader = StoreReader::open(dir.path()).unwrap();
@@ -1407,5 +1756,352 @@ mod tests {
             reader.read_log(),
             Err(PersistenceError::ChecksumMismatch { sequence: 1 })
         ));
+    }
+    /// How many bytes one framed test record takes.
+    fn frame_bytes() -> u64 {
+        let payload = postcard::to_stdvec(&record()).unwrap();
+        (HEADER_BYTES + payload.len()) as u64
+    }
+
+    /// A store whose segments each hold `per_segment` commits of one
+    /// record, with `commits` made in all.
+    async fn store_in_segments(
+        root: &Path,
+        per_segment: u64,
+        commits: usize,
+    ) -> (LocalPersistence, Vec<RuntimeRecordV1>) {
+        let cfg = test_config(root).with_segment_target(per_segment * frame_bytes());
+        let store = LocalPersistence::open(cfg).unwrap();
+        let mut records = Vec::new();
+        for _ in 0..commits {
+            let next = record();
+            store.commit(1, std::slice::from_ref(&next)).await.unwrap();
+            records.push(next);
+        }
+        (store, records)
+    }
+
+    fn firsts(segments: &[SegmentFile]) -> Vec<(u64, bool)> {
+        segments
+            .iter()
+            .map(|segment| (segment.first_sequence, segment.archived))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_log_is_laid_out_in_segments_named_by_their_first_record() {
+        let dir = tempfile::tempdir().unwrap();
+        // Three records to a segment, and seven written.
+        let (store, records) = store_in_segments(dir.path(), 3, 7).await;
+        assert_eq!(
+            firsts(&store.segments().unwrap()),
+            [(0, false), (3, false), (6, false)]
+        );
+        let names: Vec<String> = store
+            .segments()
+            .unwrap()
+            .iter()
+            .map(|segment| {
+                segment
+                    .path
+                    .strip_prefix(dir.path())
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "segments/00000000000000000000.grxlog",
+                "segments/00000000000000000003.grxlog",
+                "segments/00000000000000000006.grxlog"
+            ]
+        );
+        // Read back, it is one log.
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        assert_eq!(store.replay(5).await.unwrap(), records[5..]);
+        assert_eq!(store.replay(7).await.unwrap(), Vec::new());
+        let cfg = store.cfg.clone();
+        drop(store);
+
+        // Opened again, it goes on where it left off: the last segment
+        // has room for two more.
+        let store = LocalPersistence::open(cfg).unwrap();
+        let receipt = store.commit(1, &[record(), record()]).await.unwrap();
+        assert_eq!((receipt.first_sequence, receipt.last_sequence), (7, 8));
+        assert_eq!(firsts(&store.segments().unwrap()).len(), 3);
+        store.commit(1, &[record()]).await.unwrap();
+        assert_eq!(
+            firsts(&store.segments().unwrap()),
+            [(0, false), (3, false), (6, false), (9, false)]
+        );
+        assert_eq!(store.status().await.unwrap().head_sequence, Some(9));
+        assert_eq!(
+            store.status().await.unwrap().durable_bytes,
+            10 * frame_bytes()
+        );
+    }
+
+    #[tokio::test]
+    async fn one_commit_is_never_split_across_two_segments() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = test_config(dir.path()).with_segment_target(2 * frame_bytes());
+        let store = LocalPersistence::open(cfg).unwrap();
+        // Five records in one commit go into one segment, though it is
+        // then past its size. The next commit begins the next.
+        store
+            .commit(1, &[record(), record(), record(), record(), record()])
+            .await
+            .unwrap();
+        assert_eq!(firsts(&store.segments().unwrap()), [(0, false)]);
+        store.commit(1, &[record()]).await.unwrap();
+        assert_eq!(firsts(&store.segments().unwrap()), [(0, false), (5, false)]);
+        // A commit of nothing begins nothing.
+        store.commit(1, &[record()]).await.unwrap();
+        store.commit(1, &[]).await.unwrap();
+        assert_eq!(firsts(&store.segments().unwrap()).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_reader_reads_across_segments_and_gives_the_first_records_as_one_run_of_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let deployment_id = DeploymentId::new();
+        let bundle =
+            DeploymentBundle::new(deployment_id.clone(), serde_json::json!({}), b"x".to_vec());
+        let cfg = LocalConfig::new(dir.path(), deployment_id, bundle.digest)
+            .with_segment_target(2 * frame_bytes());
+        let store = LocalPersistence::open(cfg).unwrap();
+        store.put_bundle(&bundle).await.unwrap();
+        let mut records = Vec::new();
+        for _ in 0..5 {
+            let next = record();
+            store.commit(1, std::slice::from_ref(&next)).await.unwrap();
+            records.push(next);
+        }
+        let reader = StoreReader::open(dir.path()).unwrap();
+        let read = reader.read_log().unwrap();
+        assert_eq!((read.first_sequence, read.next_sequence()), (0, 5));
+        assert_eq!(read.records, records);
+        // The first three records are the first segment whole and half
+        // of the second: where a segment ends is no part of the bytes.
+        let segments = reader.segments().unwrap();
+        let mut expected = std::fs::read(&segments[0].path).unwrap();
+        let second = std::fs::read(&segments[1].path).unwrap();
+        expected.extend_from_slice(&second[..second.len() / 2]);
+        assert_eq!(read.prefix_bytes(3), Some(expected.as_slice()));
+
+        // From a later record on, only what is asked for is read.
+        let tail = reader.read_log_from(3).unwrap();
+        assert_eq!((tail.first_sequence, tail.next_sequence()), (3, 5));
+        assert_eq!(tail.records, records[3..]);
+        assert_eq!(tail.prefix_bytes(1), None, "it does not begin the log");
+        let none = reader.read_log_from(5).unwrap();
+        assert_eq!((none.first_sequence, none.records.len()), (5, 0));
+        // Past the end of the log there is nothing to read from.
+        assert!(matches!(
+            reader.read_log_from(6),
+            Err(PersistenceError::MissingRecords { from: 5, before: 6 })
+        ));
+    }
+
+    #[tokio::test]
+    async fn archived_segments_are_moved_not_deleted_and_the_store_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, mut records) = store_in_segments(dir.path(), 2, 7).await;
+        assert_eq!(firsts(&store.segments().unwrap()).len(), 4);
+        // Records 0 to 4 may go. That is the first two segments whole;
+        // the third holds record 5, and stays.
+        let moved = store.archive_segments(5).unwrap();
+        assert_eq!(firsts(&moved), [(0, true), (2, true)]);
+        assert!(moved
+            .iter()
+            .all(|segment| segment.path.starts_with(dir.path().join("archive"))));
+        assert_eq!(
+            firsts(&store.segments().unwrap()),
+            [(0, true), (2, true), (4, false), (6, false)]
+        );
+        // Asked again, there is nothing more to move. And the last
+        // segment is never moved, whatever is asked.
+        assert_eq!(store.archive_segments(5).unwrap(), Vec::new());
+        assert_eq!(
+            firsts(&store.archive_segments(u64::MAX).unwrap()),
+            [(4, true)]
+        );
+        assert_eq!(
+            firsts(&store.segments().unwrap()),
+            [(0, true), (2, true), (4, true), (6, false)]
+        );
+
+        // With the archive where it was put, the whole log still reads.
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        // A segment that is in both places, as a host that copies and
+        // then deletes may leave one for a moment, is read once.
+        std::fs::copy(
+            dir.path().join(ARCHIVE_DIR).join(segment_file_name(4)),
+            dir.path().join(SEGMENTS_DIR).join(segment_file_name(4)),
+        )
+        .unwrap();
+        assert_eq!(
+            firsts(&store.segments().unwrap()),
+            [(0, true), (2, true), (4, false), (6, false)]
+        );
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        std::fs::remove_file(dir.path().join(SEGMENTS_DIR).join(segment_file_name(4))).unwrap();
+        let more = record();
+        store.commit(1, std::slice::from_ref(&more)).await.unwrap();
+        records.push(more);
+        let cfg = store.cfg.clone();
+        drop(store);
+        let store = LocalPersistence::open(cfg.clone()).unwrap();
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        assert_eq!(store.status().await.unwrap().head_sequence, Some(7));
+        drop(store);
+
+        // The archive is moved away. The store still opens and appends,
+        // and reads what it has: from record 6.
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("old-segments");
+        std::fs::rename(dir.path().join("archive"), &away).unwrap();
+        let store = LocalPersistence::open(cfg.clone()).unwrap();
+        assert_eq!(store.replay(6).await.unwrap(), records[6..]);
+        assert!(matches!(
+            store.replay(0).await,
+            Err(PersistenceError::MissingRecords { from: 0, before: 6 })
+        ));
+        let more = record();
+        store.commit(1, std::slice::from_ref(&more)).await.unwrap();
+        records.push(more);
+        drop(store);
+
+        // Told where the archive went, a writer and a reader both read
+        // the whole log again.
+        let store = LocalPersistence::open(cfg.with_archive(&away)).unwrap();
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        store.verify().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reader_says_where_the_log_it_could_find_begins() {
+        let dir = tempfile::tempdir().unwrap();
+        let deployment_id = DeploymentId::new();
+        let bundle =
+            DeploymentBundle::new(deployment_id.clone(), serde_json::json!({}), b"x".to_vec());
+        let cfg = LocalConfig::new(dir.path(), deployment_id, bundle.digest)
+            .with_segment_target(2 * frame_bytes());
+        let store = LocalPersistence::open(cfg).unwrap();
+        store.put_bundle(&bundle).await.unwrap();
+        let mut records = Vec::new();
+        for _ in 0..6 {
+            let next = record();
+            store.commit(1, std::slice::from_ref(&next)).await.unwrap();
+            records.push(next);
+        }
+        store.archive_segments(4).unwrap();
+        drop(store);
+        let elsewhere = tempfile::tempdir().unwrap();
+        let away = elsewhere.path().join("archive");
+        std::fs::rename(dir.path().join("archive"), &away).unwrap();
+
+        // Not told of the archive, a reader reads from the first record
+        // it can find and says which that is.
+        let reader = StoreReader::open(dir.path()).unwrap();
+        let read = reader.read_log().unwrap();
+        assert_eq!(read.first_sequence, 4);
+        assert_eq!(read.records, records[4..]);
+        assert_eq!(read.prefix_bytes(0), None);
+        assert!(matches!(
+            reader.read_log_from(1),
+            Err(PersistenceError::MissingRecords { from: 1, before: 4 })
+        ));
+        // Told of it, it reads everything.
+        let reader = reader.with_archive(&away);
+        let read = reader.read_log().unwrap();
+        assert_eq!((read.first_sequence, read.records.len()), (0, 6));
+        assert_eq!(read.records, records);
+        assert_eq!(reader.read_log_from(1).unwrap().records, records[1..]);
+
+        // A segment missing from the middle is a hole in the log, and
+        // is said to be one.
+        std::fs::remove_file(away.join(segment_file_name(2))).unwrap();
+        assert!(matches!(
+            reader.read_log(),
+            Err(PersistenceError::MissingRecords { from: 2, before: 4 })
+        ));
+        // What is after the hole can still be read.
+        assert_eq!(reader.read_log_from(4).unwrap().records, records[4..]);
+    }
+
+    #[tokio::test]
+    async fn only_the_last_segment_may_end_in_a_record_cut_short() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, records) = store_in_segments(dir.path(), 2, 5).await;
+        let cfg = store.cfg.clone();
+        let segments = store.segments().unwrap();
+        drop(store);
+        let tear = |path: &Path| {
+            OpenOptions::new()
+                .append(true)
+                .open(path)
+                .unwrap()
+                .write_all(b"GRXLOG01 and then")
+                .unwrap();
+        };
+        // The last: cut off on opening, and nothing is lost.
+        tear(&segments[2].path);
+        let store = LocalPersistence::open(cfg.clone()).unwrap();
+        assert_eq!(store.replay(0).await.unwrap(), records);
+        drop(store);
+        // One that is not the last: the log cannot be trusted.
+        tear(&segments[0].path);
+        assert!(matches!(
+            LocalPersistence::open(cfg),
+            Err(PersistenceError::Codec(detail)) if detail.contains("not the last segment")
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_store_in_the_old_layout_is_refused_and_told_to_migrate() {
+        let dir = tempfile::tempdir().unwrap();
+        let deployment_id = DeploymentId::new();
+        let bundle =
+            DeploymentBundle::new(deployment_id.clone(), serde_json::json!({}), b"x".to_vec());
+        std::fs::create_dir_all(dir.path().join("bundles")).unwrap();
+        std::fs::write(
+            dir.path()
+                .join("bundles")
+                .join(format!("{}.grxbundle", bundle.digest.hex())),
+            postcard::to_stdvec(&bundle).unwrap(),
+        )
+        .unwrap();
+        // One log file, whose first frame says format 7.
+        let mut frame = encode_local_frame(bundle.digest, 1, 0, b"anything").unwrap();
+        frame[8..10].copy_from_slice(&7_u16.to_be_bytes());
+        std::fs::write(dir.path().join(SINGLE_LOG_FILE), &frame).unwrap();
+        let before = everything_in(dir.path());
+
+        let refused = |error: PersistenceError| {
+            assert!(
+                matches!(
+                    &error,
+                    PersistenceError::NeedsMigration { found: 7, supported, .. }
+                        if *supported == crate::FORMAT_VERSION
+                ),
+                "{error}"
+            );
+            assert!(error.to_string().contains("migrate it by copy"));
+        };
+        refused(StoreReader::open(dir.path()).unwrap_err());
+        refused(LocalConfig::discover(dir.path()).map(|_| ()).unwrap_err());
+        // A reader changed nothing. A writer is refused too, having
+        // made only the directories and the lock file it always makes.
+        assert_eq!(everything_in(dir.path()), before);
+        let cfg = LocalConfig::new(dir.path(), deployment_id, bundle.digest);
+        refused(LocalPersistence::open(cfg).map(|_| ()).unwrap_err());
+        assert!(!dir.path().join(SEGMENTS_DIR).exists());
+        assert_eq!(
+            std::fs::read(dir.path().join(SINGLE_LOG_FILE)).unwrap(),
+            frame
+        );
     }
 }

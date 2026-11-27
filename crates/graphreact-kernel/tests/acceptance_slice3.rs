@@ -656,13 +656,13 @@ fn test_7_after_several_branches_the_parent_store_is_byte_for_byte_unchanged() {
     // Leave the parent as a crash might: a record cut short at the end
     // of its log, and no lock file. Opening it to write would cut the
     // torn record off and put the lock back; reading it must do neither.
-    let log_path = parent_root.join("runtime.grxlog");
+    let log_path = support::last_segment(&parent_root);
     let mut log = std::fs::read(&log_path).unwrap();
     log.extend_from_slice(b"GRXLOG01 and then the power went");
     std::fs::write(&log_path, &log).unwrap();
     std::fs::remove_file(parent_root.join("writer.lock")).unwrap();
     let before = everything_in(&parent_root);
-    assert!(before.keys().any(|path| path.ends_with("runtime.grxlog")));
+    assert!(before.keys().any(|path| *path == log_path));
 
     let model = Arc::new(FakeModel::default());
     let editor = add_editor(&studio());

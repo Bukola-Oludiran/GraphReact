@@ -1,20 +1,18 @@
-//! A stored sample of two stores in log format 7: a store, and a
-//! branch of it.
+//! Stored samples of stores in a log format, and their migration.
 //!
-//! From the next slice on, every change of the log or bundle format
+//! From the seventh slice on, every change of the log or bundle format
 //! ships with a migration, and with a stored sample of the format it
-//! replaces to test the migration against. This is the first sample:
-//! two stores written by the kernel as it stood at the end of the sixth
-//! slice, kept under `tests/samples/log-format-7` as `parent` and
-//! `branch`, with what each held written beside them in
-//! `expected.json`.
+//! replaces to test the migration against.
 //!
-//! The sample is never opened where it lies. A test copies it and works
-//! on the copy.
+//! The first sample is of log format 7: two stores written by the
+//! kernel as it stood at the end of the sixth slice, a store and a
+//! branch of it, kept under `tests/samples/log-format-7` as `parent` and
+//! `branch`, with what each held written beside them in `expected.json`.
+//! This code no longer reads that format. The tests here migrate the
+//! sample by copy and read the copies: they are the tests of the
+//! migration from 7 to 8.
 //!
-//! When the log format next changes, the sample stays as it is: it is
-//! then the old format's sample, to be migrated by copy. The tests here
-//! that read it with this code become the tests of that migration.
+//! A sample is never opened where it lies, and is never written again.
 
 mod support;
 
@@ -28,21 +26,28 @@ use graphreact_kernel::{
     KernelConfig, Model, ScheduleSpec, Structure, Submission,
 };
 use graphreact_persistence::{
-    EffectAdapterRegistry, Judge, Measure, RunId, RunStatus, RuntimeRecordV1, ScoreSubject,
-    FORMAT_VERSION, HOLD_EXPIRED,
+    migrate_together, store_format, EffectAdapterRegistry, Judge, Measure, RunId, RunStatus,
+    RuntimeRecordV1, ScoreSubject, FORMAT_VERSION, HOLD_EXPIRED, MIGRATES_FROM,
 };
 use serde_json::{json, Map, Value};
 use support::{
-    copy_dir, crew_floor, crew_with, eventually, everything_in, note, noted, with_caller, Desk,
-    Flaky, Gate, PATIENCE,
+    crew_floor, crew_with, eventually, everything_in, note, noted, with_caller, Desk, Flaky, Gate,
+    PATIENCE,
 };
 
 /// Ten years, in milliseconds: long enough that nothing set for it comes
 /// due while anyone is looking.
 const TEN_YEARS_MS: u64 = 10 * 365 * 24 * 60 * 60 * 1_000;
 
+/// The stored sample of the log format before this one.
 fn sample_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/samples/log-format-7")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/samples/log-format-{MIGRATES_FROM}"))
+}
+
+/// Where a sample of the present format is written, for the next change
+/// of format to migrate.
+fn next_sample_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/samples/log-format-{FORMAT_VERSION}"))
 }
 
 /// The crew and a caller, and three components of the sample's own: a
@@ -387,19 +392,16 @@ fn settled(kernel: &Kernel) -> usize {
     }
 }
 
-/// Copy a store's log and bundles, and nothing else of it. The lock
-/// file and the empty directories a store also has are made again when
-/// it is opened.
+/// Copy a store's segments and bundles, and nothing else of it. The
+/// lock file and the empty directories a store also has are made again
+/// when it is opened.
 fn keep(store: &Path, target: &Path) {
-    std::fs::create_dir_all(target.join("bundles")).unwrap();
-    std::fs::copy(store.join("runtime.grxlog"), target.join("runtime.grxlog")).unwrap();
-    for entry in std::fs::read_dir(store.join("bundles")).unwrap() {
-        let path = entry.unwrap().path();
-        std::fs::copy(
-            &path,
-            target.join("bundles").join(path.file_name().unwrap()),
-        )
-        .unwrap();
+    for part in ["segments", "bundles"] {
+        std::fs::create_dir_all(target.join(part)).unwrap();
+        for entry in std::fs::read_dir(store.join(part)).unwrap() {
+            let path = entry.unwrap().path();
+            std::fs::copy(&path, target.join(part).join(path.file_name().unwrap())).unwrap();
+        }
     }
 }
 
@@ -433,7 +435,7 @@ fn write_the_sample() {
     if std::env::var("GRX_WRITE_SAMPLE").is_err() {
         return;
     }
-    let target = sample_dir();
+    let target = next_sample_dir();
     assert!(
         !target.join("expected.json").exists(),
         "{} already holds a sample; a stored sample is written once and then left alone",
@@ -643,37 +645,66 @@ fn expected() -> Value {
     .unwrap()
 }
 
-/// A copy of the sample, to work on: both stores, side by side.
+/// The sample, migrated by copy to the present format: both stores,
+/// side by side, in a place of their own.
 fn copy_of_the_sample() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    copy_dir(&sample_dir(), dir.path());
+    let stores: Vec<(PathBuf, PathBuf)> = ["parent", "branch"]
+        .iter()
+        .map(|store| (sample_dir().join(store), dir.path().join(store)))
+        .collect();
+    let reports = migrate_together(&stores).unwrap();
+    for report in &reports {
+        assert_eq!(
+            (report.from_format, report.to_format),
+            (MIGRATES_FROM, FORMAT_VERSION)
+        );
+        assert_eq!(report.torn_bytes, 0);
+    }
+    // Only a branch has an origin record to hash again.
+    assert_eq!(
+        (reports[0].origins_rehashed, reports[1].origins_rehashed),
+        (0, 1)
+    );
     dir
 }
 
 #[test]
-fn the_stored_sample_reads_back_to_what_it_held_when_it_was_written() {
+fn the_stored_sample_migrated_by_copy_holds_what_it_held_when_it_was_written() {
     let expected = expected();
-    // The sample is in the format this code writes. When that is no
-    // longer so, this test is the wrong test: the sample has to be
-    // migrated by copy first, and the copy read.
-    assert_eq!(expected["log_format"], json!(FORMAT_VERSION));
+    // The sample is in the format before this one, and this code does
+    // not read it where it lies.
+    assert_eq!(expected["log_format"], json!(MIGRATES_FROM));
+    for store in ["parent", "branch"] {
+        assert_eq!(
+            store_format(&sample_dir().join(store)).unwrap(),
+            Some(MIGRATES_FROM)
+        );
+        assert!(matches!(
+            read_model(sample_dir().join(store)),
+            Err(graphreact_kernel::KernelError::Persistence(
+                graphreact_persistence::PersistenceError::NeedsMigration { found, .. }
+            )) if found == MIGRATES_FROM
+        ));
+    }
     let untouched = everything_in(&sample_dir());
 
+    // Migrated by copy, each store holds the records it held, of the
+    // kinds it held, and they come to the state it was in.
     let copy = copy_of_the_sample();
     for store in ["parent", "branch"] {
+        assert_eq!(
+            store_format(&copy.path().join(store)).unwrap(),
+            Some(FORMAT_VERSION)
+        );
         assert_eq!(
             written_beside(&copy.path().join(store)),
             expected[store],
             "{store}"
         );
     }
-    // Reading changed neither the copy nor the sample itself.
+    // Neither migrating nor reading touched the sample itself.
     assert_eq!(everything_in(&sample_dir()), untouched);
-    assert_eq!(
-        everything_in(copy.path()).len(),
-        untouched.len(),
-        "reading made no file"
-    );
 }
 
 #[test]

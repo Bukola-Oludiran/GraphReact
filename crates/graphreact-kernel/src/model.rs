@@ -2812,6 +2812,7 @@ mod tests {
             charges: planned.charges.clone(),
             edge_grounds: Vec::new(),
             outcome_message: None,
+            replaced_state: Vec::new(),
         }
     }
 
