@@ -299,12 +299,21 @@ fn policy(kernel: &Kernel, on_suspension: &str) {
 }
 
 /// Make a branch of `parent` and open it, with these stand-ins.
+///
+/// A plan that does not say how long its replay may wait is given ten
+/// seconds, where a branch has eleven minutes unless told otherwise. A
+/// replay that is stuck then fails its test soon.
 fn branch_of(
     parent: &Path,
     root: &Path,
     plan_for: &BranchPlan,
     stand_ins: EffectAdapterRegistry,
 ) -> (Kernel, Tools) {
+    let mut plan_for = plan_for.clone();
+    if plan_for.wait == graphreact_kernel::DEFAULT_REPLAY_WAIT {
+        plan_for.wait = Duration::from_secs(10);
+    }
+    let plan_for = &plan_for;
     Branch::create(parent, root, plan_for).unwrap();
     let (tools, gate) = (Tools::new(), Gate::default());
     gate.open();

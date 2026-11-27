@@ -728,7 +728,16 @@ fn word_that_a_send_was_dropped_with_its_target_cannot_be_sent_again() {
 }
 
 /// Make a branch of `parent` for these runs, open it, and replay.
+///
+/// A plan that does not say how long its replay may wait is given ten
+/// seconds, where a branch has eleven minutes unless told otherwise. A
+/// replay that is stuck then fails its test soon.
 fn replay(parent: &Path, root: &Path, plan_for: &BranchPlan) -> (Kernel, Result<(), ReplayError>) {
+    let mut plan_for = plan_for.clone();
+    if plan_for.wait == graphreact_kernel::DEFAULT_REPLAY_WAIT {
+        plan_for.wait = Duration::from_secs(10);
+    }
+    let plan_for = &plan_for;
     Branch::create(parent, root, plan_for).unwrap();
     let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
     gate.open();
@@ -1277,6 +1286,56 @@ fn a_recorded_resume_of_a_node_that_was_paused_before_the_branch_point_cannot_be
         [("stranger".to_owned(), NodeControl::Pause)]
     );
     assert_eq!(branch.run_status(&second), Some(RunStatus::Succeeded));
+}
+
+#[test]
+fn a_recorded_drain_is_applied_and_holds_back_what_it_held_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let parent_root = dir.path().join("parent");
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    // The recording: the worker is set draining, a job the feeder sends
+    // waits to get in, the worker is resumed, and the job is done.
+    let before = job(&parent, json!({ "name": "a" }));
+    assert_eq!(ended(&parent, &before), Some(RunStatus::Succeeded));
+    parent.drain_node("worker").unwrap();
+    let fed = parent
+        .send("feeder", "feed", json!({ "name": "f" }))
+        .unwrap();
+    assert!(eventually(|| waiting_sends(&parent) == 1));
+    parent.resume_node("worker").unwrap();
+    assert_eq!(ended(&parent, &fed), Some(RunStatus::Succeeded));
+    parent.shutdown();
+
+    // Replayed, the worker is draining when the feeder sends, so the
+    // send waits here as it did there, and gets in at the resume. Were
+    // the drain not applied, the send would go straight in, and no
+    // record would show the difference.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &dir.path().join("branch"),
+        &BranchPlan::new("no change", [before, fed.clone()]),
+    );
+    replayed.unwrap();
+    assert_eq!(
+        controls(&branch.log().unwrap()),
+        [
+            ("worker".to_owned(), NodeControl::Drain),
+            ("worker".to_owned(), NodeControl::Resume)
+        ]
+    );
+    let followed = branch.followed().unwrap();
+    assert!(followed.reproduced(), "{followed}");
+    // The send waited on the branch too: the model has when it began
+    // to, and that it then got in.
+    let model = read_model(dir.path().join("branch")).unwrap();
+    let waited = model
+        .passages()
+        .values()
+        .filter(|passage| passage.run_id == fed && passage.from == "feeder")
+        .filter(|passage| passage.sent_at_ms.is_some() && passage.arrived_at_ms.is_some())
+        .count();
+    assert_eq!(waited, 1);
+    assert_eq!(done(&branch), [json!("a"), json!("f")]);
 }
 
 #[test]
