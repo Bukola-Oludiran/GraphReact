@@ -696,8 +696,10 @@ fn a_snapshot_is_moved_into_place_whole_and_never_written_into_where_one_stands(
 
     let dir = tempfile::tempdir().unwrap();
     let kernel = create(dir.path());
-    let run = job(&kernel, json!({ "name": "a" }));
-    assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    for name in ["a", "b", "c", "d", "e", "f"] {
+        let run = job(&kernel, json!({ "name": name }));
+        assert_eq!(ended(&kernel, &run), Some(RunStatus::Succeeded));
+    }
     kernel.shutdown();
     let first = write_snapshot(dir.path()).unwrap();
     // Something has the file open: a reader part-way through it. A
@@ -716,9 +718,16 @@ fn a_snapshot_is_moved_into_place_whole_and_never_written_into_where_one_stands(
     assert_eq!(again.path, first.path);
     assert_ne!(file_at(&again.path), file_at(&held));
     assert_eq!(std::fs::read(&held).unwrap(), before);
-    // It is the same snapshot, byte for byte: the same records come to
-    // the same file.
-    assert_eq!(std::fs::read(&again.path).unwrap(), before);
+    // The new file holds the same model, and is as long. It need not be
+    // the same bytes: the model's tables are written in whatever order
+    // they come.
+    assert_eq!(
+        (again.position, again.model_bytes, again.file_bytes),
+        (first.position, first.model_bytes, first.file_bytes)
+    );
+    let loaded = load(&StoreReader::open(dir.path()).unwrap()).unwrap();
+    assert_eq!(loaded.began_from, Some(again.position));
+    assert!(loaded.model == folded_from_the_first_record(dir.path()));
     // And nothing of another name is left beside it.
     let beside: Vec<PathBuf> = std::fs::read_dir(dir.path().join("snapshots"))
         .unwrap()
