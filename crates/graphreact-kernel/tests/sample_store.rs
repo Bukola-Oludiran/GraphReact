@@ -847,10 +847,22 @@ fn the_stored_sample_of_this_format_is_whole_and_a_kernel_starts_on_a_copy_of_it
 
     // A kernel starts on the copy, from the snapshot, in the state the
     // sample was in.
+    //
+    // This is what the rule for the snapshot's version rests on. A
+    // change to that version ships with a converter from the version
+    // before, and the sample's snapshot is of the version before from
+    // then on. With the converter, the kernel still starts from it, and
+    // this passes. Without one the snapshot is passed over, and this
+    // fails. The sample is not written again to make it pass.
     let kernel = Kernel::recover(&KernelConfig::new(&parent), components(), registry()).unwrap();
     assert_eq!(kernel.fault(), None);
     let started = kernel.started().unwrap();
-    assert_eq!(json!(started.from_snapshot), laid["snapshots"][0]);
+    assert_eq!(
+        json!(started.from_snapshot),
+        laid["snapshots"][0],
+        "the kernel did not start from the sample's snapshot: {:?}",
+        started.passed_over
+    );
     assert!(started.passed_over.is_empty());
     let mut started_as = Value::Null;
     kernel.wait_until(Duration::ZERO, |model| {

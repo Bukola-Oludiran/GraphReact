@@ -33,8 +33,16 @@ use crate::model::Model;
 use crate::structure::Structure;
 
 /// The version of the snapshot file itself: its header, and how the
-/// model is laid out inside it. A snapshot of another version is passed
-/// over, not read.
+/// model is laid out inside it. A snapshot of a version this code has no
+/// way to read is passed over, not read.
+///
+/// The rule from version 1 on, as for the log's format: a change to
+/// this version ships with a converter from the version before, so that
+/// a snapshot of that version is converted and used, not passed over. A
+/// store whose archive has been taken away has nothing else to start
+/// from. The converter is tested on the stored sample of a store, which
+/// holds a snapshot of the version before: a kernel must still start on
+/// a copy of the sample from that snapshot. See `tests/sample_store.rs`.
 pub const SNAPSHOT_VERSION: u16 = 1;
 
 const MAGIC: [u8; 8] = *b"GRXKSNP1";
