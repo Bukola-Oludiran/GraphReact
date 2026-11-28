@@ -22,13 +22,13 @@ use std::time::Duration;
 
 use graphreact_persistence::{
     canonical_json_bytes, DeadLetterCause, DurableEffectAdapter, DurableMessage,
-    EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId, RunId,
-    RunStatus, RuntimeRecordV1, TIMED_OUT,
+    EffectAdapterRegistry, EffectId, EffectIntent, EffectOutcome, EffectSource, MessageId,
+    NodeControl, RunId, RunStatus, RuntimeRecordV1, TIMED_OUT,
 };
 use sha2::{Digest, Sha256};
 
 use crate::kernel::{KernelError, DEFAULT_EFFECT_DEADLINE, DEFAULT_SEND_DEADLINE};
-use crate::model::{Model, ModelError, PendingRequest, Place};
+use crate::model::{HostHold, Model, ModelError, PendingRequest, Place};
 use crate::structure::Structure;
 
 /// How much longer than a send may wait for room a replay waits, unless
@@ -373,6 +373,10 @@ pub enum RecordingError {
 /// The part of a log that belongs to chosen runs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recording {
+    /// The first structure of the log the recording was taken from. A
+    /// replay's store begins with the same one, and comparing a replay's
+    /// log with the recording reads that log from it.
+    genesis: Structure,
     runs: Vec<RunId>,
     position: u64,
     records: Vec<RuntimeRecordV1>,
@@ -629,6 +633,7 @@ impl Recording {
             return Err(RecordingError::UnknownRun(missing.clone()));
         }
         Ok(Self {
+            genesis: genesis.clone(),
             // In the order their outside messages arrived.
             runs: outside
                 .iter()
@@ -720,13 +725,23 @@ impl Recording {
     ///
     /// Only the chosen runs' records are compared, and clock stamps and
     /// how each effect was settled are set aside.
+    ///
+    /// `replayed_log` is the replay's whole log, from its first record.
+    /// It is read into a model as it is compared, to tell a recorded
+    /// resume that had nothing to resume there, which a replay skips,
+    /// from one it should have applied.
     #[must_use]
     pub fn compare(&self, replayed_log: &[RuntimeRecordV1]) -> FollowReport {
         let chosen: HashSet<&RunId> = self.runs.iter().collect();
         // Effects are attributed through the commits that asked for them.
         let mut effect_runs = std::collections::HashMap::new();
         let mut followed = 0;
+        let mut resumes_skipped = 0;
         let mut difference = None;
+        // The replay's store as each record finds it. If the log given
+        // does not read as a store's whole log, nothing is taken as
+        // skipped from there on.
+        let mut store = Some(Model::genesis(self.genesis.clone()));
         for record in replayed_log {
             if let RuntimeRecordV1::ActivationCommitted(commit) = record {
                 for intent in &commit.effect_intents {
@@ -735,6 +750,20 @@ impl Recording {
             }
             let run = run_of(record, |effect| effect_runs.get(effect).cloned());
             let of_a_chosen_run = run.as_ref().is_some_and(|run| chosen.contains(run));
+            // A recorded resume that had nothing to resume in the
+            // replay's store was skipped there, with nothing written.
+            while self.normalised.get(followed) != Some(&normalised(record))
+                && self.skipped_in(store.as_ref(), followed)
+            {
+                followed += 1;
+                resumes_skipped += 1;
+            }
+            if store
+                .as_mut()
+                .is_some_and(|store| store.apply(record).is_err())
+            {
+                store = None;
+            }
             let next = self.normalised.get(followed) == Some(&normalised(record));
             // What was done to a node counts only where it is what the
             // recording has next. Anywhere else it is passed over, as a
@@ -759,6 +788,12 @@ impl Recording {
             });
             break;
         }
+        if difference.is_none() {
+            while self.skipped_in(store.as_ref(), followed) {
+                followed += 1;
+                resumes_skipped += 1;
+            }
+        }
         // The replay wrote less than the recording has.
         if difference.is_none() && followed < self.records.len() {
             difference = Some(Difference {
@@ -773,7 +808,40 @@ impl Recording {
             difference,
             host_changes: self.host_changes,
             host_controls: self.host_controls_from(followed),
+            resumes_skipped,
         }
+    }
+
+    /// Whether the record at `position` is a resume that has nothing to
+    /// resume in `store`, and so one a replay skips.
+    fn skipped_in(&self, store: Option<&Model>, position: usize) -> bool {
+        match (store, self.records.get(position)) {
+            (Some(store), Some(record)) => nothing_to_resume(store, record),
+            _ => false,
+        }
+    }
+}
+
+/// Whether a record is a resume of a node that has nothing to resume in
+/// a store as it stands: the node is there, and is neither paused,
+/// draining nor suspended.
+///
+/// A branch drops the host's pauses and drains at its branch point. So a
+/// node that was paused before the point, and that the recording resumes
+/// after it, is working on the branch already. A replay skips such a
+/// resume: there is nothing to do and nothing to write.
+pub(crate) fn nothing_to_resume(store: &Model, record: &RuntimeRecordV1) -> bool {
+    match record {
+        RuntimeRecordV1::NodeControlled {
+            node_id,
+            control: NodeControl::Resume,
+            ..
+        } => {
+            store.structure().nodes.contains_key(node_id)
+                && store.host_hold(node_id) == HostHold::Open
+                && store.suspension(node_id).is_none()
+        }
+        _ => false,
     }
 }
 
@@ -794,7 +862,8 @@ pub struct Difference {
 pub struct FollowReport {
     /// Records in the recording.
     pub recorded: usize,
-    /// How many of them the replay matched, in order, from the start.
+    /// How many of them the replay got past, in order, from the start:
+    /// those it matched, and the resumes it skipped.
     pub followed: usize,
     pub difference: Option<Difference>,
     /// Structural changes the host made during the recording. A replay
@@ -807,11 +876,18 @@ pub struct FollowReport {
     /// is following. It applies none once following has ended, and
     /// never a cancel of a run that is not being replayed.
     pub host_controls: usize,
+    /// Resumes in the recording that the replay skipped, because the
+    /// node had nothing to resume in the replay's store: it was neither
+    /// paused, draining nor suspended there. The replay wrote no record
+    /// for these, and went on.
+    pub resumes_skipped: usize,
 }
 
 impl FollowReport {
     /// Whether the replay gave the same records as the recording, from
-    /// the first to the last.
+    /// the first to the last, but for resumes that had nothing to resume
+    /// in the replay's store. Those are skipped, and counted in
+    /// `resumes_skipped`.
     #[must_use]
     pub fn reproduced(&self) -> bool {
         self.difference.is_none() && self.followed == self.recorded
@@ -821,7 +897,15 @@ impl FollowReport {
 impl std::fmt::Display for FollowReport {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if self.reproduced() {
-            return write!(f, "reproduced all {} records", self.recorded);
+            write!(f, "reproduced all {} records", self.recorded)?;
+            if self.resumes_skipped > 0 {
+                write!(
+                    f,
+                    ", but for {} resume(s) of a node that had nothing to resume here, which it skipped",
+                    self.resumes_skipped
+                )?;
+            }
+            return Ok(());
         }
         write!(
             f,
@@ -899,8 +983,11 @@ impl Default for ReplayOptions {
 pub(crate) struct ReplayState {
     recording: Recording,
     chosen: HashSet<RunId>,
-    /// How many of the recording's records have been matched.
+    /// How many of the recording's records have been matched, or
+    /// skipped as a resume with nothing to resume.
     cursor: usize,
+    /// How many of those were skipped.
+    resumes_skipped: usize,
     following: bool,
     difference: Option<Difference>,
     pub wait: Duration,
@@ -917,6 +1004,7 @@ impl ReplayState {
             chosen: recording.runs.iter().cloned().collect(),
             recording,
             cursor: 0,
+            resumes_skipped: 0,
             following: options.follow,
             difference: None,
             wait: options.wait,
@@ -1193,7 +1281,21 @@ impl ReplayState {
         self.expecting().filter(|record| is_host_control(record))
     }
 
-    /// How many of the recording's records have been matched.
+    /// Pass over the resume the recording has next, if `store` has
+    /// nothing for it to resume. Nothing is written for it, and
+    /// following goes on. Returns whether it was passed over.
+    pub fn skip_resume_with_nothing_to_resume(&mut self, store: &Model) -> bool {
+        let skip = self
+            .control_due()
+            .is_some_and(|due| nothing_to_resume(store, due));
+        if skip {
+            self.cursor += 1;
+            self.resumes_skipped += 1;
+        }
+        skip
+    }
+
+    /// How many of the recording's records have been matched or skipped.
     pub fn followed(&self) -> usize {
         self.cursor
     }
@@ -1219,6 +1321,7 @@ impl ReplayState {
             difference: self.difference.clone(),
             host_changes: self.recording.host_changes,
             host_controls: self.recording.host_controls_from(self.cursor),
+            resumes_skipped: self.resumes_skipped,
         }
     }
 }

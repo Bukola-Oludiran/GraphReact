@@ -480,7 +480,9 @@ pub enum EffectSource {
     Reused,
     /// A stand-in the host supplied for the adapter was called.
     StandIn,
-    /// The call would change the outside world, so it was not made.
+    /// The call was not made: on a branch, because it would change the
+    /// outside world, or anywhere, because the node that asked for it had
+    /// been removed.
     NotAvailable,
 }
 

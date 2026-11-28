@@ -1,6 +1,6 @@
 //! Paths of failure that the sixth slice listed as not tested, each with
 //! a test: retries on a branch and after a restart, an effect of a node
-//! that is then removed, a cancel of a run with a send or a request
+//! that is then removed, which the ruling on it then changed, a cancel of a run with a send or a request
 //! outstanding, word of a suspension for a funder that is itself
 //! stopped, timers at a node that is not working, each kind of set-aside
 //! message sent again, and the setting for how many failures suspend.
@@ -570,16 +570,8 @@ fn a_call_to_an_adapter_that_is_no_longer_registered_is_tried_again_like_any_fai
     assert_eq!(kernel.meter("caller").unwrap().failed_attempts, 2);
 }
 
-#[test]
-fn an_effect_of_a_node_that_is_then_removed_is_tried_again_all_the_same_and_its_result_set_aside() {
-    let Rig { kernel, flaky, .. } = &rig(2, None);
-    // A call that fails every time, with one attempt made and two to
-    // come, when its node is removed.
-    let run = call(
-        kernel,
-        json!({ "name": "r", "fail": 9, "attempts": 3, "wait_ms": 300 }),
-    );
-    assert!(eventually(|| failures(&kernel.log().unwrap()).len() == 1));
+/// Take the caller out of the structure, which makes version 2.
+fn remove_the_caller(kernel: &Kernel) {
     kernel
         .door()
         .submit(Submission::new(
@@ -588,40 +580,190 @@ fn an_effect_of_a_node_that_is_then_removed_is_tried_again_all_the_same_and_its_
             "take the caller out",
         ))
         .unwrap();
-    // An effect of a removed node stays, as it always has: only its
-    // timers go with it. So the attempts go on, each a call, though
-    // there is nobody to give the result to.
-    assert_eq!(ended(kernel, &run), Some(RunStatus::Failed));
-    let log = kernel.log().unwrap();
-    assert_eq!(attempts(&log), [1, 2, 3]);
-    assert_eq!(failures(&log).len(), 2);
-    assert_eq!(flaky.calls("r"), 3);
-    // The last failure settles the effect, and its word is set aside:
-    // the node that asked is gone.
+}
+
+/// The one message set aside because its node was removed in version 2.
+fn set_aside_for_the_removed_node(kernel: &Kernel) -> MessageId {
     let letters = kernel.dead_letters();
-    assert_eq!(letters.len(), 1);
+    assert_eq!(letters.len(), 1, "{letters:?}");
     assert!(
         letters[0].reason.contains("was removed in version 2"),
         "{}",
         letters[0].reason
     );
-    assert!(log.iter().any(|record| matches!(
+    assert!(kernel.log().unwrap().iter().any(|record| matches!(
         record,
         RuntimeRecordV1::MessageDeadLettered { message_id, cause: DeadLetterCause::TargetGone, .. }
             if *message_id == letters[0].message_id
     )));
-    // What the attempts counted went to the meter of the node that
-    // asked, which was retired with it.
+    letters[0].message_id.clone()
+}
+
+/// The meter of the caller that was removed in version 2.
+fn retired_meter_of_the_caller(kernel: &Kernel) -> graphreact_kernel::NodeMeter {
     assert_eq!(kernel.meter("caller"), None);
-    let retired = kernel.retired_meters();
-    let meter = &retired
+    kernel
+        .retired_meters()
         .iter()
         .find(|retired| retired.node_id == "caller" && retired.removed_in == 2)
         .unwrap()
-        .meter;
-    assert_eq!((meter.effect_dispatches, meter.failed_attempts), (3, 2));
-    assert_eq!(meter.counters, tokens(3 * FLAKY_TOKENS));
+        .meter
+        .clone()
+}
+
+#[test]
+fn an_attempt_that_is_out_when_its_node_is_removed_is_left_to_return_and_no_other_is_made() {
+    let Rig { kernel, flaky, .. } = &rig(2, None);
+    // A call that fails every time, with three attempts asked for. The
+    // first is out, held at the adapter, when its node is removed.
+    let run = call(
+        kernel,
+        json!({ "name": "r", "fail": 9, "attempts": 3, "wait_ms": 10, "wait": true }),
+    );
+    assert!(flaky.gate.wait_entered(1));
+    remove_the_caller(kernel);
+    // The attempt that is out is left to return: nothing is written for
+    // the effect by the removal, and the run goes on waiting for it.
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
+    assert_eq!(completions(&kernel.log().unwrap()), Vec::new());
+
+    // It returns, failed. With its node there that would be followed by
+    // another attempt. Its node is gone, so it is the last: the failure
+    // settles the effect, and no new attempt is made.
+    flaky.gate.open();
+    assert_eq!(ended(kernel, &run), Some(RunStatus::Failed));
     assert!(kernel.wait_idle(PATIENCE));
+    let log = kernel.log().unwrap();
+    assert_eq!(attempts(&log), [1]);
+    assert_eq!(failures(&log), Vec::new());
+    assert_eq!(flaky.calls("r"), 1);
+    assert!(matches!(
+        completions(&log).as_slice(),
+        [EffectOutcome::Failed { code, message }]
+            if code == "adapter_error" && message.contains("call 1 of `r` failed")
+    ));
+    // Its word is set aside: the node that asked is gone.
+    set_aside_for_the_removed_node(kernel);
+    // What the attempt counted went to the meter of the node that
+    // asked, which was retired with it.
+    let meter = retired_meter_of_the_caller(kernel);
+    assert_eq!((meter.effect_dispatches, meter.failed_attempts), (1, 0));
+    assert_eq!(meter.counters, tokens(FLAKY_TOKENS));
+    assert_eq!(kernel.fault(), None);
+}
+
+#[test]
+fn an_effect_between_attempts_when_its_node_is_removed_is_ended_at_once_and_not_tried_again() {
+    let Rig { kernel, flaky, .. } = &rig(2, None);
+    // One attempt has failed, and the next is ten minutes off, when the
+    // node is removed.
+    let run = call(
+        kernel,
+        json!({ "name": "r", "fail": 9, "attempts": 3, "wait_ms": 600_000 }),
+    );
+    assert!(eventually(|| failures(&kernel.log().unwrap()).len() == 1));
+    assert_eq!(kernel.run_status(&run), Some(RunStatus::Waiting));
+    remove_the_caller(kernel);
+
+    // No new attempt is made for an effect once its node is gone, so
+    // there is nothing to wait ten minutes for. The effect is ended at
+    // once, in place of its second attempt, and its run with it.
+    assert_eq!(ended(kernel, &run), Some(RunStatus::Failed));
+    assert!(kernel.wait_idle(PATIENCE));
+    let log = kernel.log().unwrap();
+    assert_eq!(attempts(&log), [1]);
+    assert_eq!(failures(&log).len(), 1);
+    assert_eq!(flaky.calls("r"), 1);
+    // The record says no attempt was made and why, and that nothing
+    // was called for it.
+    let ends: Vec<_> = log
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectCompleted {
+                outcome: EffectOutcome::Failed { code, message },
+                source,
+                counters,
+                result_message,
+                ..
+            } => Some((
+                code.as_str(),
+                message.as_str(),
+                *source,
+                counters.clone(),
+                result_message.clone().unwrap(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ends.len(), 1);
+    let (code, message, source, counters, word) = &ends[0];
+    assert_eq!(*code, graphreact_kernel::NODE_REMOVED);
+    assert_eq!(
+        *message,
+        "attempt 2 was not made: node `caller` was removed in version 2"
+    );
+    assert_eq!(*source, EffectSource::NotAvailable);
+    assert_eq!(*counters, BTreeMap::new());
+    assert_eq!(word.payload["kind"], graphreact_kernel::NODE_REMOVED);
+    // That word is what is set aside.
+    assert_eq!(set_aside_for_the_removed_node(kernel), word.id);
+    // One dispatch and one failed attempt are on the removed node's
+    // meter, and nothing for the attempt that was not made.
+    let meter = retired_meter_of_the_caller(kernel);
+    assert_eq!((meter.effect_dispatches, meter.failed_attempts), (1, 1));
+    assert_eq!(meter.counters, tokens(FLAKY_TOKENS));
+    // Nothing was called for that end, so it is no result a replay may
+    // reuse: the recording has the one failed attempt, and no more.
+    assert_eq!(
+        kernel
+            .recording(std::slice::from_ref(&run))
+            .unwrap()
+            .reusable_results(),
+        1
+    );
+    assert_eq!(kernel.fault(), None);
+}
+
+#[test]
+fn a_call_left_out_at_a_stop_is_not_made_again_after_a_restart_if_its_node_was_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (tools, gate) = (Tools::new(), Gate::default());
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components(&gate),
+        tools.registry(),
+        floor(2, None),
+    )
+    .unwrap();
+    // A call that is safe to repeat is out, held at the adapter, when
+    // its node is removed and the kernel is then stopped.
+    let run = call(&kernel, json!({ "name": "r", "wait": true }));
+    assert!(tools.flaky.gate.wait_entered(1));
+    remove_the_caller(&kernel);
+    kernel.shutdown();
+    tools.flaky.gate.open();
+
+    // A call that is safe to repeat and was out at a stop is made again
+    // when the store is next opened. This one is not: making it again
+    // would be a new attempt for a node that is gone. The call that was
+    // out will not return now, so whether it happened is not known, and
+    // that is what is recorded, as it is for a call of a stopped run.
+    let again = Tools::new();
+    again.flaky.gate.open();
+    let kernel = Kernel::recover(
+        &KernelConfig::new(dir.path()),
+        components(&gate),
+        again.registry(),
+    )
+    .unwrap();
+    assert_eq!(ended(&kernel, &run), Some(RunStatus::Indeterminate));
+    assert!(kernel.wait_idle(PATIENCE));
+    assert_eq!(again.flaky.total_calls(), 0);
+    let log = kernel.log().unwrap();
+    assert_eq!(attempts(&log), [1]);
+    assert_eq!(completions(&log), [EffectOutcome::Indeterminate]);
+    // Nothing came back, so there is no word to set aside.
+    assert_eq!(kernel.dead_letters().len(), 0);
     assert_eq!(kernel.fault(), None);
 }
 

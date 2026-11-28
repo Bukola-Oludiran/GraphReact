@@ -50,7 +50,7 @@ pub use kernel::{
     read_model, ArchiveReport, ClockAtOnce, Component, Components, ControlError, Converter, Kernel,
     KernelConfig, KernelError, NodeState, ResendError, SendError, Started, CLOCK,
     DEFAULT_EFFECT_DEADLINE, DEFAULT_HOLD_DEADLINE, DEFAULT_SEND_DEADLINE, DEFAULT_STEP_CAP,
-    DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS,
+    DEFAULT_SUSPEND_AFTER, DOOR, EFFECT, FLOW, INGRESS, NODE_REMOVED,
 };
 pub use model::{
     is_timer, DeadLetter, FullSince, HoldTerms, HostHold, Interruption, ItemRef, Model, ModelError,

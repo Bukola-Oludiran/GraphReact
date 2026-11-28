@@ -101,6 +101,13 @@ pub const DOOR: &str = "__door__";
 /// The sender of what the kernel says about flow: word that a send was
 /// not delivered, and notice that a queue has stayed full.
 pub const FLOW: &str = "__flow__";
+/// The `code` of a failed outcome that stands for "no attempt was made,
+/// because the node that asked had been removed". No new attempt is made
+/// for an effect once its node is gone, so an effect of such a node that
+/// has nothing out is ended with this, in place of the attempt that was
+/// next. Nothing was called, so it is no result a replay may reuse. The
+/// same word is the `kind` in the message that is set aside.
+pub const NODE_REMOVED: &str = "node_removed";
 /// The name of the kernel's own clock, which answers timers. It stands
 /// where an adapter's name does in a timer's request. No adapter may be
 /// registered under it. On a branch a host may supply a stand-in for it.
@@ -1621,8 +1628,9 @@ impl Shared {
     /// nothing. Anything else settles the effect: a success, the
     /// failure of the last attempt, a failure its adapter reported as
     /// final, a call that was not made because the store is a branch,
-    /// or any failure in a run that has been stopped. The node is then
-    /// told, once.
+    /// any failure of an effect whose node has been removed, or any
+    /// failure in a run that has been stopped. The node is then told,
+    /// once.
     fn settle_attempt(
         &self,
         inner: &mut Inner,
@@ -1638,12 +1646,27 @@ impl Shared {
             EffectOutcome::Failed { code, message } => {
                 // Nothing was called, so there is nothing to try again.
                 let was_made = code != NOT_AVAILABLE_ON_BRANCH;
+                // No new attempt is made for an effect once its node
+                // has been removed. An attempt that was out is left to
+                // return, and if it failed, that failure is the last.
+                // So is the end written in place of an attempt that
+                // was not made.
+                let node_gone = inner
+                    .model
+                    .pending_effects()
+                    .get(&intent.id)
+                    .is_some_and(|pending| pending.orphaned_in.is_some());
                 // The adapter said that trying again would fail the
                 // same way. That settles the effect, whatever attempts
                 // the request allows.
                 let is_final = code == FINAL_FAILURE;
                 let tries_left = attempt < intent.max_attempts;
-                if was_made && !is_final && tries_left && !inner.model.is_stopped(&intent.run_id) {
+                if was_made
+                    && !is_final
+                    && tries_left
+                    && !node_gone
+                    && !inner.model.is_stopped(&intent.run_id)
+                {
                     // A reused attempt called nothing, and there is
                     // nothing to wait for before the next.
                     let wait = if source == EffectSource::Reused {
@@ -1668,10 +1691,13 @@ impl Shared {
                 }
                 // The node can tell "not available on a branch", "did
                 // not come back in time" and "failed for good" from any
-                // other failure of an adapter by the kind.
+                // other failure of an adapter by the kind. "Not made:
+                // the node was removed" has a kind too, though the node
+                // it is for is not there to read it.
                 let payload = if code == NOT_AVAILABLE_ON_BRANCH
                     || code == TIMED_OUT
                     || code == FINAL_FAILURE
+                    || code == NODE_REMOVED
                 {
                     serde_json::json!({ "error": message, "kind": code })
                 } else {
@@ -1873,6 +1899,12 @@ impl Shared {
     /// so, or the run has ended, is a step the recording has that
     /// cannot be taken: following ends there. Once following has ended,
     /// nothing the host did is applied.
+    ///
+    /// One step that cannot be taken does not end following: a resume
+    /// of a node that is here and has nothing to resume. A branch drops
+    /// the host's pauses and drains, so a node the recording resumes may
+    /// be working here already. That resume is skipped, with nothing
+    /// written, and following goes on.
     fn apply_recorded_controls(self: &Arc<Self>, inner: &mut Inner) -> Result<(), KernelError> {
         loop {
             let Some(replay) = inner.replay.as_ref() else {
@@ -1910,9 +1942,18 @@ impl Shared {
                     }
                     _ => {}
                 }
+            } else {
+                // Nothing to resume here: the step is passed over.
+                let Inner { replay, model, .. } = &mut *inner;
+                if replay
+                    .as_mut()
+                    .is_some_and(|replay| replay.skip_resume_with_nothing_to_resume(model))
+                {
+                    self.changed.notify_all();
+                }
             }
-            // Applied, the record was matched and the recording has
-            // moved on, or it differed and following has ended. If
+            // Applied or skipped, the recording has moved on. Or what
+            // was written differed, and following has ended. If
             // neither, the step could not be taken here.
             let moved_on = inner
                 .replay
@@ -2081,15 +2122,24 @@ impl Shared {
         // wait goes by the clock, time down included: one that fell due
         // with no process running is dispatched now. Each is handed on
         // once, and its dispatch is written when its turn comes.
-        let retries: Vec<(EffectIntent, u64)> = inner
+        let retries: Vec<(EffectIntent, u64, bool)> = inner
             .model
             .pending_effects()
             .values()
             .filter(|pending| !pending.dispatched && !inner.retrying.contains(&pending.intent.id))
-            .filter_map(|pending| Some((pending.intent.clone(), pending.retry_at_ms?)))
+            .filter_map(|pending| {
+                Some((
+                    pending.intent.clone(),
+                    pending.retry_at_ms?,
+                    pending.orphaned_in.is_some(),
+                ))
+            })
             .collect();
-        for (intent, due) in retries {
-            if due > now {
+        for (intent, due, node_gone) in retries {
+            // An effect whose node has been removed is not tried again,
+            // so there is nothing to wait for: it is handed on now, to
+            // be ended in place of its next attempt.
+            if due > now && !node_gone {
                 sooner(due);
             } else {
                 inner.retrying.insert(intent.id.clone());
@@ -2294,10 +2344,12 @@ impl Shared {
             }
             // A timer that was cancelled, or an effect that went with
             // its stopped run, before it was dispatched.
-            if !inner.model.pending_effects().contains_key(&intent.id) {
-                return None;
-            }
-            if inner.may_dispatch(intent) {
+            let pending = inner.model.pending_effects().get(&intent.id)?;
+            // An effect whose node has been removed is not dispatched
+            // but ended. A recording made the same way has its end
+            // where this would have its dispatch.
+            let node_gone = pending.orphaned_in.is_some();
+            if inner.may_dispatch(intent) || (node_gone && inner.may_complete(intent)) {
                 break;
             }
             self.changed.wait(inner);
@@ -2305,6 +2357,36 @@ impl Shared {
         // A dispatch is a step. A stopped run takes none, and a run at
         // its cap is stopped rather than take this one.
         if inner.model.is_stopped(&intent.run_id) {
+            return None;
+        }
+        // No new attempt is made for an effect once its node has been
+        // removed: not the next after one that failed, and not the
+        // first, if that had not been made. Nothing is called and no
+        // dispatch is written, so this is no step of the run. The
+        // effect ends as failed, and its word is set aside, as any
+        // result for a removed node is. A call that was out when the
+        // process stopped is seen to at start-up, before this.
+        let gone = inner
+            .model
+            .pending_effects()
+            .get(&intent.id)
+            .and_then(|pending| Some((pending.orphaned_in?, pending.attempt)));
+        if let Some((removed_in, attempt)) = gone {
+            let outcome = EffectOutcome::Failed {
+                code: NODE_REMOVED.into(),
+                message: format!(
+                    "attempt {attempt} was not made: node `{}` was removed in version {removed_in}",
+                    intent.node_id
+                ),
+            };
+            let _ = self.settle_attempt(
+                inner,
+                intent,
+                attempt,
+                outcome,
+                BTreeMap::new(),
+                EffectSource::NotAvailable,
+            );
             return None;
         }
         if inner.model.at_cap(&intent.run_id) {
@@ -3090,6 +3172,13 @@ impl Kernel {
     /// that were being waited on. So a replay that is slow but moving is
     /// never given up, and one that is stuck on a call that will not
     /// return is.
+    ///
+    /// A replay that is following is not over when its runs have ended.
+    /// It is over when it has written everything the recording has for
+    /// them, or has stopped following. If every run has ended and the
+    /// rest of the recording is not written within the wait, following
+    /// ends there and the replay returns: the report says where it
+    /// stopped.
     pub fn replay(&self) -> Result<ReplayReport, ReplayError> {
         let (outside, wait) = {
             let inner = self.shared.inner.lock();
@@ -3160,11 +3249,32 @@ impl Kernel {
         loop {
             inner.check_alive()?;
             let waiting_on = unfinished(&inner, &all);
-            if waiting_on.is_empty() {
+            // A replay that is following is not over until it has
+            // written everything the recording has for its runs. A run
+            // can have ended with something of it still to be written:
+            // a cancelled run whose call has yet to come back, or a
+            // call that timed out and comes back late.
+            let more_to_write = inner
+                .replay
+                .as_ref()
+                .is_some_and(ReplayState::still_following);
+            if waiting_on.is_empty() && !more_to_write {
                 break;
             }
             let deadline = gives_up_at(&inner, started);
             if Instant::now() >= deadline {
+                if waiting_on.is_empty() {
+                    // Every run has ended, and what the recording has
+                    // after that was not written in the time given.
+                    // Following ends there, as it does at any step that
+                    // cannot be taken, and the replay is over: it did
+                    // not reproduce its recording.
+                    if let Some(replay) = inner.replay.as_mut() {
+                        replay.differed(None);
+                    }
+                    self.shared.changed.notify_all();
+                    break;
+                }
                 let still_going = waiting_on.clone();
                 return Err(self.give_up(&mut inner, waiting_on, started, &[], still_going));
             }
@@ -3840,9 +3950,14 @@ impl Shared {
                     effect.source,
                     Some(EffectSource::Reused | EffectSource::NotAvailable)
                 );
+            // A call of a node that has since been removed, out when
+            // the process stopped, will not return now, and is not made
+            // again: no new attempt is made for an effect once its node
+            // is gone. Whether it happened is not known.
+            let node_gone = effect.orphaned_in.is_some();
             if run_stopped
                 || (may_have_been_called
-                    && effect.intent.replay_policy == ReplayPolicy::NonReplayable)
+                    && (node_gone || effect.intent.replay_policy == ReplayPolicy::NonReplayable))
             {
                 self.commit(
                     &mut inner,

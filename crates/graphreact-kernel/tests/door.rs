@@ -495,8 +495,15 @@ fn an_effect_result_for_a_removed_node_is_dead_lettered_without_holding_up_the_c
     .unwrap();
 
     let run = kernel.send("worker", "go", Value::Null).unwrap();
+    // The call is out: asked for, and dispatched. A call that had been
+    // asked for and not yet made when its node was removed would not be
+    // made at all.
     assert!(kernel.wait_until(PATIENCE, |model| {
         model.run_status(&run) == Some(RunStatus::Waiting)
+            && model
+                .pending_effects()
+                .values()
+                .all(|pending| pending.dispatched)
     }));
 
     // The worker is idle while its effect runs, so the door does not wait.

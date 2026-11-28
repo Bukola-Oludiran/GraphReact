@@ -6,7 +6,7 @@ mod support;
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use graphreact_kernel::{
     flow_view, read_model, ActivationCtx, Branch, BranchPlan, Changeset, Components, Contract,
@@ -899,8 +899,11 @@ fn a_replay_that_is_following_does_what_the_host_did_where_the_recording_has_it(
     );
     replayed.unwrap();
     assert_eq!(branch.run_status(&third), Some(RunStatus::Cancelled));
-    // A cancelled run has ended though its call is still to come back.
-    assert!(eventually(|| branch.dead_letters().len() == 1));
+    // A cancelled run has ended though its call is still to come back,
+    // and the recording has that too. The replay is not over until it
+    // has written it: the answer is set aside by the time it returns.
+    assert_eq!(branch.dead_letters().len(), 1);
+    assert!(branch.followed().unwrap().reproduced());
     assert_eq!(noted(&branch, "worker", "answered"), Vec::<Value>::new());
     assert_eq!(
         cancelled(&branch.log().unwrap(), &third).map(|set_aside| set_aside.len()),
@@ -1241,33 +1244,88 @@ fn following_ends_where_the_recording_handles_a_message_at_a_node_that_is_not_wo
     assert_eq!(branch.run_status(&good), Some(RunStatus::Running));
 }
 
+/// A parent whose host paused the stranger before two jobs and resumed
+/// it between them. Returns the two runs.
+fn parent_that_resumes_what_it_paused_earlier(parent: &Kernel) -> [RunId; 2] {
+    parent.pause_node("stranger").unwrap();
+    let first = job(parent, json!({ "name": "a" }));
+    assert_eq!(ended(parent, &first), Some(RunStatus::Succeeded));
+    parent.resume_node("stranger").unwrap();
+    let second = job(parent, json!({ "name": "b" }));
+    assert_eq!(ended(parent, &second), Some(RunStatus::Succeeded));
+    [first, second]
+}
+
 #[test]
-fn a_recorded_resume_of_a_node_that_was_paused_before_the_branch_point_cannot_be_applied() {
+fn a_recorded_resume_with_nothing_to_resume_on_the_branch_is_skipped_and_following_goes_on() {
     let dir = tempfile::tempdir().unwrap();
-    let parent_root = dir.path().join("parent");
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
     let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
     // The stranger is paused before the runs to be replayed begin, and
     // resumed while they are going.
-    parent.pause_node("stranger").unwrap();
-    let first = job(&parent, json!({ "name": "a" }));
-    assert_eq!(ended(&parent, &first), Some(RunStatus::Succeeded));
-    parent.resume_node("stranger").unwrap();
-    let second = job(&parent, json!({ "name": "b" }));
-    assert_eq!(ended(&parent, &second), Some(RunStatus::Succeeded));
+    let [first, second] = parent_that_resumes_what_it_paused_earlier(&parent);
+    assert_eq!(
+        parent
+            .recording(&[first.clone(), second.clone()])
+            .unwrap()
+            .host_controls(),
+        1
+    );
     parent.shutdown();
 
     // A branch drops the host's pauses, so the stranger is not paused
     // there. The recording resumes it, and here there is nothing to
-    // resume: following ends at that step.
+    // resume. The step is skipped, with nothing written, and following
+    // goes on to the end of the recording.
     let (branch, replayed) = replay(
         &parent_root,
-        &dir.path().join("branch"),
+        &branch_root,
         &BranchPlan::new("no change", [first, second.clone()]),
     );
     replayed.unwrap();
     assert_eq!(hold_of(&branch, "stranger"), HostHold::Open);
     let followed = branch.followed().unwrap();
-    assert_eq!(followed.followed, 2);
+    assert!(followed.reproduced(), "{followed}");
+    assert_eq!(followed.followed, followed.recorded);
+    assert_eq!((followed.resumes_skipped, followed.host_controls), (1, 0));
+    assert!(
+        followed.to_string().contains("1 resume(s)"),
+        "the report says what was skipped: {followed}"
+    );
+    // The pause is among the records the branch copied, and the origin
+    // record that follows it drops it. No resume was written.
+    assert_eq!(
+        controls(&branch.log().unwrap()),
+        [("stranger".to_owned(), NodeControl::Pause)]
+    );
+    assert_eq!(branch.run_status(&second), Some(RunStatus::Succeeded));
+    branch.shutdown();
+    // Read from the two stores afterwards, the check says the same.
+    let check = Branch::check_reproduction(&parent_root, &branch_root).unwrap();
+    assert_eq!(check, followed);
+}
+
+#[test]
+fn a_recorded_resume_of_a_node_that_is_not_on_the_branch_still_ends_following() {
+    let dir = tempfile::tempdir().unwrap();
+    let (parent_root, branch_root) = (dir.path().join("parent"), dir.path().join("branch"));
+    let (parent, _desk, _flaky, _gate) = rig_at(&parent_root, 2, None);
+    let [first, second] = parent_that_resumes_what_it_paused_earlier(&parent);
+    parent.shutdown();
+
+    // The change under test takes the stranger away. A resume of a node
+    // that is not there is not a resume with nothing to resume: it is a
+    // step that cannot be taken, and following ends at it.
+    let (branch, replayed) = replay(
+        &parent_root,
+        &branch_root,
+        &BranchPlan::new("no stranger", [first, second.clone()])
+            .with_changeset(Changeset::new().remove_node("stranger")),
+    );
+    replayed.unwrap();
+    let followed = branch.followed().unwrap();
+    assert!(!followed.reproduced());
+    assert_eq!((followed.resumes_skipped, followed.host_controls), (0, 1));
     assert!(matches!(
         followed
             .difference
@@ -1278,14 +1336,75 @@ fn a_recorded_resume_of_a_node_that_was_paused_before_the_branch_point_cannot_be
             ..
         })
     ));
-    assert_eq!(followed.host_controls, 1);
-    // The pause is among the records the branch copied, and the origin
-    // record that follows it drops it. No resume was written.
-    assert_eq!(
-        controls(&branch.log().unwrap()),
-        [("stranger".to_owned(), NodeControl::Pause)]
-    );
+    // The run goes on by itself and ends.
     assert_eq!(branch.run_status(&second), Some(RunStatus::Succeeded));
+    branch.shutdown();
+    let check = Branch::check_reproduction(&parent_root, &branch_root).unwrap();
+    assert_eq!((check.resumes_skipped, check.reproduced()), (0, false));
+}
+
+#[test]
+fn a_following_replay_whose_runs_have_ended_waits_for_the_rest_of_the_recording_and_then_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let (first_store, desk, _flaky, _gate) = rig_at(&dir.path().join("first"), 2, None);
+    let _answer = AnswerOnDrop(desk.clone());
+    // The third run was cancelled while its call was out, and the call
+    // came back afterwards.
+    let [first, second, third] = parent_with_controls(&first_store, &desk);
+    let recording = first_store
+        .recording(&[first.clone(), second.clone(), third.clone()])
+        .unwrap();
+    first_store.shutdown();
+
+    // Replayed into a new store, where the call is made afresh, at a
+    // desk that never answers.
+    let (desk, flaky, gate) = (Desk::default(), Arc::new(Flaky::default()), Gate::default());
+    gate.open();
+    let wait = Duration::from_millis(1_500);
+    let again = Kernel::create_replaying(
+        &KernelConfig::new(dir.path().join("again")),
+        components(&gate),
+        registry(&desk, &flaky),
+        floor(2, None),
+        recording,
+        &graphreact_kernel::ReplayOptions { follow: true, wait },
+    )
+    .unwrap();
+    // Declared after the kernel, so that the desk answers before the
+    // kernel is dropped.
+    let _answer_here = AnswerOnDrop(desk.clone());
+    let started = Instant::now();
+    let report = again.replay().unwrap();
+    // The run was cancelled where the recording cancelled it, and has
+    // ended. The recording has more: the call coming back. So the
+    // replay was not over. It waited as long as it may with nothing
+    // written, and then stopped following, where the recording has the
+    // call's return.
+    assert!(started.elapsed() >= wait, "{:?}", started.elapsed());
+    assert_eq!(
+        report.runs,
+        [
+            (first, RunStatus::Succeeded),
+            (second, RunStatus::Succeeded),
+            (third, RunStatus::Cancelled)
+        ]
+    );
+    assert!(!report.follow.reproduced());
+    let difference = report.follow.difference.clone().unwrap();
+    assert!(matches!(
+        difference.expected,
+        Some(RuntimeRecordV1::EffectCompleted { .. })
+    ));
+    assert_eq!(difference.found, None);
+    assert_eq!(report.follow.followed, report.follow.recorded - 2);
+    // That is a replay that differed, not one that gave up: nothing
+    // says it was interrupted, and it can be asked again.
+    assert!(!again
+        .log()
+        .unwrap()
+        .iter()
+        .any(|record| matches!(record, RuntimeRecordV1::ReplayInterrupted { .. })));
+    assert_eq!(again.fault(), None);
 }
 
 #[test]
@@ -1370,12 +1489,14 @@ fn a_replay_into_a_new_store_does_what_the_host_did_too() {
         },
     )
     .unwrap();
-    again.replay().unwrap();
-    // The replay is over when its runs have ended, and a cancelled run
-    // has ended though its call is still to come back. The recording
-    // has that too, so the replay has reproduced it only once it has.
-    assert!(eventually(|| again.followed().unwrap().reproduced()));
+    // A cancelled run has ended though its call is still to come back.
+    // The recording has that too, and a replay that is following is
+    // not over until it has written everything the recording has: what
+    // it reports when it returns is the whole of it, reproduced.
+    let report = again.replay().unwrap();
+    assert!(report.follow.reproduced(), "{}", report.follow);
     let followed = again.followed().unwrap();
+    assert_eq!(followed, report.follow);
     assert_eq!(followed.host_controls, 0);
     assert_eq!(
         controls(&again.log().unwrap()),
