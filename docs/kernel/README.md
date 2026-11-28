@@ -28,7 +28,7 @@ The working tree had an uncommitted scheduler split when this was written: `crat
 
 ## What is built
 
-Seven slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4`, the fifth on `kernel/slice-5`, the sixth on `kernel/slice-6` and the seventh on `kernel/slice-7`, each continuing from the one before. None is pushed.
+Seven slices, all in `crates/graphreact-kernel`. The first is on branch `kernel/slice-1`, the second on `kernel/slice-2`, the third on `kernel/slice-3`, the fourth on `kernel/slice-4`, the fifth on `kernel/slice-5`, the sixth on `kernel/slice-6` and the seventh on `kernel/slice-7`, each continuing from the one before. All seven were pushed to GitHub on 27 November, as branches of those names. None is merged into `master`, which has moved on there since the first slice was begun from it at 435d5ef.
 
 | Part | Where | Tests |
 | --- | --- | --- |
