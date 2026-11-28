@@ -46,8 +46,8 @@ use graphreact_persistence::{
 use crate::activation::correlation_for;
 use crate::authority::{authorize, Refusal};
 use crate::changeset::{plan, Changeset, Op, Plan, PlanError, Touched};
-use crate::kernel::{in_handler, unix_time_ms, Inner, KernelError, Shared, DOOR};
-use crate::model::{PendingRequest, GENESIS_VERSION};
+use crate::kernel::{in_handler, unix_time_ms, Inner, KernelError, NodeState, Shared, DOOR};
+use crate::model::{Model, PendingRequest, GENESIS_VERSION};
 use crate::structure::{ValidationError, ValidationWarning};
 
 /// A request to change the structure.
@@ -184,6 +184,10 @@ pub enum ChangeError {
         detail: String,
     },
     #[error(
+        "the state of `{node}` is not the state its converter was given: it changed while the converter ran, so what the converter gave is not a conversion of the state the node has; nothing was changed"
+    )]
+    StateMoved { node: String },
+    #[error(
         "the request was made under version {asked_under}, and version {changed_in} has since changed {what}, which it touches; ask again"
     )]
     Stale {
@@ -235,11 +239,21 @@ fn refusal_kind(error: &ChangeError) -> RefusalKind {
         ChangeError::StaleBase { .. }
         | ChangeError::WouldStrand { .. }
         | ChangeError::ConverterFailed { .. }
+        | ChangeError::StateMoved { .. }
         | ChangeError::CalledFromHandler
         | ChangeError::NotRevertible(_)
         | ChangeError::Unreadable(_)
         | ChangeError::Kernel(_) => RefusalKind::Invalid,
     }
+}
+
+/// What the converters of a change gave, and what each was given.
+#[derive(Default)]
+struct Converted {
+    /// The state that takes the place of each node's, for the record.
+    replaced: Vec<ReplacedState>,
+    /// The state each converter was given, by node.
+    given: Vec<(String, NodeState)>,
 }
 
 /// The message that tells a node what became of its request. It travels on
@@ -465,9 +479,9 @@ impl ChangeDoor {
         let result = self
             .wait_for_held(&mut inner, &hold, timeout)
             .and_then(|()| self.convert_states(&mut inner, &planned))
-            .and_then(|replaced| {
+            .and_then(|converted| {
                 self.commit_change(
-                    &mut inner, submission, &planned, grounds, asked_by, replaced,
+                    &mut inner, submission, &planned, grounds, asked_by, converted,
                 )
             });
         for node in &hold {
@@ -549,11 +563,11 @@ impl ChangeDoor {
         &self,
         inner: &mut parking_lot::MutexGuard<'_, Inner>,
         planned: &Plan,
-    ) -> Result<Vec<ReplacedState>, ChangeError> {
+    ) -> Result<Converted, ChangeError> {
         // Not worth converting anything for a change that will be
         // refused. This is looked at again when the change commits.
         Self::check_nothing_is_stranded(inner, planned)?;
-        let mut replaced = Vec::new();
+        let mut converted = Converted::default();
         for op in &planned.ops {
             let Op::ChangeVersion { id, version, .. } = op else {
                 continue;
@@ -566,7 +580,10 @@ impl ChangeDoor {
                 continue;
             };
             let state = inner.model.node_state(id);
-            let converted = parking_lot::MutexGuard::unlocked(inner, || {
+            // What the converter is given is kept, to be held against
+            // the node's state when the change commits.
+            converted.given.push((id.clone(), state.clone()));
+            let gave = parking_lot::MutexGuard::unlocked(inner, || {
                 // Inside the converter this thread may not use the door
                 // or the host's controls, as inside a handler.
                 let _inside = crate::kernel::HandlerScope::enter();
@@ -574,18 +591,40 @@ impl ChangeDoor {
                     .unwrap_or_else(|_| Err("it panicked".to_owned()))
             });
             inner.check_alive()?;
-            let state = converted.map_err(|detail| ChangeError::ConverterFailed {
+            let state = gave.map_err(|detail| ChangeError::ConverterFailed {
                 node: id.clone(),
                 from: from.clone(),
                 to: version.clone(),
                 detail,
             })?;
-            replaced.push(ReplacedState {
+            converted.replaced.push(ReplacedState {
                 node_id: id.clone(),
                 state: serde_json::Value::Object(state.into_iter().collect()),
             });
         }
-        Ok(replaced)
+        Ok(converted)
+    }
+
+    /// The state each converter was given must be the state its node
+    /// has now, as the change commits. What a converter gave takes the
+    /// place of the node's state whole, so it is a conversion of that
+    /// state only if the state stood still while the converter ran.
+    ///
+    /// Three things keep it still. The door holds the node: a held node
+    /// starts no activation, and the one it was in had committed before
+    /// its converter was called. Only a node's own activations write
+    /// its state, and a change record. And the door takes one change at
+    /// a time, so no other change is made meanwhile. This check relies
+    /// on none of them: if the state has moved, by whatever means, the
+    /// change is refused and nothing is written.
+    fn check_states_stand(model: &Model, given: &[(String, NodeState)]) -> Result<(), ChangeError> {
+        match given
+            .iter()
+            .find(|(node, state)| model.node_state(node) != *state)
+        {
+            Some((node, _)) => Err(ChangeError::StateMoved { node: node.clone() }),
+            None => Ok(()),
+        }
     }
 
     /// Append the one record that makes the change, with everything that
@@ -597,7 +636,7 @@ impl ChangeDoor {
         planned: &Plan,
         grounds: Vec<EdgeGround>,
         asked_by: Option<&PendingRequest>,
-        replaced_state: Vec<ReplacedState>,
+        converted: Converted,
     ) -> Result<ChangeReceipt, ChangeError> {
         // The run that asked may have been stopped while the door waited.
         if asked_by.is_some_and(|pending| inner.model.is_stopped(&pending.run_id)) {
@@ -605,6 +644,9 @@ impl ChangeDoor {
         }
         // Mail may have come for a held node while a converter ran.
         Self::check_nothing_is_stranded(inner, planned)?;
+        // Its state may not have changed.
+        Self::check_states_stand(&inner.model, &converted.given)?;
+        let replaced_state = converted.replaced;
         // Mail for a node that is going away is dropped by id, inside
         // the change record: what it has in hand, what is queued, and
         // sends still waiting to get into its queue. Nothing can add to
@@ -728,5 +770,179 @@ impl ChangeDoor {
         let mut submission = Submission::new(inverse, author, reason);
         submission.reverts = Some(version);
         self.submit(submission)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::sync::Mutex;
+
+    use graphreact_persistence::{
+        ActivationCommit, ActivationFlow, DurableStateWrite, EffectAdapterRegistry, RunStatus,
+    };
+    use serde_json::json;
+
+    use super::*;
+    use crate::{
+        ActivationCtx, Component, Components, Contract, HandlerError, Incoming, Kernel,
+        KernelConfig, Structure,
+    };
+
+    const A_WHILE: Duration = Duration::from_secs(10);
+
+    /// One node, `a`, of a component at two versions. Each message it
+    /// handles adds one to `n` in its state. The converter from the
+    /// first version to the second says when it has been called, and
+    /// then waits to be told to go on.
+    fn counters(entered: mpsc::Sender<()>, go_on: mpsc::Receiver<()>) -> Components {
+        let counter = |version: &str| {
+            Component::new(
+                Contract::new().accepts_external(["go"]),
+                |ctx: &mut ActivationCtx<'_>, _: &Incoming| -> Result<(), HandlerError> {
+                    let n = ctx
+                        .state("n")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    ctx.set_state("n", json!(n + 1));
+                    Ok(())
+                },
+            )
+            .version(version)
+        };
+        let (entered, go_on) = (Mutex::new(entered), Mutex::new(go_on));
+        Components::new()
+            .register("Counter", counter("1"))
+            .register("Counter", counter("2"))
+            .with_converter("Counter", "1", "2", move |mut state| {
+                let _ = entered.lock().unwrap().send(());
+                let _ = go_on.lock().unwrap().recv_timeout(A_WHILE);
+                state.insert("converted".into(), json!(true));
+                Ok(state)
+            })
+    }
+
+    #[test]
+    fn a_change_is_refused_if_a_nodes_state_is_not_the_state_its_converter_was_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let (entered, has_entered) = mpsc::channel();
+        let (go_on, may_go_on) = mpsc::channel();
+        let components = counters(entered, may_go_on);
+        let structure =
+            Structure::new().with_node(components.node_at("a", "Counter", "1").unwrap());
+        let kernel = Kernel::create(
+            &KernelConfig::new(dir.path()),
+            components.clone(),
+            EffectAdapterRegistry::default(),
+            structure,
+        )
+        .unwrap();
+        let run = kernel.send("a", "go", json!({})).unwrap();
+        assert!(kernel.wait_until(A_WHILE, |model| {
+            model.run_status(&run) == Some(RunStatus::Succeeded)
+        }));
+        let door = kernel.door();
+        let to_second = components.change_to("a", "Counter", "2").unwrap();
+
+        let refused = std::thread::scope(|scope| {
+            let changing = scope
+                .spawn(|| door.submit(Submission::new(to_second, "test", "the second version")));
+            has_entered
+                .recv_timeout(A_WHILE)
+                .expect("the converter was called");
+            // The converter has the node's state, `n` at one, and is
+            // running. The door holds the node, so a message that comes
+            // for it now is taken into its hand and not handled.
+            kernel.send("a", "go", json!({})).unwrap();
+            // Nothing in the kernel writes a held node's state. So the
+            // test does, as no part of the kernel can: it commits, for
+            // the held node, the activation that the hold is keeping
+            // from starting, with a write to the node's state.
+            {
+                let mut inner = door.shared.inner.lock();
+                let input = inner
+                    .model
+                    .mailbox("a")
+                    .and_then(|mail| mail.front().cloned())
+                    .expect("the message is in the node's hand");
+                let behind_the_hold = RuntimeRecordV1::ActivationCommitted(ActivationCommit {
+                    run_id: input.run_id.clone(),
+                    attempt_id: input.attempt_id.clone(),
+                    input_message_id: input.id.clone(),
+                    state_writes: vec![DurableStateWrite {
+                        node_id: "a".into(),
+                        key: "n".into(),
+                        value: json!(2),
+                    }],
+                    emitted_messages: Vec::new(),
+                    timers_scheduled: Vec::new(),
+                    timers_cancelled: Vec::new(),
+                    effect_intents: Vec::new(),
+                    artifacts: Vec::new(),
+                    resulting_status: RunStatus::Running,
+                    blocked_emits: Vec::new(),
+                    change_requests: Vec::new(),
+                    edge_responses: Vec::new(),
+                    scores: Vec::new(),
+                    refused_scores: Vec::new(),
+                    flow: ActivationFlow {
+                        committed_at_ms: unix_time_ms(),
+                        ..ActivationFlow::default()
+                    },
+                });
+                door.shared.commit(&mut inner, behind_the_hold).unwrap();
+                assert_eq!(inner.model.node_state("a")["n"], json!(2));
+            }
+            go_on.send(()).unwrap();
+            changing.join().unwrap()
+        });
+
+        // What the converter gave is a conversion of a state the node no
+        // longer has. The change is refused, and names the node.
+        assert!(
+            matches!(&refused, Err(ChangeError::StateMoved { node }) if node == "a"),
+            "{refused:?}"
+        );
+        assert_eq!(refusal_kind(&refused.unwrap_err()), RefusalKind::Invalid);
+        // Nothing was changed and no change was written: the node is at
+        // its first version, with the state it had, unconverted.
+        assert_eq!(kernel.version(), GENESIS_VERSION);
+        assert_eq!(kernel.structure().nodes["a"].version, "1");
+        assert!(!kernel
+            .log()
+            .unwrap()
+            .iter()
+            .any(|record| matches!(record, RuntimeRecordV1::StructureChanged(_))));
+        assert_eq!(kernel.state("a", "n"), Some(json!(2)));
+        assert_eq!(kernel.state("a", "converted"), None);
+        // The node is let go, and works.
+        let run = kernel.send("a", "go", json!({})).unwrap();
+        assert!(kernel.wait_until(A_WHILE, |model| {
+            model.run_status(&run) == Some(RunStatus::Succeeded)
+        }));
+        assert_eq!(kernel.state("a", "n"), Some(json!(3)));
+        assert_eq!(kernel.fault(), None);
+    }
+
+    #[test]
+    fn states_stand_when_each_is_what_its_converter_was_given() {
+        let state = |n: u64| NodeState::from([("n".to_owned(), json!(n))]);
+        let model = Model::genesis(crate::structure::fixtures::pipeline());
+        // A node with no state has an empty one.
+        assert!(ChangeDoor::check_states_stand(&model, &[]).is_ok());
+        assert!(
+            ChangeDoor::check_states_stand(&model, &[("builder".into(), NodeState::new())]).is_ok()
+        );
+        // One that is not what was given refuses, and the first is named.
+        assert!(matches!(
+            ChangeDoor::check_states_stand(
+                &model,
+                &[
+                    ("shipper".into(), NodeState::new()),
+                    ("builder".into(), state(1)),
+                ]
+            ),
+            Err(ChangeError::StateMoved { node }) if node == "builder"
+        ));
     }
 }

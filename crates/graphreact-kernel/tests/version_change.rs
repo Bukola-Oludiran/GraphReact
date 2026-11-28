@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use graphreact_kernel::{
     read_model, Branch, BranchPlan, ChangeDoor, ChangeError, Changeset, Components, EdgeSpec,
-    HostHold, Kernel, KernelConfig, NodeState, Op, PlanError, SendError, Structure, Submission,
-    ValidationError,
+    HostHold, Kernel, KernelConfig, Model, NodeState, Op, PlanError, SendError, Structure,
+    Submission, ValidationError,
 };
 use graphreact_persistence::{
     EffectAdapterRegistry, RefusalKind, RunId, RunStatus, RuntimeRecordV1, StructureChange,
@@ -752,6 +752,89 @@ fn the_kernel_goes_on_working_while_a_converter_runs_and_what_arrives_meanwhile_
     // Asked again with the node empty, it goes through.
     submit(kernel, to_version("2")).unwrap();
     assert_eq!(counter(kernel, "teller", "total"), 2);
+}
+
+#[test]
+fn the_state_a_converter_was_given_is_the_nodes_state_when_the_change_commits() {
+    let gate = Gate::default();
+    let at_gate = gate.clone();
+    let given: Arc<Mutex<Option<NodeState>>> = Arc::default();
+    let handed = Arc::clone(&given);
+    let components = tellers().with_converter("Teller", "1", "2", move |state| {
+        *handed.lock().unwrap() = Some(state.clone());
+        at_gate.pass();
+        n_to_total(state)
+    });
+    let rig = rig_with(components, floor(false));
+    let _open = OpenOnDrop(vec![gate.clone()]);
+    let (kernel, desk) = (&rig.kernel, &rig.desk);
+    // The teller has counted once, and has a second count in hand with
+    // a question out at the desk.
+    let done = count(kernel, json!({ "name": "a" }));
+    assert_eq!(ended(kernel, &done), Some(RunStatus::Succeeded));
+    let asked = count(kernel, json!({ "name": "b", "ask": true }));
+    assert!(desk.wait_asked("b"));
+
+    let (receipt, waiting, written_meanwhile) = std::thread::scope(|scope| {
+        let changing = scope.spawn(|| submit(kernel, to_version("2")));
+        assert!(gate.wait_entered(1));
+        let records = kernel.log().unwrap().len();
+        // The converter has the teller's state and is running. Meanwhile
+        // things happen to the teller, each of them a record: a count
+        // comes for it from outside, and the answer to its question
+        // comes back.
+        let waiting = count(kernel, json!({ "name": "c" }));
+        desk.answer("b");
+        assert!(kernel.wait_until(PATIENCE, |model| model.pending_effects().is_empty()));
+        let written_meanwhile = kernel.log().unwrap().len() - records;
+        // The teller is held, and handles neither.
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(seen(kernel), [json!("v1:a"), json!("v1:b")]);
+        gate.open();
+        (
+            changing.join().unwrap().unwrap(),
+            waiting,
+            written_meanwhile,
+        )
+    });
+    assert_eq!(receipt.converted, ["teller".to_owned()]);
+    assert_eq!(written_meanwhile, 2);
+    let given = given.lock().unwrap().clone().expect("the converter ran");
+    assert_eq!(given["n"], json!(2));
+
+    // The teller's state when the change committed is the state every
+    // record before the change record comes to: those written before
+    // the converter was called, and those written while it ran. That is
+    // the state the converter was given.
+    let log = kernel.log().unwrap();
+    let at = log
+        .iter()
+        .position(|record| matches!(record, RuntimeRecordV1::StructureChanged(_)))
+        .unwrap();
+    let mut before_the_change = Model::genesis(floor(false));
+    for record in &log[..at] {
+        before_the_change.apply(record).unwrap();
+    }
+    assert_eq!(before_the_change.node_state("teller"), given);
+    // And what the change put in its place is what the converter made
+    // of exactly that.
+    let RuntimeRecordV1::StructureChanged(change) = &log[at] else {
+        unreachable!("the record at that place is the change");
+    };
+    assert_eq!(
+        change.replaced_state[0].state,
+        serde_json::to_value(n_to_total(given).unwrap()).unwrap()
+    );
+
+    // Let go, the teller handles what came meanwhile as version 2, on
+    // top of the converted state.
+    assert_eq!(ended(kernel, &asked), Some(RunStatus::Succeeded));
+    assert_eq!(ended(kernel, &waiting), Some(RunStatus::Succeeded));
+    let mut after: Vec<Value> = seen(kernel)[2..].to_vec();
+    after.sort_by_key(ToString::to_string);
+    assert_eq!(after, [json!("v2:c"), json!("v2:told:b")]);
+    assert_eq!(counter(kernel, "teller", "total"), 3);
+    assert_eq!(kernel.fault(), None);
 }
 
 #[test]
