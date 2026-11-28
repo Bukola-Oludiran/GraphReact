@@ -1403,6 +1403,66 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_resume_has_nothing_to_resume_only_at_a_node_that_is_there_and_is_not_stopped() {
+        let control = |node: &str, control| RuntimeRecordV1::NodeControlled {
+            node_id: node.into(),
+            control,
+            at_ms: 9,
+        };
+        let resume = |node: &str| control(node, NodeControl::Resume);
+        let mut store = Model::genesis(two_seat_pipeline());
+        // A node that is working has nothing to resume.
+        assert!(nothing_to_resume(&store, &resume("builder")));
+        // Only a resume is ever skipped.
+        assert!(!nothing_to_resume(
+            &store,
+            &control("builder", NodeControl::Pause)
+        ));
+        assert!(!nothing_to_resume(
+            &store,
+            &control("builder", NodeControl::Drain)
+        ));
+        // A node that is not there is not a node with nothing to resume.
+        assert!(!nothing_to_resume(&store, &resume("nobody")));
+        // Paused, or draining, it has something to resume.
+        store
+            .apply(&control("builder", NodeControl::Pause))
+            .unwrap();
+        assert!(!nothing_to_resume(&store, &resume("builder")));
+        store
+            .apply(&control("builder", NodeControl::Drain))
+            .unwrap();
+        assert!(!nothing_to_resume(&store, &resume("builder")));
+        store.apply(&resume("builder")).unwrap();
+        assert!(nothing_to_resume(&store, &resume("builder")));
+        // So has a node that is suspended, though the host has not
+        // stopped it.
+        let run = RunId::new();
+        let brief = message(&run, "__ingress__", "builder");
+        store
+            .apply(&RuntimeRecordV1::RunStarted {
+                message: brief.clone(),
+                step_cap: 100,
+            })
+            .unwrap();
+        store
+            .apply(&RuntimeRecordV1::MessageDeadLettered {
+                message_id: brief.id.clone(),
+                run_id: run,
+                node_id: "builder".into(),
+                reason: "its handler failed".into(),
+                resulting_status: RunStatus::Failed,
+                dead_lettered_at_ms: 10,
+                cause: DeadLetterCause::HandlerFailed,
+                suspends_node: true,
+            })
+            .unwrap();
+        assert_eq!(store.host_hold("builder"), HostHold::Open);
+        assert!(store.suspension("builder").is_some());
+        assert!(!nothing_to_resume(&store, &resume("builder")));
+    }
+
     /// Two runs through the pipeline, each with one effect, interleaved:
     /// both briefs arrive, both effects are dispatched, and the second
     /// run's result comes back first.
