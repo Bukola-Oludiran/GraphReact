@@ -10,9 +10,10 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7 | Bukola, 1 Dec |
 | Crate | `graphreact-lab`, new. Not yet created | Bukola, 1 Dec |
-| What is built | Nothing. The design is recorded and has been read against the kernel's code | |
-| What is waited for | Rulings on the 24 points under "Points for a ruling" | |
-| Real models | None chosen, none downloaded. Runs with a real model are experiments and start only on Bukola's word | Bukola, 1 Dec |
+| What is built | See "What is built" | |
+| Rulings | The 24 points were ruled on by Bukola on 1 December: 18 as proposed, 4 changed, and 9, 14, 17, 18 and 22 added to. See "Rulings" | Bukola, 1 Dec |
+| What is waited for | Rulings on what was read into those rulings and settled while building, listed under "Read into the rulings, not ruled on" | |
+| Real models | Six priced, none downloaded. Runs with a real model are experiments and start only on Bukola's word | Bukola, 1 Dec |
 
 ## This machine
 
@@ -92,9 +93,23 @@ Each thing the design names is one the kernel already has. This is the reading t
 
 A `ChangeDoor` is host authority and is never among the things offered to a model. The Pi adapter gives Pi a workspace and a model endpoint and nothing else.
 
-## Points for a ruling
+## Rulings
 
-None of this is decided. Each point says what was found and what is proposed. Points 1 to 7 are where the design contradicts the kernel, 8 to 12 where it contradicts itself, and 13 to 24 what it does not state, with the narrowest way to settle each.
+Bukola ruled on the 24 points below on 1 December 2026, by number.
+
+- **Agreed as proposed:** 1, 2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16, 19, 20, 21, 23, 24.
+- **4, changed.** The adapter declares a long deadline to the kernel, to cover queueing, and itself enforces the limit on each call from the moment the request is sent. A call must never time out while waiting for a place. `queued_ms` is still reported. Five minutes for a call, twenty for Pi.
+- **9, agreed, and** the result of a Pi call carries its final message and the files it changed.
+- **14, agreed, and** the manifest records the runtime and its version.
+- **17, agreed, and** each unusable answer records why: no block, several blocks, or cut off.
+- **18, agreed, and** a checker may also print named measures.
+- **22, agreed;** install from the lock file only, and record the image's digest in the manifest.
+
+So every point below stands as its proposal says, except where one of those six lines changes or adds to it. Where point 4's proposal says the wait counts toward the deadline, the ruling replaces it. Where point 22 speaks of a second artifact for what Pi changed, ruling 9 replaces it: the changed files are in the result.
+
+## The 24 points, as they were put
+
+Each point says what was found and what was proposed. Points 1 to 7 are where the design contradicts the kernel, 8 to 12 where it contradicts itself, and 13 to 24 what it does not state, with the narrowest way to settle each.
 
 ### Against the kernel
 
@@ -200,22 +215,69 @@ Nothing here stops the build if the proposals above stand. Each is something the
 | --- | --- | --- |
 | Way for the host to give an outside message its id | Making repeats branches, where ids are the recorded ones | 1 |
 | Value of the host's, kept with a store, that a handler can read | Giving the offset to the components, and checking it against a file beside the store | 2 |
-| Deadline counted from when a call begins, or word to the adapter of the deadline | Counting the wait for a place, and a hard stop of the adapter's own | 4, 22 |
+| Deadline counted from when a call begins, or word to the adapter of the deadline | Declaring a long deadline to the kernel and keeping the limit on each call in the adapter, counted from when the request is sent | 4, 22 |
 | Word to the adapter of which attempt is being cancelled | One call for each effect id | 24 |
 | Way for an adapter to file an artifact in the store | A directory beside the store | 7 |
 | Wait for room for the host | Asking again. This was put out of scope for the kernel | 20 |
 | Operation that changes a node's props | Nothing in this slice needs one. Changing a node's model on a branch is a remove and an add | |
 
-Under the other way of point 1 or of point 4 the kernel would have to change, and the build would stop there.
+Under the other way of point 1 the kernel would have to change, and the build would stop there.
 
 ## Downloads
 
-None has been made. Each will be asked for with its exact size when its step is reached.
+Priced on 1 December from what the registries say of each file, with nothing pulled or fetched. Sizes are what goes over the wire. `df` showed 57 GiB free on the day.
 
-- **Model weights.** None chosen. No experiment with a real model is part of this slice's tests.
-- **An image for the judge.** A small Python image, tens of megabytes.
-- **An image for Pi.** A Node image, some hundreds of megabytes on disk, and Pi's npm dependencies, fetched as the image is built.
-- **Pi's source.** A copy of its tree at one commit. The repository is about 139 MB with its history; the tree alone is smaller and will be measured.
+### Models
+
+Priced, not pulled. None is to be pulled without asking.
+
+| Model | Tag to pull | Size | Licence |
+| --- | --- | --- | --- |
+| Qwen3.5 0.8B | `qwen3.5:0.8b-q8_0` | 1,019,201,423 B (1.02 GB) | Apache-2.0 |
+| Qwen3.5 2B | `qwen3.5:2b-q4_K_M` | 1,945,781,358 B (1.95 GB) | Apache-2.0 |
+| Qwen3.5 4B | `qwen3.5:4b-q4_K_M` | 3,324,173,934 B (3.32 GB) | Apache-2.0 |
+| SmolLM3-3B | `hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M` | 1,915,305,312 B (1.92 GB) | Apache-2.0 |
+| Phi-4-mini | `phi4-mini:3.8b-q4_K_M` | 2,491,876,774 B (2.49 GB) | MIT |
+| Gemma 4 E4B | `gemma4:e4b-it-q4_K_M` | 6,583,656,505 B (6.58 GB) | Apache-2.0 |
+| All six | | 17,279,995,306 B (17.28 GB) | |
+
+- **Ollama has five of the six.** SmolLM3 is not in its library. Ollama can pull it from Hugging Face by the name above; the same file is 3.28 GB at eight bits.
+- **The plain tags do not name one build.** `qwen3.5:0.8b` served 1.32 GB with a draft model beside the weights, `qwen3.5:2b` served the eight-bit build at 2.68 GB, and the site lists each plain tag under an id of its own. So the table names a quantisation for each, which is also what an exact identity needs. At the plain tags the six came to 18.32 GB.
+- **There is no four-bit build of Qwen3.5 0.8B** in Ollama's library: eight bits is the smallest.
+- **Qwen3.5 and Gemma 4 take pictures too.** Each build carries a part for that which the lab does not use: 207 MB, 671 MB, 676 MB and 992 MB of the sizes above.
+- The licences are as each model's page on Hugging Face gives them.
+
+### Task sets
+
+Priced, not fetched.
+
+| Set | File | Size | Licence |
+| --- | --- | --- | --- |
+| HumanEval | `data/HumanEval.jsonl.gz` in `openai/human-eval` | 44,877 B | MIT |
+| MBPP | `mbpp/mbpp.jsonl` in `google-research/google-research` | 563,743 B | CC BY 4.0 by its dataset card. The copy on GitHub sits in a repository under Apache-2.0 and states no licence of its own |
+| MBPP, the hand-checked part | `mbpp/sanitized-mbpp.json`, same place | 255,053 B | as MBPP |
+
+Neither is in the lab's task format. Each would need its problems turned into a prompt and a checker.
+
+### For the build
+
+| What | Size | Used by |
+| --- | --- | --- |
+| `python:3.12-alpine`, linux/arm64 | 18,527,232 B (18.5 MB) | The judge |
+| `node:22-bookworm-slim`, linux/arm64 | 79,905,451 B (79.9 MB) | Pi's image |
+| Pi's dependencies, from its lock file | At most 197 MB. The lock file names 434 packages, 981 MB over every platform, most of it tools for other machines | Pi's image |
+| Pi's source at v1.7.0, commit fb0fe82 | 61.8 MB for the whole tree of 5,244 files. 40.6 MB for the eleven packages the agent is built from, with the root files and the build scripts | `vendor/pi` |
+
+On disk an image takes about three times what it took over the wire, and building Pi leaves its dependencies in Docker's build cache: about 1 GB while it is built.
+
+### Total
+
+| | Over the wire |
+| --- | --- |
+| The build: two images, Pi's dependencies, Pi's source | about 357 MB |
+| The two task sets | 0.9 MB |
+| The six models | 17.28 GB |
+| Everything | about 17.64 GB |
 
 ## Limits
 
