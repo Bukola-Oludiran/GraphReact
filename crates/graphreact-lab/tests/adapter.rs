@@ -313,3 +313,21 @@ fn a_call_under_another_limit_is_made_afresh_on_a_branch() {
     assert_eq!(stub.requests()[0], stub.requests()[1]);
     assert_eq!(outcome(&other, &run), outcome(&first, &run));
 }
+
+#[test]
+fn a_request_that_allows_a_call_no_time_is_a_final_failure_and_nothing_is_sent() {
+    let stub = coder();
+    let dir = tempfile::tempdir().unwrap();
+    let props = SolverProps::new(small(), sampling())
+        .with_call_limit(Duration::ZERO)
+        .retrying(3, Duration::from_millis(5));
+    let kernel = start(dir.path(), &stub, &InFlight::new(1), 0, &props);
+    let run = ask(&kernel, "set/no-time");
+    let Outcome::NoAnswer { kind, error } = outcome(&kernel, &run) else {
+        panic!("a call with no time gave an answer");
+    };
+    assert_eq!(kind, "final_failure");
+    assert!(error.contains("no time at all"), "{error}");
+    assert_eq!(stub.count(), 0);
+    assert_eq!(kernel.meter(SOLVER_NODE).unwrap().effect_dispatches, 1);
+}

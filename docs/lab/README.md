@@ -265,7 +265,9 @@ No test needs a real model. Tests 7 to 10 need Docker running and their images o
 
 Each new check was broken once and a test seen to fail: 98 in all. For steps 1 to 4, 47 were broken and a test failed at once for 46. For the tasks, the judge and the runner, 32 were broken and a test failed at once for 31. For Pi, 19 were broken, two of them inside its container with the image built again around each, and a test failed at once for 18. The three that failed no test each came to something: one was a check that did nothing and was taken out, and two had no test, were given one, and then failed it. See "Found while building". What has no test is listed under "Limits".
 
-The whole of it, as it stands: 108 tests, 70 in the crate's own files and 38 in `tests/`, all passing, with clippy and fmt clean.
+After the rulings on what was settled, seven more were broken, for the limit in the request, a request with no time, Pi's settings, a plan's count of tasks, and the judge's clock, one of them inside Pi's container. A test failed for every one. That is 105 in all.
+
+The whole of it, as it stands: 115 tests, 73 in the crate's own files and 42 in `tests/`, all passing, with clippy and fmt clean. One more is run only when asked for: the 364 tasks' own solutions through real containers, which passed.
 
 ## How the lab behaves
 
@@ -508,7 +510,7 @@ Priced on 1 December from what the registries say of each file. Sizes are what g
 | Pi's dependencies, 338 packages from its lock file | at most 197 MB | Step 7, as the image was built |
 | Pi's model catalogue, the revision its source pins | 1.0 MB | Step 7. **Not in the total given before the build** |
 
-No model weights and no task sets were fetched. Pi's image is `grx-lab-pi:fb0fe82`, 85.9 MB. As it stands on this machine it is `sha256:40862ed56711d19d8cb901983b7ff900a8616b5a948e1cee0fb4f51b32ffb91e`.
+No model weights and no task sets were fetched. Pi's image is `grx-lab-pi:fb0fe82`, 85.9 MB. As it stands on this machine it is `sha256:f6cf36103a91a70ae7f35f5fbfe3e03b99fa00d587318f3ee0c3381a25bdfe72`.
 
 The workspace's own `target` directory holds 41 GB of build output, from all of the kernel's slices and this one. It can be made again, and `cargo clean` would give the space back.
 
@@ -607,7 +609,7 @@ What is built does not do these things, or does them only so far.
 - Pi's event stream holds times and ids Pi makes up, so two runs of the same request do not save the same stream. The result is the same.
 - The directory of streams is beside the store, not in it. A branch, a migration and an archive do not carry it.
 - The image is built by hand, with the command at the top of `pi/Dockerfile`. Nothing checks that the image on this machine was built from the source that is vendored.
-- Building the image twice from the same source gives two digests. It was built three times here, and the digest above is the last.
+- Building the image twice from the same source gives two digests. It has been built several times here, around each change to the lab's files in it and each break check of them, and the digest above is the last.
 - Pi's source adds about 40 MiB to this repository's history.
 
 **The runner and the tests**
@@ -615,4 +617,4 @@ What is built does not do these things, or does them only so far.
 - The code's version is read with `git` from the tree the crate was built in, when work is done. A binary moved away from its tree says its version is unknown.
 - The stub counts a token for each word.
 - Tests 7 to 10 need Docker and their images, and fail without.
-- Each of the 98 checks that were broken has a test that fails. Of the scripts inside Pi's container two were broken: the extension that adds the seed, and the workspace being a copy. Not broken, and so not shown: what the scripts do when the pipe to the lab is not there, the 256 KiB bound on a changed file's content, and links and removed files among the changes. No test has Pi remove a file, change one it was given, or write one that is not text.
+- Each of the 105 checks that were broken has a test that fails. One thing done to the judge is no check and was not broken: staging the checker's files changes nothing a test can see. And nothing shows a quick checker being kept from a false time-out, since that takes a runtime that is slow to answer. Of the scripts inside Pi's container two were broken: the extension that adds the seed, and the workspace being a copy. Not broken, and so not shown: what the scripts do when the pipe to the lab is not there, the 256 KiB bound on a changed file's content, and links and removed files among the changes. No test has Pi remove a file, change one it was given, or write one that is not text.
