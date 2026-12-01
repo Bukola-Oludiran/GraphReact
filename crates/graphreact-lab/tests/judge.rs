@@ -110,13 +110,24 @@ fn test_7_the_judge_kills_an_endless_loop_at_its_limit() {
     );
 
     let began = Instant::now();
-    let looping = judge
-        .check(
-            &image,
-            &task,
+    // The check is waited for from another thread, so that a judge that
+    // stopped nothing would fail this test and not hang it.
+    let (done, waiting) = std::sync::mpsc::channel();
+    let (judging, image_for_it, task_for_it) = (judge.clone(), image.clone(), task.clone());
+    std::thread::spawn(move || {
+        let _ = done.send(judging.check(
+            &image_for_it,
+            &task_for_it,
             "def add(a, b):\n    while True:\n        pass\n",
-        )
-        .unwrap();
+        ));
+    });
+    let Ok(looping) = waiting.recv_timeout(Duration::from_secs(40)) else {
+        for left in judge.containers().unwrap() {
+            let _ = Command::new("docker").args(["rm", "-f", &left]).output();
+        }
+        panic!("the endless loop was still running forty seconds on");
+    };
+    let looping = looping.unwrap();
     let took = began.elapsed();
     assert!(looping.timed_out && !looping.passed, "{looping:?}");
     assert!(took >= Duration::from_millis(1_500), "{took:?}");

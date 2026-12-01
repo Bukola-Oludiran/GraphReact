@@ -639,11 +639,71 @@ fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named(
     // Under the digest the server has, the experiment runs, and the
     // manifest holds the runtime and the version it gave.
     plan.models[0].digest = Some("sha256:0123abcd".to_owned());
+    let plan_that_ran = plan.clone();
     let report = runner(plan, &dir.path().join("right")).run().unwrap();
     assert_eq!(report.sent, 3);
     let manifest = json_of(&report.manifest);
     assert_eq!(
         manifest["models"][0]["runtime"],
         json!({"runtime": "ollama", "version": "0.40.16", "digest_found": "0123abcd"})
+    );
+    // A rerun of a finished experiment asks nobody anything: the server
+    // may be gone, and the same files are written.
+    let before = (
+        std::fs::read(&report.results).unwrap(),
+        std::fs::read(&report.manifest).unwrap(),
+    );
+    drop(stub);
+    let again = runner(plan_that_ran, &dir.path().join("right"))
+        .run()
+        .unwrap();
+    assert_eq!((again.sent, again.judged), (0, 0));
+    assert_eq!(
+        (
+            std::fs::read(&again.results).unwrap(),
+            std::fs::read(&again.manifest).unwrap()
+        ),
+        before
+    );
+}
+
+/// A set of `count` tasks, made for a test. Its checkers are never run.
+fn many_tasks(root: &Path, count: usize) -> PathBuf {
+    let set = root.join("many");
+    let image = json_of(&tasks().join("sums/set.json"))["image"].clone();
+    std::fs::create_dir_all(&set).unwrap();
+    std::fs::write(set.join("set.json"), json!({ "image": image }).to_string()).unwrap();
+    for at in 0..count {
+        let task = set.join(format!("t{at:03}"));
+        std::fs::create_dir_all(task.join("checker")).unwrap();
+        std::fs::write(task.join("prompt.md"), format!("Task number {at}.\n")).unwrap();
+        std::fs::write(task.join("task.json"), r#"{"run": ["true"]}"#).unwrap();
+        std::fs::write(task.join("checker/check"), "").unwrap();
+    }
+    set
+}
+
+#[test]
+fn more_tasks_than_a_node_has_room_for_are_sent_in_as_the_node_takes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    // A node has one seat and a hundred places in its queue. This is
+    // more than that, so the kernel refuses the host part of the way
+    // through, and the runner asks again. No answer here is code, so no
+    // checker is run.
+    let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
+    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    plan.task_sets = vec![many_tasks(dir.path(), 130)];
+    let report = runner(plan, &dir.path().join("out")).run().unwrap();
+    assert_eq!((report.sent, report.judged), (130, 130));
+    assert_eq!(stub.count(), 130);
+    let results = json_of(&report.results);
+    let many = &results["stores"][0]["by_set"]["many"];
+    assert_eq!(
+        (&many["tasks"], &many["finished"]),
+        (&json!(130), &json!(130))
+    );
+    assert_eq!(
+        (&many["usable_rate"], &many["success_rate"]),
+        (&json!(0.0), &json!(0.0))
     );
 }
