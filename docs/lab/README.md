@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7. Not pushed | Bukola, 1 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps, and the ten acceptance tests. See "What is built" | |
-| Rulings | The 24 points were ruled on by Bukola on 1 December: 18 as proposed, 4 changed, and 9, 14, 17, 18 and 22 added to. See "Rulings" | Bukola, 1 Dec |
-| What is waited for | Rulings on the 22 points under "Settled while building, not ruled on" | |
+| What is built | All seven steps and the ten acceptance tests, the two changed rulings on what was settled, the two task sets, and stage 1 of experiment 0. See "What is built" and "Experiment 0" | |
+| Rulings | The 24 points before the build and the 22 settled while building were ruled on by Bukola on 1 December. See "Rulings" and "Settled while building" | Bukola, 1 Dec |
+| What is waited for | Bukola's word on stage 2, on the four things proposed for it, and on the 16 points under "Read into the two rulings, and settled while preparing" | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six priced, none downloaded, none run. Runs with a real model are experiments and start only on Bukola's word | Bukola, 1 Dec |
+| Real models | Six downloaded, 17.28 GB. One run, stage 1: Qwen3.5 2B on ten tasks, twice. Stage 2 starts only on Bukola's word | Bukola, 1 Dec |
 
 ## This machine
 
@@ -280,13 +280,14 @@ Everything in this section is built and tested.
 
 ### The request and the model adapter
 
-- The request is the effect's input: the model's name and digest, the messages, the seed, the offset, and six sampling settings. All six are stated by whoever builds the structure. There is no default.
+- The request is the effect's input: the model's name and digest, the messages, the seed, the offset, six sampling settings, and the limit on the call. All six settings are stated by whoever builds the structure. There is no default for them.
 - The body sent to the endpoint has the model's name, the messages, the seed and the six settings, each every time, and asks for the answer whole. The digest and the offset are not sent.
 - The host maps a model's identity to an address when it builds the adapter. A request for a model it named no address for is a final failure, and nothing is sent.
 - The adapter is safe to repeat and safe on a branch.
 - A 4xx is final, but for 408, 425 and 429. Any other status that is not 200, a connection that could not be made or was dropped, and a 200 that is not a chat completion are failures that may be tried again.
 - Counters: `prompt_tokens`, `completion_tokens`, `wall_ms` and `queued_ms`. An endpoint that counts no tokens gives no token counters.
-- **Two deadlines.** The adapter declares a day to the kernel, which covers a call's wait for a place. It keeps the limit on each call itself, five minutes unless the host says otherwise, counted from the moment the request is sent. A call past its limit is given up, its connection closed and its place given back, and it is a failure that may be tried again.
+- **Two deadlines.** The adapter declares a day to the kernel, which covers a call's wait for a place. It keeps the limit on each call itself, counted from the moment the request is sent. A call past its limit is given up, its connection closed and its place given back, and it is a failure that may be tried again.
+- **The limit on a call is in the request.** It is one of the node's props, five minutes unless the structure says otherwise, and the handler puts it in the request beside the settings. The adapter has no limit of its own and keeps to the request's. So a call under another limit is another request, and is made afresh on a branch. It is not sent to the model.
 - **One limit on calls in flight**, held by an `InFlight` that the host gives to every adapter it should count over. A call that finds no place waits, and `queued_ms` says how long.
 - A cancel from the kernel ends the call that is out for that effect. A new attempt under an id that still has a call out ends the old call itself, and the cancel that then arrives for the old one is not applied to the new.
 
@@ -305,7 +306,8 @@ Everything in this section is built and tested.
 - A task has a digest over its prompt, its `task.json` and every file of its checker with its path.
 - The judge starts one container for each check: no network, a read-only file system but for a 16 MB `/tmp` that nothing can be run from, every capability dropped, no new privileges, user 65534, and limits on memory with no swap, on processors and on processes. The image is never pulled.
 - The answer is one file, `/answer/answer`, and the checker's files are at `/checker`. Neither can be written to.
-- The limit on time is counted from when the container has started. At the limit the container is killed.
+- The limit on time is counted from when the container has started. At the limit the container is killed. Whether a checker ran past its limit is read from the container's own start and finish, and not from how long the runtime took to say so.
+- The checker's files and the answer are copied to a directory of their own for each check, and the container is given that.
 - The checker passes by leaving with status nought. If the last line it prints is a JSON object, each number and true/false in it is a measure of that name, except the judge's own four: `usable`, `passed`, `timed_out`, `out_of_memory`.
 - The judge scores as the host, under the label `code-judge/1`. An answer that could not be read and a call that failed are scored without a container.
 - With no container runtime the judge refuses and runs nothing.
@@ -313,7 +315,7 @@ Everything in this section is built and tested.
 ### The runner
 
 - `grx-lab run <plan.json> <out-dir>` carries out a plan, or carries on with one. Everything it makes is under the directory: `stores/`, `setup.json`, `results.json`, `manifest.json`.
-- A plan is JSON: a name, which experiment, the models with their addresses and runtimes, the task sets, the prompt, the six settings, how often a call is tried, the limit on calls in flight, the limit on a call, and the first offset.
+- A plan is JSON: a name, which experiment, the models with their addresses and runtimes, the task sets, the prompt, the six settings, how often a call is tried, the limit on calls in flight, the limit on a call, and the first offset. It may ask for only the first so many tasks of each set.
 - **Each model alone** is one store for each model, holding every task set. The structure is a solver and a collector.
 - **Repeats** is one store under the plan's offset, a branch of it under each later offset, and, if asked, one more branch under the first offset with reuse off, so that every call is made again. It takes exactly one model.
 - A task is sent as `{"task": name, "prompt": text}`. Which task a run is for is read from that message, and the first message for a task is the task's.
@@ -333,21 +335,26 @@ Everything in this section is built and tested.
 - A Pi node asks for one effect: a run of Pi. Pi is behind the adapter and is handed nothing of the kernel.
 - **The container has no network at all.** Pi is told its model is at a port of the container's own loopback. What it asks there goes to the adapter over a pipe, a process the adapter starts inside the container, and the adapter puts it to the real endpoint and passes the reply back as it comes. Only a `POST` to `/chat/completions` is passed. Anything else is refused inside, and the server hears nothing of it.
 - **The workspace is a copy.** The task's files are mounted read-only at `/task` and copied to `/workspace` as the run starts. `/workspace` is the container's own and goes with it.
-- The request has the model, the prompt, the seed, the offset, the workspace by name and digest, and the commit of Pi it asks for. A workspace whose files are not the ones the request names, and another Pi, are final failures, and nothing is started.
-- The extension adds the seed to every request Pi sends, with `before_provider_request`, and adds nothing else.
+- The request has the model, the prompt, the seed, the offset, the six sampling settings, the limit on the run, the workspace by name and digest, and the commit of Pi it asks for. A workspace whose files are not the ones the request names, and another Pi, are final failures, and nothing is started.
+- The extension states the seed and all six sampling settings in every request Pi sends, with `before_provider_request`, under the names the model adapter sends them by. The settings are the node's props. Nothing is left to the server's default.
 - Pi runs with `--mode json --no-session --offline`, no extension but the lab's, no skills, no context files, and its default tools.
 - Counters: `prompt_tokens` and `completion_tokens` from the usage in Pi's events, `model_requests`, `wall_ms` and `queued_ms`.
 - The result is Pi's last message and the files it changed: each by path, size and SHA-256, with its content if it is text of at most 256 KiB, and the paths it removed.
 - The event stream is kept as `<artifacts>/<effect id>/<attempt>.events.jsonl`, in a directory the host names. The result does not mention it.
-- The limit on a run is twenty minutes unless the host says otherwise, counted from when the run has its place. At the limit the container is removed and everything the run had out is given up. The container also stops itself half a minute later, whatever has become of the process that started it.
+- The limit on a run is one of the node's props and part of the request, twenty minutes unless the structure says otherwise, counted from when the run has its place. At the limit the container is removed and everything the run had out is given up. The container also stops itself half a minute later, whatever has become of the process that started it.
 - The adapter is safe to repeat and safe on a branch. On a branch an identical request is settled from the recording, and Pi is not started.
 
-## Settled while building, not ruled on
+## Settled while building: the 22 points, and the rulings on them
 
-None of this is decided. Each was settled the narrowest way that would build.
+Bukola ruled on these on 1 December 2026, after the build: **all stand, except 2 and 19**, which were changed and are built as changed.
+
+- **2, changed.** The adapter's limit on a call is part of the request, so a call under a different limit is made afresh on a branch.
+- **19, changed.** Pi's extension sets the sampling settings explicitly from the node's props, as well as the seed. Nothing is left to the server's default.
+
+The points as they were put:
 
 1. **How long "long" is.** The adapter declares 24 hours to the kernel. So a call does time out while waiting, after a day in the queue.
-2. **What a call past its own limit is.** A failure of the adapter's, tried again if the request asks, and not the kernel's `timed_out`. The limit is no part of the request, so on a branch such a failure is reused whatever limit the branch's adapter has.
+2. **What a call past its own limit is.** A failure of the adapter's, tried again if the request asks, and not the kernel's `timed_out`. ~~The limit is no part of the request, so on a branch such a failure is reused whatever limit the branch's adapter has.~~ Changed by the ruling: the limit is part of the request.
 3. **A replay's wait.** A branch the runner makes waits the limit on a call and a minute more before it gives up, since a call may write nothing for as long as its limit.
 4. **"Identical records" is judged run by run.** With every call made again the kernel does not follow the recorded order, and the records of two runs that overlap fall in another order. The records of one run fall in the same order wherever it is run. Found by a test that failed two times in five.
 5. **Which records are compared.** Those of the runs, as the kernel's `Recording` takes them from a log. A host's score belongs to no run and is not compared.
@@ -364,10 +371,116 @@ None of this is decided. Each was settled the narrowest way that would build.
 16. **Pi is pinned to a release**, v1.7.0, and not to the head of the day. The whole tree is vendored, since Pi's lock file names every workspace in it.
 17. **Pi's model catalogue.** Pi's build fetches its catalogue of models. The source pins one revision by hash, and that file is vendored beside the tree: 1,022,197 bytes from pi.dev. It was not in the total given before the build.
 18. **Pi's network is a pipe and not a forwarder.** The ruling was one address. The container has none: `--network none`, as the judge's has.
-19. **Pi's own settings stand.** The extension adds the seed and no sampling setting, so what Pi does not send is left to the server.
+19. **Pi's own settings stand.** ~~The extension adds the seed and no sampling setting, so what Pi does not send is left to the server.~~ Changed by the ruling: the extension states all six settings.
 20. **A failed run of Pi is never final**, but for a request the adapter cannot carry out. Whatever went wrong inside, the run may be tried again if the request asks.
 21. **What Pi's node emits.** `answer`, with Pi's last message as its text and the changed files beside it. It has no `unusable`.
 22. **Pi's container** has 1 GB of memory, two processors, 256 processes, and 256 MB each for `/tmp` and `/workspace`.
+
+## Experiment 0: what was prepared
+
+Bukola gave the word on 1 December to download the six models and the two task sets, and to run stage 1.
+
+### The models
+
+All six are in Ollama, at the tags that were priced, 17,279,996,204 bytes in all.
+
+| Model | Tag | Size | Digest, as Ollama gives it |
+| --- | --- | --- | --- |
+| Qwen3.5 0.8B | `qwen3.5:0.8b-q8_0` | 1,019,201,423 B | 7c00f78aed0f... |
+| Qwen3.5 2B | `qwen3.5:2b-q4_K_M` | 1,945,781,358 B | 1e2d21a4f03a... |
+| Qwen3.5 4B | `qwen3.5:4b-q4_K_M` | 3,324,173,934 B | d8b0f5e9760c... |
+| SmolLM3-3B | `hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M` | 1,915,306,210 B | 54a07d981801... |
+| Phi-4-mini | `phi4-mini:3.8b-q4_K_M` | 2,491,876,774 B | 78fad5d182a7... |
+| Gemma 4 E4B | `gemma4:e4b-it-q4_K_M` | 6,583,656,505 B | dc35e8d9c606... |
+
+A plan names a model with its whole digest, and the runner asks Ollama for it before anything is sent.
+
+### The task sets
+
+Both are under `crates/graphreact-lab/tasks`, made by `tasks/convert.py`, which checks each input against its hash and writes the same files from the same bytes.
+
+| Set | Tasks | Made from | SHA-256 of that file | Licence |
+| --- | --- | --- | --- | --- |
+| `humaneval` | 164, all of it | `data/HumanEval.jsonl.gz` of `openai/human-eval` at b9453e8 | b796127e635a67f93fb35c04f4cb03cf06f38c8072ee7cee8833d7bee06979ef | MIT, kept as `humaneval/LICENSE` |
+| `mbpp` | 200 of 427 | `mbpp/sanitized-mbpp.json` of `google-research/google-research` at f82046b | ca95deaa9a01ef0a6f439f88bcf0dd3db3563d22f22aad6cae04ebb9a8d8c8e9 | CC BY 4.0 by its dataset card, with the notice and attribution in `mbpp/NOTICE.md`. The repository's Apache-2.0 text is kept beside it |
+
+- **The sample of MBPP** is 200 of the hand-checked set, chosen with the seed 20261201. `mbpp/SOURCE.md` lists the ids chosen, which are what the sample is.
+- **A HumanEval task** asks for the function to be completed and shows the problem's signature and docstring. The checker runs that same code, then the answer, then the problem's tests, as one program.
+- **An MBPP task** is the problem's text and then its tests, because the tests are what name the function. The checker runs the problem's imports, the answer and the tests.
+- **Each set's own solutions** are beside the sets, under `tasks/reference`, and are no part of any task.
+- **Shown to be right:** every one of the 364 tasks' own solutions passes its checker, and something that is no solution fails every one. That is a test, `tests/task_sets.rs`, which is run when asked for: it puts 728 answers through real containers and took 316 seconds.
+- A second test pins each set by a digest over its tasks, so a change to any prompt or checker has to be meant.
+
+### Stage 1, the smoke run
+
+`experiments/stage-1-smoke/plan.json`: Qwen3.5 2B, the first ten tasks of HumanEval, temperature nought, one call in flight, five minutes a call, answers of at most 1,024 tokens.
+
+"The same ten again in a fresh store with reuse off" is read as the lab's repeat at the same offset: a branch of the first store, which is a store of its own, with reuse off, so that every call is made again. The ten messages have the ids they had, so each request is the first store's request over again, seed and all. A store that was sent the ten tasks anew would have other ids and so other seeds.
+
+It was run on 1 December 2026, once, with the code at d7dd87f and Ollama 0.40.16. Its plan, results, manifest and what was read of the machine are in `experiments/stage-1-smoke`. Its two stores are kept on the machine that ran it and are not in the repository.
+
+**Nothing failed on first contact.** Ollama gave its version and had the model under the digest the plan names. All twenty calls were answered with a 200, none was tried again, none waited for a place, and all twenty runs ended and were scored.
+
+**No answer was usable: 0 of 10, in both stores.** Every one was `cut_off`. Every reply ran to exactly 1,024 completion tokens, which is the cap, and came back with nothing in its content. The model thinks before it answers, and the thinking took the whole cap. See "What the real runtime did that the stub did not".
+
+**The two runs gave identical answers.** All ten runs of the second store match the first, record for record, times apart: the same replies and the same counts of tokens, from the same requests under the same seeds, each call made again.
+
+| | First store | Same offset again |
+| --- | --- | --- |
+| Usable answers | 0 of 10 | 0 of 10 |
+| Passed | 0 of 10 | 0 of 10 |
+| Prompt tokens, a task | 177 on average, from 154 to 193 | the same |
+| Completion tokens, a task | 1,024, every one | the same |
+| Seconds, a task | 25.4 on average, from 23.9 to 28.6 | 24.9 on average, from 24.0 to 26.1 |
+| Seconds, all ten calls | 254 | 249 |
+
+That is about 41 tokens a second. The first call of the first store took three seconds longer than the rest, which is the model being loaded. The machine was not quiet: the run was held back until the load fell below 12, and it stood near 11 throughout, most of it the system's file syncing.
+
+Because no answer was usable, **stage 1 put no real answer through the judge**. Every run was scored without a container.
+
+### What the real runtime did that the stub did not
+
+None of these needs a change to the kernel.
+
+1. **It thinks, and the thinking is not in the answer.** Qwen3.5 thinks before it answers. Ollama returns the thinking in a field of its own, `reasoning`, beside `content`. The lab reads `content` alone, so the thinking is not recorded, and its tokens are counted as completion tokens with nothing to tell them from the answer's.
+2. **The thinking counts against the cap on the answer.** `max_tokens` bounds thinking and answer together. Under a cap of 1,024 the model had not finished thinking.
+3. **Whether to think is a setting the request does not state.** It is left to the server's default, which is on for this model, and that is what the rule about settings was meant to keep out. Three requests of 48 tokens, made by hand after the run, showed that `"reasoning_effort": "none"` in the request turns it off: the same question was then answered whole in 26 tokens and 0.7 seconds, with no `reasoning` field. Ollama's own `"think": false` is passed over on this endpoint.
+4. **It reuses the start of a prompt.** The reply's usage says how many of the prompt's tokens came from a cache. That changes how long a call takes, and not what is answered.
+5. **It loads the model at the first call, and lets it go five minutes after the last.**
+6. **Its context is its own.** Ollama had the model loaded with a context of 4,096 tokens, which no request of the lab's states. A prompt and answer longer than that would be cut by the server.
+7. **Its replies carry things that change from call to call:** an id, a time, and a fingerprint. The lab keeps none of them, so two identical calls still give identical records.
+8. **The same request twice gave the same reply**, ten times out of ten, at temperature nought.
+
+And one thing the machine did, not the runtime: under heavy load Docker took tens of seconds to answer each command, and the judge counted quick checkers as past their limit. See "Found while building".
+
+### Proposed for stage 2, not ruled on
+
+- **State whether to think in every request**, as a seventh setting, `reasoning_effort`, and so in the node's props, the request and the manifest. It is a change to the request, and so to what is reused.
+- **For the screening, no thinking**, and a cap of 1,024 tokens on the answer. The answers these two sets want are short functions. With thinking on, the cap would have to be several times that: a 2B model at 41 tokens a second takes 100 seconds to fill 4,096.
+- **Keep what the model thought**, where it thinks: its length at least, in the result, so that it is not dropped unseen.
+- **Run stage 1 again first**, with those, so that real answers go through the judge before the screening is started. Whether each of the other five models heeds `reasoning_effort` is not yet known.
+
+## Read into the two rulings, and settled while preparing: not ruled on
+
+None of this is decided.
+
+1. **The limit on a call is a prop of the node.** That is how it reaches the request. So it is in the structure and its digest, and a plan's limit is part of what a store ran.
+2. **The same is done for Pi.** The ruling spoke of the adapter's limit on a call. A run of Pi has a limit of the same kind, and it is in Pi's request too.
+3. **A changed limit makes every call again on a branch**, the ones that succeeded as well. The kernel's own rule reuses a success whatever its deadline.
+4. **A request that allows a call no time at all** is a final failure.
+5. **Pi's settings go by the names the model adapter uses.** Where Pi's own request names the cap `max_completion_tokens`, the extension takes that out and states `max_tokens`.
+6. **How a HumanEval problem is put, and checked.** The task asks for the whole function. The checker runs the problem's own code first, then the answer, then the tests.
+7. **How an MBPP problem is put.** Its tests are shown, since nothing else names the function.
+8. **The sample.** Seed 20261201, from the ids in rising order, with Python's `random.Random(seed).sample`. The ids chosen are listed in the set, and they are the sample.
+9. **One checker for every task of both sets**, which runs everything as one program. An answer that ends that program early with status nought would pass.
+10. **The sets' own solutions are kept**, beside the sets and outside every task.
+11. **A plan may ask for the first so many tasks of each set**, by name. That is how stage 1 took ten.
+12. **"A fresh store with reuse off"** was read as a branch at the same offset with reuse off. See "Stage 1".
+13. **Stage 1's cap on an answer** was 1,024 tokens, and its prompt asks for exactly one code block.
+14. **An experiment's stores are not put in the repository.** Its plan, results, manifest and `setup.json` are.
+15. **The judge's clock.** A checker timed out if its container was still running when its limit had passed, by the container's own start and finish.
+16. **Three requests were made by hand** after stage 1, of 48 tokens each, to see the reply as the runtime sends it. They are in no store.
+
 
 ## Found while building
 
@@ -378,6 +491,7 @@ None of this is decided. Each was settled the narrowest way that would build.
 - **Nothing showed that the adapter removes Pi's container.** With that step broken the container still went, because Pi gives up once the pipe to the lab is gone. The step matters when Pi is busy in a command, where nothing of Pi's is waiting on the lab. A test now has the model start a five-minute command and sees the container gone at the limit.
 - **No test for which message is a task's.** Breaking "the first message for a task is the task's" failed no test. A test now sends a task in again by hand and sees that the runner keeps to the first.
 - **No test for three paths of the runner**: tasks beyond a node's room, a rerun with the model's server gone, and an endless loop that nothing stops. Each has a test now, and the last fails where it would have hung.
+- **The judge took the runtime's slowness for the checker's.** While the 364 tasks were being checked, the machine was loaded by the system's file syncing, and each Docker command took tens of seconds to answer. The judge decided "timed out" from its own clock, so a checker that had ended at once could be counted as past its limit. It now reads the container's own start and finish. It also copies the checker's files to a directory of their own for each check, so that a container does not wait on how the runtime reaches the folder the tasks are kept in.
 - **The kernel tells a node the kind of some failures only.** A failure of the adapter's that is not final comes with no kind. See point 8.
 
 ## Downloads
@@ -459,8 +573,11 @@ What is built does not do these things, or does them only so far.
 - **No experiment runs a Pi node.** The runner sets up a solver and a collector and nothing else. The Pi node is built and tested by itself. So the digest of Pi's image is in no manifest, which ruling 22 asked for.
 - **Pi's files are not judged.** The judge puts an answer's text to a checker. What Pi changed is in its result and its outcome, and no checker is given it.
 - **Only the solver** of the agent components.
-- **HumanEval and MBPP are not in the lab's task format.** Neither was fetched.
-- **No real model has been run.** The lab has never called Ollama, or any endpoint but the stub.
+- **A checker of the two shipped sets can be passed by an answer that ends the program early** with status nought, since the answer and the tests run as one program.
+- **What a model thinks is not kept.** Where the runtime returns thinking apart from the answer, the lab reads the answer alone. The thinking's tokens are counted with the answer's.
+- **Whether a model thinks is not stated in a request.** It is the server's default.
+- **No real answer has been through the judge.** Stage 1's answers were all cut off. The judge has run on the task sets' own solutions, and on what the stub answers.
+- **One real model has been run, on ten tasks.** The other five have not been called.
 
 **The model adapter**
 

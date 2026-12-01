@@ -1,0 +1,4 @@
+# The stores of an experiment are its record, and are kept on the machine
+# that ran it. What is worked out from them is kept here: the plan, the
+# results, the manifest and what was read of the machine.
+*/out/stores/

@@ -1,0 +1,160 @@
+{
+  "code": [
+    {
+      "commit": "d7dd87ff87c0b0a7ceb1aa749e8d4d433455a7e4",
+      "differs_from_it": []
+    }
+  ],
+  "experiment": "stage-1-smoke",
+  "first_tasks_of_each_set": 10,
+  "judge": {
+    "container_runtime": {
+      "runtime": "docker",
+      "version": "29.1.3"
+    },
+    "label": "code-judge/1"
+  },
+  "kind": {
+    "kind": "repeats",
+    "repeats": 1,
+    "same_offset_again": true
+  },
+  "models": [
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "name": "qwen3.5:2b-q4_K_M",
+      "runtime": {
+        "digest_found": "1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    }
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block.",
+    "version": "one-block-e7958dd40064"
+  },
+  "seeds": {
+    "first_offset": 0,
+    "rule": "1 + ((first 8 bytes of sha256(message id), big-endian, + offset) mod (2^31 - 1))"
+  },
+  "settings": {
+    "attempts": 1,
+    "call_limit_ms": 300000,
+    "declared_deadline_ms": 86400000,
+    "in_flight": 1,
+    "retry_wait_ms": 0,
+    "sampling": {
+      "frequency_penalty": 0.0,
+      "max_tokens": 1024,
+      "presence_penalty": 0.0,
+      "stop": [],
+      "temperature": 0.0,
+      "top_p": 1.0
+    }
+  },
+  "stores": [
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "stores/first",
+      "seeds": [
+        886214199,
+        1908056463,
+        320726679,
+        427142212,
+        1529117697,
+        470706177,
+        394198767,
+        1014116425,
+        1424141102,
+        1173085490
+      ],
+      "store": "first",
+      "structure": "d14e4963e13311e0e19bba0d767126f8305da647f160738f92dd23a6311410b0"
+    },
+    {
+      "branch_of": "first",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "stores/same-offset",
+      "seeds": [
+        886214199,
+        1908056463,
+        320726679,
+        427142212,
+        1529117697,
+        470706177,
+        394198767,
+        1014116425,
+        1424141102,
+        1173085490
+      ],
+      "store": "same-offset",
+      "structure": "d14e4963e13311e0e19bba0d767126f8305da647f160738f92dd23a6311410b0"
+    }
+  ],
+  "task_sets": [
+    {
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "image_digest": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "set": "humaneval",
+      "tasks": [
+        {
+          "digest": "sha256:5488fc7666b9b5984d2c2ea05419cbffecfec2b6020108acccbd4ee609efcdfd",
+          "task": "humaneval/000"
+        },
+        {
+          "digest": "sha256:62d40d89a4784a32fd451e775507478d7ad9b70793ba6dfd17a75e7006351cfd",
+          "task": "humaneval/001"
+        },
+        {
+          "digest": "sha256:9de14366c786ef474d688957961ec0aff85c6c1005c0ffcc26966d3cca959153",
+          "task": "humaneval/002"
+        },
+        {
+          "digest": "sha256:5a6eab146e528f22c1c9ee7ef3d68a01e367ad5a0010bf5f6a69ea561bad2e6c",
+          "task": "humaneval/003"
+        },
+        {
+          "digest": "sha256:16f7251b822020a0694571ab50f5a9dccbca23931bc58b1f607090007436bf15",
+          "task": "humaneval/004"
+        },
+        {
+          "digest": "sha256:f2f562c9bd8a100fb68d029de0a1c2a317cc337f75e8ee86044d29b9d80bc395",
+          "task": "humaneval/005"
+        },
+        {
+          "digest": "sha256:414b88586b3b564e1e6f2d3c13bc2b1d61cd137f987ced979a22a6012ea840ea",
+          "task": "humaneval/006"
+        },
+        {
+          "digest": "sha256:f07ad34ce7ca1dc879fb8b09a3cf0a33e1b0bde6a70675acfe67ae462ff2a493",
+          "task": "humaneval/007"
+        },
+        {
+          "digest": "sha256:34e4a67288c53c286fed5ec7f5fafb4beb44e568b906e02fd89eef66ea30aa5f",
+          "task": "humaneval/008"
+        },
+        {
+          "digest": "sha256:6b8e03d00e4b435becbf07e8cced27533cc1da6ca36076d01471483d7d61034a",
+          "task": "humaneval/009"
+        }
+      ]
+    }
+  ]
+}
