@@ -14,6 +14,8 @@
 //! - [`task`]: tasks, loaded from files: a prompt plus a checker.
 //! - [`judge`]: the code judge, which runs a checker in a container and
 //!   scores as the host.
+//! - [`runner`]: the runner, which carries out an experiment and writes
+//!   its results and its manifest.
 //! - [`same`]: whether two stores wrote the same records, times apart.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
@@ -24,6 +26,7 @@ pub mod judge;
 pub mod limit;
 pub mod model;
 pub mod outcome;
+pub mod runner;
 pub mod same;
 pub mod seed;
 pub mod solver;
@@ -43,6 +46,10 @@ pub use model::{
     MODEL, PROMPT_TOKENS, QUEUED_MS, WALL_MS,
 };
 pub use outcome::{outcomes_of, Outcome, Recorded};
+pub use runner::{
+    Experiment, ModelSpec, Plan, PromptSpec, Report, RunError, Runner, MANIFEST, RESULTS, SETUP,
+    STORES,
+};
 pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};
 pub use solver::{

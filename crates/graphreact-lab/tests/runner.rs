@@ -1,0 +1,649 @@
+//! The runner, against the stub server and real containers. Acceptance
+//! tests 8 and 9 are here, with the second of the two experiments.
+//!
+//! These tests need Docker running and the judge's image on this
+//! machine, as the judge's own tests do.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use graphreact_kernel::read_model;
+use graphreact_lab::stub::{Stub, StubAnswer};
+use graphreact_lab::{
+    Experiment, ModelSpec, Plan, PromptSpec, RunError, Runner, Sampling, JUDGE_LABEL, MANIFEST,
+    RESULTS, STORES,
+};
+use graphreact_persistence::{Judge, RunStatus, RuntimeRecordV1, StoreReader};
+use serde_json::{json, Value};
+
+const PATIENCE: Duration = Duration::from_secs(120);
+
+fn tasks() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tasks")
+}
+
+/// What two stub models say. The good one writes the function it is
+/// asked for, with the seed it was asked under on a line of its own. The
+/// poor one gets `add` wrong and writes no code for `double`.
+fn two_models() -> Stub {
+    Stub::start(|request| {
+        let model = request["model"].as_str().unwrap_or_default();
+        let asked = request["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default();
+        let (right, wrong) = if asked.contains("`add(") {
+            (
+                "def add(a, b):\n    return a + b",
+                "def add(a, b):\n    return a - b",
+            )
+        } else if asked.contains("`double(") {
+            ("def double(n):\n    return 2 * n", "")
+        } else {
+            (
+                "def reverse(text):\n    return text[::-1]",
+                "def reverse(text):\n    return text[::-1]",
+            )
+        };
+        let code = match model {
+            "stub-poor" if wrong.is_empty() => {
+                return StubAnswer::text("Doubling is easy. You can do it yourself.");
+            }
+            "stub-poor" => wrong,
+            _ => right,
+        };
+        StubAnswer::text(format!(
+            "Here it is.\n\n```python\n# seed {}\n{code}\n```\n",
+            request["seed"]
+        ))
+    })
+}
+
+fn model(stub: &Stub, name: &str) -> ModelSpec {
+    ModelSpec {
+        name: name.to_owned(),
+        digest: Some(format!("sha256:{name}")),
+        base_url: stub.base_url(),
+        runtime: "stub".to_owned(),
+        runtime_version: Some("1".to_owned()),
+    }
+}
+
+fn plan(stub: &Stub, experiment: Experiment, models: &[&str]) -> Plan {
+    Plan {
+        name: "a test".to_owned(),
+        experiment,
+        models: models.iter().map(|name| model(stub, name)).collect(),
+        task_sets: vec![tasks().join("words"), tasks().join("sums")],
+        prompt: PromptSpec {
+            label: "plain".to_owned(),
+            system: Some("You write Python.".to_owned()),
+            user: "{task}\nAnswer with one block of Python.".to_owned(),
+        },
+        settings: Sampling {
+            temperature: 0.8,
+            top_p: 0.95,
+            max_tokens: 200,
+            stop: vec![],
+            frequency_penalty: 0.0,
+            presence_penalty: 0.0,
+        },
+        attempts: 1,
+        retry_wait_ms: 0,
+        in_flight: 1,
+        call_limit_ms: 20_000,
+        offset: 4,
+    }
+}
+
+fn runner(plan: Plan, out: &Path) -> Runner {
+    Runner::new(plan, out).with_patience(PATIENCE)
+}
+
+fn json_of(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// How many records a store holds.
+fn records(root: &Path) -> usize {
+    StoreReader::open(root)
+        .unwrap()
+        .read_log()
+        .unwrap()
+        .records
+        .len()
+}
+
+/// How many times the server was asked each task of each model: by the
+/// model's name and the function the task asks for.
+fn asked(stub: &Stub) -> BTreeMap<(String, String), usize> {
+    let mut asked = BTreeMap::new();
+    for request in stub.requests() {
+        let said = request["messages"][1]["content"]
+            .as_str()
+            .unwrap_or_default();
+        let task = ["add", "double", "reverse"]
+            .into_iter()
+            .find(|name| said.contains(&format!("`{name}(")))
+            .unwrap_or("unknown");
+        *asked
+            .entry((
+                request["model"].as_str().unwrap_or_default().to_owned(),
+                task.to_owned(),
+            ))
+            .or_default() += 1;
+    }
+    asked
+}
+
+// 8. Experiment 0 over two stub models and a small task set writes
+//    results and a manifest, and a rerun reproduces them.
+#[test]
+fn test_8_experiment_0_writes_results_and_a_manifest_and_a_rerun_reproduces_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = two_models();
+    let plan = plan(
+        &stub,
+        Experiment::EachModelAlone,
+        &["stub-good", "stub-poor"],
+    );
+
+    let report = runner(plan.clone(), dir.path()).run().unwrap();
+    assert_eq!((report.sent, report.judged), (6, 6));
+    assert_eq!(report.stores, ["model-0-stub-good", "model-1-stub-poor"]);
+    assert_eq!(stub.count(), 6);
+
+    // The results: for each model, each set's rate of usable answers and
+    // its success rate, with tokens and time.
+    let results = json_of(&report.results);
+    assert_eq!(results["experiment"], "a test");
+    assert_eq!(results["judge"], JUDGE_LABEL);
+    let (good, poor) = (&results["stores"][0], &results["stores"][1]);
+    assert_eq!(good["model"]["name"], "stub-good");
+    assert_eq!(good["offset"], 4);
+    let rates = |store: &Value, set: &str| {
+        let of = &store["by_set"][set];
+        (
+            of["tasks"].as_u64().unwrap(),
+            of["usable_rate"].as_f64().unwrap(),
+            of["success_rate"].as_f64().unwrap(),
+        )
+    };
+    assert_eq!(rates(good, "sums"), (2, 1.0, 1.0));
+    assert_eq!(rates(good, "words"), (1, 1.0, 1.0));
+    // The poor model answered `add` wrongly and wrote no code for
+    // `double`: half its answers to the sums are usable, and none passed.
+    assert_eq!(rates(poor, "sums"), (2, 0.5, 0.0));
+    assert_eq!(rates(poor, "words"), (1, 1.0, 1.0));
+    for store in [good, poor] {
+        for set in ["sums", "words"] {
+            let of = &store["by_set"][set];
+            assert_eq!(of["finished"], of["tasks"]);
+            assert!(of["prompt_tokens"].as_u64().unwrap() > 0);
+            assert!(of["completion_tokens"].as_u64().unwrap() > 0);
+            assert!(of["wall_ms"].is_u64() && of["queued_ms"].is_u64());
+        }
+    }
+    // Each task's own line.
+    let line = |store: &Value, task: &str| -> Value {
+        store["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["task"] == task)
+            .unwrap()
+            .clone()
+    };
+    let add = line(poor, "sums/add");
+    assert_eq!(
+        (&add["outcome"], &add["status"]),
+        (&json!("answer"), &json!("Succeeded"))
+    );
+    assert_eq!(
+        add["measures"],
+        json!({
+            "cases": 3.0, "cases_right": 0.0, "out_of_memory": false,
+            "passed": false, "timed_out": false, "usable": true
+        })
+    );
+    let double = line(poor, "sums/double");
+    assert_eq!(
+        (&double["outcome"], &double["why"]),
+        (&json!("unusable"), &json!("no_block"))
+    );
+    assert_eq!(double["measures"]["usable"], false);
+    assert_eq!(line(good, "words/reverse")["measures"]["passed"], true);
+    assert_eq!(line(good, "sums/add")["seeds"].as_array().unwrap().len(), 1);
+
+    // The manifest: the code, the models, the seeds, the settings.
+    let manifest = json_of(&report.manifest);
+    assert_eq!(manifest["code"].as_array().unwrap().len(), 1);
+    assert_eq!(manifest["code"][0]["commit"].as_str().unwrap().len(), 40);
+    assert_eq!(manifest["models"][1]["name"], "stub-poor");
+    assert_eq!(manifest["models"][1]["digest"], "sha256:stub-poor");
+    assert_eq!(
+        manifest["models"][1]["runtime"],
+        json!({"runtime": "stub", "version": "1"})
+    );
+    assert_eq!(
+        manifest["settings"]["sampling"],
+        serde_json::to_value(&plan.settings).unwrap()
+    );
+    assert_eq!(manifest["settings"]["in_flight"], 1);
+    assert_eq!(manifest["settings"]["call_limit_ms"], 20_000);
+    assert_eq!(manifest["settings"]["declared_deadline_ms"], 86_400_000);
+    assert!(manifest["seeds"]["rule"]
+        .as_str()
+        .unwrap()
+        .contains("offset"));
+    assert_eq!(manifest["seeds"]["first_offset"], 4);
+    assert!(manifest["prompt"]["version"]
+        .as_str()
+        .unwrap()
+        .starts_with("plain-"));
+    assert_eq!(manifest["judge"]["label"], JUDGE_LABEL);
+    assert_eq!(manifest["judge"]["container_runtime"]["runtime"], "docker");
+    let sets = manifest["task_sets"].as_array().unwrap();
+    assert_eq!(
+        (&sets[0]["set"], &sets[1]["set"]),
+        (&json!("sums"), &json!("words"))
+    );
+    assert!(sets[0]["image_digest"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    assert!(sets[0]["tasks"][0]["digest"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    for store in manifest["stores"].as_array().unwrap() {
+        assert_eq!(store["offset"], 4);
+        assert_eq!(store["seeds"].as_array().unwrap().len(), 3);
+        assert_eq!(store["structure"].as_str().unwrap().len(), 64);
+    }
+    // The two stores ran two structures: the model is in the structure.
+    assert_ne!(
+        manifest["stores"][0]["structure"],
+        manifest["stores"][1]["structure"]
+    );
+    // The seeds the manifest lists are the ones the server was sent.
+    let sent: Vec<Value> = stub
+        .requests()
+        .iter()
+        .map(|request| request["seed"].clone())
+        .collect();
+    assert_eq!(manifest["stores"][0]["seeds"], json!(sent[..3]));
+    assert_eq!(manifest["stores"][1]["seeds"], json!(sent[3..]));
+
+    // A rerun calls nothing, changes no store, and writes the same two
+    // files byte for byte.
+    let bytes = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+    let (results_before, manifest_before) = (bytes(RESULTS), bytes(MANIFEST));
+    let stores: Vec<PathBuf> = report
+        .stores
+        .iter()
+        .map(|store| dir.path().join(STORES).join(store))
+        .collect();
+    let records_before: Vec<usize> = stores.iter().map(|root| records(root)).collect();
+    let again = runner(plan.clone(), dir.path()).run().unwrap();
+    assert_eq!((again.sent, again.judged), (0, 0));
+    assert_eq!(stub.count(), 6);
+    assert_eq!(bytes(RESULTS), results_before);
+    assert_eq!(bytes(MANIFEST), manifest_before);
+    assert_eq!(
+        stores.iter().map(|root| records(root)).collect::<Vec<_>>(),
+        records_before
+    );
+
+    // A store keeps the offset it was made under.
+    let mut other = plan;
+    other.offset = 5;
+    assert!(matches!(
+        runner(other, dir.path()).run(),
+        Err(RunError::AnotherOffset {
+            made_under: 4,
+            asked: 5,
+            ..
+        })
+    ));
+}
+
+/// What a store holds of each task: its run, whether the run has ended,
+/// and how many times the judge has scored it.
+fn standing(root: &Path) -> BTreeMap<String, (String, bool, usize)> {
+    let mut standing = BTreeMap::new();
+    let Ok(reader) = StoreReader::open(root) else {
+        return standing;
+    };
+    let (Ok(log), Ok(model)) = (reader.read_log(), read_model(root)) else {
+        return standing;
+    };
+    for record in &log.records {
+        if let RuntimeRecordV1::RunStarted { message, .. } = record {
+            let Some(task) = message.payload["task"].as_str() else {
+                continue;
+            };
+            let scores = model
+                .scores()
+                .iter()
+                .filter(|score| {
+                    score.subject
+                        == graphreact_persistence::ScoreSubject::Run(message.run_id.clone())
+                        && matches!(&score.judge, Judge::Host { label } if label == JUDGE_LABEL)
+                })
+                .count();
+            standing.insert(
+                task.to_owned(),
+                (
+                    message.run_id.to_string(),
+                    model
+                        .run_status(&message.run_id)
+                        .is_some_and(RunStatus::is_terminal),
+                    scores,
+                ),
+            );
+        }
+    }
+    standing
+}
+
+/// Start the experiment as a process of its own, and kill it outright
+/// once `when` holds of its first store.
+fn run_and_kill(
+    plan_file: &Path,
+    out: &Path,
+    when: impl Fn(&BTreeMap<String, (String, bool, usize)>) -> bool,
+) -> BTreeMap<String, (String, bool, usize)> {
+    let first = out.join(STORES).join("model-0-stub-good");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_grx-lab"))
+        .arg("run")
+        .arg(plan_file)
+        .arg(out)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let began = Instant::now();
+    loop {
+        let now = standing(&first);
+        if when(&now) {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            // What the store holds now that nothing is writing to it.
+            return standing(&first);
+        }
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "the experiment ended before it could be killed: {now:?}"
+        );
+        assert!(
+            began.elapsed() < PATIENCE,
+            "the moment to kill never came: {now:?}"
+        );
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+// 9. A kill part-way through an experiment, then a rerun, finishes
+//    without redoing completed tasks.
+#[test]
+fn test_9_a_kill_part_way_and_a_rerun_finish_without_redoing_completed_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let stub = two_models();
+    // Slow enough that there is a time between the first answer and the
+    // last to kill in.
+    stub.answer_after(Duration::from_millis(500));
+    let plan = plan(
+        &stub,
+        Experiment::EachModelAlone,
+        &["stub-good", "stub-poor"],
+    );
+    let plan_file = dir.path().join("plan.json");
+    std::fs::write(&plan_file, serde_json::to_vec_pretty(&plan).unwrap()).unwrap();
+
+    // The first kill: some of the first store's tasks have been answered
+    // and some have not. The process is killed outright.
+    let ended = |standing: &BTreeMap<String, (String, bool, usize)>| {
+        standing.values().filter(|(_, ended, _)| *ended).count()
+    };
+    let scored = |standing: &BTreeMap<String, (String, bool, usize)>| {
+        standing
+            .values()
+            .filter(|(_, _, scores)| *scores > 0)
+            .count()
+    };
+    let at_first_kill = run_and_kill(&plan_file, &out, |now| (1..3).contains(&ended(now)));
+    let answered: Vec<String> = at_first_kill
+        .iter()
+        .filter(|(_, (_, ended, _))| *ended)
+        .map(|(task, _)| task.clone())
+        .collect();
+    assert!(
+        !answered.is_empty() && answered.len() < 3,
+        "{at_first_kill:?}"
+    );
+    assert!(!out.join(RESULTS).exists());
+
+    // The second kill, from a rerun: every task of the first store has
+    // been answered, and the judge has scored some and not all.
+    let at_second_kill = run_and_kill(&plan_file, &out, |now| {
+        ended(now) == 3 && (1..3).contains(&scored(now))
+    });
+    for task in &answered {
+        // Answered before the first kill: the same run, not a new one.
+        assert_eq!(at_second_kill[task].0, at_first_kill[task].0, "{task}");
+    }
+    let judged: Vec<String> = at_second_kill
+        .iter()
+        .filter(|(_, (_, _, scores))| *scores > 0)
+        .map(|(task, _)| task.clone())
+        .collect();
+
+    // The rerun that is left alone finishes the experiment.
+    let report = runner(Plan::load(&plan_file).unwrap(), &out).run().unwrap();
+    let first = out.join(STORES).join("model-0-stub-good");
+    let second = out.join(STORES).join("model-1-stub-poor");
+    let (first_now, second_now) = (standing(&first), standing(&second));
+    assert_eq!((first_now.len(), second_now.len()), (3, 3));
+    for (task, (run, ended, scores)) in first_now.iter().chain(&second_now) {
+        assert!(*ended, "{task}");
+        // Scored once, and no more: a task judged before a kill was not
+        // judged again.
+        assert_eq!(*scores, 1, "{task} of run {run}");
+    }
+    // No task was sent twice: each has the run it had when it was first
+    // seen.
+    for (task, (run, _, _)) in &at_second_kill {
+        assert_eq!(first_now[task].0, *run, "{task}");
+    }
+    for task in &judged {
+        assert_eq!(first_now[task].2, 1, "{task}");
+    }
+    // The rerun sent only what had not been sent, and judged only what
+    // had not been judged.
+    assert_eq!(report.sent, 3 + (3 - at_second_kill.len()));
+    assert_eq!(report.judged, 6 - judged.len());
+
+    // The server was asked each task once. A call that was out when the
+    // process was killed is made again when the store is opened, so the
+    // one task that was in the server's hand then was asked twice.
+    let asked = asked(&stub);
+    for task in &answered {
+        let name = task.split('/').nth(1).unwrap();
+        assert_eq!(
+            asked[&("stub-good".to_owned(), name.to_owned())],
+            1,
+            "{task}: {asked:?}"
+        );
+    }
+    assert!(
+        asked.values().all(|times| (1..=2).contains(times)),
+        "{asked:?}"
+    );
+    assert!((6..=7).contains(&stub.count()), "{asked:?}");
+
+    // And the results are whole.
+    let results = json_of(&out.join(RESULTS));
+    for store in results["stores"].as_array().unwrap() {
+        for set in ["sums", "words"] {
+            assert_eq!(
+                store["by_set"][set]["finished"],
+                store["by_set"][set]["tasks"]
+            );
+        }
+    }
+    assert_eq!(results["stores"][0]["by_set"]["sums"]["success_rate"], 1.0);
+    // The code that did the work is named once: the same code, three times over.
+    assert_eq!(
+        json_of(&out.join(MANIFEST))["code"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+// The second experiment: one structure repeated with different offsets,
+// and once with the same offset twice.
+#[test]
+fn experiment_1_repeats_one_structure_under_other_offsets_and_once_under_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = two_models();
+    let experiment = Experiment::Repeats {
+        repeats: 3,
+        same_offset_again: true,
+    };
+    let plan = plan(&stub, experiment, &["stub-good"]);
+    let report = runner(plan.clone(), dir.path()).run().unwrap();
+    assert_eq!(
+        report.stores,
+        ["first", "repeat-1", "repeat-2", "same-offset"]
+    );
+    // Only the first store is sent tasks: the others replay its runs.
+    assert_eq!((report.sent, report.judged), (3, 12));
+    // Every store made every call: another offset is another request,
+    // and the store at the same offset reuses nothing.
+    assert_eq!(stub.count(), 12);
+
+    let results = json_of(&report.results);
+    let stores = results["stores"].as_array().unwrap();
+    let offsets: Vec<u64> = stores
+        .iter()
+        .map(|store| store["offset"].as_u64().unwrap())
+        .collect();
+    assert_eq!(offsets, [4, 5, 6, 4]);
+    for store in stores {
+        assert_eq!(store["by_set"]["sums"]["success_rate"], 1.0);
+        assert_eq!(store["by_set"]["words"]["success_rate"], 1.0);
+        for line in store["tasks"].as_array().unwrap() {
+            assert_eq!(line["calls_reused"], 0, "{line}");
+            assert_eq!(line["finished"], true);
+        }
+    }
+    // The repeats: the same tasks under other seeds, so other records.
+    for repeat in &stores[1..3] {
+        assert_eq!(repeat["branch_of"], "first");
+        assert_eq!(repeat["label"], "repeat");
+        assert_eq!(repeat["against_the_first"]["every_seed_differs"], true);
+        assert_eq!(repeat["against_the_first"]["identical_but_for_time"], false);
+    }
+    // The same offset again: the same seeds, the same answers, and the
+    // same records, times apart, though every call was made again.
+    let same = &stores[3];
+    assert_eq!(same["label"], "same offset");
+    assert_eq!(same["calls_reused_where_identical"], false);
+    assert_eq!(
+        same["against_the_first"]["identical_but_for_time"], true,
+        "{same}"
+    );
+    assert_eq!(same["against_the_first"]["every_seed_differs"], false);
+    assert_eq!(same["against_the_first"]["tasks_that_differ"], json!([]));
+    assert_eq!(
+        same["against_the_first"]["records"],
+        json!({"first": 18, "here": 18})
+    );
+    // Each repeat differs in every task, from the first request on: the
+    // record after the task itself.
+    let differing = stores[1]["against_the_first"]["tasks_that_differ"]
+        .as_array()
+        .unwrap();
+    assert_eq!(differing.len(), 3);
+    assert!(differing
+        .iter()
+        .all(|task| task["first_difference_at"] == 1));
+    // The seeds of each store, in the manifest: the first and the last
+    // agree, and no repeat shares a seed with the first.
+    let manifest = json_of(&report.manifest);
+    let seeds = |at: usize| manifest["stores"][at]["seeds"].as_array().unwrap().clone();
+    assert_eq!(seeds(0), seeds(3));
+    for at in [1, 2] {
+        assert!(seeds(0)
+            .iter()
+            .zip(seeds(at))
+            .all(|(first, repeat)| *first != repeat));
+        assert_eq!(manifest["stores"][at]["branch_of"], "first");
+    }
+    // One structure: every store has the same digest.
+    let structure = |at: usize| manifest["stores"][at]["structure"].clone();
+    assert!((1..4).all(|at| structure(at) == structure(0)));
+    // The same requests went to the server for the first store and for
+    // the one at the same offset.
+    let sent = stub.requests();
+    assert_eq!(sent[..3], sent[9..]);
+
+    // A rerun calls nothing and writes the same bytes.
+    let bytes = |name: &str| std::fs::read(dir.path().join(name)).unwrap();
+    let before = (bytes(RESULTS), bytes(MANIFEST));
+    let again = runner(plan, dir.path()).run().unwrap();
+    assert_eq!((again.sent, again.judged, stub.count()), (0, 0, 12));
+    assert_eq!((bytes(RESULTS), bytes(MANIFEST)), before);
+}
+
+#[test]
+fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = two_models();
+    stub.as_ollama("0.40.16", &[("stub-good", "0123abcd"), ("other", "ffff")]);
+    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    plan.models[0].runtime = "ollama".to_owned();
+    plan.models[0].runtime_version = None;
+
+    // The plan names the model under another digest than the server has.
+    plan.models[0].digest = Some("sha256:9999".to_owned());
+    let refused = runner(plan.clone(), &dir.path().join("wrong"))
+        .run()
+        .unwrap_err();
+    assert!(
+        matches!(&refused, RunError::AnotherModel { named, found, .. }
+            if named == "sha256:9999" && found == "0123abcd"),
+        "{refused}"
+    );
+    assert_eq!(stub.count(), 0);
+
+    // A model the server does not have.
+    let mut absent = plan.clone();
+    absent.models[0].name = "missing".to_owned();
+    let refused = runner(absent, &dir.path().join("absent"))
+        .run()
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("it has no model `missing`"),
+        "{refused}"
+    );
+    assert_eq!(stub.count(), 0);
+
+    // Under the digest the server has, the experiment runs, and the
+    // manifest holds the runtime and the version it gave.
+    plan.models[0].digest = Some("sha256:0123abcd".to_owned());
+    let report = runner(plan, &dir.path().join("right")).run().unwrap();
+    assert_eq!(report.sent, 3);
+    let manifest = json_of(&report.manifest);
+    assert_eq!(
+        manifest["models"][0]["runtime"],
+        json!({"runtime": "ollama", "version": "0.40.16", "digest_found": "0123abcd"})
+    );
+}
