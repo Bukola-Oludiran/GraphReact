@@ -1,0 +1,639 @@
+//! The code judge: it runs a task's checker on an answer, in a
+//! container, and scores the run as the host.
+//!
+//! The answer is code a model wrote. It is never run on this machine
+//! directly. It runs in a container with no network, a file system it
+//! cannot write to, no privileges, not as root, and with limits on its
+//! time, its memory, its processors and its processes. With no
+//! container runtime the judge refuses, and nothing is run.
+//!
+//! The judge never pulls an image. One that is not on this machine is
+//! an error that names it.
+//!
+//! A checker passes by leaving with status nought. It may also print
+//! named measures: if the last line it prints is a JSON object, each
+//! number or true/false in it is a measure of that name.
+
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use graphreact_kernel::{Kernel, ScoreError};
+use graphreact_persistence::{Measure, RunId, Score, ScoreSubject};
+
+use crate::outcome::Outcome;
+use crate::task::{Limits, Task};
+
+/// The label the judge scores under. It carries the judge's version: a
+/// change to how the judge judges is a change to this.
+pub const JUDGE_LABEL: &str = "code-judge/1";
+
+/// Measure: the model gave an answer that could be read.
+pub const USABLE: &str = "usable";
+/// Measure: the checker left with status nought, in time and in memory.
+pub const PASSED: &str = "passed";
+/// Measure: the checker was still running at its limit, and was killed.
+pub const TIMED_OUT: &str = "timed_out";
+/// Measure: the checker was killed for the memory it used.
+pub const OUT_OF_MEMORY: &str = "out_of_memory";
+
+/// The measures the judge always gives. A checker cannot give one of
+/// these names.
+pub const OWN_MEASURES: [&str; 4] = [USABLE, PASSED, TIMED_OUT, OUT_OF_MEMORY];
+
+/// Where the checker's files are inside its container.
+pub const CHECKER_DIR: &str = "/checker";
+/// Where the answer is inside the container: one file, as the model
+/// gave it.
+pub const ANSWER_FILE: &str = "/answer/answer";
+
+/// The label every container the judge starts carries.
+pub const CONTAINER_LABEL: &str = "grx-lab=judge";
+
+/// The most of a checker's output that is kept.
+const MOST_OUTPUT: usize = 64 * 1024;
+
+#[derive(Debug, thiserror::Error)]
+pub enum JudgeError {
+    #[error(
+        "there is no container runtime to run a checker in: {0}. Model-written code is not run on this machine directly"
+    )]
+    NoRuntime(String),
+    #[error("the image `{0}` is not on this machine, and the judge does not pull images")]
+    ImageMissing(String),
+    #[error("docker could not {what}: {said}")]
+    Docker { what: String, said: String },
+    #[error("could not put the answer where the checker can read it: {0}")]
+    Answer(std::io::Error),
+    #[error(transparent)]
+    Score(#[from] ScoreError),
+}
+
+/// What a checker made of an answer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verdict {
+    /// The checker left with status nought, in time and in memory.
+    pub passed: bool,
+    /// It was still running at its limit, and was killed.
+    pub timed_out: bool,
+    /// It was killed for the memory it used.
+    pub out_of_memory: bool,
+    /// The status it left with.
+    pub exit_code: i64,
+    /// The measures the checker named, on the last line it printed.
+    pub named: BTreeMap<String, Measure>,
+    /// The end of what it printed.
+    pub stdout: String,
+    /// The end of what it said on standard error.
+    pub stderr: String,
+}
+
+/// The code judge.
+#[derive(Debug, Clone)]
+pub struct CodeJudge {
+    docker: String,
+}
+
+impl Default for CodeJudge {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A container the judge started, removed when this is dropped.
+struct Container<'a> {
+    judge: &'a CodeJudge,
+    id: String,
+}
+
+impl Drop for Container<'_> {
+    fn drop(&mut self) {
+        let _ = self.judge.docker(&["rm", "-f", &self.id]);
+    }
+}
+
+/// The arguments of the `docker run` that starts a checker.
+///
+/// Everything that keeps the answer in is here: no network, a file
+/// system that cannot be written to but for a small `/tmp` that nothing
+/// can be run from, no capabilities and none to be gained, a user that
+/// is not root, and the limits. The image is never pulled.
+#[must_use]
+pub fn run_args(image: &str, task: &Task, answer_dir: &Path, name: &str) -> Vec<String> {
+    let Limits {
+        memory_mb,
+        cpus,
+        pids,
+        ..
+    } = task.limits;
+    let mut args: Vec<String> = [
+        "run",
+        "--detach",
+        "--pull",
+        "never",
+        "--name",
+        name,
+        "--label",
+        CONTAINER_LABEL,
+        "--network",
+        "none",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=16m",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--user",
+        "65534:65534",
+        "--workdir",
+        "/tmp",
+        "--env",
+        "HOME=/tmp",
+        "--log-opt",
+        "max-size=1m",
+        "--log-opt",
+        "max-file=1",
+    ]
+    .iter()
+    .map(|arg| (*arg).to_owned())
+    .collect();
+    args.extend([
+        "--memory".to_owned(),
+        format!("{memory_mb}m"),
+        // The same again for memory and swap together: no swap.
+        "--memory-swap".to_owned(),
+        format!("{memory_mb}m"),
+        "--cpus".to_owned(),
+        format!("{cpus}"),
+        "--pids-limit".to_owned(),
+        format!("{pids}"),
+        "--mount".to_owned(),
+        format!(
+            "type=bind,source={},target={CHECKER_DIR},readonly",
+            task.checker.display()
+        ),
+        "--mount".to_owned(),
+        format!(
+            "type=bind,source={},target=/answer,readonly",
+            answer_dir.display()
+        ),
+        image.to_owned(),
+    ]);
+    args.extend(task.run.iter().cloned());
+    args
+}
+
+/// The measures a checker named: the last line it printed, if that is a
+/// JSON object, less anything that is not a finite number or a
+/// true/false, and less the judge's own names.
+#[must_use]
+pub fn named_measures(stdout: &str) -> BTreeMap<String, Measure> {
+    let Some(last) = stdout.lines().rev().find(|line| !line.trim().is_empty()) else {
+        return BTreeMap::new();
+    };
+    let Ok(serde_json::Value::Object(object)) = serde_json::from_str(last.trim()) else {
+        return BTreeMap::new();
+    };
+    object
+        .into_iter()
+        .filter(|(name, _)| !OWN_MEASURES.contains(&name.as_str()))
+        .filter_map(|(name, value)| match value {
+            serde_json::Value::Bool(yes) => Some((name, Measure::YesNo(yes))),
+            serde_json::Value::Number(number) => number
+                .as_f64()
+                .filter(|number| number.is_finite())
+                .map(|number| (name, Measure::Number(number))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The measures of one run: the judge's four, and the checker's own.
+///
+/// An answer that could not be read, and a call that failed, were never
+/// put to a checker: they are not usable and did not pass.
+#[must_use]
+pub fn measures(outcome: &Outcome, verdict: Option<&Verdict>) -> BTreeMap<String, Measure> {
+    let mut measures = verdict
+        .map(|verdict| verdict.named.clone())
+        .unwrap_or_default();
+    let said = |of: fn(&Verdict) -> bool| Measure::YesNo(verdict.is_some_and(of));
+    measures.insert(USABLE.to_owned(), Measure::YesNo(outcome.is_usable()));
+    measures.insert(PASSED.to_owned(), said(|verdict| verdict.passed));
+    measures.insert(TIMED_OUT.to_owned(), said(|verdict| verdict.timed_out));
+    measures.insert(
+        OUT_OF_MEMORY.to_owned(),
+        said(|verdict| verdict.out_of_memory),
+    );
+    measures
+}
+
+fn tail(bytes: &[u8]) -> String {
+    let from = bytes.len().saturating_sub(MOST_OUTPUT);
+    String::from_utf8_lossy(&bytes[from..]).into_owned()
+}
+
+impl CodeJudge {
+    /// A judge that runs containers with `docker`.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            docker: "docker".to_owned(),
+        }
+    }
+
+    /// A judge that runs containers with the program at `docker`.
+    #[must_use]
+    pub fn with_docker(docker: impl Into<String>) -> Self {
+        Self {
+            docker: docker.into(),
+        }
+    }
+
+    fn docker(&self, args: &[&str]) -> Result<Output, JudgeError> {
+        Command::new(&self.docker)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|error| {
+                JudgeError::NoRuntime(format!("`{}` could not be run: {error}", self.docker))
+            })
+    }
+
+    fn docker_ok(&self, what: &str, args: &[&str]) -> Result<Output, JudgeError> {
+        let output = self.docker(args)?;
+        if output.status.success() {
+            Ok(output)
+        } else {
+            Err(JudgeError::Docker {
+                what: what.to_owned(),
+                said: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            })
+        }
+    }
+
+    /// Whether there is a container runtime to judge with. Gives its
+    /// version.
+    pub fn ready(&self) -> Result<String, JudgeError> {
+        let output = self.docker(&["version", "--format", "{{.Server.Version}}"])?;
+        let version = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if output.status.success() && !version.is_empty() {
+            Ok(version)
+        } else {
+            Err(JudgeError::NoRuntime(
+                String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            ))
+        }
+    }
+
+    /// Whether `image` is on this machine. It is never pulled.
+    pub fn has_image(&self, image: &str) -> Result<(), JudgeError> {
+        self.ready()?;
+        if self.docker(&["image", "inspect", image])?.status.success() {
+            Ok(())
+        } else {
+            Err(JudgeError::ImageMissing(image.to_owned()))
+        }
+    }
+
+    /// The digest of `image` on this machine, as the runtime gives it.
+    pub fn image_id(&self, image: &str) -> Result<String, JudgeError> {
+        self.has_image(image)?;
+        let output = self.docker_ok(
+            "read the image",
+            &["image", "inspect", "--format", "{{.Id}}", image],
+        )?;
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    }
+
+    /// Run `task`'s checker on `answer`, in a container of `image`.
+    pub fn check(&self, image: &str, task: &Task, answer: &str) -> Result<Verdict, JudgeError> {
+        static COUNT: AtomicU64 = AtomicU64::new(0);
+        self.has_image(image)?;
+
+        // The answer goes in as one file that the container can read
+        // and cannot change.
+        let answer_dir = tempfile::Builder::new()
+            .prefix("grx-lab-answer-")
+            .tempdir()
+            .map_err(JudgeError::Answer)?;
+        std::fs::write(answer_dir.path().join("answer"), answer).map_err(JudgeError::Answer)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let open = |path: &Path, mode| {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            };
+            open(answer_dir.path(), 0o755).map_err(JudgeError::Answer)?;
+            open(&answer_dir.path().join("answer"), 0o644).map_err(JudgeError::Answer)?;
+        }
+
+        let name = format!(
+            "grx-judge-{}-{}",
+            std::process::id(),
+            COUNT.fetch_add(1, Ordering::SeqCst)
+        );
+        let args = run_args(image, task, answer_dir.path(), &name);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let started = self.docker_ok("start the checker", &args)?;
+        let container = Container {
+            judge: self,
+            id: String::from_utf8_lossy(&started.stdout).trim().to_owned(),
+        };
+
+        // The limit on its time is counted from here: the container has
+        // started.
+        let deadline = Instant::now() + Duration::from_millis(task.limits.time_ms);
+        let mut waiting = Command::new(&self.docker)
+            .args(["wait", &container.id])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| JudgeError::NoRuntime(error.to_string()))?;
+        let mut timed_out = false;
+        loop {
+            match waiting.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) if Instant::now() >= deadline => {
+                    timed_out = true;
+                    self.docker(&["kill", &container.id])?;
+                    let _ = waiting.wait();
+                    break;
+                }
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(error) => return Err(JudgeError::NoRuntime(error.to_string())),
+            }
+        }
+        if let Some(mut out) = waiting.stdout.take() {
+            let _ = out.read_to_end(&mut Vec::new());
+        }
+
+        let state = self.docker_ok(
+            "read how the checker ended",
+            &[
+                "inspect",
+                "--format",
+                "{{.State.OOMKilled}} {{.State.ExitCode}}",
+                &container.id,
+            ],
+        )?;
+        let state = String::from_utf8_lossy(&state.stdout);
+        let mut state = state.split_whitespace();
+        let out_of_memory = state.next() == Some("true");
+        let exit_code = state
+            .next()
+            .and_then(|code| code.parse().ok())
+            .unwrap_or(-1);
+        let logs = self.docker_ok("read what the checker printed", &["logs", &container.id])?;
+        let stdout = tail(&logs.stdout);
+
+        Ok(Verdict {
+            passed: exit_code == 0 && !timed_out && !out_of_memory,
+            timed_out,
+            out_of_memory,
+            exit_code,
+            named: named_measures(&stdout),
+            stdout,
+            stderr: tail(&logs.stderr),
+        })
+    }
+
+    /// Judge the outcome of `run` and record the score, as the host.
+    ///
+    /// An answer is put to the task's checker. An answer that could not
+    /// be read, and a call that failed, are scored without one.
+    pub fn score(
+        &self,
+        kernel: &Kernel,
+        run: &RunId,
+        image: &str,
+        task: &Task,
+        outcome: &Outcome,
+    ) -> Result<(Score, Option<Verdict>), JudgeError> {
+        let verdict = match outcome {
+            Outcome::Answer { text } => Some(self.check(image, task, text)?),
+            Outcome::Unusable { .. } | Outcome::NoAnswer { .. } => None,
+        };
+        let score = kernel.score(
+            ScoreSubject::Run(run.clone()),
+            JUDGE_LABEL,
+            measures(outcome, verdict.as_ref()),
+        )?;
+        Ok((score, verdict))
+    }
+
+    /// The containers of the judge's that are on this machine, running
+    /// or not. There are none once every check has returned.
+    pub fn containers(&self) -> Result<Vec<String>, JudgeError> {
+        let output = self.docker_ok(
+            "list the judge's containers",
+            &[
+                "ps",
+                "--all",
+                "--quiet",
+                "--filter",
+                &format!("label={CONTAINER_LABEL}"),
+            ],
+        )?;
+        Ok(String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::solver::Why;
+
+    fn task() -> Task {
+        Task {
+            name: "sums/add".into(),
+            prompt: "Add.".into(),
+            run: vec!["python3".into(), "/checker/check.py".into()],
+            limits: Limits {
+                time_ms: 2_000,
+                memory_mb: 64,
+                cpus: 0.5,
+                pids: 8,
+            },
+            checker: PathBuf::from("/tasks/sums/add/checker"),
+            digest: "sha256:0".into(),
+        }
+    }
+
+    /// The value that follows a flag.
+    fn after<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
+        args.windows(2)
+            .filter(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_checker_is_started_with_no_network_no_privileges_and_its_limits() {
+        let args = run_args(
+            "python@sha256:abc",
+            &task(),
+            Path::new("/tmp/answer-1"),
+            "grx-judge-1",
+        );
+        assert_eq!(after(&args, "--network"), ["none"]);
+        assert_eq!(after(&args, "--pull"), ["never"]);
+        assert!(args.contains(&"--read-only".to_owned()));
+        assert_eq!(after(&args, "--cap-drop"), ["ALL"]);
+        assert_eq!(after(&args, "--security-opt"), ["no-new-privileges"]);
+        assert_eq!(after(&args, "--user"), ["65534:65534"]);
+        assert_eq!(after(&args, "--tmpfs"), ["/tmp:rw,noexec,nosuid,size=16m"]);
+        // Its limits, and no swap beside its memory.
+        assert_eq!(after(&args, "--memory"), ["64m"]);
+        assert_eq!(after(&args, "--memory-swap"), ["64m"]);
+        assert_eq!(after(&args, "--cpus"), ["0.5"]);
+        assert_eq!(after(&args, "--pids-limit"), ["8"]);
+        // The checker and the answer, neither to be written to.
+        assert_eq!(
+            after(&args, "--mount"),
+            [
+                "type=bind,source=/tasks/sums/add/checker,target=/checker,readonly",
+                "type=bind,source=/tmp/answer-1,target=/answer,readonly",
+            ]
+        );
+        assert_eq!(after(&args, "--label"), [CONTAINER_LABEL]);
+        // The image, and then the task's command, at the end.
+        assert_eq!(
+            args[args.len() - 3..],
+            ["python@sha256:abc", "python3", "/checker/check.py"]
+        );
+        // Nothing gives it more: no privileged flag, no device, no
+        // volume, no host network.
+        for never in [
+            "--privileged",
+            "--device",
+            "--volume",
+            "-v",
+            "--cap-add",
+            "--net",
+            "--publish",
+        ] {
+            assert!(!args.iter().any(|arg| arg == never), "{never}");
+        }
+    }
+
+    #[test]
+    fn a_checker_names_measures_on_the_last_line_it_prints() {
+        let named = named_measures(
+            "checking\nstill checking\n{\"cases\": 4, \"exact\": true, \"ratio\": 0.75}\n\n",
+        );
+        assert_eq!(
+            named,
+            BTreeMap::from([
+                ("cases".to_owned(), Measure::Number(4.0)),
+                ("exact".to_owned(), Measure::YesNo(true)),
+                ("ratio".to_owned(), Measure::Number(0.75)),
+            ])
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_measure_is_left_out_and_the_judges_names_cannot_be_taken() {
+        // Not the last line, not an object, not JSON, nothing at all.
+        for printed in ["{\"cases\": 4}\ndone", "[1, 2]", "passed", "", "\n\n"] {
+            assert!(named_measures(printed).is_empty(), "{printed:?}");
+        }
+        // Text, lists and nulls are no measures. Nor is one of the
+        // judge's own names, whatever the checker says of it.
+        let named = named_measures(
+            r#"{"passed": true, "usable": true, "timed_out": false, "out_of_memory": false, "note": "x", "list": [1], "none": null, "cases": 2}"#,
+        );
+        assert_eq!(
+            named,
+            BTreeMap::from([("cases".to_owned(), Measure::Number(2.0))])
+        );
+    }
+
+    fn verdict(passed: bool) -> Verdict {
+        Verdict {
+            passed,
+            timed_out: false,
+            out_of_memory: false,
+            exit_code: i64::from(!passed),
+            named: BTreeMap::from([("cases".to_owned(), Measure::Number(3.0))]),
+            stdout: String::new(),
+            stderr: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_run_is_given_the_judges_four_measures_and_the_checkers_own() {
+        let answer = Outcome::Answer { text: "x".into() };
+        let passed = measures(&answer, Some(&verdict(true)));
+        assert_eq!(passed[USABLE], Measure::YesNo(true));
+        assert_eq!(passed[PASSED], Measure::YesNo(true));
+        assert_eq!(passed[TIMED_OUT], Measure::YesNo(false));
+        assert_eq!(passed[OUT_OF_MEMORY], Measure::YesNo(false));
+        assert_eq!(passed["cases"], Measure::Number(3.0));
+        assert_eq!(passed.len(), 5);
+        assert_eq!(
+            measures(&answer, Some(&verdict(false)))[PASSED],
+            Measure::YesNo(false)
+        );
+        let slow = Verdict {
+            timed_out: true,
+            ..verdict(false)
+        };
+        assert_eq!(
+            measures(&answer, Some(&slow))[TIMED_OUT],
+            Measure::YesNo(true)
+        );
+        let big = Verdict {
+            out_of_memory: true,
+            ..verdict(false)
+        };
+        assert_eq!(
+            measures(&answer, Some(&big))[OUT_OF_MEMORY],
+            Measure::YesNo(true)
+        );
+    }
+
+    #[test]
+    fn an_answer_that_was_never_checked_is_not_usable_and_did_not_pass() {
+        for outcome in [
+            Outcome::Unusable {
+                why: Why::NoBlock,
+                reply: "no".into(),
+                finish_reason: "stop".into(),
+            },
+            Outcome::NoAnswer {
+                kind: "final_failure".into(),
+                error: "400".into(),
+            },
+        ] {
+            let given = measures(&outcome, None);
+            assert_eq!(given.len(), 4);
+            for name in OWN_MEASURES {
+                assert_eq!(given[name], Measure::YesNo(false), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn with_no_container_runtime_the_judge_refuses() {
+        let judge = CodeJudge::with_docker("/nonexistent/docker");
+        assert!(matches!(judge.ready(), Err(JudgeError::NoRuntime(_))));
+        let refused = judge
+            .check("python@sha256:abc", &task(), "print(1)")
+            .unwrap_err();
+        assert!(matches!(refused, JudgeError::NoRuntime(_)), "{refused}");
+        assert!(refused
+            .to_string()
+            .contains("not run on this machine directly"));
+    }
+}

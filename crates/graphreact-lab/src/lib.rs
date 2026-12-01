@@ -11,12 +11,16 @@
 //! - [`limit`]: the one limit on calls in flight.
 //! - [`solver`]: the solver, the collector, and prompts as versions.
 //! - [`outcome`]: reading what came of a task out of a log.
+//! - [`task`]: tasks, loaded from files: a prompt plus a checker.
+//! - [`judge`]: the code judge, which runs a checker in a container and
+//!   scores as the host.
 //! - [`same`]: whether two stores wrote the same records, times apart.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
 pub mod chat;
 pub mod http;
+pub mod judge;
 pub mod limit;
 pub mod model;
 pub mod outcome;
@@ -25,9 +29,14 @@ pub mod seed;
 pub mod solver;
 #[cfg(feature = "stub")]
 pub mod stub;
+pub mod task;
 
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, ModelIdentity, Sampling, Usage};
 pub use http::{Endpoint, EndpointError};
+pub use judge::{
+    measures, named_measures, run_args, CodeJudge, JudgeError, Verdict, ANSWER_FILE, CHECKER_DIR,
+    CONTAINER_LABEL, JUDGE_LABEL, OUT_OF_MEMORY, OWN_MEASURES, PASSED, TIMED_OUT, USABLE,
+};
 pub use limit::InFlight;
 pub use model::{
     is_final, ModelAdapter, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT, DEFAULT_DECLARED_DEADLINE,
@@ -42,3 +51,4 @@ pub use solver::{
     COLLECTOR_VERSION, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, SOLVER, TASK, TASK_SLOT,
     UNUSABLE,
 };
+pub use task::{Limits, Task, TaskError, TaskSet};
