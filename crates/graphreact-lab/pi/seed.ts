@@ -1,15 +1,31 @@
-// The lab's one extension to Pi: it adds the seed to every request Pi
-// sends to a model.
+// The lab's one extension to Pi: it states the seed and every sampling
+// setting in each request Pi sends to a model.
 //
-// The seed is not Pi's to choose and not the model's. The lab makes it
-// from the message its node was handling and the store's repeat offset,
-// and hands it over in GRX_LAB_SEED. Every request of one Pi run has the
-// same seed.
+// Neither is Pi's to choose, or the model's server's. The lab makes the
+// seed from the message its node was handling and the store's repeat
+// offset, and hands it over in GRX_LAB_SEED. The settings are the
+// node's, from its props, handed over in GRX_LAB_SAMPLING. Every request
+// of one Pi run has the same seed and the same settings, and nothing is
+// left to the server's default.
+const SETTINGS = ["temperature", "top_p", "max_tokens", "stop", "frequency_penalty", "presence_penalty"];
+
 export default function (pi: any) {
 	const said = process.env.GRX_LAB_SEED ?? "";
 	const seed = Number(said);
 	if (said === "" || !Number.isInteger(seed) || seed < 1) {
 		throw new Error(`GRX_LAB_SEED must be a whole number of one or more, and is "${said}"`);
 	}
-	pi.on("before_provider_request", (event: any) => ({ ...event.payload, seed }));
+	const sampling = JSON.parse(process.env.GRX_LAB_SAMPLING ?? "null");
+	for (const name of SETTINGS) {
+		if (sampling === null || sampling[name] === undefined) {
+			throw new Error(`GRX_LAB_SAMPLING must state ${name}`);
+		}
+	}
+	pi.on("before_provider_request", (event: any) => {
+		// The limit on an answer's length goes by one name, the lab's.
+		const { max_completion_tokens: _dropped, ...payload } = event.payload;
+		const stated: Record<string, unknown> = { seed };
+		for (const name of SETTINGS) stated[name] = sampling[name];
+		return { ...payload, ...stated };
+	});
 }

@@ -46,10 +46,12 @@ fn components(offset: u64) -> Components {
         .register(COLLECTOR, collector())
 }
 
-fn structure() -> Structure {
+fn structure(limit: Duration) -> Structure {
     let components = components(0);
     let props = PiProps {
         model: small(),
+        settings: support::sampling(),
+        limit_ms: u64::try_from(limit.as_millis()).unwrap(),
         attempts: 1,
         retry_wait_ms: 0,
     };
@@ -94,13 +96,11 @@ fn adapters(
     in_flight: &InFlight,
     artifacts: &Path,
     workspace: &Path,
-    limit: Duration,
 ) -> EffectAdapterRegistry {
     let adapter = PiAdapter::new(in_flight.clone(), artifacts)
         .with_model(small(), &stub.base_url())
         .unwrap()
-        .with_workspace("ws", workspace)
-        .with_limit(limit);
+        .with_workspace("ws", workspace);
     let mut registry = EffectAdapterRegistry::default();
     registry.register(PI, Arc::new(adapter));
     registry
@@ -175,14 +175,8 @@ fn test_10_a_pi_node_runs_with_the_seed_in_every_request_and_its_changes_stay_in
     let kernel = Kernel::create(
         &KernelConfig::new(&parent),
         components(7),
-        adapters(
-            &stub,
-            &in_flight,
-            &artifacts,
-            &files,
-            Duration::from_secs(120),
-        ),
-        structure(),
+        adapters(&stub, &in_flight, &artifacts, &files),
+        structure(Duration::from_secs(120)),
     )
     .unwrap();
 
@@ -220,6 +214,15 @@ fn test_10_a_pi_node_runs_with_the_seed_in_every_request_and_its_changes_stay_in
     for request in &sent {
         assert_eq!(request["seed"], seed, "{request}");
         assert_eq!(request["model"], "stub-small");
+        // And every sampling setting, as the node's props state it:
+        // nothing is left to the server.
+        assert_eq!(request["temperature"], 0.7, "{request}");
+        assert_eq!(request["top_p"], 0.95);
+        assert_eq!(request["max_tokens"], 256);
+        assert_eq!(request["stop"], json!(["<end>"]));
+        assert_eq!(request["frequency_penalty"], 0.0);
+        assert_eq!(request["presence_penalty"], 0.25);
+        assert!(request.get("max_completion_tokens").is_none());
     }
     // The request in the log names the model, the seed, its offset, the
     // workspace and the Pi it asked for.
@@ -236,6 +239,11 @@ fn test_10_a_pi_node_runs_with_the_seed_in_every_request_and_its_changes_stay_in
     assert_eq!(asked.input["pi"], PI_COMMIT);
     assert_eq!(asked.input["workspace"], named);
     assert_eq!(asked.input["prompt"], "Write a file called made.txt.");
+    assert_eq!(
+        asked.input["settings"],
+        serde_json::to_value(support::sampling()).unwrap()
+    );
+    assert_eq!(asked.input["limit_ms"], 120_000);
 
     // Usage is counted: the tokens of both requests, and the requests.
     let meter = kernel.meter(NODE).unwrap();
@@ -309,13 +317,7 @@ fn test_10_a_pi_node_runs_with_the_seed_in_every_request_and_its_changes_stay_in
         &KernelConfig::new(&root),
         &parent,
         components(7),
-        adapters(
-            &stub,
-            &InFlight::new(1),
-            &branch_artifacts,
-            &files,
-            Duration::from_secs(120),
-        ),
+        adapters(&stub, &InFlight::new(1), &branch_artifacts, &files),
         EffectAdapterRegistry::default(),
     )
     .unwrap();
@@ -353,8 +355,8 @@ fn test_10_the_deadline_kills_pi() {
     let kernel = Kernel::create(
         &KernelConfig::new(dir.path().join("store")),
         components(0),
-        adapters(&stub, &in_flight, &artifacts, &files, limit),
-        structure(),
+        adapters(&stub, &in_flight, &artifacts, &files),
+        structure(limit),
     )
     .unwrap();
 
@@ -414,9 +416,8 @@ fn test_10_the_deadline_kills_pi_in_the_middle_of_a_command() {
             &in_flight,
             &dir.path().join("store.artifacts"),
             &files,
-            limit,
         ),
-        structure(),
+        structure(limit),
     )
     .unwrap();
 

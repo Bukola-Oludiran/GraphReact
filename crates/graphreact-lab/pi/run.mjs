@@ -40,6 +40,7 @@ const MODEL = need("GRX_LAB_MODEL");
 const PROMPT = need("GRX_LAB_PROMPT");
 const HARD_STOP_MS = Number(need("GRX_LAB_HARD_STOP_MS"));
 need("GRX_LAB_SEED");
+need("GRX_LAB_SAMPLING");
 
 // The workspace: a copy of the task's files, or nothing.
 mkdirSync(WORKSPACE, { recursive: true });

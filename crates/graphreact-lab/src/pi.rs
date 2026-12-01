@@ -44,7 +44,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 
-use crate::chat::ModelIdentity;
+use crate::chat::{ModelIdentity, Sampling};
 use crate::http::{post_streaming, Endpoint, EndpointError, Piece};
 use crate::limit::InFlight;
 use crate::model::{
@@ -72,7 +72,7 @@ pub const PI_COMMIT: &str = "fb0fe823539f6d04850f6e34748c01f01f212e1f";
 pub const PI_IMAGE: &str = "grx-lab-pi:fb0fe82";
 
 /// How long one run of Pi may take, from the moment its container is
-/// started, unless the host says otherwise. A guess.
+/// started, where whoever builds a structure does not say. A guess.
 pub const DEFAULT_PI_LIMIT: Duration = Duration::from_secs(20 * 60);
 
 /// Counter: how many requests Pi sent to its model.
@@ -104,15 +104,23 @@ pub struct PiRequest {
     workspace: Option<WorkspaceRef>,
     /// Which Pi: the commit of its source.
     pi: String,
+    /// Every sampling setting, which the lab's extension states in each
+    /// request Pi sends. Nothing is left to the server's default.
+    settings: Sampling,
+    /// How long the run may take, from the moment its container is
+    /// started. A run under another limit is another request.
+    limit_ms: u64,
 }
 
 impl PiRequest {
     #[must_use]
     pub fn new(
         model: ModelIdentity,
+        settings: Sampling,
         prompt: String,
         workspace: Option<WorkspaceRef>,
         seed: Seed,
+        limit: Duration,
     ) -> Self {
         Self {
             model,
@@ -121,7 +129,16 @@ impl PiRequest {
             offset: seed.offset(),
             workspace,
             pi: PI_COMMIT.to_owned(),
+            settings,
+            limit_ms: u64::try_from(limit.as_millis()).unwrap_or(u64::MAX),
         }
+    }
+
+    /// How long the run may take, from the moment its container is
+    /// started.
+    #[must_use]
+    pub fn limit(&self) -> Duration {
+        Duration::from_millis(self.limit_ms)
     }
 
     #[must_use]
@@ -148,7 +165,6 @@ pub struct PiAdapter {
     image: String,
     docker: String,
     in_flight: InFlight,
-    limit: Duration,
     declared: Duration,
     artifacts: PathBuf,
     calls: Calls,
@@ -167,7 +183,6 @@ impl PiAdapter {
             image: PI_IMAGE.to_owned(),
             docker: "docker".to_owned(),
             in_flight,
-            limit: DEFAULT_PI_LIMIT,
             declared: DEFAULT_DECLARED_DEADLINE,
             artifacts: artifacts.into(),
             calls: Calls::default(),
@@ -189,13 +204,6 @@ impl PiAdapter {
     #[must_use]
     pub fn with_workspace(mut self, name: impl Into<String>, dir: impl Into<PathBuf>) -> Self {
         self.workspaces.insert(name.into(), dir.into());
-        self
-    }
-
-    /// How long one run may take from the moment its container starts.
-    #[must_use]
-    pub fn with_limit(mut self, limit: Duration) -> Self {
-        self.limit = limit;
         self
     }
 
@@ -261,6 +269,14 @@ impl PiAdapter {
             }
         };
 
+        // The limit on the run is the request's own.
+        let limit = request.limit();
+        if limit.is_zero() {
+            return EffectReport::err_final(failed(
+                "the request allows the run no time at all".into(),
+            ));
+        }
+
         let call = self.calls.begin(effect_id);
         let asked = Instant::now();
         let sent: OnceLock<Instant> = OnceLock::new();
@@ -272,7 +288,7 @@ impl PiAdapter {
                 let _place = self.in_flight.place().await;
                 let _ = sent.set(Instant::now());
                 match tokio::time::timeout(
-                    self.limit,
+                    limit,
                     self.run(&request, endpoint, task_dir.as_deref(), &events),
                 )
                 .await
@@ -280,7 +296,7 @@ impl PiAdapter {
                     Ok(ran) => ran,
                     Err(_) => Err(format!(
                         "Pi had not ended {} ms after it was started, and was killed",
-                        self.limit.as_millis()
+                        limit.as_millis()
                     )),
                 }
             } => ended,
@@ -354,11 +370,15 @@ impl PiAdapter {
         .collect();
         // The container stops itself a little after the limit, whatever
         // has become of the process that started it.
-        let hard_stop = self.limit + Duration::from_secs(30);
+        let hard_stop = request.limit() + Duration::from_secs(30);
         for (name, value) in [
             ("GRX_LAB_MODEL", request.model.name.clone()),
             ("GRX_LAB_PROMPT", request.prompt.clone()),
             ("GRX_LAB_SEED", request.seed.to_string()),
+            (
+                "GRX_LAB_SAMPLING",
+                serde_json::to_string(&request.settings).expect("settings are valid JSON"),
+            ),
             ("GRX_LAB_HARD_STOP_MS", hard_stop.as_millis().to_string()),
         ] {
             args.extend(["--env".to_owned(), format!("{name}={value}")]);
@@ -750,9 +770,14 @@ impl DurableEffectAdapter for PiAdapter {
 }
 
 /// What a Pi node is told by its props.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PiProps {
     pub model: ModelIdentity,
+    /// Every sampling setting, stated in each request Pi sends.
+    pub settings: Sampling,
+    /// How long one run may take, from the moment its container is
+    /// started.
+    pub limit_ms: u64,
     /// How many times a run may be made in all.
     pub attempts: u32,
     /// How long to wait after a run fails before the next.
@@ -779,9 +804,11 @@ impl NodeBehavior for PiBehavior {
                     .map_err(|error| format!("the message is not a task: {error}"))?;
                 let request = PiRequest::new(
                     props.model,
+                    props.settings,
                     self.prompt.text(&task.prompt),
                     task.workspace,
                     self.seeds.seed_for(message),
+                    Duration::from_millis(props.limit_ms),
                 );
                 ctx.effect_with(
                     EffectRequest {
@@ -856,16 +883,29 @@ mod tests {
 
     use super::*;
 
+    fn settings() -> Sampling {
+        Sampling {
+            temperature: 0.0,
+            top_p: 1.0,
+            max_tokens: 512,
+            stop: vec![],
+            frequency_penalty: 0.0,
+            presence_penalty: 0.0,
+        }
+    }
+
     fn adapter() -> PiAdapter {
-        PiAdapter::new(InFlight::new(1), "/tmp/artifacts").with_limit(Duration::from_secs(90))
+        PiAdapter::new(InFlight::new(1), "/tmp/artifacts")
     }
 
     fn request(workspace: Option<WorkspaceRef>) -> PiRequest {
         PiRequest::new(
             ModelIdentity::named("small"),
+            settings(),
             "Write a file.".to_owned(),
             workspace,
             Seeds::with_offset(2).seed_of(&MessageId::derived("message", &["m"])),
+            Duration::from_secs(90),
         )
     }
 
@@ -902,7 +942,17 @@ mod tests {
         assert!(env.contains(&format!("GRX_LAB_SEED={}", request.seed()).as_str()));
         assert!(env.contains(&"GRX_LAB_MODEL=small"));
         assert!(env.contains(&"GRX_LAB_PROMPT=Write a file."));
+        // Half a minute after the request's own limit of ninety seconds.
         assert!(env.contains(&"GRX_LAB_HARD_STOP_MS=120000"));
+        // And every sampling setting, for the extension to state.
+        let sampling = env
+            .iter()
+            .find_map(|pair| pair.strip_prefix("GRX_LAB_SAMPLING="))
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(sampling).unwrap(),
+            serde_json::to_value(settings()).unwrap()
+        );
         assert_eq!(args.last().unwrap(), PI_IMAGE);
         for never in [
             "--privileged",
@@ -924,7 +974,7 @@ mod tests {
         assert_eq!(adapter.replay_policy(), ReplayPolicy::Idempotent);
         assert!(adapter.safe_on_branch());
         assert_eq!(adapter.default_deadline(), Some(DEFAULT_DECLARED_DEADLINE));
-        assert_eq!(adapter.limit, Duration::from_secs(20 * 60));
+        assert_eq!(DEFAULT_PI_LIMIT, Duration::from_secs(20 * 60));
     }
 
     #[test]
@@ -943,6 +993,9 @@ mod tests {
             input["workspace"],
             json!({"name": "sums/add", "digest": "sha256:abc"})
         );
+        // Every sampling setting and the limit on the run are part of it.
+        assert_eq!(input["settings"], serde_json::to_value(settings()).unwrap());
+        assert_eq!(input["limit_ms"], 90_000);
         assert_eq!(PiRequest::from_input(&input).unwrap(), request);
     }
 
