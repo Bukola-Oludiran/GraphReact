@@ -707,3 +707,68 @@ fn more_tasks_than_a_node_has_room_for_are_sent_in_as_the_node_takes_them() {
         (&json!(0.0), &json!(0.0))
     );
 }
+
+#[test]
+fn a_second_message_for_a_task_does_not_take_the_tasks_place() {
+    use graphreact_kernel::{Components, Kernel, KernelConfig};
+    use graphreact_lab::{
+        collector, solver, InFlight, ModelAdapter, Seeds, COLLECTOR, MODEL, SOLVER, TASK,
+    };
+    use graphreact_persistence::EffectAdapterRegistry;
+
+    let dir = tempfile::tempdir().unwrap();
+    // No answer here is code, so no checker is run.
+    let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
+    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    plan.task_sets = vec![many_tasks(dir.path(), 2)];
+    let out = dir.path().join("out");
+    let report = runner(plan.clone(), &out).run().unwrap();
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let first_runs = json_of(&report.results)["stores"][0]["tasks"].clone();
+
+    // Somebody sends one of the tasks in again, by hand, on the store.
+    let root = out.join(STORES).join(&report.stores[0]);
+    let mut adapters = EffectAdapterRegistry::default();
+    adapters.register(
+        MODEL,
+        std::sync::Arc::new(
+            ModelAdapter::new(InFlight::new(1))
+                .with_model(plan.models[0].identity(), &stub.base_url())
+                .unwrap(),
+        ),
+    );
+    let kernel = Kernel::recover(
+        &KernelConfig::new(&root),
+        Components::new()
+            .register(
+                SOLVER,
+                solver(
+                    plan.prompt.prompt().unwrap(),
+                    Seeds::with_offset(plan.offset),
+                ),
+            )
+            .register(COLLECTOR, collector()),
+        adapters,
+    )
+    .unwrap();
+    let again = kernel
+        .send(
+            "solver",
+            TASK,
+            json!({"task": "many/t000", "prompt": "Task number 0, again."}),
+        )
+        .unwrap();
+    assert!(kernel.wait_until(PATIENCE, |model| {
+        model.run_status(&again).is_some_and(RunStatus::is_terminal)
+    }));
+    kernel.shutdown();
+    assert_eq!(stub.count(), 3);
+
+    // The task's run is the one it was first sent in as. The runner has
+    // nothing to judge, and the results name the same runs as before.
+    let rerun = runner(plan, &out).run().unwrap();
+    assert_eq!((rerun.sent, rerun.judged), (0, 0));
+    let tasks = json_of(&rerun.results)["stores"][0]["tasks"].clone();
+    assert_eq!(tasks, first_runs);
+    assert_ne!(tasks[0]["run"], json!(again.as_str()));
+}
