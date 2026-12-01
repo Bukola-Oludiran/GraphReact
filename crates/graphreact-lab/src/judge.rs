@@ -122,7 +122,13 @@ impl Drop for Container<'_> {
 /// can be run from, no capabilities and none to be gained, a user that
 /// is not root, and the limits. The image is never pulled.
 #[must_use]
-pub fn run_args(image: &str, task: &Task, answer_dir: &Path, name: &str) -> Vec<String> {
+pub fn run_args(
+    image: &str,
+    task: &Task,
+    checker_dir: &Path,
+    answer_dir: &Path,
+    name: &str,
+) -> Vec<String> {
     let Limits {
         memory_mb,
         cpus,
@@ -174,7 +180,7 @@ pub fn run_args(image: &str, task: &Task, answer_dir: &Path, name: &str) -> Vec<
         "--mount".to_owned(),
         format!(
             "type=bind,source={},target={CHECKER_DIR},readonly",
-            task.checker.display()
+            checker_dir.display()
         ),
         "--mount".to_owned(),
         format!(
@@ -230,6 +236,66 @@ pub fn measures(outcome: &Outcome, verdict: Option<&Verdict>) -> BTreeMap<String
         said(|verdict| verdict.out_of_memory),
     );
     measures
+}
+
+/// Copy a directory and everything under it.
+fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+/// Let anyone read a directory and everything under it, and go into its
+/// directories: the container's user is not this machine's.
+fn open_to_read(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))?;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                open_to_read(&entry.path())?;
+            } else {
+                std::fs::set_permissions(entry.path(), std::fs::Permissions::from_mode(0o644))?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
+}
+
+/// A time as a container runtime writes it, `2026-12-01T17:20:01.123456789Z`,
+/// in seconds since 1970. `None` for anything else, and for the time
+/// that stands for "never".
+fn seconds_of(time: &str) -> Option<f64> {
+    let (date, clock) = time.strip_suffix('Z')?.split_once('T')?;
+    let mut date = date.split('-').map(str::parse::<i64>);
+    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
+    let mut clock = clock.split(':');
+    let hours: f64 = clock.next()?.parse().ok()?;
+    let minutes: f64 = clock.next()?.parse().ok()?;
+    let seconds: f64 = clock.next()?.parse().ok()?;
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    // Days since 1970-01-01, by the usual reckoning from the civil date.
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = year.div_euclid(400);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
+    #[allow(clippy::cast_precision_loss)]
+    Some(days as f64 * 86_400.0 + hours * 3_600.0 + minutes * 60.0 + seconds)
 }
 
 fn tail(bytes: &[u8]) -> String {
@@ -315,29 +381,27 @@ impl CodeJudge {
         static COUNT: AtomicU64 = AtomicU64::new(0);
         self.has_image(image)?;
 
-        // The answer goes in as one file that the container can read
-        // and cannot change.
-        let answer_dir = tempfile::Builder::new()
-            .prefix("grx-lab-answer-")
+        // The checker's files and the answer are put in a directory of
+        // their own for this one check, outside wherever the task set is
+        // kept, and the container is given that. Neither can be changed
+        // from inside.
+        let staged = tempfile::Builder::new()
+            .prefix("grx-lab-check-")
             .tempdir()
             .map_err(JudgeError::Answer)?;
-        std::fs::write(answer_dir.path().join("answer"), answer).map_err(JudgeError::Answer)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let open = |path: &Path, mode| {
-                std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
-            };
-            open(answer_dir.path(), 0o755).map_err(JudgeError::Answer)?;
-            open(&answer_dir.path().join("answer"), 0o644).map_err(JudgeError::Answer)?;
-        }
+        let (checker_dir, answer_dir) =
+            (staged.path().join("checker"), staged.path().join("answer"));
+        copy_dir(&task.checker, &checker_dir).map_err(JudgeError::Answer)?;
+        std::fs::create_dir_all(&answer_dir).map_err(JudgeError::Answer)?;
+        std::fs::write(answer_dir.join("answer"), answer).map_err(JudgeError::Answer)?;
+        open_to_read(staged.path()).map_err(JudgeError::Answer)?;
 
         let name = format!(
             "grx-judge-{}-{}",
             std::process::id(),
             COUNT.fetch_add(1, Ordering::SeqCst)
         );
-        let args = run_args(image, task, answer_dir.path(), &name);
+        let args = run_args(image, task, &checker_dir, &answer_dir, &name);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let started = self.docker_ok("start the checker", &args)?;
         let container = Container {
@@ -345,9 +409,13 @@ impl CodeJudge {
             id: String::from_utf8_lossy(&started.stdout).trim().to_owned(),
         };
 
-        // The limit on its time is counted from here: the container has
-        // started.
-        let deadline = Instant::now() + Duration::from_millis(task.limits.time_ms);
+        // Wait for it to end, and kill it if it is still going at its
+        // limit. This clock only decides when to kill. Whether the
+        // checker ran past its limit is read afterwards from the
+        // container's own times, so that a runtime that is slow to
+        // answer cannot make a quick checker look slow.
+        let limit = Duration::from_millis(task.limits.time_ms);
+        let deadline = Instant::now() + limit;
         let mut waiting = Command::new(&self.docker)
             .args(["wait", &container.id])
             .stdin(Stdio::null())
@@ -355,12 +423,10 @@ impl CodeJudge {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| JudgeError::NoRuntime(error.to_string()))?;
-        let mut timed_out = false;
         loop {
             match waiting.try_wait() {
                 Ok(Some(_)) => break,
                 Ok(None) if Instant::now() >= deadline => {
-                    timed_out = true;
                     self.docker(&["kill", &container.id])?;
                     let _ = waiting.wait();
                     break;
@@ -378,7 +444,7 @@ impl CodeJudge {
             &[
                 "inspect",
                 "--format",
-                "{{.State.OOMKilled}} {{.State.ExitCode}}",
+                "{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.StartedAt}} {{.State.FinishedAt}}",
                 &container.id,
             ],
         )?;
@@ -389,6 +455,17 @@ impl CodeJudge {
             .next()
             .and_then(|code| code.parse().ok())
             .unwrap_or(-1);
+        let ran_for = match (
+            state.next().and_then(seconds_of),
+            state.next().and_then(seconds_of),
+        ) {
+            (Some(started), Some(finished)) => Duration::try_from_secs_f64(finished - started).ok(),
+            _ => None,
+        };
+        // It timed out if it was still running when its limit had
+        // passed. If its times cannot be read, it is taken at its word
+        // only if it left of its own accord with a status.
+        let timed_out = ran_for.map_or(exit_code == 137, |ran_for| ran_for >= limit);
         let logs = self.docker_ok("read what the checker printed", &["logs", &container.id])?;
         let stdout = tail(&logs.stdout);
 
@@ -483,7 +560,8 @@ mod tests {
         let args = run_args(
             "python@sha256:abc",
             &task(),
-            Path::new("/tmp/answer-1"),
+            Path::new("/tmp/check-1/checker"),
+            Path::new("/tmp/check-1/answer"),
             "grx-judge-1",
         );
         assert_eq!(after(&args, "--network"), ["none"]);
@@ -502,8 +580,8 @@ mod tests {
         assert_eq!(
             after(&args, "--mount"),
             [
-                "type=bind,source=/tasks/sums/add/checker,target=/checker,readonly",
-                "type=bind,source=/tmp/answer-1,target=/answer,readonly",
+                "type=bind,source=/tmp/check-1/checker,target=/checker,readonly",
+                "type=bind,source=/tmp/check-1/answer,target=/answer,readonly",
             ]
         );
         assert_eq!(after(&args, "--label"), [CONTAINER_LABEL]);
@@ -621,6 +699,57 @@ mod tests {
             for name in OWN_MEASURES {
                 assert_eq!(given[name], Measure::YesNo(false), "{name}");
             }
+        }
+    }
+
+    #[test]
+    fn a_runtimes_times_are_read_to_the_fraction_of_a_second() {
+        assert_eq!(seconds_of("1970-01-01T00:00:00Z"), Some(0.0));
+        assert_eq!(seconds_of("1970-01-02T00:00:01.5Z"), Some(86_401.5));
+        // A leap day, and the day after it.
+        let leap = seconds_of("2024-02-29T12:00:00Z").unwrap();
+        assert_eq!(seconds_of("2024-03-01T12:00:00Z").unwrap() - leap, 86_400.0);
+        assert_eq!(leap, 1_709_208_000.0);
+        // How long a checker ran is the difference of two of them.
+        let started = seconds_of("2026-12-01T17:20:01.250000000Z").unwrap();
+        let finished = seconds_of("2026-12-01T17:20:03.750000000Z").unwrap();
+        assert!((finished - started - 2.5).abs() < 1e-6);
+        // What is not such a time, and the time that stands for never.
+        for not_a_time in [
+            "",
+            "soon",
+            "2026-12-01",
+            "2026-13-01T00:00:00Z",
+            "0001-01-01T00:00:00Z",
+        ] {
+            assert_eq!(seconds_of(not_a_time), None, "{not_a_time}");
+        }
+    }
+
+    #[test]
+    fn a_checkers_files_are_staged_whole_where_anyone_may_read_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("from");
+        std::fs::create_dir_all(from.join("cases/deep")).unwrap();
+        std::fs::write(from.join("check.py"), "print(1)").unwrap();
+        std::fs::write(from.join("cases/deep/one.txt"), "1").unwrap();
+        let to = dir.path().join("to/checker");
+        copy_dir(&from, &to).unwrap();
+        open_to_read(&dir.path().join("to")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(to.join("check.py")).unwrap(),
+            "print(1)"
+        );
+        assert_eq!(
+            std::fs::read_to_string(to.join("cases/deep/one.txt")).unwrap(),
+            "1"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&to.join("cases/deep")), 0o755);
+            assert_eq!(mode(&to.join("cases/deep/one.txt")), 0o644);
         }
     }
 
