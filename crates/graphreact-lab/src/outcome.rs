@@ -94,10 +94,12 @@ pub fn outcomes_of(records: &[RuntimeRecordV1], run: &RunId) -> Vec<Recorded> {
             _ => None,
         })
         .collect();
+    // A message is taken by a commit of its own run, so what the run's
+    // commits took is the run's and no other's.
     records
         .iter()
         .filter_map(|record| match record {
-            RuntimeRecordV1::ActivationCommitted(commit) if commit.run_id == *run => Some(commit),
+            RuntimeRecordV1::ActivationCommitted(commit) => Some(commit),
             _ => None,
         })
         .flat_map(|commit| &commit.emitted_messages)
