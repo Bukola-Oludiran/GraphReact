@@ -9,6 +9,9 @@
 //!   identity, the seed and every sampling setting.
 //! - [`model`]: the adapter for OpenAI-compatible chat endpoints.
 //! - [`limit`]: the one limit on calls in flight.
+//! - [`solver`]: the solver, the collector, and prompts as versions.
+//! - [`outcome`]: reading what came of a task out of a log.
+//! - [`same`]: whether two stores wrote the same records, times apart.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
@@ -16,7 +19,10 @@ pub mod chat;
 pub mod http;
 pub mod limit;
 pub mod model;
+pub mod outcome;
+pub mod same;
 pub mod seed;
+pub mod solver;
 #[cfg(feature = "stub")]
 pub mod stub;
 
@@ -27,4 +33,12 @@ pub use model::{
     is_final, ModelAdapter, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT, DEFAULT_DECLARED_DEADLINE,
     MODEL, PROMPT_TOKENS, QUEUED_MS, WALL_MS,
 };
+pub use outcome::{outcomes_of, Outcome, Recorded};
+pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};
+pub use solver::{
+    collector, collector_node, fenced_blocks, outcomes_edge, read_answer, solver, solver_node,
+    Prompt, PromptError, SolverProps, TaskMessage, Why, ADAPTER_ERROR, ANSWER, COLLECTOR,
+    COLLECTOR_VERSION, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, SOLVER, TASK, TASK_SLOT,
+    UNUSABLE,
+};
