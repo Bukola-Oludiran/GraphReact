@@ -1,0 +1,36 @@
+[package]
+name = "graphreact-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "A lab for experiments with real models on the GraphReact kernel: a model adapter, seeds, agent components, tasks, a code judge and a runner"
+
+[dependencies]
+graphreact-kernel = { path = "../graphreact-kernel" }
+graphreact-persistence = { path = "../graphreact-persistence" }
+bytes.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client"] }
+hyper-util.workspace = true
+parking_lot.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+
+[features]
+# The stub model server: an OpenAI-compatible chat endpoint for tests,
+# whose answers are a fixed function of the request. Off unless asked
+# for. The lab's own tests ask for it below.
+stub = []
+
+[dev-dependencies]
+graphreact-lab = { path = ".", features = ["stub"] }
+tempfile = "3"
+
+[lints]
+workspace = true

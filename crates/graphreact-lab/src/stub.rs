@@ -1,0 +1,554 @@
+//! A stub model server, for tests only.
+//!
+//! It is an OpenAI-compatible chat endpoint on a port of this machine.
+//! Its answer is a fixed function of the request: the test supplies the
+//! function, and the stub counts tokens by a rule of its own, so that
+//! the same request always gets the same reply, byte for byte.
+//!
+//! It can be told to do something else instead: answer with a status, a
+//! body that is not a chat completion, drop the connection, or never
+//! answer at all. And it keeps what it was sent, and the most requests
+//! it had in hand at once, for a test to look at.
+
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full};
+use hyper::body::Incoming;
+use hyper::header::CONTENT_TYPE;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+
+/// What the stub answers to one request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StubAnswer {
+    content: String,
+    finish_reason: String,
+    counted: bool,
+}
+
+impl StubAnswer {
+    /// An answer the model ended of its own accord.
+    #[must_use]
+    pub fn text(content: impl Into<String>) -> Self {
+        Self {
+            content: content.into(),
+            finish_reason: "stop".into(),
+            counted: true,
+        }
+    }
+
+    /// The same answer, as one that ran out of tokens.
+    #[must_use]
+    pub fn cut_off(mut self) -> Self {
+        self.finish_reason = "length".into();
+        self
+    }
+
+    /// The same answer, from an endpoint that counts no tokens.
+    #[must_use]
+    pub fn uncounted(mut self) -> Self {
+        self.counted = false;
+        self
+    }
+}
+
+/// Something the stub can be told to do in place of answering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// Answer with this status and an error for a body.
+    Status(u16),
+    /// Answer 200 with a body that is not a chat completion.
+    Garbage,
+    /// Close the connection without a reply.
+    Drop,
+    /// Take the request and never answer.
+    Hang,
+}
+
+/// Which requests a fault is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Matching {
+    Any,
+    Model(String),
+}
+
+#[derive(Debug)]
+struct Told {
+    fault: Fault,
+    matching: Matching,
+    /// How many more requests it is for. `None` is every one.
+    left: Option<usize>,
+}
+
+type Answer = dyn Fn(&Value) -> StubAnswer + Send + Sync;
+
+struct Shared {
+    answer: Box<Answer>,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    requests: Vec<Value>,
+    told: Vec<Told>,
+    in_hand: usize,
+    most: usize,
+    hung_up_on: usize,
+    delay: Duration,
+}
+
+/// The stub server. It stops when it is dropped.
+pub struct Stub {
+    addr: SocketAddr,
+    shared: Arc<Shared>,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl std::fmt::Debug for Stub {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Stub").field("addr", &self.addr).finish()
+    }
+}
+
+impl Stub {
+    /// Start a stub that answers each request with what `answer` makes
+    /// of the request's body.
+    ///
+    /// # Panics
+    ///
+    /// If it cannot take a port on this machine.
+    #[must_use]
+    pub fn start(answer: impl Fn(&Value) -> StubAnswer + Send + Sync + 'static) -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("grx-lab-stub")
+            .enable_all()
+            .build()
+            .expect("a runtime for the stub");
+        let shared = Arc::new(Shared {
+            answer: Box::new(answer),
+            state: Mutex::new(State::default()),
+        });
+        let listener = runtime
+            .block_on(TcpListener::bind("127.0.0.1:0"))
+            .expect("a port for the stub");
+        let addr = listener.local_addr().expect("the stub's address");
+        runtime.spawn(serve(Arc::clone(&shared), listener));
+        Self {
+            addr,
+            shared,
+            runtime: Some(runtime),
+        }
+    }
+
+    /// Where the stub is, as an adapter is told of an endpoint.
+    #[must_use]
+    pub fn base_url(&self) -> String {
+        format!("http://{}/v1", self.addr)
+    }
+
+    /// The body of every request it was sent, in order, whatever it did
+    /// about each.
+    #[must_use]
+    pub fn requests(&self) -> Vec<Value> {
+        self.shared.state.lock().requests.clone()
+    }
+
+    /// How many requests it was sent.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.shared.state.lock().requests.len()
+    }
+
+    /// The most requests it had in hand at once.
+    #[must_use]
+    pub fn most_at_once(&self) -> usize {
+        self.shared.state.lock().most
+    }
+
+    /// How many requests it has in hand this moment.
+    #[must_use]
+    pub fn in_hand(&self) -> usize {
+        self.shared.state.lock().in_hand
+    }
+
+    /// How many requests were given up by whoever sent them, before the
+    /// stub had answered.
+    #[must_use]
+    pub fn hung_up_on(&self) -> usize {
+        self.shared.state.lock().hung_up_on
+    }
+
+    /// Take this long over every answer from now on.
+    pub fn answer_after(&self, delay: Duration) {
+        self.shared.state.lock().delay = delay;
+    }
+
+    /// Do `fault` to every request from now on.
+    pub fn tell(&self, fault: Fault) {
+        self.told(fault, Matching::Any, None);
+    }
+
+    /// Do `fault` to the next `times` requests, then answer again.
+    pub fn tell_next(&self, times: usize, fault: Fault) {
+        self.told(fault, Matching::Any, Some(times));
+    }
+
+    /// Do `fault` to every request for `model` from now on.
+    pub fn tell_model(&self, model: &str, fault: Fault) {
+        self.told(fault, Matching::Model(model.to_owned()), None);
+    }
+
+    /// Forget everything it was told, and answer again.
+    pub fn forget(&self) {
+        self.shared.state.lock().told.clear();
+    }
+
+    fn told(&self, fault: Fault, matching: Matching, left: Option<usize>) {
+        if left == Some(0) {
+            return;
+        }
+        self.shared.state.lock().told.push(Told {
+            fault,
+            matching,
+            left,
+        });
+    }
+}
+
+impl Drop for Stub {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+async fn serve(shared: Arc<Shared>, listener: TcpListener) {
+    while let Ok((stream, _)) = listener.accept().await {
+        let shared = Arc::clone(&shared);
+        tokio::spawn(async move {
+            let service = service_fn(move |request| handle(Arc::clone(&shared), request));
+            let _ = hyper::server::conn::http1::Builder::new()
+                .serve_connection(TokioIo::new(stream), service)
+                .await;
+        });
+    }
+}
+
+/// The stub closed the connection on purpose.
+#[derive(Debug, thiserror::Error)]
+#[error("the stub was told to drop the connection")]
+struct Dropped;
+
+/// One request in the stub's hand, from its arrival to its answer.
+struct InHand {
+    shared: Arc<Shared>,
+    answered: bool,
+}
+
+impl InHand {
+    fn take(shared: &Arc<Shared>, body: Value) -> (Self, Option<Fault>, Duration) {
+        let mut state = shared.state.lock();
+        state.in_hand += 1;
+        state.most = state.most.max(state.in_hand);
+        let model = body.get("model").and_then(Value::as_str).map(str::to_owned);
+        state.requests.push(body);
+        let found = state.told.iter().position(|told| match &told.matching {
+            Matching::Any => true,
+            Matching::Model(wanted) => model.as_deref() == Some(wanted),
+        });
+        let fault = found.map(|at| {
+            let fault = state.told[at].fault;
+            if let Some(left) = &mut state.told[at].left {
+                *left -= 1;
+                if *left == 0 {
+                    state.told.remove(at);
+                }
+            }
+            fault
+        });
+        let delay = state.delay;
+        (
+            Self {
+                shared: Arc::clone(shared),
+                answered: false,
+            },
+            fault,
+            delay,
+        )
+    }
+}
+
+impl Drop for InHand {
+    fn drop(&mut self) {
+        let mut state = self.shared.state.lock();
+        state.in_hand -= 1;
+        if !self.answered {
+            state.hung_up_on += 1;
+        }
+    }
+}
+
+fn reply(status: StatusCode, content_type: &str, body: impl Into<Bytes>) -> Response<Full<Bytes>> {
+    Response::builder()
+        .status(status)
+        .header(CONTENT_TYPE, content_type)
+        .body(Full::new(body.into()))
+        .expect("a reply")
+}
+
+fn error(status: StatusCode, message: &str) -> Response<Full<Bytes>> {
+    reply(
+        status,
+        "application/json",
+        json!({ "error": { "message": message, "type": "stub" } }).to_string(),
+    )
+}
+
+/// How the stub counts tokens: the words, parted by white space.
+fn words(text: &str) -> u64 {
+    text.split_whitespace().count() as u64
+}
+
+/// The chat completion for one answer. Nothing in it depends on when it
+/// was made.
+fn completion(request: &Value, answer: &StubAnswer) -> Value {
+    let mut completion = json!({
+        "id": "stub",
+        "object": "chat.completion",
+        "created": 0,
+        "model": request.get("model").cloned().unwrap_or_default(),
+        "choices": [{
+            "index": 0,
+            "message": { "role": "assistant", "content": answer.content },
+            "finish_reason": answer.finish_reason,
+        }],
+    });
+    if answer.counted {
+        let prompt: u64 = request
+            .get("messages")
+            .and_then(Value::as_array)
+            .map(|messages| {
+                messages
+                    .iter()
+                    .filter_map(|message| message.get("content").and_then(Value::as_str))
+                    .map(words)
+                    .sum()
+            })
+            .unwrap_or_default();
+        let answered = words(&answer.content);
+        completion["usage"] = json!({
+            "prompt_tokens": prompt,
+            "completion_tokens": answered,
+            "total_tokens": prompt + answered,
+        });
+    }
+    completion
+}
+
+async fn handle(
+    shared: Arc<Shared>,
+    request: Request<Incoming>,
+) -> Result<Response<Full<Bytes>>, Dropped> {
+    if request.method() != Method::POST || !request.uri().path().ends_with("/chat/completions") {
+        return Ok(error(
+            StatusCode::NOT_FOUND,
+            "the stub answers chat completions only",
+        ));
+    }
+    let Ok(body) = request.into_body().collect().await else {
+        return Err(Dropped);
+    };
+    let Ok(body) = serde_json::from_slice::<Value>(&body.to_bytes()) else {
+        return Ok(error(StatusCode::BAD_REQUEST, "the request is not JSON"));
+    };
+    let (mut in_hand, fault, delay) = InHand::take(&shared, body.clone());
+    let response = match fault {
+        Some(Fault::Hang) => {
+            // Until whoever asked gives up, which drops this future.
+            std::future::pending::<Infallible>().await;
+            unreachable!("a request the stub hangs on is never answered")
+        }
+        Some(Fault::Drop) => {
+            in_hand.answered = true;
+            return Err(Dropped);
+        }
+        Some(Fault::Status(status)) => error(
+            StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+            &format!("the stub was told to answer {status}"),
+        ),
+        Some(Fault::Garbage) => reply(
+            StatusCode::OK,
+            "text/plain",
+            "this is not a chat completion",
+        ),
+        None => {
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+            let answer = (shared.answer)(&body);
+            reply(
+                StatusCode::OK,
+                "application/json",
+                completion(&body, &answer).to_string(),
+            )
+        }
+    };
+    in_hand.answered = true;
+    Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::http::{post_json, Endpoint, HttpError};
+
+    fn echo() -> Stub {
+        Stub::start(|request| {
+            StubAnswer::text(format!(
+                "you said {}",
+                request["messages"][0]["content"]
+                    .as_str()
+                    .unwrap_or("nothing")
+            ))
+        })
+    }
+
+    fn ask(stub: &Stub, body: &Value) -> Result<(u16, Vec<u8>), HttpError> {
+        let endpoint = Endpoint::parse(&stub.base_url()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime
+            .block_on(post_json(
+                &endpoint,
+                "/chat/completions",
+                body.to_string().into_bytes(),
+            ))
+            .map(|reply| (reply.status, reply.body))
+    }
+
+    fn hello(model: &str) -> Value {
+        json!({"model": model, "seed": 4, "messages": [{"role": "user", "content": "hello there stub"}]})
+    }
+
+    #[test]
+    fn the_same_request_gets_the_same_reply_byte_for_byte() {
+        let stub = echo();
+        let first = ask(&stub, &hello("small")).unwrap();
+        let second = ask(&stub, &hello("small")).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.0, 200);
+        let completion: Value = serde_json::from_slice(&first.1).unwrap();
+        assert_eq!(
+            completion["choices"][0]["message"]["content"],
+            "you said hello there stub"
+        );
+        assert_eq!(completion["choices"][0]["finish_reason"], "stop");
+        // Three words asked, five answered.
+        assert_eq!(completion["usage"]["prompt_tokens"], 3);
+        assert_eq!(completion["usage"]["completion_tokens"], 5);
+        assert_eq!(completion["model"], "small");
+        // It kept what it was sent.
+        assert_eq!(stub.requests(), [hello("small"), hello("small")]);
+        assert_eq!(
+            (stub.count(), stub.in_hand(), stub.most_at_once()),
+            (2, 0, 1)
+        );
+    }
+
+    #[test]
+    fn it_can_be_told_to_answer_with_a_status_for_so_many_requests() {
+        let stub = echo();
+        stub.tell_next(2, Fault::Status(500));
+        assert_eq!(ask(&stub, &hello("small")).unwrap().0, 500);
+        assert_eq!(ask(&stub, &hello("small")).unwrap().0, 500);
+        assert_eq!(ask(&stub, &hello("small")).unwrap().0, 200);
+        // Told for one model, it still answers another.
+        stub.tell_model("broken", Fault::Status(400));
+        assert_eq!(ask(&stub, &hello("broken")).unwrap().0, 400);
+        assert_eq!(ask(&stub, &hello("small")).unwrap().0, 200);
+        assert_eq!(ask(&stub, &hello("broken")).unwrap().0, 400);
+        stub.forget();
+        assert_eq!(ask(&stub, &hello("broken")).unwrap().0, 200);
+        // Every one of those is among what it was sent.
+        assert_eq!(stub.count(), 7);
+    }
+
+    #[test]
+    fn it_can_be_told_to_answer_garbage_or_to_drop_the_connection() {
+        let stub = echo();
+        stub.tell_next(1, Fault::Garbage);
+        let (status, body) = ask(&stub, &hello("small")).unwrap();
+        assert_eq!(status, 200);
+        assert!(serde_json::from_slice::<Value>(&body).is_err());
+        stub.tell_next(1, Fault::Drop);
+        assert!(matches!(
+            ask(&stub, &hello("small")),
+            Err(HttpError::Dropped { .. })
+        ));
+        assert_eq!(ask(&stub, &hello("small")).unwrap().0, 200);
+        // A dropped connection is the stub's doing, not a caller giving up.
+        assert_eq!(stub.hung_up_on(), 0);
+    }
+
+    #[test]
+    fn it_can_be_told_never_to_answer_and_sees_the_caller_give_up() {
+        let stub = echo();
+        stub.tell(Fault::Hang);
+        let endpoint = Endpoint::parse(&stub.base_url()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let waited = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_millis(200),
+                post_json(
+                    &endpoint,
+                    "/chat/completions",
+                    hello("small").to_string().into_bytes(),
+                ),
+            )
+            .await
+        });
+        assert!(waited.is_err(), "the stub answered");
+        // Giving the call up closed its connection, and the stub let go.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while stub.in_hand() > 0 && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!((stub.in_hand(), stub.hung_up_on()), (0, 1));
+    }
+
+    #[test]
+    fn an_answer_can_be_cut_off_or_uncounted_and_other_paths_are_not_found() {
+        let stub = Stub::start(|request| match request["model"].as_str() {
+            Some("short") => StubAnswer::text("half an ans").cut_off(),
+            _ => StubAnswer::text("whole").uncounted(),
+        });
+        let cut: Value = serde_json::from_slice(&ask(&stub, &hello("short")).unwrap().1).unwrap();
+        assert_eq!(cut["choices"][0]["finish_reason"], "length");
+        let bare: Value = serde_json::from_slice(&ask(&stub, &hello("other")).unwrap().1).unwrap();
+        assert!(bare.get("usage").is_none());
+        let endpoint = Endpoint::parse(&stub.base_url()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let elsewhere = runtime
+            .block_on(post_json(&endpoint, "/models", b"{}".to_vec()))
+            .unwrap();
+        assert_eq!(elsewhere.status, 404);
+    }
+}

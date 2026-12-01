@@ -20,6 +20,7 @@ members = [
     "crates/graphreact-persistence",
     "crates/graphreact-durable-runtime",
     "crates/graphreact-kernel",
+    "crates/graphreact-lab",
     "crates/graphreact-cli",
     "crates/graphreact-napi",
     "crates/graphreact-wasm",

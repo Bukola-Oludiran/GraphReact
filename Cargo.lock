@@ -1797,6 +1797,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphreact-lab"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "graphreact-kernel",
+ "graphreact-lab",
+ "graphreact-persistence",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "graphreact-linalg"
 version = "0.1.0"
 dependencies = [
