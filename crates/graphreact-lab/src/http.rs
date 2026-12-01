@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::header::{ACCEPT, CONTENT_TYPE, HOST};
-use hyper::Request;
+use hyper::{Method, Request};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
@@ -104,6 +104,21 @@ pub async fn post_json(
     under: &str,
     body: Vec<u8>,
 ) -> Result<Reply, HttpError> {
+    exchange(endpoint, Method::POST, endpoint.path(under), body).await
+}
+
+/// `GET` a path at the root of the endpoint's server, whatever prefix
+/// the endpoint itself has: `/api/version` for one.
+pub async fn get_at_root(endpoint: &Endpoint, path: &str) -> Result<Reply, HttpError> {
+    exchange(endpoint, Method::GET, path.to_owned(), Vec::new()).await
+}
+
+async fn exchange(
+    endpoint: &Endpoint,
+    method: Method,
+    path: String,
+    body: Vec<u8>,
+) -> Result<Reply, HttpError> {
     let connect = |why: String| HttpError::Connect {
         endpoint: endpoint.to_string(),
         why,
@@ -122,7 +137,9 @@ pub async fn post_json(
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|error| connect(error.to_string()))?;
-    let request = Request::post(endpoint.path(under))
+    let request = Request::builder()
+        .method(method)
+        .uri(path)
         .header(HOST, endpoint.authority())
         .header(CONTENT_TYPE, "application/json")
         .header(ACCEPT, "application/json")

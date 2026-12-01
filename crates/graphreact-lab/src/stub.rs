@@ -95,8 +95,17 @@ struct Shared {
     state: Mutex<State>,
 }
 
+/// What the stub says of itself when it is asked as an Ollama server is.
+#[derive(Debug, Clone)]
+struct Ollama {
+    version: String,
+    /// Each model's name and digest.
+    models: Vec<(String, String)>,
+}
+
 #[derive(Default)]
 struct State {
+    ollama: Option<Ollama>,
     requests: Vec<Value>,
     told: Vec<Told>,
     in_hand: usize,
@@ -205,6 +214,19 @@ impl Stub {
     /// Do `fault` to every request for `model` from now on.
     pub fn tell_model(&self, model: &str, fault: Fault) {
         self.told(fault, Matching::Model(model.to_owned()), None);
+    }
+
+    /// Answer as an Ollama server does when asked its version and its
+    /// models: `GET /api/version` and `GET /api/tags`. Each model is its
+    /// name and its digest.
+    pub fn as_ollama(&self, version: &str, models: &[(&str, &str)]) {
+        self.shared.state.lock().ollama = Some(Ollama {
+            version: version.to_owned(),
+            models: models
+                .iter()
+                .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
+                .collect(),
+        });
     }
 
     /// Forget everything it was told, and answer again.
@@ -359,6 +381,27 @@ async fn handle(
     shared: Arc<Shared>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Dropped> {
+    // The two things an Ollama server is asked beside chat: its version,
+    // and which models it has under which digests.
+    if request.method() == Method::GET {
+        let ollama = shared.state.lock().ollama.clone();
+        return Ok(match (request.uri().path(), ollama) {
+            ("/api/version", Some(ollama)) => reply(
+                StatusCode::OK,
+                "application/json",
+                json!({ "version": ollama.version }).to_string(),
+            ),
+            ("/api/tags", Some(ollama)) => reply(
+                StatusCode::OK,
+                "application/json",
+                json!({ "models": ollama.models.iter().map(|(name, digest)| {
+                    json!({ "name": name, "model": name, "digest": digest })
+                }).collect::<Vec<_>>() })
+                .to_string(),
+            ),
+            _ => error(StatusCode::NOT_FOUND, "the stub has nothing there"),
+        });
+    }
     if request.method() != Method::POST || !request.uri().path().ends_with("/chat/completions") {
         return Ok(error(
             StatusCode::NOT_FOUND,
