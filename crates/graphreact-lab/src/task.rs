@@ -176,6 +176,27 @@ fn files_under(dir: &Path) -> Result<BTreeMap<String, Vec<u8>>, TaskError> {
     Ok(files)
 }
 
+/// A digest of everything under a directory: every file, with its path
+/// from the directory. Two directories that hold the same files under
+/// the same names have the same digest.
+pub fn dir_digest(dir: &Path) -> Result<String, TaskError> {
+    let mut hash = Sha256::new();
+    for (path, bytes) in files_under(dir)? {
+        hash.update(u64::try_from(path.len()).unwrap_or(u64::MAX).to_be_bytes());
+        hash.update(path.as_bytes());
+        hash.update(u64::try_from(bytes.len()).unwrap_or(u64::MAX).to_be_bytes());
+        hash.update(&bytes);
+    }
+    Ok(hash
+        .finalize()
+        .iter()
+        .fold(String::from("sha256:"), |mut hex, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        }))
+}
+
 impl Task {
     /// Load the task in `dir`, of the set called `set`.
     pub fn load(set: &str, dir: &Path) -> Result<Self, TaskError> {

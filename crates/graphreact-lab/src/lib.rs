@@ -14,6 +14,7 @@
 //! - [`task`]: tasks, loaded from files: a prompt plus a checker.
 //! - [`judge`]: the code judge, which runs a checker in a container and
 //!   scores as the host.
+//! - [`pi`]: the Pi node, and the adapter that runs Pi in a container.
 //! - [`runner`]: the runner, which carries out an experiment and writes
 //!   its results and its manifest.
 //! - [`same`]: whether two stores wrote the same records, times apart.
@@ -26,6 +27,7 @@ pub mod judge;
 pub mod limit;
 pub mod model;
 pub mod outcome;
+pub mod pi;
 pub mod runner;
 pub mod same;
 pub mod seed;
@@ -46,6 +48,10 @@ pub use model::{
     MODEL, PROMPT_TOKENS, QUEUED_MS, WALL_MS,
 };
 pub use outcome::{outcomes_of, Outcome, Recorded};
+pub use pi::{
+    pi, pi_node, PiAdapter, PiProps, PiRequest, WorkspaceRef, DEFAULT_PI_LIMIT, MODEL_REQUESTS, PI,
+    PI_ANSWER, PI_COMMIT, PI_CONTAINER_LABEL, PI_FAILED, PI_IMAGE, PI_NODE, RUN,
+};
 pub use runner::{
     Experiment, ModelSpec, Plan, PromptSpec, Report, RunError, Runner, MANIFEST, RESULTS, SETUP,
     STORES,
@@ -58,4 +64,4 @@ pub use solver::{
     COLLECTOR_VERSION, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, SOLVER, TASK, TASK_SLOT,
     UNUSABLE,
 };
-pub use task::{Limits, Task, TaskError, TaskSet};
+pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};

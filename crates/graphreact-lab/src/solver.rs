@@ -139,6 +139,18 @@ impl Prompt {
         format!("{}-{hex}", self.label)
     }
 
+    /// The prompt as one text, for something that takes one: what is
+    /// said first, if anything, and then the task put as the prompt
+    /// puts it.
+    #[must_use]
+    pub fn text(&self, task: &str) -> String {
+        let asked = self.user.replace(TASK_SLOT, task);
+        match &self.system {
+            Some(system) => format!("{system}\n\n{asked}"),
+            None => asked,
+        }
+    }
+
     /// The messages that put `task` to a model.
     #[must_use]
     pub fn messages(&self, task: &str) -> Vec<ChatMessage> {
@@ -281,6 +293,9 @@ pub struct TaskMessage {
     pub task: String,
     /// The task's own text, which the prompt puts to the model.
     pub prompt: String,
+    /// The files the task starts from, for a node that works on files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<crate::pi::WorkspaceRef>,
 }
 
 struct Solver {
