@@ -157,7 +157,7 @@ fn a_call_does_not_time_out_while_it_waits_for_a_place() {
     let stub = coder();
     stub.answer_after(Duration::from_millis(350));
     let in_flight = InFlight::new(1);
-    let props = SolverProps::new(small(), sampling());
+    let props = SolverProps::new(small(), sampling()).with_call_limit(Duration::from_millis(500));
     let solvers = ["one", "two", "three"];
     let dir = tempfile::tempdir().unwrap();
     // A call may take half a second once it is sent. The third of three
@@ -165,9 +165,7 @@ fn a_call_does_not_time_out_while_it_waits_for_a_place() {
     let kernel = Kernel::create(
         &KernelConfig::new(dir.path()),
         components(0),
-        registry(
-            adapter(&stub, &in_flight, &[small()]).with_call_limit(Duration::from_millis(500)),
-        ),
+        registry(adapter(&stub, &in_flight, &[small()])),
         several(&solvers, &props),
     )
     .unwrap();
@@ -258,4 +256,60 @@ fn an_endpoint_that_counts_no_tokens_still_answers_and_no_tokens_are_metered() {
     let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
     assert!(!counters.contains_key(PROMPT_TOKENS) && !counters.contains_key(COMPLETION_TOKENS));
     assert!(counters.contains_key(WALL_MS) && counters.contains_key(QUEUED_MS));
+}
+
+#[test]
+fn a_call_under_another_limit_is_made_afresh_on_a_branch() {
+    use graphreact_kernel::{Branch, BranchPlan, Changeset};
+    use graphreact_persistence::EffectAdapterRegistry;
+    let dir = tempfile::tempdir().unwrap();
+    let stub = coder();
+    let parent = dir.path().join("first");
+    let under = |limit: u64| {
+        SolverProps::new(small(), sampling()).with_call_limit(Duration::from_secs(limit))
+    };
+    let first = start(&parent, &stub, &InFlight::new(1), 0, &under(60));
+    let run = ask(&first, "set/limit");
+    assert_eq!(stub.count(), 1);
+    // The limit is in the request the log holds.
+    let asked = support::requests_in(&first.log().unwrap());
+    assert_eq!(asked[0]["call_limit_ms"], 60_000);
+
+    let replay = |name: &str, limit: u64| {
+        let root = dir.path().join(name);
+        // The change under test: the same node, under another limit.
+        let change = Changeset::between(&support::solo(&under(60)), &support::solo(&under(limit)));
+        Branch::create(
+            &parent,
+            &root,
+            &BranchPlan::new(name, [run.clone()]).with_changeset(change),
+        )
+        .unwrap();
+        let kernel = Branch::open(
+            &KernelConfig::new(&root),
+            &parent,
+            components(0),
+            registry(adapter(&stub, &InFlight::new(1), &[small()])),
+            EffectAdapterRegistry::default(),
+        )
+        .unwrap();
+        kernel.replay().unwrap();
+        assert_eq!(kernel.run_status(&run), Some(RunStatus::Succeeded));
+        kernel
+    };
+    // Under the same limit the request is the same, and is reused.
+    let same = replay("same", 60);
+    assert_eq!(stub.count(), 1);
+    assert_eq!(same.meter(SOLVER_NODE).unwrap().reused_calls, 1);
+    // Under another the call is made again, though the model would
+    // answer the same.
+    let other = replay("other", 120);
+    assert_eq!(stub.count(), 2);
+    assert_eq!(other.meter(SOLVER_NODE).unwrap().reused_calls, 0);
+    assert_eq!(
+        support::requests_in(&other.log().unwrap())[0]["call_limit_ms"],
+        120_000
+    );
+    assert_eq!(stub.requests()[0], stub.requests()[1]);
+    assert_eq!(outcome(&other, &run), outcome(&first, &run));
 }

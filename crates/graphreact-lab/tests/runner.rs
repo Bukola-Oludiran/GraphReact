@@ -96,6 +96,7 @@ fn plan(stub: &Stub, experiment: Experiment, models: &[&str]) -> Plan {
         in_flight: 1,
         call_limit_ms: 20_000,
         offset: 4,
+        first_tasks: None,
     }
 }
 
@@ -771,4 +772,36 @@ fn a_second_message_for_a_task_does_not_take_the_tasks_place() {
     let tasks = json_of(&rerun.results)["stores"][0]["tasks"].clone();
     assert_eq!(tasks, first_runs);
     assert_ne!(tasks[0]["run"], json!(again.as_str()));
+}
+
+#[test]
+fn a_plan_may_ask_for_the_first_so_many_tasks_of_each_set() {
+    let dir = tempfile::tempdir().unwrap();
+    // No answer here is code, so no checker is run.
+    let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
+    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    plan.task_sets = vec![many_tasks(dir.path(), 12), tasks().join("sums")];
+    plan.first_tasks = Some(1);
+    let report = runner(plan.clone(), &dir.path().join("out")).run().unwrap();
+    // One task of each of the two sets, and the first of each by name.
+    assert_eq!((report.sent, stub.count()), (2, 2));
+    let results = json_of(&report.results);
+    let sent: Vec<&str> = results["stores"][0]["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line["task"].as_str().unwrap())
+        .collect();
+    assert_eq!(sent, ["many/t000", "sums/add"]);
+    assert_eq!(results["stores"][0]["by_set"]["many"]["tasks"], 1);
+    // The manifest says so, and names only the tasks that were used.
+    let manifest = json_of(&report.manifest);
+    assert_eq!(manifest["first_tasks_of_each_set"], 1);
+    assert_eq!(
+        manifest["task_sets"][0]["tasks"].as_array().unwrap().len(),
+        1
+    );
+    // None at all is refused.
+    plan.first_tasks = Some(0);
+    assert!(runner(plan, &dir.path().join("none")).run().is_err());
 }

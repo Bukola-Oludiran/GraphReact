@@ -177,6 +177,10 @@ pub struct Plan {
     /// The repeat offset of the experiment's first store.
     #[serde(default)]
     pub offset: u64,
+    /// If given, only the first so many tasks of each set are used, in
+    /// the order of their names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_tasks: Option<usize>,
 }
 
 impl Plan {
@@ -583,6 +587,7 @@ impl Runner {
             self.plan.attempts,
             Duration::from_millis(self.plan.retry_wait_ms),
         )
+        .with_call_limit(self.call_limit())
     }
 
     /// The structure of a store: one solver and the collector.
@@ -606,8 +611,7 @@ impl Runner {
     fn adapters(&self, model: usize) -> Result<EffectAdapterRegistry, RunError> {
         let spec = &self.plan.models[model];
         let adapter = ModelAdapter::new(InFlight::new(self.plan.in_flight))
-            .with_model(spec.identity(), &spec.base_url)?
-            .with_call_limit(self.call_limit());
+            .with_model(spec.identity(), &spec.base_url)?;
         let mut registry = EffectAdapterRegistry::default();
         registry.register(MODEL, Arc::new(adapter));
         Ok(registry)
@@ -674,6 +678,16 @@ impl Runner {
             .map(|dir| TaskSet::load(dir))
             .collect::<Result<Vec<_>, _>>()?;
         sets.sort_by(|one, other| one.name.cmp(&other.name));
+        if let Some(first) = self.plan.first_tasks {
+            if first == 0 {
+                return Err(RunError::Plan(
+                    "it asks for none of each set's tasks".into(),
+                ));
+            }
+            for set in &mut sets {
+                set.tasks.truncate(first);
+            }
+        }
         if sets.is_empty() {
             return Err(RunError::Plan("it names no task set".into()));
         }
@@ -1104,6 +1118,7 @@ impl Runner {
                     u64::try_from(DEFAULT_DECLARED_DEADLINE.as_millis()).unwrap_or(u64::MAX),
             },
             "seeds": { "rule": SEED_RULE, "first_offset": plan.offset },
+            "first_tasks_of_each_set": plan.first_tasks,
             "judge": { "label": JUDGE_LABEL, "container_runtime": setup.judge },
             "task_sets": sets.iter().map(|set| json!({
                 "set": set.name,
@@ -1339,6 +1354,7 @@ mod tests {
             in_flight: 1,
             call_limit_ms: 1_000,
             offset: 10,
+            first_tasks: None,
         }
     }
 

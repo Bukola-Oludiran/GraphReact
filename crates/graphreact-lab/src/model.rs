@@ -11,7 +11,9 @@
 //!   dispatch, which is before the call has a place. So the adapter
 //!   declares a long deadline to the kernel, to cover the wait, and
 //!   keeps the limit on each call itself, counted from the moment the
-//!   request is sent. A call does not time out while it waits.
+//!   request is sent. A call does not time out while it waits. The
+//!   limit is part of the request, so a call under another limit is
+//!   another request.
 //! - It reports prompt tokens, completion tokens, the time the call took
 //!   and the time it waited for a place, as counters.
 
@@ -38,7 +40,7 @@ pub const MODEL: &str = "model";
 pub const CHAT: &str = "chat";
 
 /// How long one call may take, from the moment its request is sent,
-/// unless the host says otherwise. A guess.
+/// where whoever builds a structure does not say. A guess.
 pub const DEFAULT_CALL_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// The deadline the adapter declares to the kernel unless the host says
@@ -63,7 +65,6 @@ const TRY_AGAIN: [u16; 3] = [408, 425, 429];
 pub struct ModelAdapter {
     endpoints: BTreeMap<ModelIdentity, Endpoint>,
     in_flight: InFlight,
-    call_limit: Duration,
     declared: Duration,
     calls: Calls,
 }
@@ -76,7 +77,6 @@ impl ModelAdapter {
         Self {
             endpoints: BTreeMap::new(),
             in_flight,
-            call_limit: DEFAULT_CALL_LIMIT,
             declared: DEFAULT_DECLARED_DEADLINE,
             calls: Calls::default(),
         }
@@ -92,24 +92,12 @@ impl ModelAdapter {
         Ok(self)
     }
 
-    /// How long one call may take from the moment its request is sent.
-    #[must_use]
-    pub fn with_call_limit(mut self, limit: Duration) -> Self {
-        self.call_limit = limit;
-        self
-    }
-
     /// The deadline declared to the kernel, which has to cover a call's
     /// wait for a place.
     #[must_use]
     pub fn with_declared_deadline(mut self, deadline: Duration) -> Self {
         self.declared = deadline;
         self
-    }
-
-    #[must_use]
-    pub fn call_limit(&self) -> Duration {
-        self.call_limit
     }
 
     #[must_use]
@@ -143,6 +131,13 @@ impl ModelAdapter {
                 request.model()
             )));
         };
+        // The limit on the call is the request's own.
+        let limit = request.call_limit();
+        if limit.is_zero() {
+            return EffectReport::err_final(failed(
+                "the request allows the call no time at all".into(),
+            ));
+        }
         let body = serde_json::to_vec(&request.body()).expect("a request body is valid JSON");
 
         let call = self.calls.begin(effect_id);
@@ -158,7 +153,7 @@ impl ModelAdapter {
                 let _place = self.in_flight.place().await;
                 let _ = sent.set(Instant::now());
                 match tokio::time::timeout(
-                    self.call_limit,
+                    limit,
                     post_json(endpoint, "/chat/completions", body),
                 )
                 .await
@@ -174,17 +169,17 @@ impl ModelAdapter {
             Some(sent) => (*sent - asked, ended - *sent),
             None => (ended - asked, Duration::ZERO),
         };
-        self.report(reply)
+        Self::report(reply, limit)
             .with_counter(QUEUED_MS, millis(queued))
             .with_counter(WALL_MS, millis(wall))
     }
 
-    fn report(&self, ended: Ended) -> EffectReport {
+    fn report(ended: Ended, limit: Duration) -> EffectReport {
         match ended {
             Ended::Cancelled => EffectReport::err(failed("the call was cancelled".into())),
             Ended::TooLong => EffectReport::err(failed(format!(
                 "no answer within {} ms of the request being sent",
-                self.call_limit.as_millis()
+                limit.as_millis()
             ))),
             Ended::Replied(Err(
                 error @ (HttpError::Connect { .. } | HttpError::Dropped { .. }),
@@ -405,16 +400,13 @@ mod tests {
     }
 
     #[test]
-    fn it_declares_a_long_deadline_and_keeps_the_limit_on_a_call_itself() {
+    fn it_declares_a_long_deadline_which_is_not_the_limit_on_a_call() {
         let adapter = ModelAdapter::new(InFlight::new(1));
         assert_eq!(adapter.default_deadline(), Some(DEFAULT_DECLARED_DEADLINE));
-        assert_eq!(adapter.call_limit(), Duration::from_secs(300));
+        assert_eq!(DEFAULT_CALL_LIMIT, Duration::from_secs(300));
         assert!(DEFAULT_DECLARED_DEADLINE > DEFAULT_CALL_LIMIT * 100);
-        let adapter = adapter
-            .with_call_limit(Duration::from_secs(7))
-            .with_declared_deadline(Duration::from_secs(900));
+        let adapter = adapter.with_declared_deadline(Duration::from_secs(900));
         assert_eq!(adapter.default_deadline(), Some(Duration::from_secs(900)));
-        assert_eq!(adapter.call_limit(), Duration::from_secs(7));
     }
 
     #[test]

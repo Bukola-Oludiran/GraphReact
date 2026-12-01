@@ -373,13 +373,13 @@ fn test_4_a_call_that_never_returns_times_out_at_its_deadline() {
     let stub = coder();
     stub.tell(Fault::Hang);
     let in_flight = InFlight::new(1);
-    let props = SolverProps::new(small(), sampling());
     // A call may take 300 ms from the moment its request is sent.
     let limit = Duration::from_millis(300);
+    let props = SolverProps::new(small(), sampling()).with_call_limit(limit);
     let kernel = Kernel::create(
         &KernelConfig::new(dir.path()),
         components(0),
-        registry(adapter(&stub, &in_flight, &[small()]).with_call_limit(limit)),
+        registry(adapter(&stub, &in_flight, &[small()])),
         support::solo(&props),
     )
     .unwrap();

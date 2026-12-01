@@ -174,10 +174,13 @@ pub struct SolverProps {
     pub attempts: u32,
     /// How long to wait after an attempt fails before the next.
     pub retry_wait_ms: u64,
+    /// How long one attempt may take, from the moment its request is
+    /// sent.
+    pub call_limit_ms: u64,
 }
 
 impl SolverProps {
-    /// One attempt at each call.
+    /// One attempt at each call, of five minutes at most.
     #[must_use]
     pub fn new(model: ModelIdentity, settings: Sampling) -> Self {
         Self {
@@ -185,7 +188,17 @@ impl SolverProps {
             settings,
             attempts: 1,
             retry_wait_ms: 0,
+            call_limit_ms: u64::try_from(crate::model::DEFAULT_CALL_LIMIT.as_millis())
+                .unwrap_or(u64::MAX),
         }
+    }
+
+    /// How long one attempt may take, from the moment its request is
+    /// sent.
+    #[must_use]
+    pub fn with_call_limit(mut self, limit: Duration) -> Self {
+        self.call_limit_ms = u64::try_from(limit.as_millis()).unwrap_or(u64::MAX);
+        self
     }
 
     #[must_use]
@@ -323,6 +336,7 @@ impl NodeBehavior for Solver {
                     props.settings,
                     self.prompt.messages(&task.prompt),
                     self.seeds.seed_for(message),
+                    Duration::from_millis(props.call_limit_ms),
                 );
                 ctx.effect_with(
                     EffectRequest {

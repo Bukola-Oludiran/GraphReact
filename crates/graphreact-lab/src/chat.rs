@@ -5,6 +5,8 @@
 //! So everything that can change a model's answer is in it: which model
 //! exactly, the seed, and every sampling setting.
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -105,6 +107,12 @@ pub struct ChatRequest {
     /// made.
     offset: u64,
     settings: Sampling,
+    /// How long the call may take, from the moment it is sent. It is
+    /// not sent to the model: the adapter keeps to it. It is here
+    /// because a call that failed for want of time says nothing of the
+    /// same call given longer, so a call under another limit is another
+    /// request, and is made afresh on a branch.
+    call_limit_ms: u64,
 }
 
 impl ChatRequest {
@@ -114,6 +122,7 @@ impl ChatRequest {
         settings: Sampling,
         messages: Vec<ChatMessage>,
         seed: Seed,
+        call_limit: Duration,
     ) -> Self {
         Self {
             model,
@@ -121,7 +130,14 @@ impl ChatRequest {
             seed: seed.value(),
             offset: seed.offset(),
             settings,
+            call_limit_ms: u64::try_from(call_limit.as_millis()).unwrap_or(u64::MAX),
         }
+    }
+
+    /// How long the call may take, from the moment it is sent.
+    #[must_use]
+    pub fn call_limit(&self) -> Duration {
+        Duration::from_millis(self.call_limit_ms)
     }
 
     #[must_use]
@@ -286,6 +302,7 @@ mod tests {
             settings(),
             vec![ChatMessage::system("be brief"), ChatMessage::user("hello")],
             seed,
+            Duration::from_secs(90),
         )
     }
 
@@ -299,6 +316,8 @@ mod tests {
         assert_eq!(input["offset"], 5);
         assert_eq!(input["settings"]["temperature"], 0.7);
         assert_eq!(input["settings"]["stop"], json!(["END"]));
+        assert_eq!(input["call_limit_ms"], 90_000);
+        assert_eq!(request.call_limit(), Duration::from_secs(90));
         assert_eq!(ChatRequest::from_input(&input).unwrap(), request);
         assert!(ChatRequest::from_input(&json!({"model": "small"})).is_err());
     }
@@ -307,6 +326,25 @@ mod tests {
     fn two_requests_that_differ_only_in_offset_are_two_inputs() {
         assert_ne!(request(0).to_input(), request(1).to_input());
         assert_eq!(request(1).to_input(), request(1).to_input());
+    }
+
+    #[test]
+    fn two_requests_that_differ_only_in_the_limit_on_the_call_are_two_inputs() {
+        let seed = Seeds::with_offset(0).seed_of(&MessageId::derived("message", &["m"]));
+        let under = |limit: u64| {
+            ChatRequest::new(
+                ModelIdentity::named("small"),
+                settings(),
+                vec![ChatMessage::user("hello")],
+                seed,
+                Duration::from_secs(limit),
+            )
+        };
+        assert_ne!(under(60).to_input(), under(120).to_input());
+        assert_eq!(under(60).to_input(), under(60).to_input());
+        // The limit is the adapter's to keep, and is not sent to the model.
+        assert_eq!(under(60).body(), under(120).body());
+        assert!(under(60).body().get("call_limit_ms").is_none());
     }
 
     #[test]
