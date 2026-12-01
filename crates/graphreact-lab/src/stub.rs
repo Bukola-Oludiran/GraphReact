@@ -32,6 +32,9 @@ pub struct StubAnswer {
     content: String,
     finish_reason: String,
     counted: bool,
+    /// A tool the model asks to have called, by name, with its
+    /// arguments as JSON text.
+    tool_call: Option<(String, String)>,
 }
 
 impl StubAnswer {
@@ -42,6 +45,18 @@ impl StubAnswer {
             content: content.into(),
             finish_reason: "stop".into(),
             counted: true,
+            tool_call: None,
+        }
+    }
+
+    /// An answer that says nothing and asks for a tool to be called.
+    #[must_use]
+    pub fn tool_call(name: impl Into<String>, arguments: &Value) -> Self {
+        Self {
+            content: String::new(),
+            finish_reason: "tool_calls".into(),
+            counted: true,
+            tool_call: Some((name.into(), arguments.to_string())),
         }
     }
 
@@ -341,9 +356,55 @@ fn words(text: &str) -> u64 {
     text.split_whitespace().count() as u64
 }
 
+/// What the stub counted for one answer: a token for each word asked
+/// and each word answered.
+fn usage(request: &Value, answer: &StubAnswer) -> Option<Value> {
+    if !answer.counted {
+        return None;
+    }
+    let prompt: u64 = request
+        .get("messages")
+        .and_then(Value::as_array)
+        .map(|messages| {
+            messages
+                .iter()
+                .filter_map(|message| message.get("content").and_then(Value::as_str))
+                .map(words)
+                .sum()
+        })
+        .unwrap_or_default();
+    let answered = words(&answer.content)
+        + answer
+            .tool_call
+            .as_ref()
+            .map_or(0, |(_, arguments)| words(arguments));
+    Some(json!({
+        "prompt_tokens": prompt,
+        "completion_tokens": answered,
+        "total_tokens": prompt + answered,
+    }))
+}
+
+/// The tool call of an answer, as a completion holds it.
+fn tool_calls(answer: &StubAnswer) -> Option<Value> {
+    answer.tool_call.as_ref().map(|(name, arguments)| {
+        json!([{
+            "index": 0,
+            "id": "call_stub_1",
+            "type": "function",
+            "function": { "name": name, "arguments": arguments },
+        }])
+    })
+}
+
 /// The chat completion for one answer. Nothing in it depends on when it
 /// was made.
 fn completion(request: &Value, answer: &StubAnswer) -> Value {
+    let mut message = json!({ "role": "assistant", "content": answer.content });
+    if let Some(calls) = tool_calls(answer) {
+        message["content"] = Value::Null;
+        message["tool_calls"] = calls;
+    }
     let mut completion = json!({
         "id": "stub",
         "object": "chat.completion",
@@ -351,30 +412,51 @@ fn completion(request: &Value, answer: &StubAnswer) -> Value {
         "model": request.get("model").cloned().unwrap_or_default(),
         "choices": [{
             "index": 0,
-            "message": { "role": "assistant", "content": answer.content },
+            "message": message,
             "finish_reason": answer.finish_reason,
         }],
     });
-    if answer.counted {
-        let prompt: u64 = request
-            .get("messages")
-            .and_then(Value::as_array)
-            .map(|messages| {
-                messages
-                    .iter()
-                    .filter_map(|message| message.get("content").and_then(Value::as_str))
-                    .map(words)
-                    .sum()
-            })
-            .unwrap_or_default();
-        let answered = words(&answer.content);
-        completion["usage"] = json!({
-            "prompt_tokens": prompt,
-            "completion_tokens": answered,
-            "total_tokens": prompt + answered,
-        });
+    if let Some(usage) = usage(request, answer) {
+        completion["usage"] = usage;
     }
     completion
+}
+
+/// The same answer as a stream of server-sent events, for a request
+/// that asked for one: what was said, how it ended, what was counted,
+/// and the mark that the stream is done.
+fn stream(request: &Value, answer: &StubAnswer) -> String {
+    let chunk = |choices: Value, usage: Option<Value>| {
+        let mut chunk = json!({
+            "id": "stub",
+            "object": "chat.completion.chunk",
+            "created": 0,
+            "model": request.get("model").cloned().unwrap_or_default(),
+            "choices": choices,
+        });
+        if let Some(usage) = usage {
+            chunk["usage"] = usage;
+        }
+        format!("data: {chunk}\n\n")
+    };
+    let mut delta = json!({ "role": "assistant" });
+    match tool_calls(answer) {
+        Some(calls) => delta["tool_calls"] = calls,
+        None => delta["content"] = json!(answer.content),
+    }
+    let mut events = chunk(
+        json!([{ "index": 0, "delta": delta, "finish_reason": null }]),
+        None,
+    );
+    events.push_str(&chunk(
+        json!([{ "index": 0, "delta": {}, "finish_reason": answer.finish_reason }]),
+        None,
+    ));
+    if let Some(usage) = usage(request, answer) {
+        events.push_str(&chunk(json!([]), Some(usage)));
+    }
+    events.push_str("data: [DONE]\n\n");
+    events
 }
 
 async fn handle(
@@ -439,11 +521,15 @@ async fn handle(
                 tokio::time::sleep(delay).await;
             }
             let answer = (shared.answer)(&body);
-            reply(
-                StatusCode::OK,
-                "application/json",
-                completion(&body, &answer).to_string(),
-            )
+            if body.get("stream") == Some(&Value::Bool(true)) {
+                reply(StatusCode::OK, "text/event-stream", stream(&body, &answer))
+            } else {
+                reply(
+                    StatusCode::OK,
+                    "application/json",
+                    completion(&body, &answer).to_string(),
+                )
+            }
         }
     };
     in_hand.answered = true;

@@ -175,6 +175,110 @@ async fn exchange(
     Ok(Reply { status, body })
 }
 
+/// One piece of a reply that is passed on as it comes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    /// The reply has begun: its status, and what kind of body it says
+    /// it has.
+    Head {
+        status: u16,
+        content_type: Option<String>,
+    },
+    /// The next part of its body.
+    Chunk(Vec<u8>),
+    /// The body is whole.
+    End,
+    /// The call got no whole reply.
+    Failed(String),
+}
+
+/// `POST` a JSON body to `under` the endpoint and hand the reply on
+/// piece by piece, as it comes. The last piece is [`Piece::End`] or
+/// [`Piece::Failed`]. If nobody is taking the pieces any more, the call
+/// is given up.
+pub async fn post_streaming(
+    endpoint: &Endpoint,
+    under: &str,
+    body: Vec<u8>,
+    pieces: tokio::sync::mpsc::Sender<Piece>,
+) {
+    let failed = match stream(endpoint, under, body, &pieces).await {
+        Ok(()) => Piece::End,
+        Err(error) => Piece::Failed(error.to_string()),
+    };
+    let _ = pieces.send(failed).await;
+}
+
+async fn stream(
+    endpoint: &Endpoint,
+    under: &str,
+    body: Vec<u8>,
+    pieces: &tokio::sync::mpsc::Sender<Piece>,
+) -> Result<(), HttpError> {
+    let connect = |why: String| HttpError::Connect {
+        endpoint: endpoint.to_string(),
+        why,
+    };
+    let dropped = |why: String| HttpError::Dropped {
+        endpoint: endpoint.to_string(),
+        why,
+    };
+    let stream = tokio::time::timeout(
+        CONNECT_PATIENCE,
+        TcpStream::connect((endpoint.host.as_str(), endpoint.port)),
+    )
+    .await
+    .map_err(|_| connect("no connection within ten seconds".into()))?
+    .map_err(|error| connect(error.to_string()))?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .map_err(|error| connect(error.to_string()))?;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri(endpoint.path(under))
+        .header(HOST, endpoint.authority())
+        .header(CONTENT_TYPE, "application/json")
+        .body(Full::new(Bytes::from(body)))
+        .map_err(|error| connect(error.to_string()))?;
+    let exchange = async {
+        let response = sender
+            .send_request(request)
+            .await
+            .map_err(|error| dropped(error.to_string()))?;
+        let head = Piece::Head {
+            status: response.status().as_u16(),
+            content_type: response
+                .headers()
+                .get(CONTENT_TYPE)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned),
+        };
+        if pieces.send(head).await.is_err() {
+            return Ok(());
+        }
+        let mut body = response.into_body();
+        while let Some(frame) = body.frame().await {
+            let frame = frame.map_err(|error| dropped(error.to_string()))?;
+            if let Ok(data) = frame.into_data() {
+                if pieces.send(Piece::Chunk(data.to_vec())).await.is_err() {
+                    return Ok(());
+                }
+            }
+        }
+        Ok::<_, HttpError>(())
+    };
+    let mut exchange = std::pin::pin!(exchange);
+    let mut connection = std::pin::pin!(connection);
+    let mut open = true;
+    loop {
+        tokio::select! {
+            biased;
+            done = &mut exchange => break done,
+            _ = &mut connection, if open => open = false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
