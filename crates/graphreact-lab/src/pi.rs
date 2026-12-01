@@ -946,6 +946,129 @@ mod tests {
         assert_eq!(PiRequest::from_input(&input).unwrap(), request);
     }
 
+    /// Ask the adapter for one run, as the kernel would.
+    fn ask(adapter: &PiAdapter, operation: &str, input: &Value) -> EffectReport {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(adapter.call(&EffectId::derived("effect", &["one"]), operation, input))
+    }
+
+    #[test]
+    fn a_request_the_adapter_cannot_carry_out_is_a_final_failure_and_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = dir.path().join("files");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::write(files.join("a.txt"), "a").unwrap();
+        // A docker that is not there: if anything were started, the
+        // failure would be another one, and not final.
+        let mut adapter = PiAdapter::new(InFlight::new(1), dir.path().join("artifacts"))
+            .with_model(ModelIdentity::named("small"), "http://127.0.0.1:1/v1")
+            .unwrap()
+            .with_workspace("ws", &files);
+        adapter.docker = "/nonexistent/docker".to_owned();
+        let refused = |operation: &str, input: Value, said: &str| {
+            let report = ask(&adapter, operation, &input);
+            let error = report.result.unwrap_err().to_string();
+            assert!(report.final_failure, "{error}");
+            assert!(error.contains(said), "{error}");
+        };
+        let good = request(None).to_input();
+        refused("walk", good.clone(), "no operation `walk`");
+        refused(RUN, json!({"prompt": "x"}), "not a request for Pi");
+        // Another Pi than the one that is here.
+        let mut other_pi = good.clone();
+        other_pi["pi"] = json!("0000000000000000000000000000000000000000");
+        refused(RUN, other_pi, "the Pi here is");
+        // A model the host named no endpoint for.
+        let mut other_model = good.clone();
+        other_model["model"]["name"] = json!("large");
+        refused(RUN, other_model, "no endpoint for model `large`");
+        // A workspace the host named no directory for, and one whose
+        // files are not the ones the request was made for.
+        let named = |name: &str, digest: &str| {
+            let mut input = good.clone();
+            input["workspace"] = json!({ "name": name, "digest": digest });
+            input
+        };
+        refused(
+            RUN,
+            named("elsewhere", "sha256:0"),
+            "no directory for workspace `elsewhere`",
+        );
+        refused(
+            RUN,
+            named("ws", "sha256:0"),
+            "and the request names `sha256:0`",
+        );
+        // Under the digest its files have, the workspace is taken, and
+        // the run gets as far as starting a container: a failure, with
+        // this docker, and not a final one.
+        let right = ask(&adapter, RUN, &named("ws", &dir_digest(&files).unwrap()));
+        assert!(!right.final_failure);
+        assert!(right
+            .result
+            .unwrap_err()
+            .to_string()
+            .contains("could not start Pi"));
+    }
+
+    #[test]
+    fn only_chat_completions_are_passed_to_the_model() {
+        use crate::stub::{Stub, StubAnswer};
+        let stub = Stub::start(|_| StubAnswer::text("hello"));
+        let endpoint = Endpoint::parse(&stub.base_url()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let passed = |method: &str, path: &str| -> Vec<Value> {
+            runtime.block_on(async {
+                let (frames, mut coming) = mpsc::channel(32);
+                let body = to_base64(br#"{"model":"small","messages":[]}"#);
+                let frame = json!({ "id": 5, "method": method, "path": path, "body": body });
+                pass(5, frame, endpoint.clone(), frames).await;
+                let mut said = Vec::new();
+                while let Some(frame) = coming.recv().await {
+                    said.push(serde_json::from_str::<Value>(&frame).unwrap());
+                }
+                said
+            })
+        };
+        // Anything else is refused, and the server hears nothing of it.
+        for (method, path) in [
+            ("GET", "/api/tags"),
+            ("DELETE", "/api/delete"),
+            ("POST", "/api/pull"),
+            ("GET", "/v1/chat/completions"),
+            ("POST", "/v1/models"),
+        ] {
+            let said = passed(method, path);
+            assert_eq!(said.len(), 1, "{method} {path}: {said:?}");
+            assert!(
+                said[0]["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("chat completions and nothing else"),
+                "{said:?}"
+            );
+        }
+        assert_eq!(stub.count(), 0);
+        // A chat completion goes through, and its reply comes back whole.
+        let said = passed("POST", "/v1/chat/completions");
+        assert_eq!(stub.count(), 1);
+        assert_eq!(said.first().unwrap()["status"], 200);
+        assert_eq!(said.last().unwrap()["end"], true);
+        let body: Vec<u8> = said
+            .iter()
+            .filter_map(|frame| frame["chunk"].as_str())
+            .flat_map(|chunk| from_base64(chunk).unwrap())
+            .collect();
+        let reply: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(reply["choices"][0]["message"]["content"], "hello");
+    }
+
     #[test]
     fn bytes_go_over_the_wire_and_come_back_the_same() {
         for bytes in [

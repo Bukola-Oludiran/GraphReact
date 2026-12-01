@@ -393,3 +393,49 @@ fn test_10_the_deadline_kills_pi() {
         .unwrap()
         .contains("agent_start"));
 }
+
+#[test]
+fn test_10_the_deadline_kills_pi_in_the_middle_of_a_command() {
+    let _one = one_at_a_time();
+    image_is_here();
+    let dir = tempfile::tempdir().unwrap();
+    // The model has Pi run a command that takes five minutes. Nothing
+    // of Pi's is waiting on the lab while it runs, so nothing but the
+    // adapter will stop it.
+    let stub = Stub::start(|_| StubAnswer::tool_call("bash", &json!({ "command": "sleep 300" })));
+    let (files, named) = workspace(dir.path());
+    let in_flight = InFlight::new(1);
+    let limit = Duration::from_secs(6);
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path().join("store")),
+        components(0),
+        adapters(
+            &stub,
+            &in_flight,
+            &dir.path().join("store.artifacts"),
+            &files,
+            limit,
+        ),
+        structure(),
+    )
+    .unwrap();
+
+    let began = Instant::now();
+    let run = send(&kernel, &named);
+    assert_eq!(ended(&kernel, &run), RunStatus::Succeeded);
+    assert!(began.elapsed() >= limit);
+    let outcomes = outcomes_of(&kernel.log().unwrap(), &run);
+    assert!(
+        matches!(&outcomes[0].outcome, Outcome::NoAnswer { error, .. } if error.contains("was killed")),
+        "{outcomes:?}"
+    );
+    // The container is gone at once, and not half a minute later when
+    // it would have stopped itself.
+    let gone_by = Instant::now() + Duration::from_secs(12);
+    while !containers().is_empty() && Instant::now() < gone_by {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(containers().is_empty(), "the container outlived its run");
+    assert_eq!(stub.count(), 1);
+    assert_eq!(in_flight.now(), 0);
+}

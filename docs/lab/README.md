@@ -8,12 +8,13 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 
 | Question | Answer | Source |
 | --- | --- | --- |
-| Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7 | Bukola, 1 Dec |
-| Crate | `graphreact-lab`, new. Not yet created | Bukola, 1 Dec |
-| What is built | See "What is built" | |
+| Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7. Not pushed | Bukola, 1 Dec |
+| Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
+| What is built | All seven steps, and the ten acceptance tests. See "What is built" | |
 | Rulings | The 24 points were ruled on by Bukola on 1 December: 18 as proposed, 4 changed, and 9, 14, 17, 18 and 22 added to. See "Rulings" | Bukola, 1 Dec |
-| What is waited for | Rulings on what was read into those rulings and settled while building, listed under "Read into the rulings, not ruled on" | |
-| Real models | Six priced, none downloaded. Runs with a real model are experiments and start only on Bukola's word | Bukola, 1 Dec |
+| What is waited for | Rulings on the 22 points under "Settled while building, not ruled on" | |
+| Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
+| Real models | Six priced, none downloaded, none run. Runs with a real model are experiments and start only on Bukola's word | Bukola, 1 Dec |
 
 ## This machine
 
@@ -223,9 +224,179 @@ Nothing here stops the build if the proposals above stand. Each is something the
 
 Under the other way of point 1 the kernel would have to change, and the build would stop there.
 
+## What is built
+
+One crate, `crates/graphreact-lab`, on branch `lab/slice-1`. Nothing in `graphreact-kernel` or `graphreact-persistence` was changed.
+
+| Part | Where | Tests |
+| --- | --- | --- |
+| The stub model server: a fixed function of the request, told faults, streams, a tool call, and what an Ollama server is asked of itself | `src/stub.rs`, behind the cargo feature `stub` | unit tests in the file |
+| Plain http: one `POST` with the whole reply, one with the reply passed on as it comes, one `GET` | `src/http.rs` | unit tests in the file |
+| Seeds | `src/seed.rs` | unit tests in the file |
+| The chat request, as the log holds it and as it goes over the wire | `src/chat.rs` | unit tests in the file |
+| The limit on calls in flight | `src/limit.rs` | unit tests in the file |
+| The model adapter | `src/model.rs` | `tests/adapter.rs`, unit tests in the file |
+| The solver, the collector, prompts as versions, and what makes an answer unusable | `src/solver.rs` | unit tests in the file |
+| Outcomes read from a log | `src/outcome.rs` | `tests/outcomes.rs`, unit tests in the file |
+| Records compared with times set aside | `src/same.rs` | unit tests in the file |
+| Tasks and task sets, loaded from files | `src/task.rs` | unit tests in the file |
+| The code judge | `src/judge.rs` | `tests/judge.rs`, unit tests in the file |
+| The runner, plans, the two experiments, results and the manifest | `src/runner.rs`, `src/bin/grx-lab.rs` | `tests/runner.rs`, unit tests in the file |
+| The Pi node and its adapter | `src/pi.rs`, `pi/` | `tests/pi.rs`, unit tests in the file |
+| Pi's source, and the revision of its model catalogue that the source pins | `vendor/pi`, `vendor/pi-model-catalog.json`, `vendor/README.md` | |
+| Two small task sets for the tests | `tests/tasks/sums`, `tests/tasks/words` | |
+
+The ten acceptance tests, each a test of that number:
+
+| | Test | Where |
+| --- | --- | --- |
+| 1 | A solver answers a task; tokens on the meter; the request shows identity, seed and settings | `tests/acceptance.rs` |
+| 2 | The same offset twice gives identical records; another offset another seed | `tests/acceptance.rs` |
+| 3 | Twenty unusable answers in a row leave the node unsuspended | `tests/acceptance.rs` |
+| 4 | A 400 is never retried; a 500 is retried as asked; a call that never returns times out | `tests/acceptance.rs`, four tests |
+| 5 | The limit on calls in flight holds across several nodes | `tests/acceptance.rs` |
+| 6 | A recorded run replayed on a branch makes no call | `tests/acceptance.rs` |
+| 7 | The judge scores a pass and a fail, kills an endless loop, and the checker cannot reach the network | `tests/judge.rs`, three tests |
+| 8 | Experiment 0 over two stub models writes results and a manifest, and a rerun reproduces them | `tests/runner.rs` |
+| 9 | A kill part-way, then a rerun, finishes without redoing completed tasks | `tests/runner.rs` |
+| 10 | A Pi node against the stub: seed, usage, stream, deadline, changes stay inside, reuse on a branch | `tests/pi.rs`, three tests |
+
+No test needs a real model. Tests 7 to 10 need Docker running and their images on this machine, and fail without them. Test 9 runs the runner as a process of its own, `grx-lab`, and kills it outright twice: once among the calls and once among the judging.
+
+Each new check was broken once and a test seen to fail: 98 in all. For steps 1 to 4, 47 were broken and a test failed at once for 46. For the tasks, the judge and the runner, 32 were broken and a test failed at once for 31. For Pi, 19 were broken, two of them inside its container with the image built again around each, and a test failed at once for 18. The three that failed no test each came to something: one was a check that did nothing and was taken out, and two had no test, were given one, and then failed it. See "Found while building". What has no test is listed under "Limits".
+
+The whole of it, as it stands: 108 tests, 70 in the crate's own files and 38 in `tests/`, all passing, with clippy and fmt clean.
+
+## How the lab behaves
+
+Everything in this section is built and tested.
+
+### Seeds
+
+- A seed is `1 + ((h + offset) mod (2^31 - 1))`, where `h` is the first eight bytes of the SHA-256 of a message's id.
+- The message is the one the handler is handling. `Seeds::seed_for` takes that message, and a `Seed` cannot be made from a number, so a handler has no way to supply one.
+- The offset is given to the components when the host builds them for a store. It is written into every request beside the seed. The runner keeps it in `<store>.lab.json`, written before the store is made, and refuses to work on a store under another.
+- Every attempt at one call has the same seed, and so has every request of one Pi run.
+
+### The request and the model adapter
+
+- The request is the effect's input: the model's name and digest, the messages, the seed, the offset, and six sampling settings. All six are stated by whoever builds the structure. There is no default.
+- The body sent to the endpoint has the model's name, the messages, the seed and the six settings, each every time, and asks for the answer whole. The digest and the offset are not sent.
+- The host maps a model's identity to an address when it builds the adapter. A request for a model it named no address for is a final failure, and nothing is sent.
+- The adapter is safe to repeat and safe on a branch.
+- A 4xx is final, but for 408, 425 and 429. Any other status that is not 200, a connection that could not be made or was dropped, and a 200 that is not a chat completion are failures that may be tried again.
+- Counters: `prompt_tokens`, `completion_tokens`, `wall_ms` and `queued_ms`. An endpoint that counts no tokens gives no token counters.
+- **Two deadlines.** The adapter declares a day to the kernel, which covers a call's wait for a place. It keeps the limit on each call itself, five minutes unless the host says otherwise, counted from the moment the request is sent. A call past its limit is given up, its connection closed and its place given back, and it is a failure that may be tried again.
+- **One limit on calls in flight**, held by an `InFlight` that the host gives to every adapter it should count over. A call that finds no place waits, and `queued_ms` says how long.
+- A cancel from the kernel ends the call that is out for that effect. A new attempt under an id that still has a call out ends the old call itself, and the cancel that then arrives for the old one is not applied to the new.
+
+### The solver, the collector and outcomes
+
+- A solver handles a task in two activations: it asks for one call, and it takes the answer and emits an outcome. One model call for each activation.
+- Three outcomes, each a message type: `answer` with the code; `unusable` with why, the reply and how it ended; `no_answer` with the kind of failure and what was said.
+- An answer is usable if the reply ended with `stop` and holds exactly one fenced block that is not empty. Why not, in the order they are looked for: `cut_off`, then `no_block`, then `several_blocks`.
+- A fence is three or more backticks, indented by no more than three spaces. It is closed by a line of at least as many. A fence that is never closed opens no block.
+- A prompt is a label, an optional system message and a user message with `{task}` in it. Its version is the label and the first twelve hex digits of a SHA-256 over both texts.
+- A collector takes the three outcomes and does nothing. An outcome counts once a collector has taken it. The host reads outcomes from the log.
+
+### Tasks and the judge
+
+- A set is a directory with `set.json`, which names an image pinned by digest, and a directory for each task: `prompt.md`, `task.json` with the command and any limits of its own, and `checker/`.
+- A task has a digest over its prompt, its `task.json` and every file of its checker with its path.
+- The judge starts one container for each check: no network, a read-only file system but for a 16 MB `/tmp` that nothing can be run from, every capability dropped, no new privileges, user 65534, and limits on memory with no swap, on processors and on processes. The image is never pulled.
+- The answer is one file, `/answer/answer`, and the checker's files are at `/checker`. Neither can be written to.
+- The limit on time is counted from when the container has started. At the limit the container is killed.
+- The checker passes by leaving with status nought. If the last line it prints is a JSON object, each number and true/false in it is a measure of that name, except the judge's own four: `usable`, `passed`, `timed_out`, `out_of_memory`.
+- The judge scores as the host, under the label `code-judge/1`. An answer that could not be read and a call that failed are scored without a container.
+- With no container runtime the judge refuses and runs nothing.
+
+### The runner
+
+- `grx-lab run <plan.json> <out-dir>` carries out a plan, or carries on with one. Everything it makes is under the directory: `stores/`, `setup.json`, `results.json`, `manifest.json`.
+- A plan is JSON: a name, which experiment, the models with their addresses and runtimes, the task sets, the prompt, the six settings, how often a call is tried, the limit on calls in flight, the limit on a call, and the first offset.
+- **Each model alone** is one store for each model, holding every task set. The structure is a solver and a collector.
+- **Repeats** is one store under the plan's offset, a branch of it under each later offset, and, if asked, one more branch under the first offset with reuse off, so that every call is made again. It takes exactly one model.
+- A task is sent as `{"task": name, "prompt": text}`. Which task a run is for is read from that message, and the first message for a task is the task's.
+- A task is finished when its run has ended and the judge's score for it is in the store, whatever the outcome.
+- Tasks are sent as fast as the node takes them. Where the kernel refuses the host at a full node, the runner waits for room and asks again.
+- A rerun reads each store without opening it. A store whose tasks are all finished is left alone: nothing is asked of the model's server, the runtime or Docker.
+- `setup.json` keeps what was read of this machine when work was first done: each version of the code that did work, the container runtime's version, each image's digest, and each model's runtime and version.
+- An Ollama server is asked its version, and whether it has the model under the digest the plan names. Another digest, or no such model, stops the run before anything is sent.
+- `results.json` is worked out from the stores: for each store, each set's tasks, usable answers, passes, the two rates, tokens and times; each task's run, seeds, outcome, measures, calls and counters with their reused part; and for a branch, how its records stand against the first store's, run by run.
+- `manifest.json` has the code versions, the models with their runtimes and versions, the prompt and its version, every setting, the rule for seeds, each store's offset, structure digest and seeds, each task's digest, each image's digest, and the judge's label.
+- Both files are written with their keys in order, and hold nothing read off the clock as they are written.
+
+### The Pi node
+
+- Pi is `earendil-works/pi` at release v1.7.0, commit fb0fe82, whole and unchanged under `vendor/pi`, with its licence. The tree git gives for the directory is upstream's.
+- The image is built from that source alone, as Pi's own offline build builds it: `npm ci --ignore-scripts` from its lock file, its model catalogue put in place from the one revision the source pins by hash, and `build:offline`. The base image is pinned by digest.
+- A Pi node asks for one effect: a run of Pi. Pi is behind the adapter and is handed nothing of the kernel.
+- **The container has no network at all.** Pi is told its model is at a port of the container's own loopback. What it asks there goes to the adapter over a pipe, a process the adapter starts inside the container, and the adapter puts it to the real endpoint and passes the reply back as it comes. Only a `POST` to `/chat/completions` is passed. Anything else is refused inside, and the server hears nothing of it.
+- **The workspace is a copy.** The task's files are mounted read-only at `/task` and copied to `/workspace` as the run starts. `/workspace` is the container's own and goes with it.
+- The request has the model, the prompt, the seed, the offset, the workspace by name and digest, and the commit of Pi it asks for. A workspace whose files are not the ones the request names, and another Pi, are final failures, and nothing is started.
+- The extension adds the seed to every request Pi sends, with `before_provider_request`, and adds nothing else.
+- Pi runs with `--mode json --no-session --offline`, no extension but the lab's, no skills, no context files, and its default tools.
+- Counters: `prompt_tokens` and `completion_tokens` from the usage in Pi's events, `model_requests`, `wall_ms` and `queued_ms`.
+- The result is Pi's last message and the files it changed: each by path, size and SHA-256, with its content if it is text of at most 256 KiB, and the paths it removed.
+- The event stream is kept as `<artifacts>/<effect id>/<attempt>.events.jsonl`, in a directory the host names. The result does not mention it.
+- The limit on a run is twenty minutes unless the host says otherwise, counted from when the run has its place. At the limit the container is removed and everything the run had out is given up. The container also stops itself half a minute later, whatever has become of the process that started it.
+- The adapter is safe to repeat and safe on a branch. On a branch an identical request is settled from the recording, and Pi is not started.
+
+## Settled while building, not ruled on
+
+None of this is decided. Each was settled the narrowest way that would build.
+
+1. **How long "long" is.** The adapter declares 24 hours to the kernel. So a call does time out while waiting, after a day in the queue.
+2. **What a call past its own limit is.** A failure of the adapter's, tried again if the request asks, and not the kernel's `timed_out`. The limit is no part of the request, so on a branch such a failure is reused whatever limit the branch's adapter has.
+3. **A replay's wait.** A branch the runner makes waits the limit on a call and a minute more before it gives up, since a call may write nothing for as long as its limit.
+4. **"Identical records" is judged run by run.** With every call made again the kernel does not follow the recorded order, and the records of two runs that overlap fall in another order. The records of one run fall in the same order wherever it is run. Found by a test that failed two times in five.
+5. **Which records are compared.** Those of the runs, as the kernel's `Recording` takes them from a log. A host's score belongs to no run and is not compared.
+6. **The order of the reasons an answer is unusable.** Cut off is looked for first, so a reply that was cut off is `cut_off` whatever it holds. An empty block is `no_block`.
+7. **A reply whose endpoint did not say how it ended** is cut off.
+8. **A failure the kernel gives no kind for** is given the kernel's own code for it, `adapter_error`, in the outcome.
+9. **A status that is neither 200 nor 4xx** is a failure that may be tried again.
+10. **A checker's measures** are read from the last line it prints that is not empty.
+11. **A run that ended with no outcome**, as one whose handler failed would, is scored not usable and not passed, and is finished.
+12. **The code's version** is every version that did work on the experiment, in order: the commit, and which of the lab's, the kernel's and the store's sources differed from it. It is read with `git` from the tree the crate was built in.
+13. **A runtime's version** is asked of the server only where the plan calls the runtime `ollama`. For any other the plan states it.
+14. **Repeats count the first store.** `repeats: 3` is the first store and two branches. A plan with more than one model is refused for this experiment.
+15. **A command.** `grx-lab` exists because test 9 kills a real process, and because an experiment has to be started somehow. It takes a plan and a directory and nothing else.
+16. **Pi is pinned to a release**, v1.7.0, and not to the head of the day. The whole tree is vendored, since Pi's lock file names every workspace in it.
+17. **Pi's model catalogue.** Pi's build fetches its catalogue of models. The source pins one revision by hash, and that file is vendored beside the tree: 1,022,197 bytes from pi.dev. It was not in the total given before the build.
+18. **Pi's network is a pipe and not a forwarder.** The ruling was one address. The container has none: `--network none`, as the judge's has.
+19. **Pi's own settings stand.** The extension adds the seed and no sampling setting, so what Pi does not send is left to the server.
+20. **A failed run of Pi is never final**, but for a request the adapter cannot carry out. Whatever went wrong inside, the run may be tried again if the request asks.
+21. **What Pi's node emits.** `answer`, with Pi's last message as its text and the changed files beside it. It has no `unusable`.
+22. **Pi's container** has 1 GB of memory, two processors, 256 processes, and 256 MB each for `/tmp` and `/workspace`.
+
+## Found while building
+
+- **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
+- **A request Pi had out outlived its run.** When a run was killed at its limit, the request it had put to the model was still being asked. Everything a run starts now ends with it. Found by the test of the deadline.
+- **A connection outlived its call.** Giving a call up did not close its connection until the runtime next ran. The connection is now driven beside the call and closes with it.
+- **A second check that did nothing.** Reading a run's outcomes checked the run twice. Breaking the second changed nothing, since a message is taken by a commit of its own run. It was removed, and the one that remains is tested.
+- **Nothing showed that the adapter removes Pi's container.** With that step broken the container still went, because Pi gives up once the pipe to the lab is gone. The step matters when Pi is busy in a command, where nothing of Pi's is waiting on the lab. A test now has the model start a five-minute command and sees the container gone at the limit.
+- **No test for which message is a task's.** Breaking "the first message for a task is the task's" failed no test. A test now sends a task in again by hand and sees that the runner keeps to the first.
+- **No test for three paths of the runner**: tasks beyond a node's room, a rerun with the model's server gone, and an endless loop that nothing stops. Each has a test now, and the last fails where it would have hung.
+- **The kernel tells a node the kind of some failures only.** A failure of the adapter's that is not final comes with no kind. See point 8.
+
 ## Downloads
 
-Priced on 1 December from what the registries say of each file, with nothing pulled or fetched. Sizes are what goes over the wire. `df` showed 57 GiB free on the day.
+Priced on 1 December from what the registries say of each file. Sizes are what goes over the wire. `df` showed 57 GiB free before the build and 47 GiB after it: the build's own files, Docker's build cache and the two images.
+
+### What was fetched
+
+| What | Size | When |
+| --- | --- | --- |
+| `python:3.12-alpine`, now `python@sha256:c5ba3dee...6dd89` | 18.5 MB | Step 5 |
+| Pi's source at v1.7.0 | 61.8 MB, 5,244 files | Step 7 |
+| `node:22-bookworm-slim`, now `node@sha256:be979e55...d6eb` | 79.9 MB | Step 7 |
+| Pi's dependencies, 338 packages from its lock file | at most 197 MB | Step 7, as the image was built |
+| Pi's model catalogue, the revision its source pins | 1.0 MB | Step 7. **Not in the total given before the build** |
+
+No model weights and no task sets were fetched. Pi's image is `grx-lab-pi:fb0fe82`, 85.9 MB. As it stands on this machine it is `sha256:40862ed56711d19d8cb901983b7ff900a8616b5a948e1cee0fb4f51b32ffb91e`.
+
+The workspace's own `target` directory holds 41 GB of build output, from all of the kernel's slices and this one. It can be made again, and `cargo clean` would give the space back.
 
 ### Models
 
@@ -281,15 +452,50 @@ On disk an image takes about three times what it took over the wire, and buildin
 
 ## Limits
 
-Nothing is built, so these are limits of the design as it would be built under the proposals.
+What is built does not do these things, or does them only so far.
+
+**Not built**
+
+- **No experiment runs a Pi node.** The runner sets up a solver and a collector and nothing else. The Pi node is built and tested by itself. So the digest of Pi's image is in no manifest, which ruling 22 asked for.
+- **Pi's files are not judged.** The judge puts an answer's text to a checker. What Pi changed is in its result and its outcome, and no checker is given it.
+- **Only the solver** of the agent components.
+- **HumanEval and MBPP are not in the lab's task format.** Neither was fetched.
+- **No real model has been run.** The lab has never called Ollama, or any endpoint but the stub.
+
+**The model adapter**
+
+- Plain `http` only: no TLS and no keys.
+- A call can time out while waiting for a place, after a day.
+- What a server sets for itself is outside the request: in Ollama the context length, top-k and the repeat penalty. The digest covers them only where the runtime puts them under it.
+- An endpoint that does not say how a reply ended has every reply read as cut off.
+- A second kernel in the same process that makes a call again, while the first kernel's call for the same effect is still out, has the next cancel for that effect passed over. The call still ends at its own limit.
+
+**Seeds and repeats**
 
 - An experiment run again from nothing has other ids and other seeds. Only a branch repeats a seed.
 - The offset is not in the structure or its digest. A store opened by hand, without the runner, under the wrong offset would mix seeds, and nothing in the store would say so.
-- The kernel's reproduction check reports a difference at the first call a replay makes afresh, because of the time counters. The lab's own comparison sets them aside.
-- A call waiting for a place can time out without being sent.
-- What a server sets for itself is outside the request: in Ollama the context length, top-k and the repeat penalty. The digest of the weights covers them only where the runtime puts them under it.
-- The lab's artifacts are beside the store, not in it. A branch, a migration and an archive do not carry them.
-- A checker that runs the answer inside its own process can be made to leave with status nought by the answer. A checker must run the answer as a process of its own and judge what it prints.
+- The kernel's own reproduction check reports a difference at the first call a replay makes afresh, because of the time counters. The lab's comparison sets them aside.
+
+**The judge**
+
+- A checker that runs the answer inside its own process can be made to leave with status nought by the answer. And an answer can read the checker's files. A checker must run the answer as a process of its own and judge what it prints, as the two test sets do.
+- `passed` also needs the checker not to have been killed for time or memory. A killed checker never leaves with status nought, so no test tells those two conditions from the status alone.
 - The judge runs again for every store. A score is not reused on a branch.
-- Plain `http` only.
-- Docker Desktop is the only container runtime this has been read against.
+- Docker Desktop is the only container runtime this has run on. The answer reaches the checker through a directory under the system's temporary directory, which Docker Desktop shares by default.
+
+**Pi**
+
+- A run holds one place among the calls in flight however many requests it sends. Its requests are not counted one by one against the limit.
+- Pi's sampling settings are its own, and the lab does not state them.
+- Pi's event stream holds times and ids Pi makes up, so two runs of the same request do not save the same stream. The result is the same.
+- The directory of streams is beside the store, not in it. A branch, a migration and an archive do not carry it.
+- The image is built by hand, with the command at the top of `pi/Dockerfile`. Nothing checks that the image on this machine was built from the source that is vendored.
+- Building the image twice from the same source gives two digests. It was built three times here, and the digest above is the last.
+- Pi's source adds about 40 MiB to this repository's history.
+
+**The runner and the tests**
+
+- The code's version is read with `git` from the tree the crate was built in, when work is done. A binary moved away from its tree says its version is unknown.
+- The stub counts a token for each word.
+- Tests 7 to 10 need Docker and their images, and fail without.
+- Each of the 98 checks that were broken has a test that fails. Of the scripts inside Pi's container two were broken: the extension that adds the seed, and the workspace being a copy. Not broken, and so not shown: what the scripts do when the pipe to the lab is not there, the 256 KiB bound on a changed file's content, and links and removed files among the changes. No test has Pi remove a file, change one it was given, or write one that is not text.
