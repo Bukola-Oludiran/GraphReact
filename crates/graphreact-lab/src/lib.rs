@@ -21,6 +21,8 @@
 //! - [`pi`]: the Pi node, and the adapter that runs Pi in a container.
 //! - [`runner`]: the runner, which carries out an experiment and writes
 //!   its results and its manifest.
+//! - [`rejudge`]: judging a store's recorded answers again under another
+//!   set's checkers, with the stores only read and no model called.
 //! - [`same`]: whether two stores wrote the same records, times apart.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
@@ -33,6 +35,7 @@ pub mod model;
 pub mod ollama;
 pub mod outcome;
 pub mod pi;
+pub mod rejudge;
 pub mod runner;
 pub mod same;
 pub mod seed;
@@ -59,6 +62,7 @@ pub use pi::{
     pi, pi_node, PiAdapter, PiProps, PiRequest, WorkspaceRef, DEFAULT_PI_LIMIT, MODEL_REQUESTS, PI,
     PI_ANSWER, PI_COMMIT, PI_CONTAINER_LABEL, PI_FAILED, PI_IMAGE, PI_NODE, RUN,
 };
+pub use rejudge::{answer_digest, Checked, RejudgePlan, RejudgeReport, Rejudger, Under, CHECKS};
 pub use runner::{
     Experiment, ModelSpec, Plan, PromptSpec, Report, RunError, Runner, MANIFEST, RESULTS, SETUP,
     STORES,

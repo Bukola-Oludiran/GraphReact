@@ -285,7 +285,7 @@ pub fn synced_folder(dir: &Path, home: &Path) -> Option<PathBuf> {
         .find(|folder| dir.starts_with(folder))
 }
 
-fn io(path: &Path) -> impl FnOnce(std::io::Error) -> RunError + '_ {
+pub(crate) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> RunError + '_ {
     move |source| RunError::Io {
         path: path.to_owned(),
         source,
@@ -370,7 +370,7 @@ fn in_order(value: Value) -> Value {
 }
 
 /// Write a file whole: under another name, and then moved into place.
-fn write_whole(path: &Path, value: &Value) -> Result<(), RunError> {
+pub(crate) fn write_whole(path: &Path, value: &Value) -> Result<(), RunError> {
     let mut text =
         serde_json::to_string_pretty(&in_order(value.clone())).expect("a value is valid JSON");
     text.push('\n');
@@ -379,7 +379,9 @@ fn write_whole(path: &Path, value: &Value) -> Result<(), RunError> {
     std::fs::rename(&beside, path).map_err(io(path))
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, RunError> {
+pub(crate) fn read_json<T: serde::de::DeserializeOwned>(
+    path: &Path,
+) -> Result<Option<T>, RunError> {
     match std::fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|error| {
             RunError::Plan(format!(
@@ -392,7 +394,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<Option<T>, R
     }
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut hex, byte| {
         use std::fmt::Write as _;
         let _ = write!(hex, "{byte:02x}");
@@ -415,14 +417,14 @@ fn safe(name: &str) -> String {
 }
 
 /// A store, read without a kernel on it.
-struct Read {
-    log: Vec<RuntimeRecordV1>,
-    model: Model,
+pub(crate) struct Read {
+    pub(crate) log: Vec<RuntimeRecordV1>,
+    pub(crate) model: Model,
 }
 
 impl Read {
     /// Read the store at `root`, if a store is there.
-    fn of(root: &Path) -> Result<Option<Self>, RunError> {
+    pub(crate) fn of(root: &Path) -> Result<Option<Self>, RunError> {
         let made = root
             .join("bundles")
             .read_dir()
@@ -444,7 +446,7 @@ impl Read {
 
     /// The run each task was sent in as, by the task's name. The first
     /// message for a task is the task's.
-    fn runs(&self) -> BTreeMap<String, RunId> {
+    pub(crate) fn runs(&self) -> BTreeMap<String, RunId> {
         let mut runs = BTreeMap::new();
         for record in &self.log {
             if let RuntimeRecordV1::RunStarted { message, .. } = record {
@@ -491,7 +493,11 @@ fn score_of<'a>(scores: &'a [Score], run: &RunId) -> Option<&'a Score> {
 
 /// The outcome of a run that has ended. A run that ended with none, as
 /// one whose handler failed does, is a call that gave no answer.
-fn outcome_of(log: &[RuntimeRecordV1], run: &RunId, status: Option<RunStatus>) -> Outcome {
+pub(crate) fn outcome_of(
+    log: &[RuntimeRecordV1],
+    run: &RunId,
+    status: Option<RunStatus>,
+) -> Outcome {
     outcomes_of(log, run).into_iter().next().map_or_else(
         || Outcome::NoAnswer {
             kind: "no_outcome".to_owned(),
@@ -1341,7 +1347,7 @@ fn across(tasks: &[String], stores: &[Passes]) -> Value {
 
 /// A path as a manifest shows it: with the home directory, if it is
 /// under one, written `~`.
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     std::env::var_os("HOME")
         .and_then(|home| {
@@ -1581,7 +1587,7 @@ impl Sum {
 ///
 /// It is read from the tree this crate was built in. Where that cannot
 /// be asked, the version is given as unknown, with why.
-fn code_version() -> Value {
+pub(crate) fn code_version() -> Value {
     let tree = Path::new(env!("CARGO_MANIFEST_DIR"));
     let git = |args: &[&str]| -> Result<String, String> {
         let output = std::process::Command::new("git")
