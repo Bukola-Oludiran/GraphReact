@@ -1,0 +1,4727 @@
+{
+  "code": [
+    {
+      "commit": "98322c812c049624e5d64bf96071d333defd9873",
+      "differs_from_it": []
+    }
+  ],
+  "experiment": "stage-2-screening",
+  "first_tasks_of_each_set": null,
+  "judge": {
+    "container_runtime": {
+      "runtime": "docker",
+      "version": "29.1.3"
+    },
+    "label": "code-judge/3"
+  },
+  "kind": {
+    "kind": "each_model_alone",
+    "same_offset_again": false
+  },
+  "models": [
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+      "name": "qwen3.5:0.8b-q8_0",
+      "runtime": {
+        "definition": {
+          "capabilities": [
+            "completion",
+            "vision",
+            "tools",
+            "thinking"
+          ],
+          "details": {
+            "families": [
+              "qwen35"
+            ],
+            "family": "qwen35",
+            "format": "gguf",
+            "parameter_size": "752.39M",
+            "parent_model": "model.gguf",
+            "quantization_level": "Q8_0",
+            "runner": "llamacpp"
+          },
+          "license_sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32",
+          "model_info": {
+            "general.architecture": "qwen35",
+            "general.base_model.0.name": "Qwen3.5 0.8B Base",
+            "general.base_model.0.organization": "Qwen",
+            "general.base_model.0.repo_url": "https://huggingface.co/Qwen/Qwen3.5-0.8B-Base",
+            "general.base_model.count": 1,
+            "general.file_type": 7,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
+            "general.parameter_count": 752393024,
+            "general.quantization_version": 2,
+            "general.size_label": "752M",
+            "general.tags": [
+              "image-text-to-text"
+            ],
+            "general.type": "model",
+            "qwen35.attention.head_count": 8,
+            "qwen35.attention.head_count_kv": 2,
+            "qwen35.attention.key_length": 256,
+            "qwen35.attention.layer_norm_rms_epsilon": 1e-6,
+            "qwen35.attention.recurrent_layers": [
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false
+            ],
+            "qwen35.attention.value_length": 256,
+            "qwen35.block_count": 24,
+            "qwen35.context_length": 262144,
+            "qwen35.embedding_length": 1024,
+            "qwen35.feed_forward_length": 3584,
+            "qwen35.full_attention_interval": 4,
+            "qwen35.rope.dimension_count": 64,
+            "qwen35.rope.dimension_sections": [
+              11,
+              11,
+              10,
+              0
+            ],
+            "qwen35.rope.freq_base": 10000000,
+            "qwen35.ssm.conv_kernel": 4,
+            "qwen35.ssm.group_count": 16,
+            "qwen35.ssm.inner_size": 2048,
+            "qwen35.ssm.state_size": 128,
+            "qwen35.ssm.time_step_rank": 16,
+            "tokenizer.ggml.add_bos_token": false,
+            "tokenizer.ggml.eos_token_id": 248046,
+            "tokenizer.ggml.merges": [],
+            "tokenizer.ggml.model": "gpt2",
+            "tokenizer.ggml.padding_token_id": 248044,
+            "tokenizer.ggml.pre": "qwen35",
+            "tokenizer.ggml.token_type": [],
+            "tokenizer.ggml.tokens": []
+          },
+          "parameters": "presence_penalty               1.5\ntemperature                    1\ntop_k                          20\ntop_p                          0.95",
+          "parser": "qwen3.5",
+          "projector_info": {
+            "clip.has_vision_encoder": true,
+            "clip.projector_type": "qwen3vl_merger",
+            "clip.use_gelu": true,
+            "clip.vision.attention.head_count": 12,
+            "clip.vision.attention.layer_norm_epsilon": 1e-6,
+            "clip.vision.block_count": 12,
+            "clip.vision.embedding_length": 768,
+            "clip.vision.feed_forward_length": 3072,
+            "clip.vision.image_mean": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "clip.vision.image_size": 768,
+            "clip.vision.image_std": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "clip.vision.is_deepstack_layers": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ],
+            "clip.vision.patch_size": 16,
+            "clip.vision.projection_dim": 1024,
+            "clip.vision.spatial_merge_size": 2,
+            "general.architecture": "clip",
+            "general.base_model.0.name": "Qwen3.5 0.8B Base",
+            "general.base_model.0.organization": "Qwen",
+            "general.base_model.0.repo_url": "https://huggingface.co/Qwen/Qwen3.5-0.8B-Base",
+            "general.base_model.count": 1,
+            "general.file_type": 32,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://huggingface.co/Qwen/Qwen3.5-0.8B/blob/main/LICENSE",
+            "general.name": "Source",
+            "general.parameter_count": 100592896,
+            "general.quantization_version": 2,
+            "general.size_label": "101M",
+            "general.tags": [
+              "image-text-to-text"
+            ],
+            "general.type": "mmproj"
+          },
+          "renderer": "qwen3.5",
+          "requires": "0.30.0",
+          "template": "{{ .Prompt }}",
+          "template_source": "renderer_parser",
+          "thinking": {
+            "default": true,
+            "values": [
+              false,
+              true
+            ]
+          }
+        },
+        "digest_found": "7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "name": "qwen3.5:2b-q4_K_M",
+      "runtime": {
+        "definition": {
+          "capabilities": [
+            "completion",
+            "vision",
+            "tools",
+            "thinking"
+          ],
+          "details": {
+            "families": [
+              "qwen35"
+            ],
+            "family": "qwen35",
+            "format": "gguf",
+            "parameter_size": "1.9B",
+            "parent_model": "model.gguf",
+            "quantization_level": "Q4_K_M",
+            "runner": "llamacpp"
+          },
+          "license_sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32",
+          "model_info": {
+            "general.architecture": "qwen35",
+            "general.base_model.0.name": "Qwen3.5 2B Base",
+            "general.base_model.0.organization": "Qwen",
+            "general.base_model.0.repo_url": "https://huggingface.co/Qwen/Qwen3.5-2B-Base",
+            "general.base_model.count": 1,
+            "general.file_type": 15,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE",
+            "general.parameter_count": 1881825088,
+            "general.quantization_version": 2,
+            "general.size_label": "1.9B",
+            "general.tags": [
+              "image-text-to-text"
+            ],
+            "general.type": "model",
+            "quantize.imatrix.chunks_count": 128,
+            "quantize.imatrix.dataset": "/Users/daniel/code/gemma4-publish-20260925/.cache/gemma4-040/perplexity-20260927/wikitext-2-raw/wiki.train.raw",
+            "quantize.imatrix.entries_count": 186,
+            "quantize.imatrix.file": "/Users/daniel/code/gemma4-publish-20260925/.cache/qwen35-040/2b/gguf-imatrix-train-20261002/imatrix.gguf",
+            "qwen35.attention.head_count": 8,
+            "qwen35.attention.head_count_kv": 2,
+            "qwen35.attention.key_length": 256,
+            "qwen35.attention.layer_norm_rms_epsilon": 1e-6,
+            "qwen35.attention.recurrent_layers": [
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false
+            ],
+            "qwen35.attention.value_length": 256,
+            "qwen35.block_count": 24,
+            "qwen35.context_length": 262144,
+            "qwen35.embedding_length": 2048,
+            "qwen35.feed_forward_length": 6144,
+            "qwen35.full_attention_interval": 4,
+            "qwen35.rope.dimension_count": 64,
+            "qwen35.rope.dimension_sections": [
+              11,
+              11,
+              10,
+              0
+            ],
+            "qwen35.rope.freq_base": 10000000,
+            "qwen35.ssm.conv_kernel": 4,
+            "qwen35.ssm.group_count": 16,
+            "qwen35.ssm.inner_size": 2048,
+            "qwen35.ssm.state_size": 128,
+            "qwen35.ssm.time_step_rank": 16,
+            "tokenizer.ggml.add_bos_token": false,
+            "tokenizer.ggml.eos_token_id": 248046,
+            "tokenizer.ggml.merges": [],
+            "tokenizer.ggml.model": "gpt2",
+            "tokenizer.ggml.padding_token_id": 248044,
+            "tokenizer.ggml.pre": "qwen35",
+            "tokenizer.ggml.token_type": [],
+            "tokenizer.ggml.tokens": []
+          },
+          "parameters": "presence_penalty               1.5\ntemperature                    1\ntop_k                          20\ntop_p                          0.95",
+          "parser": "qwen3.5",
+          "projector_info": {
+            "clip.has_vision_encoder": true,
+            "clip.projector_type": "qwen3vl_merger",
+            "clip.use_gelu": true,
+            "clip.vision.attention.head_count": 16,
+            "clip.vision.attention.layer_norm_epsilon": 1e-6,
+            "clip.vision.block_count": 24,
+            "clip.vision.embedding_length": 1024,
+            "clip.vision.feed_forward_length": 4096,
+            "clip.vision.image_mean": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "clip.vision.image_size": 768,
+            "clip.vision.image_std": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "clip.vision.is_deepstack_layers": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ],
+            "clip.vision.patch_size": 16,
+            "clip.vision.projection_dim": 2048,
+            "clip.vision.spatial_merge_size": 2,
+            "general.architecture": "clip",
+            "general.base_model.0.name": "Qwen3.5 2B Base",
+            "general.base_model.0.organization": "Qwen",
+            "general.base_model.0.repo_url": "https://huggingface.co/Qwen/Qwen3.5-2B-Base",
+            "general.base_model.count": 1,
+            "general.file_type": 32,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://huggingface.co/Qwen/Qwen3.5-2B/blob/main/LICENSE",
+            "general.name": "Source",
+            "general.parameter_count": 331416576,
+            "general.quantization_version": 2,
+            "general.size_label": "331M",
+            "general.tags": [
+              "image-text-to-text"
+            ],
+            "general.type": "mmproj"
+          },
+          "renderer": "qwen3.5",
+          "requires": "0.30.0",
+          "template": "{{ .Prompt }}",
+          "template_source": "renderer_parser",
+          "thinking": {
+            "default": true,
+            "values": [
+              false,
+              true
+            ]
+          }
+        },
+        "digest_found": "1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+      "name": "qwen3.5:4b-q4_K_M",
+      "runtime": {
+        "definition": {
+          "capabilities": [
+            "completion",
+            "vision",
+            "tools",
+            "thinking"
+          ],
+          "details": {
+            "families": [
+              "qwen35"
+            ],
+            "family": "qwen35",
+            "format": "gguf",
+            "parameter_size": "4.2B",
+            "parent_model": "model.gguf",
+            "quantization_level": "Q4_K_M",
+            "runner": "llamacpp"
+          },
+          "license_sha256": "50cbab8a892c5f2993b8c7351a99182507472def3b1374558308605d99b86b32",
+          "model_info": {
+            "general.architecture": "qwen35",
+            "general.base_model.0.name": "Qwen3.5 4B Base",
+            "general.base_model.0.organization": "Qwen",
+            "general.base_model.0.repo_url": "https://huggingface.co/Qwen/Qwen3.5-4B-Base",
+            "general.base_model.count": 1,
+            "general.file_type": 15,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
+            "general.parameter_count": 4205751296,
+            "general.quantization_version": 2,
+            "general.size_label": "4.2B",
+            "general.tags": [
+              "image-text-to-text"
+            ],
+            "general.type": "model",
+            "qwen35.attention.head_count": 16,
+            "qwen35.attention.head_count_kv": 4,
+            "qwen35.attention.key_length": 256,
+            "qwen35.attention.layer_norm_rms_epsilon": 1e-6,
+            "qwen35.attention.recurrent_layers": [
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              false
+            ],
+            "qwen35.attention.value_length": 256,
+            "qwen35.block_count": 32,
+            "qwen35.context_length": 262144,
+            "qwen35.embedding_length": 2560,
+            "qwen35.feed_forward_length": 9216,
+            "qwen35.full_attention_interval": 4,
+            "qwen35.rope.dimension_count": 64,
+            "qwen35.rope.dimension_sections": [
+              11,
+              11,
+              10,
+              0
+            ],
+            "qwen35.rope.freq_base": 10000000,
+            "qwen35.ssm.conv_kernel": 4,
+            "qwen35.ssm.group_count": 16,
+            "qwen35.ssm.inner_size": 4096,
+            "qwen35.ssm.state_size": 128,
+            "qwen35.ssm.time_step_rank": 32,
+            "tokenizer.ggml.add_bos_token": false,
+            "tokenizer.ggml.eos_token_id": 248046,
+            "tokenizer.ggml.merges": [],
+            "tokenizer.ggml.model": "gpt2",
+            "tokenizer.ggml.padding_token_id": 248044,
+            "tokenizer.ggml.pre": "qwen35",
+            "tokenizer.ggml.token_type": [],
+            "tokenizer.ggml.tokens": []
+          },
+          "parameters": "presence_penalty               1.5\ntemperature                    1\ntop_k                          20\ntop_p                          0.95",
+          "parser": "qwen3.5",
+          "projector_info": {
+            "clip.has_vision_encoder": true,
+            "clip.projector_type": "qwen3vl_merger",
+            "clip.use_gelu": true,
+            "clip.vision.attention.head_count": 16,
+            "clip.vision.attention.layer_norm_epsilon": 1e-6,
+            "clip.vision.block_count": 24,
+            "clip.vision.embedding_length": 1024,
+            "clip.vision.feed_forward_length": 4096,
+            "clip.vision.image_mean": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "clip.vision.image_size": 768,
+            "clip.vision.image_std": [
+              0.5,
+              0.5,
+              0.5
+            ],
+            "clip.vision.is_deepstack_layers": [
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false,
+              false
+            ],
+            "clip.vision.patch_size": 16,
+            "clip.vision.projection_dim": 2560,
+            "clip.vision.spatial_merge_size": 2,
+            "general.architecture": "clip",
+            "general.base_model.0.name": "Qwen3.5 4B Base",
+            "general.base_model.0.organization": "Qwen",
+            "general.base_model.0.repo_url": "https://huggingface.co/Qwen/Qwen3.5-4B-Base",
+            "general.base_model.count": 1,
+            "general.file_type": 32,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://huggingface.co/Qwen/Qwen3.5-4B/blob/main/LICENSE",
+            "general.name": "Source",
+            "general.parameter_count": 333514240,
+            "general.quantization_version": 2,
+            "general.size_label": "334M",
+            "general.tags": [
+              "image-text-to-text"
+            ],
+            "general.type": "mmproj"
+          },
+          "renderer": "qwen3.5",
+          "requires": "0.30.0",
+          "template": "{{ .Prompt }}",
+          "template_source": "renderer_parser",
+          "thinking": {
+            "default": true,
+            "values": [
+              false,
+              true
+            ]
+          }
+        },
+        "digest_found": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+      "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M",
+      "runtime": {
+        "definition": {
+          "capabilities": [
+            "tools",
+            "thinking",
+            "completion"
+          ],
+          "details": {
+            "families": [
+              "smollm3"
+            ],
+            "family": "smollm3",
+            "format": "gguf",
+            "parameter_size": "3.08B",
+            "parent_model": "",
+            "quantization_level": "Q4_K_M"
+          },
+          "model_info": {
+            "general.architecture": "smollm3",
+            "general.file_type": 15,
+            "general.languages": [
+              "en",
+              "fr",
+              "es",
+              "it",
+              "pt",
+              "zh",
+              "ar",
+              "ru"
+            ],
+            "general.license": "apache-2.0",
+            "general.parameter_count": 3075098624,
+            "general.quantization_version": 2,
+            "general.size_label": "3.1B",
+            "general.type": "model",
+            "smollm3.attention.head_count": 16,
+            "smollm3.attention.head_count_kv": 4,
+            "smollm3.attention.layer_norm_rms_epsilon": 1e-6,
+            "smollm3.block_count": 36,
+            "smollm3.context_length": 65536,
+            "smollm3.embedding_length": 2048,
+            "smollm3.feed_forward_length": 11008,
+            "smollm3.rope.dimension_count": 128,
+            "smollm3.rope.freq_base": 5000000,
+            "smollm3.vocab_size": 128256,
+            "tokenizer.ggml.bos_token_id": 128000,
+            "tokenizer.ggml.eos_token_id": 128012,
+            "tokenizer.ggml.merges": [],
+            "tokenizer.ggml.model": "gpt2",
+            "tokenizer.ggml.padding_token_id": 128012,
+            "tokenizer.ggml.pre": "smaug-bpe",
+            "tokenizer.ggml.token_type": [],
+            "tokenizer.ggml.tokens": []
+          },
+          "parameters": "stop                           \"<|im_start|>\"\nstop                           \"<|im_end|>\"\nstop                           \"###\"",
+          "template": "{# ───── defaults ───── #}\n{%- if enable_thinking is not defined -%}\n{%- set enable_thinking = true -%}\n{%- endif -%}\n\n{# ───── reasoning mode ───── #}\n{%- if enable_thinking -%}\n  {%- set reasoning_mode = \"/think\" -%}\n{%- else -%}\n  {%- set reasoning_mode = \"/no_think\" -%}\n{%- endif -%}\n\n{# ───── header (system message) ───── #}\n{{- \"<|im_start|>system\\n\" -}}\n\n{%- if messages[0].role == \"system\" -%}\n  {%- set system_message = messages[0].content -%}\n  {%- if \"/no_think\" in system_message -%}\n    {%- set reasoning_mode = \"/no_think\" -%}\n  {%- elif \"/think\" in system_message -%}\n    {%- set reasoning_mode = \"/think\" -%}\n  {%- endif -%}\n  {%- set custom_instructions = system_message.replace(\"/no_think\", \"\").replace(\"/think\", \"\").rstrip() -%}\n{%- endif -%}\n\n{%- if \"/system_override\" in system_message -%}\n  {{- custom_instructions.replace(\"/system_override\", \"\").rstrip() -}}\n  {{- \"<|im_end|>\\n\" -}}\n{%- else -%}\n  {{- \"## Metadata\\n\\n\" -}}\n  {{- \"Knowledge Cutoff Date: June 2025\\n\" -}}\n  {%- set today = strftime_now(\"%d %B %Y\") -%}\n  {{- \"Today Date: \" ~ today ~ \"\\n\" -}}\n  {{- \"Reasoning Mode: \" + reasoning_mode + \"\\n\\n\" -}}\n  \n  {{- \"## Custom Instructions\\n\\n\" -}}\n  {%- if custom_instructions -%}\n    {{- custom_instructions + \"\\n\\n\" -}}\n  {%- elif reasoning_mode == \"/think\" -%}\n    {{- \"You are a helpful AI assistant named SmolLM, trained by Hugging Face. Your role as an assistant involves thoroughly exploring questions through a systematic thinking process before providing the final precise and accurate solutions. This requires engaging in a comprehensive cycle of analysis, summarizing, exploration, reassessment, reflection, backtracking, and iteration to develop well-considered thinking process. Please structure your response into two main sections: Thought and Solution using the specified format: <think> Thought section </think> Solution section. In the Thought section, detail your reasoning process in steps. Each step should include detailed considerations such as analysing questions, summarizing relevant findings, brainstorming new ideas, verifying the accuracy of the current steps, refining any errors, and revisiting previous steps. In the Solution section, based on various attempts, explorations, and reflections from the Thought section, systematically present the final solution that you deem correct. The Solution section should be logical, accurate, and concise and detail necessary steps needed to reach the conclusion.\\n\\n\" -}}\n  {%- else -%}\n    {{- \"You are a helpful AI assistant named SmolLM, trained by Hugging Face.\\n\\n\" -}}\n  {%- endif -%}\n\n  {%- if xml_tools or python_tools -%}\n    {{- \"### Tools\\n\\n\" -}}\n    {%- if xml_tools -%}\n      {%- set ns = namespace(xml_tool_string=\"You may call one or more functions to assist with the user query.\\nYou are provided with function signatures within <tools></tools> XML tags:\\n\\n<tools>\\n\") -%}\n      {%- for tool in xml_tools -%} {# The slicing makes sure that xml_tools is a list #}\n        {%- set ns.xml_tool_string = ns.xml_tool_string ~ (tool | string) ~ \"\\n\" -%}\n      {%- endfor -%}\n      {%- set xml_tool_string = ns.xml_tool_string + \"</tools>\\n\\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\\n<tool_call>\\n{\\\"name\\\": <function-name>, \\\"arguments\\\": <args-json-object>}\\n</tool_call>\" -%}\n      {{- xml_tool_string -}}\n    {%- endif -%}\n    {%- if python_tools -%}\n      {%- set ns = namespace(python_tool_string=\"When you send a message containing Python code between '<code>' and '</code>' tags, it will be executed in a stateful Jupyter notebook environment, and you will then be given the output to continued reasoning in an agentic loop.\\n\\nYou can use the following tools in your python code like regular functions:\\n<tools>\\n\") -%}\n      {%- for tool in python_tools -%} {# The slicing makes sure that python_tools is a list #}\n        {%- set ns.python_tool_string = ns.python_tool_string ~ (tool | string) ~ \"\\n\" -%}\n      {%- endfor -%}\n      {%- set python_tool_string = ns.python_tool_string + \"</tools>\\n\\nThe state persists between code executions: so variables that you define in one step are still available thereafter.\" -%}\n      {{- python_tool_string -}}\n    {%- endif -%}\n    {{- \"\\n\\n\" -}}\n    {{- \"<|im_end|>\\n\" -}}\n  {%- endif -%}\n{%- endif -%}\n{# ───── main loop ───── #}\n{%- for message in messages -%}\n    {%- set content = message.content if message.content is string else \"\" -%}\n    {%- if message.role == \"user\" -%}\n        {{ \"<|im_start|>\" + message.role + \"\\n\"  + content + \"<|im_end|>\\n\" }}\n    {%- elif message.role == \"assistant\" -%}\n        {% generation %}\n        {%- if reasoning_mode == \"/think\" -%}\n            {{ \"<|im_start|>assistant\\n\" + content.lstrip(\"\\n\") + \"<|im_end|>\\n\" }}\n        {%- else -%}\n            {{ \"<|im_start|>assistant\\n\" + \"<think>\\n\\n</think>\\n\" + content.lstrip(\"\\n\") + \"<|im_end|>\\n\" }}\n        {%- endif -%}\n        {% endgeneration %}\n    {%- elif message.role == \"tool\" -%}\n    {{ \"<|im_start|>\" + \"user\\n\"  + content + \"<|im_end|>\\n\" }}\n    {%- endif -%}\n{%- endfor -%}\n{# ───── generation prompt ───── #}\n{%- if add_generation_prompt -%}\n    {%- if reasoning_mode == \"/think\" -%}\n        {{ \"<|im_start|>assistant\\n\" }}\n    {%- else -%}\n        {{ \"<|im_start|>assistant\\n\" + \"<think>\\n\\n</think>\\n\"  }}\n    {%- endif -%}\n{%- endif -%}",
+          "template_source": "gguf_chat_template"
+        },
+        "digest_found": "54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+      "name": "phi4-mini:3.8b-q4_K_M",
+      "runtime": {
+        "definition": {
+          "capabilities": [
+            "completion",
+            "tools"
+          ],
+          "details": {
+            "families": [
+              "phi3"
+            ],
+            "family": "phi3",
+            "format": "gguf",
+            "parameter_size": "3.8B",
+            "parent_model": "",
+            "quantization_level": "Q4_K_M"
+          },
+          "license_sha256": "fa8235e5b48faca34e3ca98cf4f694ef08bd216d28b58071a1f85b1d50cb814d",
+          "model_info": {
+            "general.architecture": "phi3",
+            "general.basename": "Phi-4",
+            "general.file_type": 15,
+            "general.finetune": "instruct",
+            "general.languages": [
+              "multilingual",
+              "ar",
+              "zh",
+              "cs",
+              "da",
+              "nl",
+              "en",
+              "fi",
+              "fr",
+              "de",
+              "he",
+              "hu",
+              "it",
+              "ja",
+              "ko",
+              "no",
+              "pl",
+              "pt",
+              "ru",
+              "es",
+              "sv",
+              "th",
+              "tr",
+              "uk"
+            ],
+            "general.license": "mit",
+            "general.license.link": "https://huggingface.co/microsoft/Phi-4-mini-instruct/resolve/main/LICENSE",
+            "general.parameter_count": 3836021856,
+            "general.quantization_version": 2,
+            "general.size_label": "mini",
+            "general.tags": [
+              "nlp",
+              "code",
+              "text-generation"
+            ],
+            "general.type": "model",
+            "phi3.attention.head_count": 24,
+            "phi3.attention.head_count_kv": 8,
+            "phi3.attention.layer_norm_rms_epsilon": 0.00001,
+            "phi3.attention.sliding_window": 262144,
+            "phi3.block_count": 32,
+            "phi3.context_length": 131072,
+            "phi3.embedding_length": 3072,
+            "phi3.feed_forward_length": 8192,
+            "phi3.rope.dimension_count": 96,
+            "phi3.rope.freq_base": 10000,
+            "phi3.rope.scaling.attn_factor": 1.1902381,
+            "phi3.rope.scaling.original_context_length": 4096,
+            "tokenizer.ggml.add_bos_token": false,
+            "tokenizer.ggml.add_eos_token": false,
+            "tokenizer.ggml.bos_token_id": 199999,
+            "tokenizer.ggml.eos_token_id": 199999,
+            "tokenizer.ggml.merges": [],
+            "tokenizer.ggml.model": "gpt2",
+            "tokenizer.ggml.padding_token_id": 199999,
+            "tokenizer.ggml.pre": "gpt-4o",
+            "tokenizer.ggml.token_type": [],
+            "tokenizer.ggml.tokens": [],
+            "tokenizer.ggml.unknown_token_id": 199999
+          },
+          "template": "{{- if or .System .Tools }}<|system|>{{ if .System }}{{ .System }}{{ end }}\n{{- if .Tools }}{{ if not .System }}You are a helpful assistant with some tools.{{ end }}<|tool|>{{ .Tools }}<|/tool|><|end|>\n{{- end }}\n{{- end }}\n{{- range $i, $_ := .Messages }}\n{{- $last := eq (len (slice $.Messages $i)) 1 -}}\n{{- if ne .Role \"system\" }}<|{{ .Role }}|>{{ .Content }}\n{{- if .ToolCalls }}<|tool_call|>[{{ range .ToolCalls }}{\"name\":\"{{ .Function.Name }}\",\"arguments\":{{ .Function.Arguments }}{{ end }}]<|/tool_call|>\n{{- end }}\n{{- if not $last }}<|end|>\n{{- end }}\n{{- if and (ne .Role \"assistant\") $last }}<|end|><|assistant|>{{ end }}\n{{- end }}\n{{- end }}",
+          "template_source": "go_template"
+        },
+        "digest_found": "78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+      "name": "gemma4:e4b-it-q4_K_M",
+      "runtime": {
+        "definition": {
+          "capabilities": [
+            "completion",
+            "vision",
+            "audio",
+            "tools",
+            "thinking"
+          ],
+          "details": {
+            "families": [
+              "gemma4"
+            ],
+            "family": "gemma4",
+            "format": "gguf",
+            "parameter_size": "7.5B",
+            "parent_model": "gemma4-validation-20260929:e4b-imatrix-attention-q6-q8-draft2",
+            "quantization_level": "Q4_K_M",
+            "runner": "llamacpp"
+          },
+          "license_sha256": "7339fa418c9ad3e8e12e74ad0fd26a9cc4be8703f9c110728a992b193be85cb2",
+          "model_info": {
+            "gemma4.attention.head_count": 8,
+            "gemma4.attention.head_count_kv": 2,
+            "gemma4.attention.key_length": 512,
+            "gemma4.attention.key_length_swa": 256,
+            "gemma4.attention.layer_norm_rms_epsilon": 1e-6,
+            "gemma4.attention.shared_kv_layers": 18,
+            "gemma4.attention.sliding_window": 512,
+            "gemma4.attention.sliding_window_pattern": [
+              true,
+              true,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false,
+              true,
+              true,
+              true,
+              true,
+              true,
+              false
+            ],
+            "gemma4.attention.value_length": 512,
+            "gemma4.attention.value_length_swa": 256,
+            "gemma4.block_count": 42,
+            "gemma4.context_length": 131072,
+            "gemma4.embedding_length": 2560,
+            "gemma4.embedding_length_per_layer_input": 256,
+            "gemma4.feed_forward_length": 10240,
+            "gemma4.final_logit_softcapping": 30,
+            "gemma4.rope.dimension_count": 512,
+            "gemma4.rope.dimension_count_swa": 256,
+            "gemma4.rope.freq_base": 1000000,
+            "gemma4.rope.freq_base_swa": 10000,
+            "general.architecture": "gemma4",
+            "general.base_model.0.name": "Gemma 4 E4B",
+            "general.base_model.0.organization": "Google",
+            "general.base_model.0.repo_url": "https://huggingface.co/google/gemma-4-E4B",
+            "general.base_model.count": 1,
+            "general.file_type": 15,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://ai.google.dev/gemma/docs/gemma_4_license",
+            "general.parameter_count": 7518069290,
+            "general.quantization_version": 2,
+            "general.sampling.temp": 1,
+            "general.sampling.top_k": 64,
+            "general.sampling.top_p": 0.95,
+            "general.size_label": "7.5B",
+            "general.tags": [
+              "any-to-any"
+            ],
+            "general.type": "model",
+            "quantize.imatrix.chunks_count": 128,
+            "quantize.imatrix.dataset": "/Users/daniel/code/gemma4-publish-20260925/.cache/gemma4-040/perplexity-20260927/wikitext-2-raw/wiki.train.raw",
+            "quantize.imatrix.entries_count": 342,
+            "quantize.imatrix.file": "/Users/daniel/code/gemma4-publish-20260925/.cache/gemma4-040/imatrix-20260927-e4b/imatrix.gguf",
+            "tokenizer.ggml.add_bos_token": true,
+            "tokenizer.ggml.add_space_prefix": false,
+            "tokenizer.ggml.bos_token_id": 2,
+            "tokenizer.ggml.eos_token_id": 1,
+            "tokenizer.ggml.mask_token_id": 4,
+            "tokenizer.ggml.merges": [],
+            "tokenizer.ggml.model": "gemma4",
+            "tokenizer.ggml.padding_token_id": 0,
+            "tokenizer.ggml.scores": [],
+            "tokenizer.ggml.token_type": [],
+            "tokenizer.ggml.tokens": [],
+            "tokenizer.ggml.unknown_token_id": 3
+          },
+          "parameters": "top_k                          64\ntop_p                          0.95\ndraft_num_predict              3\ntemperature                    1",
+          "parser": "gemma4",
+          "projector_info": {
+            "clip.audio.attention.head_count": 8,
+            "clip.audio.attention.layer_norm_epsilon": 1e-6,
+            "clip.audio.block_count": 12,
+            "clip.audio.embedding_length": 1024,
+            "clip.audio.feed_forward_length": 4096,
+            "clip.audio.num_mel_bins": 128,
+            "clip.audio.projection_dim": 2560,
+            "clip.audio.projector_type": "gemma4a",
+            "clip.has_audio_encoder": true,
+            "clip.has_vision_encoder": true,
+            "clip.vision.attention.head_count": 12,
+            "clip.vision.attention.layer_norm_epsilon": 1e-6,
+            "clip.vision.block_count": 16,
+            "clip.vision.embedding_length": 768,
+            "clip.vision.feed_forward_length": 3072,
+            "clip.vision.image_mean": [
+              0,
+              0,
+              0
+            ],
+            "clip.vision.image_size": 224,
+            "clip.vision.image_std": [
+              1,
+              1,
+              1
+            ],
+            "clip.vision.patch_size": 16,
+            "clip.vision.projection_dim": 2560,
+            "clip.vision.projector_type": "gemma4v",
+            "general.architecture": "clip",
+            "general.base_model.0.name": "Gemma 4 E4B",
+            "general.base_model.0.organization": "Google",
+            "general.base_model.0.repo_url": "https://huggingface.co/google/gemma-4-E4B",
+            "general.base_model.count": 1,
+            "general.file_type": 32,
+            "general.license": "apache-2.0",
+            "general.license.link": "https://ai.google.dev/gemma/docs/gemma_4_license",
+            "general.name": "Source",
+            "general.parameter_count": 478088384,
+            "general.quantization_version": 2,
+            "general.sampling.temp": 1,
+            "general.sampling.top_k": 64,
+            "general.sampling.top_p": 0.95,
+            "general.size_label": "478M",
+            "general.tags": [
+              "any-to-any"
+            ],
+            "general.type": "mmproj"
+          },
+          "renderer": "gemma4-small",
+          "requires": "0.30.9",
+          "template": "{{ .Prompt }}",
+          "template_source": "renderer_parser",
+          "thinking": {
+            "default": true,
+            "values": [
+              false,
+              true
+            ]
+          }
+        },
+        "digest_found": "dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    }
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block.",
+    "version": "one-block-e7958dd40064"
+  },
+  "seeds": {
+    "first_offset": 0,
+    "rule": "1 + ((first 8 bytes of sha256(message id), big-endian, + offset) mod (2^31 - 1))"
+  },
+  "settings": {
+    "attempts": 1,
+    "call_limit_ms": 300000,
+    "declared_deadline_ms": 86400000,
+    "in_flight": 1,
+    "retry_wait_ms": 0,
+    "sampling": {
+      "context_length": 4096,
+      "frequency_penalty": 0.0,
+      "max_tokens": 1024,
+      "presence_penalty": 0.0,
+      "reasoning_effort": "none",
+      "stop": [],
+      "temperature": 0.0,
+      "top_p": 1.0
+    }
+  },
+  "stores": [
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+        "name": "qwen3.5:0.8b-q8_0"
+      },
+      "offset": 0,
+      "path": "model-0-qwen3.5-0.8b-q8-0",
+      "seeds": [
+        1725531341,
+        1661735839,
+        1744532598,
+        851410593,
+        938159633,
+        211781817,
+        484116695,
+        1546840214,
+        1696025037,
+        666599288,
+        2064717014,
+        1635827974,
+        629636195,
+        1024809733,
+        1456420250,
+        678304650,
+        139375250,
+        1071877339,
+        188285295,
+        1848907312,
+        840490949,
+        729930654,
+        275200065,
+        92075221,
+        1320254514,
+        809554014,
+        2144433088,
+        36390503,
+        2034333616,
+        1295672760,
+        1300797518,
+        143069575,
+        633905535,
+        2013293247,
+        1330627194,
+        612208385,
+        2006840428,
+        1717532357,
+        794847087,
+        540977924,
+        162262631,
+        708199963,
+        364688512,
+        943069591,
+        1346392072,
+        907684148,
+        318343976,
+        1837460515,
+        941054514,
+        1104346691,
+        800437141,
+        557483514,
+        932577923,
+        3304841,
+        1935640750,
+        493712260,
+        312138350,
+        477426891,
+        415695227,
+        1146611412,
+        1008884038,
+        1376993418,
+        937407396,
+        1597377452,
+        1057647364,
+        791011091,
+        340441467,
+        1289860407,
+        1813962326,
+        1241301598,
+        786628338,
+        1911089131,
+        843610243,
+        2008500008,
+        1499196415,
+        556177894,
+        670725630,
+        2019464900,
+        169337608,
+        1446269300,
+        749701478,
+        1281677478,
+        855587076,
+        1237512456,
+        1901647027,
+        257892507,
+        1863232495,
+        723103280,
+        1485152506,
+        432840464,
+        1869697428,
+        634862199,
+        601363549,
+        626799062,
+        1235480828,
+        2114475276,
+        488023305,
+        607331022,
+        1683839180,
+        707774609,
+        1435157387,
+        1683069698,
+        115706151,
+        1518136457,
+        1007469575,
+        1275376964,
+        26953777,
+        1143814500,
+        1232391187,
+        654296816,
+        916718094,
+        1613915355,
+        1272984618,
+        726579697,
+        1406100187,
+        1918300285,
+        875483898,
+        1351926645,
+        958705583,
+        1667102874,
+        2044751792,
+        818596619,
+        323900627,
+        1674188106,
+        1267281868,
+        86978372,
+        1262694675,
+        2012603643,
+        1801157591,
+        586001362,
+        899977222,
+        213292904,
+        524661747,
+        2113124217,
+        415500330,
+        95738888,
+        665274173,
+        1774146940,
+        1061979090,
+        1831951297,
+        1720632940,
+        356547186,
+        230557824,
+        68220295,
+        57994707,
+        370819709,
+        675644688,
+        1997249933,
+        1250492925,
+        526754365,
+        774335243,
+        997521344,
+        222754204,
+        1285365549,
+        887064611,
+        505118997,
+        1271915394,
+        1744603420,
+        723283876,
+        733443645,
+        1305051008,
+        410049604,
+        767201180,
+        1710512057,
+        1163957183,
+        1180299390,
+        1007521816,
+        1264071838,
+        870673397,
+        1425768623,
+        95695401,
+        24960475,
+        1657261712,
+        1407998686,
+        247205773,
+        1856095723,
+        873900379,
+        600314242,
+        1821523074,
+        1983143457,
+        1152707955,
+        600560138,
+        654482837,
+        762377221,
+        400447974,
+        105487972,
+        1998392831,
+        1423781713,
+        1577165478,
+        1600777437,
+        171964618,
+        82974624,
+        800714585,
+        252127170,
+        97461200,
+        534826303,
+        1045194742,
+        185164417,
+        1236302450,
+        1157091424,
+        1184940099,
+        1164094543,
+        1014792518,
+        1721960223,
+        754207969,
+        998529946,
+        1603977302,
+        2049738829,
+        1739485431,
+        855053951,
+        1525552055,
+        448530998,
+        310646697,
+        1133495505,
+        1299234608,
+        381405719,
+        1961145192,
+        1628220811,
+        138105362,
+        1817787180,
+        1221599395,
+        1756186262,
+        2067573982,
+        172176258,
+        452110617,
+        956133056,
+        1993051763,
+        299755106,
+        1179478957,
+        1964661350,
+        1678578878,
+        1485733701,
+        1772923997,
+        1861627107,
+        705528764,
+        813477196,
+        1913888635,
+        1871081362,
+        369212354,
+        1504693292,
+        448006756,
+        1075964863,
+        286491649,
+        1785886989,
+        639139516,
+        336695133,
+        763074944,
+        394471255,
+        71362596,
+        1667105426,
+        1448984335,
+        1844269143,
+        156540489,
+        108780332,
+        1505316567,
+        986550268,
+        94373723,
+        775677774,
+        367694883,
+        1580329404,
+        1924107108,
+        2075150413,
+        571535868,
+        1778686833,
+        176644805,
+        444395271,
+        1633839734,
+        497343505,
+        1850811895,
+        1012638296,
+        940892701,
+        219705595,
+        967903032,
+        1577254828,
+        269110914,
+        2056162430,
+        1025228011,
+        1707728338,
+        1184936454,
+        1280660761,
+        1835396707,
+        1980722837,
+        1921338240,
+        319727864,
+        278806595,
+        846298113,
+        1413004982,
+        1134462536,
+        1647634503,
+        1214059771,
+        1633249123,
+        1671352915,
+        1017824443,
+        603632404,
+        995280289,
+        808088860,
+        1402324666,
+        288031259,
+        196492047,
+        552958904,
+        662583568,
+        1823518820,
+        1505114900,
+        561227383,
+        1675964998,
+        1337639966,
+        1143282135,
+        905621171,
+        1178528472,
+        772484718,
+        534746633,
+        1196524935,
+        506937293,
+        1924178001,
+        1761218712,
+        588532452,
+        1927737745,
+        1748853348,
+        1659586903,
+        945477577,
+        297569073,
+        1769978160,
+        1898192906,
+        280275321,
+        993223774,
+        430608685,
+        597042044,
+        1526361272,
+        805481992,
+        2049768048,
+        306591317,
+        797116339,
+        1768175603,
+        1633596584,
+        1998579250,
+        2054633084,
+        548950302,
+        515187518,
+        1280764146,
+        1745504467,
+        1797207956,
+        101252926,
+        160439152,
+        736511433,
+        900431466,
+        2093079256,
+        761384344,
+        2048945625,
+        1562017949,
+        856424049,
+        129258136,
+        1581286710,
+        1288576334,
+        1819102432,
+        1922065723,
+        785147544,
+        380234004,
+        1097271164,
+        715039248,
+        972064383,
+        2137796032,
+        300594356,
+        1240298187,
+        897798567
+      ],
+      "store": "model-0-qwen3.5-0.8b-q8-0",
+      "structure": "1a8d0ff2a17eba60e5e992c6b8fff328d3361ed05b585c04009550be10079e96"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-1-qwen3.5-2b-q4-K-M",
+      "seeds": [
+        682055772,
+        2098950199,
+        1420345997,
+        2058913495,
+        1947085688,
+        547960817,
+        1159422955,
+        793964212,
+        667441712,
+        1646166800,
+        1512185033,
+        1420485290,
+        105347779,
+        1992211098,
+        877029611,
+        1383338007,
+        2037970750,
+        823396062,
+        237410583,
+        783565144,
+        2074018111,
+        122918373,
+        1837305052,
+        64122300,
+        317439818,
+        1214397143,
+        1908984766,
+        1377570217,
+        641885679,
+        723151317,
+        1421799993,
+        885870305,
+        302667845,
+        496729131,
+        265532962,
+        558180779,
+        1432313463,
+        1357670894,
+        2106557578,
+        1626423793,
+        1538837660,
+        902272927,
+        2139874572,
+        1520993844,
+        1339161878,
+        257897439,
+        908560741,
+        1466056596,
+        1511033875,
+        1966150763,
+        187103325,
+        816290671,
+        1595050354,
+        2096010385,
+        897026311,
+        882249296,
+        1534453597,
+        1096083840,
+        1462486256,
+        1048532870,
+        1056663943,
+        323494809,
+        1264773191,
+        649857693,
+        755069713,
+        1157382894,
+        125647078,
+        1907612922,
+        1261052836,
+        1592153956,
+        1929876013,
+        327711071,
+        1721533267,
+        873866963,
+        1825298490,
+        1493130387,
+        1448725797,
+        90250985,
+        2058817598,
+        1919297144,
+        1583008178,
+        571127623,
+        1860190278,
+        419742394,
+        335735575,
+        862259054,
+        516677591,
+        1032574097,
+        501503082,
+        758700781,
+        2137938639,
+        1073513188,
+        1540327287,
+        1605416804,
+        1895501701,
+        1850636628,
+        684940569,
+        1163920928,
+        53574624,
+        1440557803,
+        177684711,
+        1596221864,
+        1718970768,
+        1286980958,
+        1123371718,
+        1984485883,
+        336273176,
+        1688012681,
+        482971817,
+        1332389132,
+        1532870108,
+        1691731353,
+        1905622429,
+        588408160,
+        1747300486,
+        846441922,
+        182033740,
+        1458143633,
+        237343756,
+        719884603,
+        1280597036,
+        1363998162,
+        749120000,
+        592760161,
+        1592218358,
+        265580484,
+        2114234860,
+        537079716,
+        1862339562,
+        1322694431,
+        632685376,
+        1278943351,
+        759261602,
+        1394619928,
+        1120040887,
+        1456615009,
+        1630949928,
+        183242943,
+        188925733,
+        240474553,
+        282806985,
+        1360641736,
+        1470402808,
+        1474280724,
+        871180685,
+        2143221812,
+        873480614,
+        1529169649,
+        975628997,
+        395018191,
+        1227838737,
+        1241227899,
+        732817934,
+        556584218,
+        1891501895,
+        242432811,
+        751290055,
+        548992202,
+        1195525031,
+        612533628,
+        401363648,
+        689076587,
+        1557647115,
+        1649619539,
+        1087566908,
+        120035133,
+        169216938,
+        1283657538,
+        1642275430,
+        1701682354,
+        1116179863,
+        807192406,
+        1789532545,
+        1647896406,
+        1014706436,
+        433389075,
+        1161129506,
+        2040490820,
+        979442499,
+        1685774037,
+        1227452061,
+        43243128,
+        1745904666,
+        25328170,
+        1925020957,
+        871644967,
+        1840037669,
+        2073446120,
+        1317401153,
+        419054697,
+        922350379,
+        1687291443,
+        1195650697,
+        1277497617,
+        1917212663,
+        1748265061,
+        1927776373,
+        702004920,
+        355336270,
+        1106396554,
+        115496741,
+        771118258,
+        1415670144,
+        1497207959,
+        1766273255,
+        202065670,
+        1012479103,
+        1532703139,
+        1269775485,
+        106279074,
+        989876686,
+        789554356,
+        1416947725,
+        432455666,
+        1950490339,
+        1693339137,
+        1493147945,
+        2053974575,
+        875622047,
+        843912556,
+        2093770574,
+        1105053293,
+        663598478,
+        67209641,
+        1217090468,
+        242430485,
+        615263051,
+        1070692186,
+        1358375706,
+        527704927,
+        1578829298,
+        684899133,
+        775401180,
+        913051865,
+        1709627211,
+        812830107,
+        296467984,
+        1157121476,
+        578733924,
+        193727776,
+        514168332,
+        1814726812,
+        1794354517,
+        1092310641,
+        2082242116,
+        1804475574,
+        853008097,
+        2069891125,
+        971978582,
+        1599430537,
+        825161775,
+        2056986555,
+        304630870,
+        1540388559,
+        1982701367,
+        1392294749,
+        1267714409,
+        727649853,
+        1923603831,
+        1987639877,
+        2019199100,
+        1675091664,
+        1248168245,
+        2029361263,
+        1907901415,
+        141854610,
+        161730561,
+        367774678,
+        1842041499,
+        1912676341,
+        474100334,
+        910173328,
+        2094180463,
+        582587636,
+        809396228,
+        1792750857,
+        1747427732,
+        866587030,
+        1433694100,
+        284813237,
+        470234818,
+        22800051,
+        710373261,
+        163727937,
+        31803131,
+        1704882821,
+        1981746478,
+        125293142,
+        1570173043,
+        1814784539,
+        619407849,
+        641590736,
+        804122006,
+        315390604,
+        1960610364,
+        1414463024,
+        52516354,
+        1563350040,
+        945256056,
+        626242123,
+        447250415,
+        817246404,
+        580816408,
+        933426030,
+        379944482,
+        788836358,
+        2119240749,
+        2062463547,
+        1568222794,
+        1402683690,
+        384878032,
+        702875934,
+        381480917,
+        2085444481,
+        249212919,
+        1757727286,
+        218919262,
+        642394804,
+        622513765,
+        1651470325,
+        1448705150,
+        593383290,
+        8336529,
+        1998295278,
+        1142897258,
+        268359403,
+        101154239,
+        674605589,
+        687436170,
+        1643734369,
+        899505709,
+        1761261294,
+        687082039,
+        17341314,
+        1633492747,
+        457671232,
+        172517010,
+        1880970468,
+        1887963867,
+        1322371498,
+        1064587133,
+        979016068,
+        670606576,
+        2013023300,
+        1834822698,
+        1235171526,
+        989755945,
+        404482715,
+        1227005162,
+        1450929156,
+        2103718976,
+        370869508,
+        1207223370,
+        78041749,
+        968713933,
+        89447598,
+        494680723,
+        1246822744,
+        719105064,
+        1603523053,
+        1713234343,
+        1353340441,
+        1714725491,
+        1304805111
+      ],
+      "store": "model-1-qwen3.5-2b-q4-K-M",
+      "structure": "171cbf97f6210466a8dce9f6993faf2281a3ae9f81091fa7722f6f0aecf0124a"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+        "name": "qwen3.5:4b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-2-qwen3.5-4b-q4-K-M",
+      "seeds": [
+        448347577,
+        1397825087,
+        2075167836,
+        39113202,
+        1736448406,
+        51352612,
+        1829558870,
+        1215546591,
+        546301162,
+        2147097869,
+        1519523901,
+        1361877716,
+        199894424,
+        1322171287,
+        370961779,
+        1916196344,
+        902938973,
+        391986036,
+        492272996,
+        1894347700,
+        1967209073,
+        614292707,
+        1753864940,
+        19582456,
+        829383682,
+        2147050077,
+        936292467,
+        1557230556,
+        1231226142,
+        579272673,
+        1728033018,
+        196259874,
+        878615621,
+        2079522718,
+        971370164,
+        201074235,
+        321433836,
+        1748861543,
+        242340507,
+        2072502377,
+        1363798566,
+        731815338,
+        1547314049,
+        809348976,
+        1083541465,
+        1261929219,
+        1394890062,
+        1450588039,
+        932544367,
+        227725647,
+        644222212,
+        923892476,
+        566481643,
+        1572382222,
+        364699826,
+        1118013477,
+        400595543,
+        340213656,
+        2064416951,
+        36893598,
+        1150942394,
+        838525652,
+        1725670101,
+        229504086,
+        2045940785,
+        1519421288,
+        893364787,
+        1316341245,
+        1359969579,
+        1822638182,
+        1021145874,
+        1178316126,
+        828604759,
+        1176061904,
+        1703734346,
+        162324363,
+        1785448979,
+        178351343,
+        312775089,
+        1468090339,
+        1436006153,
+        2018675395,
+        954925270,
+        1690139896,
+        731205489,
+        1067299693,
+        60831574,
+        1345520855,
+        1669524091,
+        1123940450,
+        2113967683,
+        1858235329,
+        727564542,
+        1569962830,
+        476308207,
+        2029672291,
+        1183751053,
+        1528689088,
+        710683395,
+        1300265377,
+        803580848,
+        1574474540,
+        501669560,
+        1187189129,
+        581071829,
+        1866585729,
+        1372965130,
+        214637095,
+        665303800,
+        1809719468,
+        1070929861,
+        1019294297,
+        1296109694,
+        1804841717,
+        1928751042,
+        734144148,
+        1882677869,
+        1797374035,
+        1444309405,
+        1975859212,
+        12314043,
+        979810559,
+        1378324852,
+        48057069,
+        163252109,
+        1092764406,
+        1298925142,
+        1190693946,
+        739258864,
+        937034067,
+        1679710350,
+        370943748,
+        1905462378,
+        1329163251,
+        312197052,
+        338460251,
+        371715197,
+        829524431,
+        654817247,
+        1252141691,
+        1603471939,
+        660662718,
+        1316860785,
+        154656258,
+        851505268,
+        1514414781,
+        1649792730,
+        1394771462,
+        706393046,
+        1897580914,
+        1888629257,
+        1696477288,
+        1627112020,
+        1576081114,
+        1722002727,
+        1384549354,
+        1011675153,
+        1288758932,
+        781348160,
+        649099406,
+        578023384,
+        445117020,
+        1379966105,
+        1444425251,
+        119936366,
+        864658295,
+        864100330,
+        454500873,
+        1900869735,
+        153788504,
+        756094867,
+        1345226454,
+        2053168657,
+        1429482352,
+        137948184,
+        447411464,
+        1886263963,
+        1168880806,
+        609654771,
+        729088299,
+        829725818,
+        873805248,
+        1025220137,
+        1325961506,
+        733512311,
+        711368088,
+        62603984,
+        2324553,
+        297898577,
+        1121819569,
+        1238918124,
+        1305789089,
+        1256036913,
+        769229644,
+        1626624856,
+        432467206,
+        627430154,
+        1540745245,
+        299469470,
+        1120991132,
+        1942465505,
+        829994415,
+        1467289567,
+        53752398,
+        1744955937,
+        2041627968,
+        433269985,
+        1814936741,
+        1786065342,
+        306940114,
+        1071150930,
+        1136563428,
+        549057039,
+        1251293568,
+        1914516622,
+        1414157204,
+        1069697674,
+        1319205853,
+        282901079,
+        798103480,
+        510930364,
+        1572308600,
+        1678391234,
+        356273343,
+        1264673410,
+        1813320341,
+        1407738476,
+        1977261516,
+        48615554,
+        1047367946,
+        1830795197,
+        552714746,
+        1172740544,
+        49931099,
+        678419580,
+        698247354,
+        1511801099,
+        1262664341,
+        1478989284,
+        1099036179,
+        1265363720,
+        1352704042,
+        1708391179,
+        868678569,
+        1222570961,
+        524910837,
+        1630160860,
+        382857540,
+        850552213,
+        1377452098,
+        802937948,
+        697665563,
+        775117987,
+        392976702,
+        1440553318,
+        256981448,
+        2104729237,
+        1550995447,
+        541211082,
+        255952427,
+        1844891898,
+        1063743652,
+        623543703,
+        1785500402,
+        447566609,
+        1918985619,
+        75035743,
+        425686460,
+        473297453,
+        927629983,
+        1277660255,
+        1733195490,
+        922819416,
+        172433571,
+        1070343078,
+        623303787,
+        300779790,
+        1849488730,
+        245227095,
+        948638989,
+        820423041,
+        1218966533,
+        975727245,
+        115132227,
+        248257646,
+        1534173823,
+        1355995308,
+        1137881829,
+        376400283,
+        1045095441,
+        147175966,
+        648679052,
+        1871277316,
+        1630760289,
+        954650716,
+        674410592,
+        108202017,
+        1308012004,
+        1753346085,
+        1004655661,
+        1058689475,
+        1087081018,
+        704765805,
+        1202364477,
+        1631059826,
+        907298048,
+        1742408054,
+        820200273,
+        1005631677,
+        1530191941,
+        2092410560,
+        152309970,
+        797899058,
+        738815862,
+        2066360152,
+        283152200,
+        183591464,
+        848711421,
+        329185923,
+        448566896,
+        367953122,
+        1080790774,
+        710758441,
+        1655149490,
+        1269306163,
+        623338555,
+        264316959,
+        1337043562,
+        1127297172,
+        1860150081,
+        268678996,
+        1800116175,
+        403154936,
+        693603701,
+        1556324601,
+        624602393,
+        1925813571,
+        2066546193,
+        2093308312,
+        1909944478,
+        875056862,
+        1649802786,
+        1679715704,
+        952692949,
+        1570162815,
+        1443776467,
+        1037428856,
+        1850805860,
+        708519440,
+        372564052,
+        1821851817,
+        1654930561,
+        1047680058,
+        1426569821,
+        166650941,
+        1944698253,
+        409721290,
+        411068172,
+        1168859525,
+        1555719011,
+        739122677,
+        1897930347,
+        203628683,
+        2147402113
+      ],
+      "store": "model-2-qwen3.5-4b-q4-K-M",
+      "structure": "c158209bc8a2fc43c0803dd99a92ef663eb663fb091be270d66fa9be2ad3d615"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+        "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "seeds": [
+        326536345,
+        1324859137,
+        1311896165,
+        2051324582,
+        755014254,
+        430881514,
+        854406208,
+        1850060900,
+        1740536193,
+        81679083,
+        1781556171,
+        519696745,
+        332765589,
+        1386981134,
+        526398213,
+        643548763,
+        1929250478,
+        256976888,
+        1786914685,
+        538714253,
+        467654486,
+        317686639,
+        1000196202,
+        1103177647,
+        399452068,
+        1520422459,
+        494004180,
+        1930224601,
+        1004530528,
+        1005751783,
+        1881300916,
+        2102395051,
+        1395200692,
+        1568726010,
+        1325692134,
+        2020689330,
+        1068275993,
+        1411028829,
+        829501858,
+        608490390,
+        626857191,
+        386975002,
+        1043189631,
+        937585162,
+        778598177,
+        938187550,
+        803240175,
+        2082838318,
+        563511107,
+        1762269218,
+        1750649665,
+        1547886962,
+        956880280,
+        1407108175,
+        1632581466,
+        790682224,
+        883236045,
+        1894041535,
+        1556332666,
+        1975212300,
+        1775395440,
+        1446191654,
+        1653614849,
+        213624239,
+        1858983264,
+        69889532,
+        1743795641,
+        309100347,
+        1513778860,
+        1236695275,
+        1606545773,
+        871856568,
+        1564341269,
+        1035710179,
+        1283326296,
+        1419946887,
+        485677997,
+        1708959593,
+        2018273538,
+        1410893467,
+        1841889323,
+        571499742,
+        675428302,
+        770186114,
+        2005493058,
+        2087124765,
+        780198594,
+        187655179,
+        362185680,
+        1311661835,
+        693279643,
+        1741341621,
+        210024894,
+        1096469577,
+        859146957,
+        923950049,
+        1618702224,
+        1860272443,
+        2134559547,
+        212181113,
+        677754559,
+        299558746,
+        1930664575,
+        761968595,
+        41787344,
+        1698348648,
+        454754805,
+        203952855,
+        160502368,
+        1207904990,
+        490470005,
+        1198822367,
+        1366006853,
+        1571880814,
+        1694274837,
+        1640975738,
+        529411855,
+        936657256,
+        636676636,
+        1976003012,
+        945725291,
+        1174181573,
+        289829667,
+        1788194938,
+        1675258823,
+        1886522112,
+        771927442,
+        1394758212,
+        1222537763,
+        1355338443,
+        872123023,
+        1527023692,
+        794326852,
+        439301407,
+        1877054416,
+        1869319169,
+        972579712,
+        2029100927,
+        1731377229,
+        1740131972,
+        936199887,
+        166403183,
+        333178862,
+        579564614,
+        1522488665,
+        2056063729,
+        1110474096,
+        253094170,
+        236157366,
+        548047136,
+        873569931,
+        689212491,
+        372258882,
+        1588515474,
+        525838080,
+        551782381,
+        1902409651,
+        1958115923,
+        115008779,
+        1587972604,
+        697390822,
+        1149175024,
+        432732931,
+        1403784950,
+        2062493738,
+        49593275,
+        1439687354,
+        1786240217,
+        2006888273,
+        1482950973,
+        1930865737,
+        1460902062,
+        1575577656,
+        637123906,
+        1877162530,
+        539739954,
+        1366626445,
+        334030985,
+        130349760,
+        165810508,
+        170328299,
+        758350314,
+        1498723820,
+        1813598531,
+        1297838010,
+        388166837,
+        1961371450,
+        467677151,
+        381508847,
+        93006877,
+        1775421334,
+        1677972493,
+        746513794,
+        1232206968,
+        1309107626,
+        898869811,
+        1327206361,
+        195623390,
+        1400036580,
+        902170425,
+        382694753,
+        1893614562,
+        831182339,
+        612724222,
+        664549270,
+        124397147,
+        1574938375,
+        1831954168,
+        580388110,
+        767055221,
+        1898794910,
+        558555028,
+        398033599,
+        1966178882,
+        1774769549,
+        605317315,
+        1901478547,
+        819170313,
+        1759215761,
+        128220941,
+        232807152,
+        1154440043,
+        2082875654,
+        351741620,
+        1651936070,
+        615178762,
+        810743156,
+        435814931,
+        1660198774,
+        1776059648,
+        171626035,
+        1323045724,
+        1810570795,
+        310427725,
+        1353926008,
+        1647009809,
+        1763962576,
+        135284025,
+        369597285,
+        1646225378,
+        476078466,
+        1398811959,
+        1120728084,
+        912097557,
+        825867890,
+        1528309968,
+        900777791,
+        88487493,
+        1316648859,
+        1939981223,
+        1314833105,
+        370242538,
+        1383034784,
+        1475878783,
+        2042919225,
+        1418318811,
+        1555833476,
+        210660666,
+        1308084620,
+        1403171880,
+        393721702,
+        223673630,
+        193803201,
+        529617653,
+        1851342745,
+        210766482,
+        1792659853,
+        1590007037,
+        1096878810,
+        1863399896,
+        74124944,
+        1181835027,
+        958626914,
+        60234846,
+        598982835,
+        2032752410,
+        224252901,
+        1496236883,
+        1621596429,
+        1929080117,
+        2067191122,
+        399753864,
+        1830421383,
+        2000743866,
+        384849644,
+        1061162472,
+        1389862022,
+        1490401640,
+        77025129,
+        1289891071,
+        366430571,
+        366513192,
+        1728118619,
+        1324279155,
+        956758829,
+        2110061757,
+        1728945084,
+        1997738843,
+        1283753365,
+        45443862,
+        1313378743,
+        2113970304,
+        1821949489,
+        1071332987,
+        319624530,
+        441804862,
+        880977637,
+        937431711,
+        2023097277,
+        150068212,
+        1754538564,
+        844177866,
+        1382877027,
+        1417577578,
+        1629681139,
+        1282022131,
+        833900189,
+        194817634,
+        2088883350,
+        1519884456,
+        1337090177,
+        88801575,
+        153162337,
+        1949206812,
+        492173866,
+        1882869336,
+        963065409,
+        1781879706,
+        1447215434,
+        730705142,
+        1839876749,
+        2038516466,
+        655709070,
+        1890397501,
+        705107029,
+        592740763,
+        1185380580,
+        607818308,
+        1729279748,
+        59121427,
+        723398648,
+        271994041,
+        1537617365,
+        178977710,
+        1818249844,
+        1516539815,
+        216859269,
+        780740481,
+        1016237288,
+        940217093,
+        640885054,
+        1580155811,
+        1649076977,
+        545066155,
+        1276610420,
+        1300785092,
+        699458494,
+        408268742,
+        262294980,
+        817652472,
+        1032965750,
+        618732167,
+        1584440891,
+        1299525579
+      ],
+      "store": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "structure": "28610c6ad9036f52622faf948f9ccf2e9c153e7a765f8d3d62cf46327138f560"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+        "name": "phi4-mini:3.8b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-4-phi4-mini-3.8b-q4-K-M",
+      "seeds": [
+        1503744155,
+        1255471832,
+        1870689268,
+        376593816,
+        407693316,
+        432107469,
+        1400398205,
+        871250402,
+        1501614853,
+        1964844943,
+        595754989,
+        818684121,
+        762837553,
+        780699793,
+        563425876,
+        106654343,
+        1178014592,
+        2088557146,
+        251371720,
+        1324449944,
+        2097104662,
+        845853701,
+        2100025369,
+        1264254015,
+        200113105,
+        1852200074,
+        1455090315,
+        2050829966,
+        1043615993,
+        1153587409,
+        1738266826,
+        725013181,
+        770561606,
+        893886903,
+        1212774471,
+        2071865722,
+        1237575174,
+        771430545,
+        1714049677,
+        24333194,
+        1059995288,
+        1181578286,
+        2019370041,
+        8952105,
+        1948692321,
+        64077257,
+        1757372499,
+        1355250539,
+        871284881,
+        466024572,
+        925666265,
+        1371435777,
+        1289785500,
+        52666849,
+        759242112,
+        1354000934,
+        1254789685,
+        1019661413,
+        469022804,
+        432985315,
+        965550205,
+        245392139,
+        175321864,
+        1603033340,
+        1895215518,
+        1082915924,
+        1228672479,
+        352978892,
+        1700365459,
+        1772846983,
+        675359691,
+        1605846066,
+        528674063,
+        69000660,
+        1296350392,
+        804053691,
+        590589797,
+        589350029,
+        950717440,
+        1117560356,
+        1785844588,
+        626810365,
+        1064166533,
+        1014366370,
+        579080084,
+        517328039,
+        1069035586,
+        968755077,
+        1968935676,
+        2036060692,
+        542810393,
+        1290299923,
+        737366190,
+        564956902,
+        232579438,
+        1100758211,
+        1885068135,
+        222432048,
+        1432235797,
+        1387307472,
+        1709670070,
+        1273589000,
+        1045288273,
+        1817181734,
+        754533354,
+        877480267,
+        711792449,
+        1272282575,
+        363152379,
+        1315628878,
+        423592467,
+        1932218971,
+        784970008,
+        2018754442,
+        1678946543,
+        1438571208,
+        856979530,
+        1678784988,
+        345884374,
+        610686489,
+        500938899,
+        1697989083,
+        1531429958,
+        643624393,
+        1591248185,
+        2128843675,
+        1426560688,
+        23573488,
+        1117566792,
+        653717866,
+        28140943,
+        1624961522,
+        1597379720,
+        249431976,
+        2124556336,
+        976753598,
+        728166193,
+        456597856,
+        729293632,
+        1079207823,
+        616700178,
+        1313262846,
+        712546990,
+        1837827653,
+        181126251,
+        1648245071,
+        586757993,
+        325914887,
+        1848619016,
+        809605698,
+        1376487380,
+        1650379564,
+        1827209557,
+        715185821,
+        1206672061,
+        415346988,
+        1491512306,
+        2094321643,
+        1455554441,
+        1080559725,
+        1546861183,
+        2037377815,
+        965337001,
+        1611332130,
+        1416234013,
+        1821994540,
+        1065801940,
+        297021488,
+        958116001,
+        294317567,
+        581789737,
+        1390762373,
+        1507008561,
+        98647153,
+        1856402966,
+        1412315820,
+        875721807,
+        687366192,
+        1004777145,
+        2016780535,
+        1325647356,
+        1480220010,
+        461948226,
+        2001111976,
+        308429098,
+        1226011339,
+        661702811,
+        1182454806,
+        1357144198,
+        1117682679,
+        1533269252,
+        466537925,
+        900056920,
+        1966153228,
+        1933671801,
+        1088977829,
+        1636757166,
+        1276345477,
+        835825322,
+        2076758131,
+        801286731,
+        1452785731,
+        1107299565,
+        1830415146,
+        558469335,
+        732953175,
+        1375083689,
+        1344003328,
+        1472456994,
+        1172363715,
+        1933587761,
+        137197926,
+        1561977206,
+        1439202036,
+        1492742678,
+        1362727070,
+        1027271033,
+        2133372952,
+        2029897353,
+        148931015,
+        1943627384,
+        2107141071,
+        536471161,
+        1123283778,
+        569351317,
+        1129411426,
+        766527122,
+        1082397459,
+        954042073,
+        104697841,
+        832776234,
+        313499312,
+        366217270,
+        1848036683,
+        730028671,
+        808362153,
+        500825280,
+        553792505,
+        892428383,
+        1430886016,
+        1693768436,
+        1358217110,
+        1979412775,
+        1669134355,
+        1965032233,
+        1550950680,
+        1385755460,
+        439803047,
+        35607017,
+        1133481805,
+        1659578612,
+        2099256484,
+        170453109,
+        715831086,
+        383284969,
+        2004080491,
+        1800383301,
+        2141905654,
+        562662038,
+        1607470666,
+        1372266582,
+        299919674,
+        965964109,
+        733687701,
+        1742819619,
+        109400239,
+        1984466216,
+        1860716990,
+        1148370274,
+        987980247,
+        740119186,
+        93836677,
+        614572100,
+        67959186,
+        1272824930,
+        699573914,
+        1764390126,
+        612863328,
+        986238439,
+        1694087920,
+        170635639,
+        1962730312,
+        1172068628,
+        1236522701,
+        1202170775,
+        202252749,
+        668304702,
+        1138085071,
+        1262593812,
+        1977264516,
+        2091163926,
+        1008673186,
+        133110863,
+        2054057181,
+        1088850468,
+        1553920303,
+        784364031,
+        1191801653,
+        1765108875,
+        1248561522,
+        788593949,
+        1489483415,
+        1899365426,
+        612775036,
+        17499459,
+        2032680262,
+        1317969644,
+        1004053640,
+        1144117678,
+        934913767,
+        764570604,
+        2077633744,
+        264414940,
+        1076547964,
+        1700702961,
+        909643774,
+        338307635,
+        307217585,
+        1376721835,
+        1408047123,
+        597227640,
+        1352151992,
+        1232721320,
+        2078177280,
+        1533816537,
+        1317987661,
+        989467464,
+        1433182986,
+        1488117547,
+        1146709121,
+        1509551162,
+        556312012,
+        504157103,
+        1848384078,
+        581683819,
+        309806856,
+        282810744,
+        1584399909,
+        895016427,
+        1151556507,
+        244241461,
+        160738821,
+        1922259901,
+        758133724,
+        1402725955,
+        1391147403,
+        1986531916,
+        321730332,
+        1363803609,
+        1040671540,
+        754815446,
+        1310104399,
+        1552492762,
+        2068840797,
+        1433048217,
+        373225520,
+        1662460290,
+        1592459254,
+        677945200,
+        891915945,
+        14832912,
+        834513928,
+        1180914934,
+        650554238
+      ],
+      "store": "model-4-phi4-mini-3.8b-q4-K-M",
+      "structure": "0af4f91df2131cbfaa814aee81a2f1e2681e10ee738b39b81054240761109116"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+        "name": "gemma4:e4b-it-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-5-gemma4-e4b-it-q4-K-M",
+      "seeds": [
+        81306599,
+        591930280,
+        1667122448,
+        1170258238,
+        705257826,
+        1141429433,
+        1262691586,
+        166803227,
+        920700193,
+        1141236500,
+        359851680,
+        327738211,
+        405768430,
+        1705427370,
+        895500302,
+        1487167968,
+        269114485,
+        1518826044,
+        25485610,
+        975606474,
+        831681712,
+        1517826741,
+        790725730,
+        94245146,
+        852054660,
+        1338871849,
+        691137228,
+        276926114,
+        509095676,
+        1830261370,
+        1473161561,
+        1061063384,
+        1620026328,
+        946822383,
+        34678026,
+        98370327,
+        1785457002,
+        335862217,
+        1635417132,
+        1951639708,
+        1269398800,
+        245977833,
+        1184343232,
+        2141762209,
+        1259501785,
+        1097370918,
+        2095263695,
+        132287162,
+        1009778757,
+        535851144,
+        1275524475,
+        509040430,
+        139794666,
+        1281060748,
+        787169597,
+        1420230061,
+        749771579,
+        58849683,
+        1970366119,
+        790501526,
+        601143288,
+        993655639,
+        72739584,
+        195253791,
+        1315681738,
+        1885559164,
+        79651639,
+        1185605552,
+        1531775138,
+        560243844,
+        1760235256,
+        625537349,
+        371499636,
+        49007516,
+        1085495593,
+        1848404225,
+        1654480199,
+        484253145,
+        809255758,
+        1661391203,
+        638666714,
+        1063080877,
+        1068977148,
+        1924978518,
+        1686227089,
+        1987294904,
+        1264540324,
+        1305852393,
+        1537189292,
+        206798758,
+        1125504301,
+        907441493,
+        226326068,
+        573099451,
+        2141728237,
+        1775813877,
+        865231773,
+        1201493192,
+        1774803608,
+        1146853121,
+        1841352167,
+        647060810,
+        1179959842,
+        1425268502,
+        1738547551,
+        2061857620,
+        1189584907,
+        2136914773,
+        263302874,
+        558394744,
+        2144246814,
+        589081883,
+        1598131911,
+        1788666460,
+        411134878,
+        473014333,
+        1893924399,
+        2008245340,
+        1909471157,
+        493388831,
+        239367303,
+        1865917392,
+        27693241,
+        1236744767,
+        1496001639,
+        1025870571,
+        1653327991,
+        668339570,
+        596215362,
+        798689845,
+        691790541,
+        1406446622,
+        1898696204,
+        1357514622,
+        557780614,
+        1036487806,
+        865562348,
+        1310088416,
+        84774005,
+        992500023,
+        1373266002,
+        1267530194,
+        1578058771,
+        1635444191,
+        1415030620,
+        952456890,
+        1312903915,
+        2087974035,
+        1646373291,
+        944578813,
+        1347355982,
+        1459937862,
+        2094148692,
+        975985931,
+        2092548877,
+        1511675635,
+        1756267447,
+        1263947430,
+        2044399271,
+        1961263923,
+        1296172599,
+        1211623631,
+        223633304,
+        1205540960,
+        201430939,
+        1684515736,
+        224433815,
+        1753404464,
+        1043053285,
+        977278211,
+        1909562170,
+        1809172026,
+        1416387444,
+        684023866,
+        1021317779,
+        552713536,
+        843630561,
+        856045712,
+        815857410,
+        584774193,
+        1439570242,
+        1217599838,
+        415252843,
+        835375154,
+        2132726151,
+        2086921354,
+        2108337753,
+        1355819438,
+        310602244,
+        1479975562,
+        1745173488,
+        1546028004,
+        46987843,
+        393710268,
+        1491147796,
+        272002445,
+        1504017661,
+        1548942821,
+        1459640052,
+        512295216,
+        1116229716,
+        1446833201,
+        881680876,
+        1072766823,
+        1524266800,
+        1648683750,
+        480780955,
+        1427418011,
+        869425411,
+        1280439184,
+        55007832,
+        654417485,
+        1708305880,
+        1247110478,
+        1045182558,
+        228276058,
+        1553047106,
+        214167194,
+        944144966,
+        23548103,
+        2088865137,
+        1479660090,
+        370772141,
+        946953725,
+        1040902789,
+        1785409958,
+        1645132591,
+        494378333,
+        1537337676,
+        260102025,
+        1311046336,
+        995124229,
+        1644085691,
+        739336711,
+        907120561,
+        1999662064,
+        1969329116,
+        56092925,
+        1303588771,
+        2121045151,
+        1252397075,
+        1320221181,
+        1600607938,
+        377543592,
+        1569841338,
+        579973133,
+        12607482,
+        1320288989,
+        70143164,
+        320354493,
+        1111744014,
+        17656530,
+        1630176401,
+        1179406500,
+        2108107237,
+        1671384935,
+        1713712556,
+        1194726891,
+        759094032,
+        1881168415,
+        220865284,
+        482275397,
+        329828902,
+        1120832010,
+        2131377839,
+        1551202831,
+        1293331208,
+        2005166743,
+        1542822642,
+        1625506695,
+        713953136,
+        1633377832,
+        1117023915,
+        1044871807,
+        2024984681,
+        463813267,
+        2004386536,
+        1973786411,
+        61786466,
+        302137084,
+        7313815,
+        260004365,
+        1352382947,
+        896865115,
+        1792440301,
+        888563171,
+        736155770,
+        1636057256,
+        1867396795,
+        2309529,
+        370474208,
+        1776546337,
+        2084062799,
+        525783701,
+        1296932770,
+        2090215700,
+        1450882957,
+        456856484,
+        793380276,
+        356090275,
+        454214340,
+        75673240,
+        1404853773,
+        590745883,
+        1104456250,
+        1847469922,
+        1377083510,
+        768568433,
+        3252479,
+        1061098690,
+        1816528561,
+        2079467279,
+        1419963212,
+        1323865636,
+        575981192,
+        2135139155,
+        1085540705,
+        863531091,
+        1393491605,
+        2025617498,
+        1129808029,
+        1469862699,
+        738289436,
+        1382043434,
+        1858940053,
+        1252408017,
+        1161564108,
+        653592808,
+        2038565117,
+        2135978306,
+        1011824187,
+        1364994156,
+        2026512030,
+        1206050865,
+        1412957583,
+        1771253596,
+        1829047052,
+        1723819979,
+        1935807188,
+        1734214371,
+        1477020588,
+        1141435670,
+        525798525,
+        1348570362,
+        669889243,
+        987800705,
+        15153250,
+        1616559715,
+        563742653,
+        1527018440,
+        1249041377,
+        1050817036,
+        1418830979,
+        976812672,
+        878642080,
+        1121396428,
+        194078879,
+        1282234516,
+        141939966,
+        1985046894,
+        597349258,
+        81401370,
+        988156296,
+        1221019420
+      ],
+      "store": "model-5-gemma4-e4b-it-q4-K-M",
+      "structure": "d6145357a82e408d74a3d6485e49ef1024f264d97cec6559993748405760118f"
+    }
+  ],
+  "stores_kept_at": "~/graphreact-lab/stores/stage-2-screening",
+  "task_sets": [
+    {
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "image_digest": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "set": "humaneval",
+      "tasks": [
+        {
+          "digest": "sha256:b58631767d8cad27aef0f87f6a95cf653e90307e3735ab18fa27599061ea02d9",
+          "task": "humaneval/000"
+        },
+        {
+          "digest": "sha256:b0b40c83dc1eb5b1264226b59873d775d012fc5044df942d165e682e5312d9c7",
+          "task": "humaneval/001"
+        },
+        {
+          "digest": "sha256:2e91636834cbc3e7ede6ae568d023babf59590239d1b2fe939114112b0865669",
+          "task": "humaneval/002"
+        },
+        {
+          "digest": "sha256:ad53b6eec1039d54bdf3a84dfb6d25a74a1b28b9b59882e87ab02c946b648513",
+          "task": "humaneval/003"
+        },
+        {
+          "digest": "sha256:eb6a3c5d4e7de1dc928e39f9df9452bd3231bb25ef87bf702d2d887f89078111",
+          "task": "humaneval/004"
+        },
+        {
+          "digest": "sha256:0eca2c00077af79fad42ae0f92e15d892d8c2b919cdf89795e030d870fd2e38a",
+          "task": "humaneval/005"
+        },
+        {
+          "digest": "sha256:627c434fa8ae5bff1505bbcb44f732184d450d1c2c9ba48bccad61caf8ef79a9",
+          "task": "humaneval/006"
+        },
+        {
+          "digest": "sha256:4b497e60a111d7b92cba61b7e62615b61b96692d330a9123a81a072421c39ba3",
+          "task": "humaneval/007"
+        },
+        {
+          "digest": "sha256:4b02f4a161620f2cd6f9e0cff759984bd5fd7f0e224db04c8747acf3ee8ba14d",
+          "task": "humaneval/008"
+        },
+        {
+          "digest": "sha256:7ed3fab817a3c748954e4b7aba558132761688e3891285d3dd3d3944c3cb8d20",
+          "task": "humaneval/009"
+        },
+        {
+          "digest": "sha256:54ab111d4c2c3512e43b5846922a13a356681f89529d87ed4d5a13bcfd1eb9e3",
+          "task": "humaneval/010"
+        },
+        {
+          "digest": "sha256:bd2ebad075d3b77ecda44a4408e5d322a8b75905a1b4f5a403f060292b06c8e4",
+          "task": "humaneval/011"
+        },
+        {
+          "digest": "sha256:0f6b9247e102bbda595afa4194f68ce1dd1cceae373fba6a4bc07eb2c3358ce3",
+          "task": "humaneval/012"
+        },
+        {
+          "digest": "sha256:a0722e1ab99c8dc43c0cab3598ca068870eb5b9d84455e1dc52dcc93b88b9107",
+          "task": "humaneval/013"
+        },
+        {
+          "digest": "sha256:aefd75591a05a727b02fdcad03d98b2715cb6700c49327a99ec40d7467808385",
+          "task": "humaneval/014"
+        },
+        {
+          "digest": "sha256:59a31a6a13cde2a600484351e1bd9e896e6238548fccd0f3d5832778b126e09b",
+          "task": "humaneval/015"
+        },
+        {
+          "digest": "sha256:90d569d71758be5dfc37b406e3c1284760be6b9e52b374b23392518ef92d0331",
+          "task": "humaneval/016"
+        },
+        {
+          "digest": "sha256:b0fa6c2829ee0bdb44b0c25a9c347df27e345c43695c709b1ee31e92329f764f",
+          "task": "humaneval/017"
+        },
+        {
+          "digest": "sha256:aff0eb843595d41c98480300375b143e8a15969886b1463949caef80e5fccc8f",
+          "task": "humaneval/018"
+        },
+        {
+          "digest": "sha256:383d8a02118cc12795e4d22457b740a619735f5d9566187eecda959a9756eeaf",
+          "task": "humaneval/019"
+        },
+        {
+          "digest": "sha256:842588d0d2e0d00d7405da9af11a86f91cfcb400d5d346dba39487367cecd7f8",
+          "task": "humaneval/020"
+        },
+        {
+          "digest": "sha256:c7135dfe2d6e3a4eb981b094919c2d7b7d7036361f8d821973776b9ab450e7da",
+          "task": "humaneval/021"
+        },
+        {
+          "digest": "sha256:d11c0f6288039f1d3ea3afb8a4e42a278fe9e42f9e299c2bb6b99ad0b7fec861",
+          "task": "humaneval/022"
+        },
+        {
+          "digest": "sha256:c490623b4fcb00eaf7cee78b964c9c44ba374caa4d67ed564f326770ee99403c",
+          "task": "humaneval/023"
+        },
+        {
+          "digest": "sha256:bf8b67d5041731370704b5e15ec493669f0c44be8169e6eb757858b1d0084d7d",
+          "task": "humaneval/024"
+        },
+        {
+          "digest": "sha256:ab58dcc949bf5e567c7b25237f3452fc543e101456bb24c5f1fa457aafa66e4c",
+          "task": "humaneval/025"
+        },
+        {
+          "digest": "sha256:bb0431043cfb1fa2100ab02e8473a1fc3a3d22beedf568738d24d9fc898107e4",
+          "task": "humaneval/026"
+        },
+        {
+          "digest": "sha256:2b5c6e52da1e5915497806d0af8b89f0ff5b08854e22ab37dd18bb4790077133",
+          "task": "humaneval/027"
+        },
+        {
+          "digest": "sha256:b16388166cbfce84746104a9875bbea1e500c67b9a5da5d3f16e74f0a69f475a",
+          "task": "humaneval/028"
+        },
+        {
+          "digest": "sha256:a0720d53a105cb07e0d83708bb4ab5f2e0763cfcf92ffba3d51c3132de2d07bd",
+          "task": "humaneval/029"
+        },
+        {
+          "digest": "sha256:8d11933d447f70d93fbc6c5b89c142b1c3bc406cfa518300cea60bb192777368",
+          "task": "humaneval/030"
+        },
+        {
+          "digest": "sha256:5683e6af67031880e3510e1d22f8d7bd9c411addc3e6b452ae023d66c5e6a641",
+          "task": "humaneval/031"
+        },
+        {
+          "digest": "sha256:f1a37b28b4e656f14126f110056f65caf66e030c4bb4da852bfca9513e1666b2",
+          "task": "humaneval/032"
+        },
+        {
+          "digest": "sha256:641bf287ab6d7e1bb1d19241c9f13ce4095a56c99d4fc3f1673302b74ecc787b",
+          "task": "humaneval/033"
+        },
+        {
+          "digest": "sha256:dad615db87ac77ebba7062269806915f38650e381fdfc7a2847ca55c293f6d70",
+          "task": "humaneval/034"
+        },
+        {
+          "digest": "sha256:083e4f8ea2bafc94a57efeacc4414d1dd4b7fbaf0e3be25806346dd9954fc120",
+          "task": "humaneval/035"
+        },
+        {
+          "digest": "sha256:c6c3d43e7782cfa5bb729abeff0e7895cada07c8b84815152602514e473f0344",
+          "task": "humaneval/036"
+        },
+        {
+          "digest": "sha256:6566b5cf384aefbf480b7388f8db03db2a7759f7acc81034ffb58268e0095087",
+          "task": "humaneval/037"
+        },
+        {
+          "digest": "sha256:cc9cac2229522bfda3c48a8cfccb423a29177c5ba6e2950f4b325165755dc38e",
+          "task": "humaneval/038"
+        },
+        {
+          "digest": "sha256:1a39d0c01ac4e6c621b64447f9764385816a9220cd959163e1acc20fa4c7dfbf",
+          "task": "humaneval/039"
+        },
+        {
+          "digest": "sha256:000c3afe49b07b142c9fac1f3fde26a4bc73ed858630cd5911ec9c3b7d3d4097",
+          "task": "humaneval/040"
+        },
+        {
+          "digest": "sha256:1c6c62bb5ae8ec874868a4242431e7ef8461ef0e84a498774a813afe7a9cc2bd",
+          "task": "humaneval/041"
+        },
+        {
+          "digest": "sha256:a76e67bb40d2815b70f385d19b201d946b05582ad4846b3d9bdd375f19b943bf",
+          "task": "humaneval/042"
+        },
+        {
+          "digest": "sha256:de0f967eeb47a419e7434645d23541623252df08da090fcb38989821817a293d",
+          "task": "humaneval/043"
+        },
+        {
+          "digest": "sha256:ad01a0a5984d79c2b0d9c2fba0736eeef0beb5f8e9bb9b809631dc5afc7aea1f",
+          "task": "humaneval/044"
+        },
+        {
+          "digest": "sha256:343c1b5e7e99c1fdcdc7bc980657a70f66f4fa1bde85e6c258a6b1f50714151e",
+          "task": "humaneval/045"
+        },
+        {
+          "digest": "sha256:852da622808cdf6a0a8569a42a95ba87a63116d714429f2843c05ecfe6040660",
+          "task": "humaneval/046"
+        },
+        {
+          "digest": "sha256:29fa4196e9781f43a75212b43899ca530b5b966a66a43fe602e700f8dfeca87c",
+          "task": "humaneval/047"
+        },
+        {
+          "digest": "sha256:5041b181178fb40952bc70e9395bb65502607bcd0172525425edad650731825d",
+          "task": "humaneval/048"
+        },
+        {
+          "digest": "sha256:4ae82e52b090fa91ccd074b2490b0ba9290c744e2ffb8cc0caad1dcd8129f72b",
+          "task": "humaneval/049"
+        },
+        {
+          "digest": "sha256:0130d0575508fbfaa6b53a40b5002fcb0ec8a1b4252e2c27caf5c1a91ab5aa22",
+          "task": "humaneval/050"
+        },
+        {
+          "digest": "sha256:4fe83da1c558afed9ddb2e8ddbf9a511da0cb829f3d85e25e8568b127a484742",
+          "task": "humaneval/051"
+        },
+        {
+          "digest": "sha256:c5c6c7e8d0216000c3ccc2a0cafe85b998cc96176a99f110342222e65eccb483",
+          "task": "humaneval/052"
+        },
+        {
+          "digest": "sha256:551e2c5760b72b6a65571e1eb451eb2a6ed7ede73e56001bea8e45745b79f521",
+          "task": "humaneval/053"
+        },
+        {
+          "digest": "sha256:a2aa738e567427fe15b0ae791e786f0dfb41173efbb033d54621a7bc36e16c0b",
+          "task": "humaneval/054"
+        },
+        {
+          "digest": "sha256:9c695280077020abe331a12aab20dbfe69d807ae28fd6d84b499c46d4ad43710",
+          "task": "humaneval/055"
+        },
+        {
+          "digest": "sha256:d30fb94f033113849f861528dd9d41a67787a7829de5d71ea72e932426153307",
+          "task": "humaneval/056"
+        },
+        {
+          "digest": "sha256:a76bf8ff962edf573385731ac72a4eec2e5fe1d2494c1362b4ae8eab42f7e0ec",
+          "task": "humaneval/057"
+        },
+        {
+          "digest": "sha256:4855ea6e6de78877a28ce97ffcf4eef97631cb7a16229ebfe6ec327bf219f397",
+          "task": "humaneval/058"
+        },
+        {
+          "digest": "sha256:d257a4b5c329de2a4a260200fef97903c1197066b2831ad114f1951400acc464",
+          "task": "humaneval/059"
+        },
+        {
+          "digest": "sha256:f8790cd397c489f8123699ff10ebdee58218012909452e4dd02d85810c8d78e3",
+          "task": "humaneval/060"
+        },
+        {
+          "digest": "sha256:55413f6f33541d0e8dcf14196a01c0c07b36ba3a5117c2ad730bddff32c7dec9",
+          "task": "humaneval/061"
+        },
+        {
+          "digest": "sha256:09eadc26d19d53089cbe189596510af5ef4ca7774bbd332fe89e3bd2d8c6f50d",
+          "task": "humaneval/062"
+        },
+        {
+          "digest": "sha256:99df159b1488f4b821dfc4580a30404950b9a55fa89b2ff91e32aaa6d65eca1e",
+          "task": "humaneval/063"
+        },
+        {
+          "digest": "sha256:c030451ee4f486372c1053648a56b72d9ad48ffe851e8a9df57baadd5c857c1b",
+          "task": "humaneval/064"
+        },
+        {
+          "digest": "sha256:10dbec89adc2130e1f96f53e8a1c8568b0fab59bf794ab3b99390fa6cee5352b",
+          "task": "humaneval/065"
+        },
+        {
+          "digest": "sha256:d36ff6ab402766f60a9dea7b85f3e2b67c800033ea8e2fc44cfafc47b53a3788",
+          "task": "humaneval/066"
+        },
+        {
+          "digest": "sha256:d1f75caed46e592e5b44a1baa6fc71d890cdcff8111bac121383fae8a993d9d9",
+          "task": "humaneval/067"
+        },
+        {
+          "digest": "sha256:fca503b8dfa5b5e783056c35f26e530f9201ca6f598a96c20cb1a58450b62184",
+          "task": "humaneval/068"
+        },
+        {
+          "digest": "sha256:2da600185021e0227d8cf41fc625cd9eaa77db9e6739e41a73b881acde4ad6d5",
+          "task": "humaneval/069"
+        },
+        {
+          "digest": "sha256:40eaf97bbf299e5278f6b5fde9deae5aaf4151dc8026c424684ab126b2a27093",
+          "task": "humaneval/070"
+        },
+        {
+          "digest": "sha256:8a871c4c3db33c6208e1926d9a87ce0d12039ce857ef91326a35542d8515d574",
+          "task": "humaneval/071"
+        },
+        {
+          "digest": "sha256:b7a4a70d79adfaf0ff1000a8542097ca910811dc5c8c56120e8ca9de0bab8cb3",
+          "task": "humaneval/072"
+        },
+        {
+          "digest": "sha256:2dbcbb483ec333a8a02199952a158546469e42abc497f9197cfde1eb2a9aeafc",
+          "task": "humaneval/073"
+        },
+        {
+          "digest": "sha256:c7d9db74424d3787ac598d609b5d7658b0c07e88c380f0afc9e863e3e7b52bca",
+          "task": "humaneval/074"
+        },
+        {
+          "digest": "sha256:804bc67802d785cfdc3d9888ba3a026283d724125ab45691a03608708bab60b9",
+          "task": "humaneval/075"
+        },
+        {
+          "digest": "sha256:88ec99e136b569ff072dc5ba181eb44f0cf9d179c33acc71336071588e98ab83",
+          "task": "humaneval/076"
+        },
+        {
+          "digest": "sha256:97c1297c03e352884a4da31bbc47c53b5520692de09d63bc2b7f8bb78f1f3d20",
+          "task": "humaneval/077"
+        },
+        {
+          "digest": "sha256:882a885122a5208dc674ff45b731b170ccbed1b5712cb8e0991f0b1dd28ed8b3",
+          "task": "humaneval/078"
+        },
+        {
+          "digest": "sha256:e7f9ecf4f8e3f023e5dcec17d4e3cfaa8ef63e0ceaf5736e69f01b007be7ca49",
+          "task": "humaneval/079"
+        },
+        {
+          "digest": "sha256:7322615f70dbf253e201da0845bbe013d3052d93e22bdede49b91148528f37f1",
+          "task": "humaneval/080"
+        },
+        {
+          "digest": "sha256:24b2d3c9a537e466ead4b475824a9032ec94dc363daeba4bf6b6f0431cd7e80c",
+          "task": "humaneval/081"
+        },
+        {
+          "digest": "sha256:c98ac36a977af694493d350ea2f9b22854658fb0dc0ee49e8837015ad61390fe",
+          "task": "humaneval/082"
+        },
+        {
+          "digest": "sha256:ab3751138a9dd06978660b33510ef573c75d0f7f01adb301d95f265fe0b57683",
+          "task": "humaneval/083"
+        },
+        {
+          "digest": "sha256:45f092cbd80822acfb60433e421945e0a191cf4203d2ca1b74ea0283ccd58337",
+          "task": "humaneval/084"
+        },
+        {
+          "digest": "sha256:f0a176bd3af072cb9e48b8151df4822ad9b5fd19e0c7f3eee847b9afaef72b6e",
+          "task": "humaneval/085"
+        },
+        {
+          "digest": "sha256:e0bcbebb96f0e49ed1a834a621468263676a5cd18d3110e4d63bf980d68fd98b",
+          "task": "humaneval/086"
+        },
+        {
+          "digest": "sha256:58a4307d4317d3503b1312830390269b3eaeb24b654e3c498c426cfa2007429b",
+          "task": "humaneval/087"
+        },
+        {
+          "digest": "sha256:e7fc140a1a0d09533b46e671e4037ee4626655852587f5b855747f72b4940a81",
+          "task": "humaneval/088"
+        },
+        {
+          "digest": "sha256:c37e57f313eef41e2230c6c4cadc5c961c1bffd28ffbec53542e132a8236d1b5",
+          "task": "humaneval/089"
+        },
+        {
+          "digest": "sha256:e4fbdd765c758444d7fbe168be4ccb5c7815d13c6547a51d0e08b0758d8c6606",
+          "task": "humaneval/090"
+        },
+        {
+          "digest": "sha256:ffc90bab9b0cf538191e9955c4934e84d953c802a601cec80e6248ae5f9a1bbe",
+          "task": "humaneval/091"
+        },
+        {
+          "digest": "sha256:c9119475b1c61428701b95f4eb48386c4453bdc4badc4eea7c478427c5628732",
+          "task": "humaneval/092"
+        },
+        {
+          "digest": "sha256:e76782a4621cf3aca9a15f73a6df5233a9f97d5d7db1c03ba3c3f784e416470f",
+          "task": "humaneval/093"
+        },
+        {
+          "digest": "sha256:ecc7b9bc1a6d7780c7168e703d1a6c9492fa2790e7f180e68959b1a4015578ca",
+          "task": "humaneval/094"
+        },
+        {
+          "digest": "sha256:6352394e2a6232e25977d296b2b25910479d349db2a1c8a77dd1ed14c6025251",
+          "task": "humaneval/095"
+        },
+        {
+          "digest": "sha256:e39396727c464239ab4d6ad4b6785d33a00ec02d5040a0e4d3ba19e7540f796c",
+          "task": "humaneval/096"
+        },
+        {
+          "digest": "sha256:46a23461187a1beca537c919d086be2aa9be8dbde31d21e2f49275016faa9f9c",
+          "task": "humaneval/097"
+        },
+        {
+          "digest": "sha256:5b602ebbe9ee696507a2f871c03ab916bda6fa4c55c577a5cfcfc615b3703ba8",
+          "task": "humaneval/098"
+        },
+        {
+          "digest": "sha256:d2c7f810634e1912c21b671edd14510f4ae65e7454577b3d63efbd73c3b23445",
+          "task": "humaneval/099"
+        },
+        {
+          "digest": "sha256:52f1eeb6507377f22f00d01f4da56deb0e22a7562079d7ce5d666838688bced8",
+          "task": "humaneval/100"
+        },
+        {
+          "digest": "sha256:353627ce845cc39ec6728efb60f37ba4da376d28acd694c9787b617eece95dde",
+          "task": "humaneval/101"
+        },
+        {
+          "digest": "sha256:26dd14a9d3d205db422bb5bb1ea8ea5159b1e872caabc93f17f27b60a49c5136",
+          "task": "humaneval/102"
+        },
+        {
+          "digest": "sha256:ef9cfece044ca0e0a5fd50278c12ccf06678674fded8270b214320721bcdc59b",
+          "task": "humaneval/103"
+        },
+        {
+          "digest": "sha256:9ef624b8f708c619ea0482f39b3e0e4f3c59732ab5ef1bfdd0a3d6f34d02c3cd",
+          "task": "humaneval/104"
+        },
+        {
+          "digest": "sha256:b64eea62a6e7bf453f594458f90728eb99542eef16e571d138506ef7460d610d",
+          "task": "humaneval/105"
+        },
+        {
+          "digest": "sha256:84e5a8e3649d504fdc43605d60d3625253a945d6d571e97a8120887280b42b5a",
+          "task": "humaneval/106"
+        },
+        {
+          "digest": "sha256:1f93e16f5001a810629939a92e03ec2e441d8f2cf932ebc11f857fa92b5bd73d",
+          "task": "humaneval/107"
+        },
+        {
+          "digest": "sha256:47801f020a7d783fb7f7838a14fbd1eb915f76cfa43fbd472c093467e0c04064",
+          "task": "humaneval/108"
+        },
+        {
+          "digest": "sha256:3358944ba29d135d19d49c4859e3c820ab348715a06c6713a305e8c437089c8c",
+          "task": "humaneval/109"
+        },
+        {
+          "digest": "sha256:c401e74e06aff8aa7c98b2a576b4205608099a7beabdc171a0dec9a973a0c3fe",
+          "task": "humaneval/110"
+        },
+        {
+          "digest": "sha256:93bcfee7bea956e0b29da1a792dc81ab13d67c564cd2500ce9eae0500eabb4f4",
+          "task": "humaneval/111"
+        },
+        {
+          "digest": "sha256:ef8d487e7cc4e301aa30e96af983994824d1634af3d599600cc86275f79a12f3",
+          "task": "humaneval/112"
+        },
+        {
+          "digest": "sha256:05b08d6a411afe700cb774d40c552603f3a1b68d388befc4db8a8a6faf83574d",
+          "task": "humaneval/113"
+        },
+        {
+          "digest": "sha256:fa0d31f2f9e6df94938a40a0135d6276f2c88ecb743f8c32dcea658cb6c14f08",
+          "task": "humaneval/114"
+        },
+        {
+          "digest": "sha256:4275f1f82bad9e82cce0a4ae1e9cf3bf35e00fc5615d86bc1dfe718dbadd3be4",
+          "task": "humaneval/115"
+        },
+        {
+          "digest": "sha256:3070721994e4d4dd12ada7b515bab69fe1fbd9c101660a613b7befe2e25f0fe9",
+          "task": "humaneval/116"
+        },
+        {
+          "digest": "sha256:fe768076802c11163a1b474affa2867dd2de2bc5cdfc0ed97f3f592f8c22f6a7",
+          "task": "humaneval/117"
+        },
+        {
+          "digest": "sha256:400b2da33b2e5a7d194a3141422009f833eed0ccf77e6bd0a1f0c8551d4e01ed",
+          "task": "humaneval/118"
+        },
+        {
+          "digest": "sha256:4a54dfc4572958367674ae0a335854d867f63b05f4c7a391f8a4545c855e99cc",
+          "task": "humaneval/119"
+        },
+        {
+          "digest": "sha256:3199c76de49b4d86e91692fdc551de78488893a0c6312edf41ab7c2393e517ab",
+          "task": "humaneval/120"
+        },
+        {
+          "digest": "sha256:ffd2235784483f9604e47e495b3e262f822a59e95203c5eefbb1db7bb7e0a1b0",
+          "task": "humaneval/121"
+        },
+        {
+          "digest": "sha256:413cb3c6f6257f517ccc9ff180c6bca584a51b349db6463d9c293f324fa7cb75",
+          "task": "humaneval/122"
+        },
+        {
+          "digest": "sha256:0d6897709f5798accb29b01050ebde2406d34b4c71b539c32e1b00f841652103",
+          "task": "humaneval/123"
+        },
+        {
+          "digest": "sha256:726980c86723f631e3dfcb46401bbf579bbba70b3042d4441bd37bccfe1be98a",
+          "task": "humaneval/124"
+        },
+        {
+          "digest": "sha256:bb7fe84b341b3b34eedc4c4cdc6b26fa574606f6af96b22cacccae04d0925adb",
+          "task": "humaneval/125"
+        },
+        {
+          "digest": "sha256:f8ea5ecb1ed83054525032cb74cf08d9293604c4f77c9c327bb77d2646386a56",
+          "task": "humaneval/126"
+        },
+        {
+          "digest": "sha256:2af71ee839f219f8a534aaa5b4e23aae4bc1edbdba04745a74940b103a8a9f0e",
+          "task": "humaneval/127"
+        },
+        {
+          "digest": "sha256:8899b37fc77a10993399f924d0f9691ed7d6040006c877710da92da9ae507eda",
+          "task": "humaneval/128"
+        },
+        {
+          "digest": "sha256:dc3fe658c3c601b49b02b619b451e2d521117543229d28532b496a38bf281412",
+          "task": "humaneval/129"
+        },
+        {
+          "digest": "sha256:fc3c27ba8b8eceba6c443ad35408ae9c67c46d8299b9909a3171087152187d69",
+          "task": "humaneval/130"
+        },
+        {
+          "digest": "sha256:0faaa62b4fae3540d4c411190a49f4b48a371e6db0266266eeee23b014f313b6",
+          "task": "humaneval/131"
+        },
+        {
+          "digest": "sha256:ffd3492d746a3b616f55c7c75a598481e6bb46c4f68efe1782141d0c98755da9",
+          "task": "humaneval/132"
+        },
+        {
+          "digest": "sha256:e110ca356e778f8017d4945b822307331c7597b3bc560a09e716abb96bef507e",
+          "task": "humaneval/133"
+        },
+        {
+          "digest": "sha256:4c542b1269c1d348ecafe64dec95abe658f09cc0f4590821bf7ddd5247e677a4",
+          "task": "humaneval/134"
+        },
+        {
+          "digest": "sha256:8a4b524236e0bc6b0d97394ed8501426c65ff86fd70f7ac2a52265cb4bddf7e2",
+          "task": "humaneval/135"
+        },
+        {
+          "digest": "sha256:d0ae4115f97fe278eba7968ffba1e510c9ec9b6fac71a7795fa4d732d5a9d742",
+          "task": "humaneval/136"
+        },
+        {
+          "digest": "sha256:fb5e16310edd20cf28eb6570b2e9f3662af262cc769ec579cea85be96e2b11f2",
+          "task": "humaneval/137"
+        },
+        {
+          "digest": "sha256:1d118fc163331cbf574653f18a6d05c49d6071a123703289c956f0b42ffa15b7",
+          "task": "humaneval/138"
+        },
+        {
+          "digest": "sha256:73b985804a8b9b6fb496d607f3a627f08a50c90aec3d68fd142ba2828c4fd0af",
+          "task": "humaneval/139"
+        },
+        {
+          "digest": "sha256:c6db68e89a4d74f1d82edd3c052efa102df12480b47a5fe1a4992e913c8caa84",
+          "task": "humaneval/140"
+        },
+        {
+          "digest": "sha256:ee16f79d09d65bb5b8f3efc307fa846c1aab0049ad9723b71c8141fc418cb251",
+          "task": "humaneval/141"
+        },
+        {
+          "digest": "sha256:9967415d64b00be4f10d175c18125c7b9bcdb835b638c64603621f19d381e1df",
+          "task": "humaneval/142"
+        },
+        {
+          "digest": "sha256:4dac0fb571c5ecd664561162356eb0ec14af2ff7e6041be9c66191b7615702fd",
+          "task": "humaneval/143"
+        },
+        {
+          "digest": "sha256:50852e57c58cbb41b5e67375febc3e2130c5539cdb33eba77ef9350e1cfbfc05",
+          "task": "humaneval/144"
+        },
+        {
+          "digest": "sha256:60665e5d9c9bb521085069f94b516e9c70e23e218fa6dfcb55d6ec3abdabe2fb",
+          "task": "humaneval/145"
+        },
+        {
+          "digest": "sha256:177cec36f453d1a159bd5570ea186bbbfa3ca10ecd4163eaa6b327d070bca122",
+          "task": "humaneval/146"
+        },
+        {
+          "digest": "sha256:db491f9cf2339bcd09cd92d5857f8923f6db78def90565a6954486cbd920ae75",
+          "task": "humaneval/147"
+        },
+        {
+          "digest": "sha256:765eba5328b8f434e7c5f08ad302a41b98b702fa4476a031cd609469933afc3f",
+          "task": "humaneval/148"
+        },
+        {
+          "digest": "sha256:c3d9a416198e4090f344e1c5af5f03c26a590531f8b78463d042afb823361630",
+          "task": "humaneval/149"
+        },
+        {
+          "digest": "sha256:f1f03f1326fb78535177bec409b1878a4ceaa238676ba4bdbb5c8e2d5f20cf0f",
+          "task": "humaneval/150"
+        },
+        {
+          "digest": "sha256:4d10e34eabd92339a4f8e159b47560c0c7059b06f48899c824593eced519e3b7",
+          "task": "humaneval/151"
+        },
+        {
+          "digest": "sha256:3808b866ef4aaf808717c7b506a0f20c1c688bf454e6e62e77aa2fbfa00c4d34",
+          "task": "humaneval/152"
+        },
+        {
+          "digest": "sha256:2537635030c8493af33dc95c529f9872206dd2c0789d4f9195b5cfde435d613f",
+          "task": "humaneval/153"
+        },
+        {
+          "digest": "sha256:143148f0eb27249461c37ba8e9d3b3a4b94c4bc108a641587531bf6fc6fa0908",
+          "task": "humaneval/154"
+        },
+        {
+          "digest": "sha256:cb076e30f6c474bb119c0a46dc264e41e8ed494482a87a030b115e498260b0f7",
+          "task": "humaneval/155"
+        },
+        {
+          "digest": "sha256:b2189230094a9c789693d52578f4a316939d3790b426784247c514e02f6e6a30",
+          "task": "humaneval/156"
+        },
+        {
+          "digest": "sha256:432be61162ab30d0b13bb5015e77a5bf2a241e68a33731de693a827aaeeaa165",
+          "task": "humaneval/157"
+        },
+        {
+          "digest": "sha256:3777ea21cfaf6b083eb0b6ee3965c3b496bdda6dbe9d97c73d4c4e659fbf3e57",
+          "task": "humaneval/158"
+        },
+        {
+          "digest": "sha256:6e07d4bcb4930649b64d09d46a5afc0c6c14f28918595800f6d4b29448ad7636",
+          "task": "humaneval/159"
+        },
+        {
+          "digest": "sha256:8d35be0d6df6f2f217f5336f63e0441273bdd292b9957a14a69dfd7c00ee7493",
+          "task": "humaneval/160"
+        },
+        {
+          "digest": "sha256:d6415890ab21b6cccee545539c9949f11cdce2670392732e9f701b04b5862b27",
+          "task": "humaneval/161"
+        },
+        {
+          "digest": "sha256:bdcc072cbdbbcbf75c861ca283b5f75e7070fe48ff58df1f4b089e0ebfbf70c2",
+          "task": "humaneval/162"
+        },
+        {
+          "digest": "sha256:a224c2a63a9b9f9af44901629686732b9a2d1170953bbbe8adceda80508a2891",
+          "task": "humaneval/163"
+        }
+      ]
+    },
+    {
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "image_digest": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "set": "mbpp",
+      "tasks": [
+        {
+          "digest": "sha256:dad19f3f1e2b1180f1dfb620e2b875ca2f7b71243516258b09220876b4fabb1b",
+          "task": "mbpp/0014"
+        },
+        {
+          "digest": "sha256:676977f9734a6b7ddcfb7bee7059fc5156db617ec8f9f24f124343a83f1260dc",
+          "task": "mbpp/0017"
+        },
+        {
+          "digest": "sha256:80fc4828421aabc1dd4d927ca2c1b63d54b69ef27f7c5e6e6c4ea2c81b0d03bd",
+          "task": "mbpp/0020"
+        },
+        {
+          "digest": "sha256:b3bc69c5c73eb4f6d276663a0e20922225cd91e522044ef7b0a560b76ee61426",
+          "task": "mbpp/0057"
+        },
+        {
+          "digest": "sha256:edbdbf25dc13428efa9b1df0d2c232fd0dc0075b9f3ee71678d1b2f383cc7967",
+          "task": "mbpp/0058"
+        },
+        {
+          "digest": "sha256:962f94856e3c8c9d512243c5af9c31171caab2c2e6d58bc6bfbd757c412aeb17",
+          "task": "mbpp/0061"
+        },
+        {
+          "digest": "sha256:3e97ed9d53853704aed6915c78368bd6f87d27342ac9f91f7b7204e2a2c4c059",
+          "task": "mbpp/0062"
+        },
+        {
+          "digest": "sha256:291ae4abb991577ef31f3c707d8053b83fb0902266925871fbb57dd1526af8dd",
+          "task": "mbpp/0065"
+        },
+        {
+          "digest": "sha256:d1c50aa192e361b520e63df1e27b1f3a0a128aac84aa605503510bc2a3dafa0e",
+          "task": "mbpp/0069"
+        },
+        {
+          "digest": "sha256:3fdb628e28340a3e77ae6016c0e8d1fb776b6d63627688d25689eceb73879f72",
+          "task": "mbpp/0074"
+        },
+        {
+          "digest": "sha256:f9551c96df7d12f5fc654bb9966652cf6c922d42ed3c0557723abec79456200c",
+          "task": "mbpp/0077"
+        },
+        {
+          "digest": "sha256:bf29f108d0ad75ba71d4b44fad0525baafdbf1f63721f9bd8a5294e2a74ad972",
+          "task": "mbpp/0079"
+        },
+        {
+          "digest": "sha256:6aa7c9c835193a769124b835cb19ad587b632e4126a376fb9126fba548a81d9a",
+          "task": "mbpp/0084"
+        },
+        {
+          "digest": "sha256:c0ac5a60df7917229c17208069d2aa76fa1f063a755340e893edfe475cc3b8af",
+          "task": "mbpp/0086"
+        },
+        {
+          "digest": "sha256:9863ba76b8a9f80a926739d84c40d92706726e01abe84d69c524630ab52a5d37",
+          "task": "mbpp/0087"
+        },
+        {
+          "digest": "sha256:43c1282789d927ff86b8024766756aa9329142852ceef0d2f968e38b208e48bd",
+          "task": "mbpp/0089"
+        },
+        {
+          "digest": "sha256:1643b265dfaf7a67da17824e30db014abb5f279534600855ad75eb3f46fafdef",
+          "task": "mbpp/0091"
+        },
+        {
+          "digest": "sha256:7632d73328442ad6060c73e77dab30b88f5e06fdeeac7f1162cf3612dc935c2f",
+          "task": "mbpp/0093"
+        },
+        {
+          "digest": "sha256:4b2e5ca3036c2f3f5a3654c2a35b46382a468a571254a2aa8bef1a69b6ac7b86",
+          "task": "mbpp/0094"
+        },
+        {
+          "digest": "sha256:0d270c6097c758eba941490d3fe9af7e102feb89a76d86eedc90c5646ba47df2",
+          "task": "mbpp/0095"
+        },
+        {
+          "digest": "sha256:40a12d4ddd18f27d733597e1b777bb87d22ff4bed87d1efcf49a088791edd5aa",
+          "task": "mbpp/0098"
+        },
+        {
+          "digest": "sha256:1bbc9e1da9071a7d82c89530eb6a31f358d68af8a1d74bdaadf1238b4d625212",
+          "task": "mbpp/0100"
+        },
+        {
+          "digest": "sha256:b79c3812f61c09c81f0ac3e02e67f11caadd8577d20512f24cb39a9d39c89ce0",
+          "task": "mbpp/0104"
+        },
+        {
+          "digest": "sha256:9b3470a11f07cc3b4c88bec7c21af7d5d2b469d4a371902cf304b15973896f1f",
+          "task": "mbpp/0105"
+        },
+        {
+          "digest": "sha256:901a8fddd26a57a0852a59bee42b8d592daccce8a50c02bd0a05caab8d2d7e8c",
+          "task": "mbpp/0108"
+        },
+        {
+          "digest": "sha256:bcf8c47336919cc0108f313772f5772891ec79d7a5c6678c1c86378f6d848f5d",
+          "task": "mbpp/0113"
+        },
+        {
+          "digest": "sha256:1432a129f24072282bd43859c8ce3306db626f8fcf958d57aa739da7348f5cd0",
+          "task": "mbpp/0115"
+        },
+        {
+          "digest": "sha256:f60b92ec4058dabb7730fd29107a98225fdbb1a200cd356584c9b5a649d5140f",
+          "task": "mbpp/0123"
+        },
+        {
+          "digest": "sha256:49fe2b391ab50666c081fa4aec966c930ce54eec5e2b746a135a2f4c41677b87",
+          "task": "mbpp/0124"
+        },
+        {
+          "digest": "sha256:8d4954a375ebf50dc8a034f3304b90730fbbe9fa171e8c04c7b4d9bc9c12ac7d",
+          "task": "mbpp/0127"
+        },
+        {
+          "digest": "sha256:2df73505ff83c962a8d5197cc3bd3126d57cf0339cd5d99ced61e4c49e683ef7",
+          "task": "mbpp/0128"
+        },
+        {
+          "digest": "sha256:0fd83c022b5450ba4f4df985007675a9acd246e8352c39163abaee7073eb7f99",
+          "task": "mbpp/0131"
+        },
+        {
+          "digest": "sha256:5b2f9f4c10bce31ae2ed337ccf71c5bef0bccb973f7db5ec94a9f3e7b86e0cd8",
+          "task": "mbpp/0138"
+        },
+        {
+          "digest": "sha256:d57f0fe614277e32c2e475fb2d5855887f5638220335626365ae8ee3310ff952",
+          "task": "mbpp/0142"
+        },
+        {
+          "digest": "sha256:871e2a2332672cb1a00cf0ed39b81ea698df81dd85f9725ea4410be2fd62e7e5",
+          "task": "mbpp/0143"
+        },
+        {
+          "digest": "sha256:e38abc71608da34e216ac76d4773eb1725e092c4e4cffa87a9b96ae52dad4a90",
+          "task": "mbpp/0145"
+        },
+        {
+          "digest": "sha256:7f4bb513b9f1bf1644bcd08427b4175eb05158c643899e21fef5e904ffe71e55",
+          "task": "mbpp/0160"
+        },
+        {
+          "digest": "sha256:8ccbc60ec6467c96e07ea23d90432e940354ce3cb3462027fa9b61a4cf53b02b",
+          "task": "mbpp/0161"
+        },
+        {
+          "digest": "sha256:c4757bf61f39bb5688245c436904323a5a25f65fa1ce02774bc940ae23bc27f7",
+          "task": "mbpp/0162"
+        },
+        {
+          "digest": "sha256:41cb4172d9729a13a19ffe7daff8c0d4d95eb34512892ac32ad8a74fd1f883a3",
+          "task": "mbpp/0164"
+        },
+        {
+          "digest": "sha256:28c64fd4e9fc2b3f8eeddf27ca8d541a2ac4ac8e403a560647ebd8274dcb3d6e",
+          "task": "mbpp/0166"
+        },
+        {
+          "digest": "sha256:730a711d6cc40d4f5e737aef46fe635d1804dca43466f91383a663db481e3920",
+          "task": "mbpp/0167"
+        },
+        {
+          "digest": "sha256:f3a1e91c2e7301445e426bd92694af359fe34917bd9a4c5b68905ea6011c37ae",
+          "task": "mbpp/0168"
+        },
+        {
+          "digest": "sha256:11251eaebb76b3cad6ba04c36d73fb98e33156c0f970534c390c320dd9cd8f07",
+          "task": "mbpp/0170"
+        },
+        {
+          "digest": "sha256:ae9164d0a229c9ffeefb6243445216c2063a67390faa687609d3b9e76f442ccb",
+          "task": "mbpp/0172"
+        },
+        {
+          "digest": "sha256:f8de7d0c826dee45012a7afbb0c58ae4c41cc55095d7a90355445bc01b78121b",
+          "task": "mbpp/0223"
+        },
+        {
+          "digest": "sha256:2bfd811603c47b5027c78d0dc0699e5bc9fd7b2e3872a986100dad629224320c",
+          "task": "mbpp/0224"
+        },
+        {
+          "digest": "sha256:66599292d2b9dec8c0ad6ce03ee994da88d1f89e8e3370d61c83ac115bf6adbc",
+          "task": "mbpp/0227"
+        },
+        {
+          "digest": "sha256:232005dbb6420f38c491b2c60020a706e4bc4b680b3408f2bda2bd057e8cb095",
+          "task": "mbpp/0228"
+        },
+        {
+          "digest": "sha256:e79341eae3401c38e193c1fb8280d6c2d3a418ce7fca061fb9aee015d74ad2d8",
+          "task": "mbpp/0229"
+        },
+        {
+          "digest": "sha256:1764fd1af41cc4d6747fb0f767477d5ccf7aa577b0deb4e66da44a06829c15f3",
+          "task": "mbpp/0235"
+        },
+        {
+          "digest": "sha256:0ac8dbefe3d9b0b12c9466c976bdd61cc7bf3994398d20874f4911e6ed835518",
+          "task": "mbpp/0237"
+        },
+        {
+          "digest": "sha256:f443211ca8d379462dbd19f79edf29c5c1fcf53900d637caf372fedd0c59d91a",
+          "task": "mbpp/0239"
+        },
+        {
+          "digest": "sha256:357d83fa1c644936f6ce95de5e64a45b27f4bddf08acfdd9df5aabdde23d2694",
+          "task": "mbpp/0242"
+        },
+        {
+          "digest": "sha256:d2def1417fc68bc560baac412ba75fc35c8816f03d6cffed5cf3da68a41abe32",
+          "task": "mbpp/0245"
+        },
+        {
+          "digest": "sha256:865cb0b78b7073edcbe55044f6813fc287a138a3f927add2903ebe81b8a10a5a",
+          "task": "mbpp/0246"
+        },
+        {
+          "digest": "sha256:99d0d668a4e27e8656f8dfa1978454dc03dee7e802f146ffce327d6309f92fa6",
+          "task": "mbpp/0249"
+        },
+        {
+          "digest": "sha256:3e3bfc4aad2cb1a9cf2f0a197306642759fa59afa7f056c565c0760a42909ed8",
+          "task": "mbpp/0250"
+        },
+        {
+          "digest": "sha256:28b29dd0c954f8d093ed18c3f8bde6b6bea33194da1ed1eefcb3a64164727138",
+          "task": "mbpp/0251"
+        },
+        {
+          "digest": "sha256:f302c214dd696cad8263a7475c51bce5929355167b55afed02526b9357534276",
+          "task": "mbpp/0253"
+        },
+        {
+          "digest": "sha256:0cc018e6278979fd6f206e30c6ab6d1ac0706e86b3b43ef77bdfc35b0b5336aa",
+          "task": "mbpp/0255"
+        },
+        {
+          "digest": "sha256:25d4c35a5388c0774f35374bd608b6ac407f9c2d4e5c83029f3259014ec3d2f8",
+          "task": "mbpp/0257"
+        },
+        {
+          "digest": "sha256:181b554d615b29ee2d3cd639ff0a72c46e68de63ca61ad07fe9337c0752594ed",
+          "task": "mbpp/0259"
+        },
+        {
+          "digest": "sha256:a81f865042a89462bfb66757e3b171c36d3b6b301222f764dad9673353d941b2",
+          "task": "mbpp/0260"
+        },
+        {
+          "digest": "sha256:9b0a0853158a5feb47c44c2f8ff2682b9a8c8f12390adc4ab435dee71a46457c",
+          "task": "mbpp/0262"
+        },
+        {
+          "digest": "sha256:49916970581e6d42af9170c4f1ce11268f7a63ac1ae1098d9750ecb1b4350f35",
+          "task": "mbpp/0265"
+        },
+        {
+          "digest": "sha256:4554072ab49af31ddf83028936aad110ff6d585bb00faf056eb04c5352e819bc",
+          "task": "mbpp/0271"
+        },
+        {
+          "digest": "sha256:31c4ab3a4e9daee7c7962379f1ff2d7814268148e58bccb2345d7e3d8bfccd25",
+          "task": "mbpp/0272"
+        },
+        {
+          "digest": "sha256:f851f0c37082530ef5eb2bcd1639d41ff05f74de6685494dcf3e13a99f075e88",
+          "task": "mbpp/0273"
+        },
+        {
+          "digest": "sha256:ba4a4da7ea44a03becc0c73ef462a5b718e1bf63f66e557593357d23bad310dd",
+          "task": "mbpp/0278"
+        },
+        {
+          "digest": "sha256:3f526f19ed9e1d71975ba4167820058ce171a02b6db5bb99984a4af4493b8af5",
+          "task": "mbpp/0280"
+        },
+        {
+          "digest": "sha256:dbfb3bffa524bc97b87623a316c5e554f9e09a7f024370d78b3a7a3af042eec4",
+          "task": "mbpp/0282"
+        },
+        {
+          "digest": "sha256:e6d7fbc65da1a0637157670b8d404c70301a0c4d7a4d9a4fcbb9b708c0a533b2",
+          "task": "mbpp/0283"
+        },
+        {
+          "digest": "sha256:fdfe761264effea6bbca5b6aac63b5738d6c8e2041a6706151138b6c38f1adc0",
+          "task": "mbpp/0284"
+        },
+        {
+          "digest": "sha256:26b5b310172dd38e6559490bded6d771faeffe3b4235e52ab71c314345e3d243",
+          "task": "mbpp/0287"
+        },
+        {
+          "digest": "sha256:43857f2e02ba1b4620924c7c873813649fa72480fc401b3fd0d72c919d612e13",
+          "task": "mbpp/0290"
+        },
+        {
+          "digest": "sha256:408fe41b9ca92912990fd0f7710ba6f0a744289aa261847447e1290a0b0c76a9",
+          "task": "mbpp/0294"
+        },
+        {
+          "digest": "sha256:48f34709a02b339077991c1371a592fef6779fc426a8986ead81a57b278bc727",
+          "task": "mbpp/0295"
+        },
+        {
+          "digest": "sha256:1827dec783d549b782888a28aba3c74b62f5502f2ed945247d9ed745ea26735f",
+          "task": "mbpp/0296"
+        },
+        {
+          "digest": "sha256:f2a36ed57fc396400b95c3662bed6856226351168a0b13fcd7253c7fa2722a50",
+          "task": "mbpp/0297"
+        },
+        {
+          "digest": "sha256:370343040ffd1c6ac4632cd80a29db285fdb150dc0016a63f2d9a4ba1400c3cc",
+          "task": "mbpp/0299"
+        },
+        {
+          "digest": "sha256:d1ab5cb1ba71a19f5d1d59c5c01b27b9a0cd97a8462d193bac1a0cc667b43cf2",
+          "task": "mbpp/0301"
+        },
+        {
+          "digest": "sha256:8b16a2c76964a618af2a651405ee3d0e945aa287cdb3ee39c70e2fc0671159e7",
+          "task": "mbpp/0305"
+        },
+        {
+          "digest": "sha256:12d41708085cd3e46cd36206f8731684d2dfaf0a400316d685187e3a78408792",
+          "task": "mbpp/0307"
+        },
+        {
+          "digest": "sha256:b54c04e7c4609bd1d57a6306564cc3c2773620bcaa42122ee111858bba779cfa",
+          "task": "mbpp/0388"
+        },
+        {
+          "digest": "sha256:4f4470832681ec50fb3528fb6a5820215f26181ee1da1e097c4ef23bafa51e33",
+          "task": "mbpp/0389"
+        },
+        {
+          "digest": "sha256:42d1c5818769de69d7b2c20eaf6523678f9d49ee26748fc80af52694ebad3460",
+          "task": "mbpp/0393"
+        },
+        {
+          "digest": "sha256:aa6529247d8777cafb5e5d4d7ac533541aeffd03e8be0bcf03bf6f3e6c0e9c16",
+          "task": "mbpp/0394"
+        },
+        {
+          "digest": "sha256:9c9c1cc51677a8848133da99a27c9b25a6e8bf6486db37045ce86dad28bd97a6",
+          "task": "mbpp/0396"
+        },
+        {
+          "digest": "sha256:de8b41de8e1aa34450197578070b7dbe1631fe97571dca6bb0c9c1b072c2af92",
+          "task": "mbpp/0398"
+        },
+        {
+          "digest": "sha256:7d45df43ce56d4fce80633b29295783e9e60835e90b25aac886905a0c69ed374",
+          "task": "mbpp/0400"
+        },
+        {
+          "digest": "sha256:d4b625f4687c115baff27fc28b78719d41a0f89c6fc5a080bc6f9d1793403647",
+          "task": "mbpp/0409"
+        },
+        {
+          "digest": "sha256:4ed716cac0ed30647048227cc6c20942b730777aacba5a5bb2f26f48568e60f1",
+          "task": "mbpp/0410"
+        },
+        {
+          "digest": "sha256:979da5d46a342a48d9a8cdf025b49bc046acd0e8445ff35a76ec80ff4431d616",
+          "task": "mbpp/0412"
+        },
+        {
+          "digest": "sha256:d9538336d07cfa86c531f9bfb8c7f76b30bbf3e85f9464fa741f0edf59664853",
+          "task": "mbpp/0413"
+        },
+        {
+          "digest": "sha256:7867b5b9ff3cd694ab1452ee54cff7e38d91575556656e421b8a8f1f85a37510",
+          "task": "mbpp/0414"
+        },
+        {
+          "digest": "sha256:38a574143da5d9c05a2141dc95393fe5008bbacf9b0f6d21f7e7cc548c9a6dea",
+          "task": "mbpp/0415"
+        },
+        {
+          "digest": "sha256:b51277e6aafd3e7355ac3f1d828aae42d0d4a30228dacb7b022a9cde95f04299",
+          "task": "mbpp/0417"
+        },
+        {
+          "digest": "sha256:4d8394e6a6e41f018c322765264a47b10936998327a51fb1873600f27675c20b",
+          "task": "mbpp/0419"
+        },
+        {
+          "digest": "sha256:15f1eac57a0d156c589fbb09da7dc9286f5cfb42ccc1e45a3c492519cf876fd3",
+          "task": "mbpp/0422"
+        },
+        {
+          "digest": "sha256:a9ddea0e0328bc117c53001b37c18fe626f1378e23abf9dad67c017429e12cb8",
+          "task": "mbpp/0426"
+        },
+        {
+          "digest": "sha256:246227c32b8dc6c5dab2050cf7a643edc613d75634f888c2c98dd40a66ee8e22",
+          "task": "mbpp/0429"
+        },
+        {
+          "digest": "sha256:1c61baa7ed3500854c33283000885f3f4a186ebc27cb18fed31105b5f17a104c",
+          "task": "mbpp/0431"
+        },
+        {
+          "digest": "sha256:8168901c142fbbf472bf25801c1137303507759d54ea4d1623a3366e99205366",
+          "task": "mbpp/0432"
+        },
+        {
+          "digest": "sha256:52da532a4714ddc5ef00ac07fd028f0a59f3758cd0354ed7cf3fe61367763b51",
+          "task": "mbpp/0433"
+        },
+        {
+          "digest": "sha256:833341e045565e12e3d2b0bb2560f247dac085727ebbbb970f477678e1168a05",
+          "task": "mbpp/0436"
+        },
+        {
+          "digest": "sha256:09a4ad60fda8e0ef17e9fc2c46c683f8dfdbc4308aa2f6c932bfb1dc48553397",
+          "task": "mbpp/0437"
+        },
+        {
+          "digest": "sha256:c1e190f6c5c2c809caa746daf7386bd7c3222a16bbb9c1810ebddac0ed8ec76c",
+          "task": "mbpp/0438"
+        },
+        {
+          "digest": "sha256:b0363e81fe5609ea61c5fceb756013ba943263a3049373c87ccec943ac5cce72",
+          "task": "mbpp/0440"
+        },
+        {
+          "digest": "sha256:dc5d7d8810ea526c5111716c6c94718b980221a3cb0db45b4d62ff0242df9f4c",
+          "task": "mbpp/0442"
+        },
+        {
+          "digest": "sha256:08259a3d50deb862e5d8d8381a5d9d3939effa37dcb9103dcba1ab2280575bb8",
+          "task": "mbpp/0443"
+        },
+        {
+          "digest": "sha256:95d5ed1e6c1f882817b4b8340dc5846ef044bd297000803eaaa10274f585aeaa",
+          "task": "mbpp/0444"
+        },
+        {
+          "digest": "sha256:a5ea1aa78f96ac7d2212e202d51922316fbf64360ac0225b9b8f212b2ec8aeba",
+          "task": "mbpp/0450"
+        },
+        {
+          "digest": "sha256:87f459c7453379be8c45ec651fc7ba18a13d7da6d11d37dc5a611265f7d3684c",
+          "task": "mbpp/0452"
+        },
+        {
+          "digest": "sha256:a7451a68696366dc31ba4bf555389a4dff38f5f735ffb728bb81bc273923e555",
+          "task": "mbpp/0453"
+        },
+        {
+          "digest": "sha256:3632586f099fe42c2275bcc25298cc650ae7ee0b60d6b03ac337ac348161dd03",
+          "task": "mbpp/0457"
+        },
+        {
+          "digest": "sha256:c3e689c7af702d1f8d845525c82cf629cbd621d0e0f64575f8a8f3d1a2b72824",
+          "task": "mbpp/0460"
+        },
+        {
+          "digest": "sha256:71286cf6480a63e7e3e0e795e1294b241e530d67233dff0a6bdcbbd0fbbae720",
+          "task": "mbpp/0461"
+        },
+        {
+          "digest": "sha256:79610de02cd84f4b9657977182b47d100c08a68c92d4f4ebd2ec44d9bd5500fb",
+          "task": "mbpp/0462"
+        },
+        {
+          "digest": "sha256:6c6e78f457dfc4584f9ab0f253e705a37c68e8897f3a14f3c65052ff8778ef57",
+          "task": "mbpp/0463"
+        },
+        {
+          "digest": "sha256:dd7a0724979e4a2dcfac0188766171813e2e01135582a2504b88b439df82a945",
+          "task": "mbpp/0464"
+        },
+        {
+          "digest": "sha256:ae2974664e701b311f342946e9c21843854e42e786eb3f15f2b71c7228c4db7e",
+          "task": "mbpp/0471"
+        },
+        {
+          "digest": "sha256:615d2e6796a600b3298763c535e6ebf864d47d1ec5f0e2372ac2b073bcee30e4",
+          "task": "mbpp/0474"
+        },
+        {
+          "digest": "sha256:1942aa818d41db3f3b383c2535a21cb6061dcb52b1be5e279918ef9c61744e3e",
+          "task": "mbpp/0475"
+        },
+        {
+          "digest": "sha256:23a7f4cb171979eac10b3a92b7e47561be6b813a7fab1297d5743cfebfa1aee2",
+          "task": "mbpp/0476"
+        },
+        {
+          "digest": "sha256:12c8cab8725042633bf80689b3ae10c66c2117d49676439490e7ffd4b7a16396",
+          "task": "mbpp/0477"
+        },
+        {
+          "digest": "sha256:a650cad31560754a5fe4ea0857e544991d29644e7a4a2a06db7b8bdc95251f85",
+          "task": "mbpp/0555"
+        },
+        {
+          "digest": "sha256:6f3e4bb09eb232df3feb438b38985ccf6b60470b1db41885808b98a6d117808d",
+          "task": "mbpp/0557"
+        },
+        {
+          "digest": "sha256:23e1944409eb8e2334f4cd1c09c001a8ba698512905e51780b58095b098087e2",
+          "task": "mbpp/0558"
+        },
+        {
+          "digest": "sha256:e4bcd18ecb38ed300fb3a025367559e70cf15ca54aaccabbb506c877df1f3fb1",
+          "task": "mbpp/0560"
+        },
+        {
+          "digest": "sha256:a911832c84992b1d45d5fa14979f3e774a50750b4c532d3c91009be4515d274e",
+          "task": "mbpp/0562"
+        },
+        {
+          "digest": "sha256:e49bd1d2b4649267db2bb2399144a450ffcd21722d8f511dfa0e680dbb596be2",
+          "task": "mbpp/0563"
+        },
+        {
+          "digest": "sha256:8f908afe14e76965ce5307ce9d2f55aa87344df293c2f4b384e2fcb59de05e77",
+          "task": "mbpp/0564"
+        },
+        {
+          "digest": "sha256:97bb3fe44d6525b3a197cfbfabe0225459a989ba404276bc86cd523c73a41003",
+          "task": "mbpp/0566"
+        },
+        {
+          "digest": "sha256:ad3eaf9854050824bc341067ce07f37c290d4475e648c7c71ddf50fde799a092",
+          "task": "mbpp/0569"
+        },
+        {
+          "digest": "sha256:229594c2efd83800286b171abca1b1b6357016405a64254d96dab41447dff004",
+          "task": "mbpp/0574"
+        },
+        {
+          "digest": "sha256:17ba5b0644cf8cecdc46a67a6e01e5f531ffd5cac6fcb738a13db45d3d8a8cc8",
+          "task": "mbpp/0577"
+        },
+        {
+          "digest": "sha256:c936063dd9680e4bf7644cb88bcf5257001f803b8a30feed1f44ea610c63a334",
+          "task": "mbpp/0579"
+        },
+        {
+          "digest": "sha256:f40afaf7aa98641ef2b2388e31713077dabe3e54b64d6366feab01cfc0a5f5b1",
+          "task": "mbpp/0582"
+        },
+        {
+          "digest": "sha256:9768eda9909b15291380d4139816f1e422cbc9189451f0b4d00aa8cc070b65ea",
+          "task": "mbpp/0584"
+        },
+        {
+          "digest": "sha256:3a3eccc396c441c25465c9f7e930a152d7f948ad38ceccaac1713156428665a7",
+          "task": "mbpp/0585"
+        },
+        {
+          "digest": "sha256:16c19440789f94eb013a0ea84edee59b38197611c850d967d528f34b39be7204",
+          "task": "mbpp/0586"
+        },
+        {
+          "digest": "sha256:33fc8fb0c4629895c580dcaef5d80c0968fde7e8baeaa1523e80466a2ba454fb",
+          "task": "mbpp/0587"
+        },
+        {
+          "digest": "sha256:b9e9085d64c4b889bb60d3755dce9584d653e61f81f383e0b89f13e34c4d7425",
+          "task": "mbpp/0590"
+        },
+        {
+          "digest": "sha256:a605dfa4a54c7ed1f7d1b5012fe4b26117dfed5d58c8eee59cadb7ca1bd7b4b4",
+          "task": "mbpp/0591"
+        },
+        {
+          "digest": "sha256:3441c0b82c5c6fd8b25a2c4c2ae49f3399cd09fe3b1cee8a3ea8582aba6b1ee5",
+          "task": "mbpp/0594"
+        },
+        {
+          "digest": "sha256:e7775eded85a001154815383d3a94afd7ee9287b1ebf4ca9517a238f67cb42ef",
+          "task": "mbpp/0595"
+        },
+        {
+          "digest": "sha256:8b3c71224f0ab2993f043c8e2ce9fa80a523700ee50c17ddb908751395d73b76",
+          "task": "mbpp/0597"
+        },
+        {
+          "digest": "sha256:881d0a3a1fe14a8261964c43b167f878e61da9fc76eb603b7950b1d8b13ca923",
+          "task": "mbpp/0599"
+        },
+        {
+          "digest": "sha256:3eb9da094244942a010d987ea3510b404d137b6b9615677cd7460b37f66e8a3e",
+          "task": "mbpp/0600"
+        },
+        {
+          "digest": "sha256:730fbfcac1ad2efec68dd2ee5e8be3f76bbe467ae06e6ccf41f2e37c6ddf6e03",
+          "task": "mbpp/0603"
+        },
+        {
+          "digest": "sha256:2d1d04e2ce078d889901cca3d033dc682764af97a408ac49147f31cdb9c3ca79",
+          "task": "mbpp/0605"
+        },
+        {
+          "digest": "sha256:df08b8d716c698d49908abbfd72577ea17345f049203db8105dce6a1cd89f98a",
+          "task": "mbpp/0606"
+        },
+        {
+          "digest": "sha256:1a900c61af9c1d8bff7cffa8982e8170c18ebc94032d602ebcd93d4670cfc83b",
+          "task": "mbpp/0608"
+        },
+        {
+          "digest": "sha256:8090da727dc9a4f138fa0d5fa094cd4a1800e2f5557fe97040301218435696ab",
+          "task": "mbpp/0612"
+        },
+        {
+          "digest": "sha256:e17a9c3c8bbd5fcbea5250ffffc20b67b0d465f4640cdbf02a9f35a9c1b99d82",
+          "task": "mbpp/0614"
+        },
+        {
+          "digest": "sha256:fa7b571aa3fc1515759700bf754b53fd9b48b0f9eefae1266500cec11120ef43",
+          "task": "mbpp/0615"
+        },
+        {
+          "digest": "sha256:0691a7a7e5e3ba3104cbd854ad06a8703fe55140f947e90e0956a2cc0707574d",
+          "task": "mbpp/0616"
+        },
+        {
+          "digest": "sha256:898330de71000c7cb2a4940fb79b37e134afc23b55db6745d669aa4b62d6d6a8",
+          "task": "mbpp/0620"
+        },
+        {
+          "digest": "sha256:06baadc0d81c5aafe7eb3e7a58d0fbdf1b0af0b54758fb718261dac0457784d8",
+          "task": "mbpp/0629"
+        },
+        {
+          "digest": "sha256:1ca0fb7f432d38a07010eba61919e0ec5d5f3c9fda5078a2c8983c62b15bc5be",
+          "task": "mbpp/0631"
+        },
+        {
+          "digest": "sha256:4d8653f4280f5744dfb3d4a283e81333b0a08bbbc84a7dd660a66b4e1d7482ed",
+          "task": "mbpp/0632"
+        },
+        {
+          "digest": "sha256:0bcebc3058b080126e3870b0ef9c64ec151a3fae73ccfdd954b3302eae0020f6",
+          "task": "mbpp/0635"
+        },
+        {
+          "digest": "sha256:9c6658a806e532eeccd5a202b5ae821b0f87452c9d8eeca11a53ce56f8844889",
+          "task": "mbpp/0638"
+        },
+        {
+          "digest": "sha256:06801ab5611aad0fa3f773250d1dc22ddd568ff1afcc61e00a9ea9eb94413e23",
+          "task": "mbpp/0639"
+        },
+        {
+          "digest": "sha256:76ca04712fe8322100355116ea234a61d70231eddfc501ffc9521feb81a12ada",
+          "task": "mbpp/0643"
+        },
+        {
+          "digest": "sha256:6cc0f19ffcaa9e9fbd67285ef28f7524685612f766db3830c59c367f834095c4",
+          "task": "mbpp/0722"
+        },
+        {
+          "digest": "sha256:369fb54db8e6ac3f1519f5d4cee2a106563bc9062f8adfae03842541b29d3d89",
+          "task": "mbpp/0730"
+        },
+        {
+          "digest": "sha256:2c17bc2b1d605da55c23d18fd39690adf0a32b946577af13ace3bdc4d3564ef1",
+          "task": "mbpp/0733"
+        },
+        {
+          "digest": "sha256:9ab8e93369818d1a69e94700c2d81699866dda0bb87b11e49b26220e088287f7",
+          "task": "mbpp/0734"
+        },
+        {
+          "digest": "sha256:1aacb4fc9cb739168aee20a26d8c08fd50843da56a8edfff33e870807791a58d",
+          "task": "mbpp/0736"
+        },
+        {
+          "digest": "sha256:f05db770a8635297f98f64d1fde4c66d5151d61c83ddb2285ce1c7e6c78eb2b0",
+          "task": "mbpp/0737"
+        },
+        {
+          "digest": "sha256:488fe8579e898ba8ffeeaa9766033a81ee34e3c657730489307ebd005c14475f",
+          "task": "mbpp/0738"
+        },
+        {
+          "digest": "sha256:17ce835cdb935c476b1486b61a45512bf52d2a1f9c565828fde06433fbd77cb5",
+          "task": "mbpp/0744"
+        },
+        {
+          "digest": "sha256:2d3633c91302c2084496121473d9bd92629c90a5125aaab5eb94d595ca2b0f44",
+          "task": "mbpp/0746"
+        },
+        {
+          "digest": "sha256:4b3863e2a3cc976d9aaba89ae5d11f1ac3605b262f59750ea3787edacd711bf9",
+          "task": "mbpp/0747"
+        },
+        {
+          "digest": "sha256:2c89d1495e055be043dc768b9533eb72d2abe2c20181cf85ec0ddccaa7c3b970",
+          "task": "mbpp/0751"
+        },
+        {
+          "digest": "sha256:937d2090f3f855931147743c107fcd6f7fa692d6b3cd2cccbc6a936005e59c93",
+          "task": "mbpp/0752"
+        },
+        {
+          "digest": "sha256:aeea04e471e4d5ee8ad945d7c0e99cd6efe3122a3f4d3cadfecd878e216e748f",
+          "task": "mbpp/0756"
+        },
+        {
+          "digest": "sha256:08658599f8c16bb652c14317e2d0b2367a54c8133e0698b0845be301ac9599ac",
+          "task": "mbpp/0765"
+        },
+        {
+          "digest": "sha256:3c8305fd46c0cb35e7fa499245eb192441674fed066f9cf110ce9a9215e2489f",
+          "task": "mbpp/0771"
+        },
+        {
+          "digest": "sha256:09626df3ba7d42acf442359ceadaef29ce503457f8b65a2d43661f3640b71ee9",
+          "task": "mbpp/0775"
+        },
+        {
+          "digest": "sha256:3f3594f41e811fe0957d86a84443740fdc96312cd08ec8fc1b43e0eee19141e2",
+          "task": "mbpp/0777"
+        },
+        {
+          "digest": "sha256:be48560224a620e0977b14a97583ce343ba33c1dd733db3f0456702d747ff968",
+          "task": "mbpp/0778"
+        },
+        {
+          "digest": "sha256:ed5a86e0f3ae22899e305d60eb4934c6f4bd8984c2de215356e218bd60019157",
+          "task": "mbpp/0779"
+        },
+        {
+          "digest": "sha256:32033a2af395a622773983084aba6a48f322f1be34ce3185bfcf460737785bc1",
+          "task": "mbpp/0780"
+        },
+        {
+          "digest": "sha256:b97d3ef9ee7ef24e0d5246c4640905c4859133a4b18e79527390c2d2754b87b4",
+          "task": "mbpp/0781"
+        },
+        {
+          "digest": "sha256:704e4f52a19c22ce56bda2e6fa1038f17199a73d58b8f8da7e51287bc5262340",
+          "task": "mbpp/0782"
+        },
+        {
+          "digest": "sha256:6013b70f3907a058f4ac8b967978a801e98c2f1519716c87acc8365c47325b92",
+          "task": "mbpp/0787"
+        },
+        {
+          "digest": "sha256:10a8306293e4f7abaeec0d8a3b3f0d3af53cad0f77aa46637175202866a31979",
+          "task": "mbpp/0788"
+        },
+        {
+          "digest": "sha256:63e3944830e3eba2b1470bfbe1159f0c970d3d47850d1fdae12c63aca5e165f8",
+          "task": "mbpp/0790"
+        },
+        {
+          "digest": "sha256:a6f2f58ab428886a43fc7e9549920ca78dab3e277f2adc8378a96c097e86eb98",
+          "task": "mbpp/0791"
+        },
+        {
+          "digest": "sha256:f3688d886c7b5abeb1368134cb2f0b9cbec1ea9cd40ff6fc7bb66b523d9867fe",
+          "task": "mbpp/0794"
+        },
+        {
+          "digest": "sha256:cf5ddf1533ad1a1fbae64a5a49d57d357d8055f18923e93b3dc6ff88a61794f5",
+          "task": "mbpp/0798"
+        },
+        {
+          "digest": "sha256:627e9d11d58e4acac2d6e72cf995d7f67b0796ad8ba0f05e098f4ae014a15ac6",
+          "task": "mbpp/0799"
+        },
+        {
+          "digest": "sha256:6dbc37f501fe7d95823777dfd856145450c71bd765e477766966270d86c1e2e9",
+          "task": "mbpp/0800"
+        },
+        {
+          "digest": "sha256:0586813d5d355c05d83587ed1d7b6d62f6f062c01c3c3203172545fb45e786d4",
+          "task": "mbpp/0804"
+        },
+        {
+          "digest": "sha256:476c798404047f1ae47a1ee9cb3574bbd62dc04eaff293c9ff7fffc4af3d827b",
+          "task": "mbpp/0805"
+        },
+        {
+          "digest": "sha256:56b01bcbba95b4f25217ef152ee162e655f4d5a58440e996042bd3a678666a4b",
+          "task": "mbpp/0806"
+        },
+        {
+          "digest": "sha256:e09012dd6aae8d8ee94a934c45c642bcb6693623c730e5502307e6f5ab0d0265",
+          "task": "mbpp/0808"
+        }
+      ]
+    }
+  ]
+}
