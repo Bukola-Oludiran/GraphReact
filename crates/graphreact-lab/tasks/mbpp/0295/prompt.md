@@ -1,9 +1,7 @@
 Write a function to return the sum of all divisors of a number.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert sum_div(8)==7
-assert sum_div(12)==16
-assert sum_div(7)==1
 ```

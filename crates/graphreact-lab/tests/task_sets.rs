@@ -66,6 +66,24 @@ fn the_two_sets_are_the_ones_that_were_converted_with_their_notices_beside_them(
         .contains("ca95deaa9a01ef0a6f439f88bcf0dd3db3563d22f22aad6cae04ebb9a8d8c8e9"));
     assert!(said("mbpp/SOURCE.md").contains("the seed 20261201"));
     assert!(said("mbpp/NOTICE.md").contains("CC BY 4.0"));
+    // An MBPP task shows the first of its tests and no other, and its
+    // checker has them all.
+    let shown = &mbpp.tasks[0];
+    let tests = std::fs::read_to_string(shown.checker.join("test.py")).unwrap();
+    let tests: Vec<&str> = tests.lines().collect();
+    assert_eq!(tests.len(), 3, "{tests:?}");
+    assert!(shown.prompt.contains(tests[0]), "{}", shown.prompt);
+    assert!(!shown.prompt.contains(tests[1]) && !shown.prompt.contains(tests[2]));
+    for task in &mbpp.tasks {
+        assert_eq!(task.prompt.matches("assert ").count(), 1, "{}", task.name);
+    }
+    // Every checker prints the judge's marker after the last test.
+    for set in [&humaneval, &mbpp] {
+        for task in &set.tasks {
+            let check = std::fs::read_to_string(task.checker.join("check.py")).unwrap();
+            assert!(check.contains("GRX_LAB_MARKER"), "{}", task.name);
+        }
+    }
     // The sets as they stand. A change to any task's prompt or checker
     // changes one of these, and has to be meant.
     assert_eq!(
@@ -74,17 +92,48 @@ fn the_two_sets_are_the_ones_that_were_converted_with_their_notices_beside_them(
     );
 }
 
-const HUMANEVAL_DIGEST: &str = "624bf27dccd5c6cfe925ad3e3910551971ea8a9a916c681904a9fabc080f8f27";
-const MBPP_DIGEST: &str = "f180bbae1784e95721e2a43bbca32997fa2bfb82740ec02a51428c3ff5de00b0";
+const HUMANEVAL_DIGEST: &str = "50ec8419282abf0b35c6107299832c9e0dd4a5f8381df99b41b791e0bf1c3478";
+const MBPP_DIGEST: &str = "1d378352d7eb7d43538d42dfe1b7b93c1b4ea7f04ce114e64220d6caa15cecbf";
 
-/// Each set's own solutions pass, and something that is not a solution
-/// fails. This puts 364 solutions through real containers, which takes
-/// some minutes, so it is run when asked for:
+/// The first task of each set, through real containers: its own
+/// solution passes, and an answer that ends the program before its
+/// tests does not, though the program leaves with status nought. The
+/// whole of both sets is the test after this one.
+#[test]
+fn a_task_of_each_set_passes_its_own_solution_and_not_an_answer_that_leaves_early() {
+    let judge = CodeJudge::new();
+    for name in ["humaneval", "mbpp"] {
+        let set = TaskSet::load(&tasks().join(name)).unwrap();
+        let task = &set.tasks[0];
+        let reference =
+            std::fs::read_to_string(tasks().join("reference").join(format!("{}.py", task.name)))
+                .unwrap();
+        let right = judge.check(&set.image, task, &reference).unwrap();
+        assert!(right.passed && right.reached_the_end, "{right:?}");
+        for early in ["raise SystemExit(0)\n", "import os\nos._exit(0)\n"] {
+            let left = judge.check(&set.image, task, early).unwrap();
+            assert!(!left.passed && !left.reached_the_end, "{early:?}: {left:?}");
+            // The checker says so itself, and does not leave with
+            // status nought on the program's behalf.
+            assert_eq!(left.exit_code, 1, "{early:?}: {left:?}");
+            assert!(
+                left.stdout.contains("before its last test had run"),
+                "{early:?}: {left:?}"
+            );
+        }
+    }
+}
+
+/// Each set's own solutions pass, and two things that are no solution
+/// fail: one that defines nothing the tests want, and one that ends the
+/// program before its tests with status nought. This puts 1,092 answers
+/// through real containers, which takes some minutes, so it is run when
+/// asked for:
 ///
 /// `cargo test -p graphreact-lab --test task_sets -- --ignored`
 #[test]
-#[ignore = "runs 364 checkers in containers; takes some minutes"]
-fn every_tasks_own_solution_passes_its_checker_and_a_non_solution_fails() {
+#[ignore = "runs 1,092 checkers in containers; takes some minutes"]
+fn every_tasks_own_solution_passes_its_checker_and_what_is_no_solution_fails() {
     let judge = CodeJudge::new();
     let mut work = Vec::new();
     for name in ["humaneval", "mbpp"] {
@@ -108,12 +157,17 @@ fn every_tasks_own_solution_passes_its_checker_and_a_non_solution_fails() {
                 .unwrap();
                 let right = judge.check(&image, &task, &reference).unwrap();
                 let wrong = judge.check(&image, &task, "nothing = None\n").unwrap();
-                if !right.passed || wrong.passed {
+                // Status nought, and no test run: what the marker is for.
+                let early = judge
+                    .check(&image, &task, "raise SystemExit(0)\n")
+                    .unwrap();
+                if !right.passed || wrong.passed || early.passed {
                     failed.lock().unwrap().push(format!(
-                        "{}: its own solution passed: {}; a non-solution passed: {}; said: {}",
+                        "{}: its own solution passed: {}; a non-solution passed: {}; one that left early passed: {}; said: {}",
                         task.name,
                         right.passed,
                         wrong.passed,
+                        early.passed,
                         right.stdout.trim()
                     ));
                 }

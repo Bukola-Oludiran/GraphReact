@@ -1,9 +1,7 @@
 Write a function that returns the perimeter of a square given its side length as input.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert square_perimeter(10)==40
-assert square_perimeter(5)==20
-assert square_perimeter(4)==16
 ```

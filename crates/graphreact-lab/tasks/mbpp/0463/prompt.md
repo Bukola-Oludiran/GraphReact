@@ -1,9 +1,7 @@
 Write a function to find the maximum product subarray of the given array.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert max_subarray_product([1, -2, -3, 0, 7, -8, -2]) == 112
-assert max_subarray_product([6, -3, -10, 0, 2]) == 180
-assert max_subarray_product([-2, -40, 0, -2, -3]) == 80
 ```

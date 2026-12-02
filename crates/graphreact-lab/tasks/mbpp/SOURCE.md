@@ -21,8 +21,9 @@ Made by `../convert.py`. The file is the part of MBPP that its authors checked b
 ## Each task
 
 - The task is named by the problem's `task_id`, in four digits: problem 2 is `mbpp/0002`.
-- `prompt.md` is the problem's `prompt`, and then its tests, under the words "Your code should pass these tests". The tests are shown because they are what names the function the problem wants.
-- `checker/prelude.py` is the problem's `test_imports`, and `checker/test.py` its `test_list`, one assertion to a line.
+- `prompt.md` is the problem's `prompt`, and then the first of its tests and no other, under the words "Your code will be checked by tests like this one". One test is shown because it is what names the function the problem wants and shows how it is called.
+- `checker/prelude.py` is the problem's `test_imports`, and `checker/test.py` is every test of its `test_list`, the one shown and the ones not, one assertion to a line.
+- `checker/check.py` is the same for every task. It runs the three as one program, and passes only if that program ran to its end: see the file.
 - The problem's own solution, its `code`, is `../reference/mbpp/<task_id>.py`. It is no part of the task.
 
 Nothing of a problem was changed but line endings.

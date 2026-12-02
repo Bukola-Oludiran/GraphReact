@@ -1,9 +1,7 @@
 Write a function that takes in two numbers and returns a tuple with the second number and then the first number.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert swap_numbers(10,20)==(20,10)
-assert swap_numbers(15,17)==(17,15)
-assert swap_numbers(100,200)==(200,100)
 ```

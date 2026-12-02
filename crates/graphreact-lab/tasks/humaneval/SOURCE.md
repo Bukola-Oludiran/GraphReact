@@ -16,6 +16,7 @@ Made by `../convert.py`. For each problem:
 - `prompt.md` asks for the function to be completed and shows the problem's `prompt`, which is the function's signature and docstring with whatever stands before them.
 - `checker/prelude.py` is that same `prompt`. It is run before the answer, so that the imports and helpers a problem gives are there. An answer that gives the whole function defines it again, after.
 - `checker/test.py` is the problem's `test`, and then a call of its `check` on the function the problem names.
+- `checker/check.py` is the same for every task. It runs the three as one program, and passes only if that program ran to its end: see the file.
 - The problem's own solution, `prompt` and `canonical_solution` together, is `../reference/humaneval/<number>.py`. It is no part of the task.
 
 Nothing of a problem was changed but line endings.

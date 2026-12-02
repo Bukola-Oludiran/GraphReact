@@ -1,9 +1,7 @@
 Write a function that counts the number of pairs of integers in a list that xor to an even number.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert find_even_pair([5, 4, 7, 2, 1]) == 4
-assert find_even_pair([7, 2, 8, 1, 0, 5, 11]) == 9
-assert find_even_pair([1, 2, 3]) == 1
 ```

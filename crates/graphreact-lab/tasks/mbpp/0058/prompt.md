@@ -1,10 +1,7 @@
 Write a python function to check whether the given two integers have opposite sign or not.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert opposite_Signs(1,-2) == True
-assert opposite_Signs(3,2) == False
-assert opposite_Signs(-10,-10) == False
-assert opposite_Signs(-2,2) == True
 ```

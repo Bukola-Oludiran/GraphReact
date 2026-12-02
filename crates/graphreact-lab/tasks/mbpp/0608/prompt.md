@@ -1,9 +1,7 @@
 Write a python function to find nth bell number.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert bell_Number(2) == 2
-assert bell_Number(3) == 5
-assert bell_Number(4) == 15
 ```

@@ -1,9 +1,7 @@
 Write a function to subtract two lists element-wise.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert sub_list([1, 2, 3],[4,5,6])==[-3,-3,-3]
-assert sub_list([1,2],[3,4])==[-2,-2]
-assert sub_list([90,120],[50,70])==[40,50]
 ```

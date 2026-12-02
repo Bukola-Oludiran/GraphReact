@@ -42,28 +42,47 @@ MBPP_SEED = 20261201
 
 # The checker of every task. It runs what the task gives before the
 # answer, the answer, and the task's tests, as one program in a process
-# of its own, and passes only if that program does.
+# of its own. The last line of that program prints the marker the judge
+# made for this one check, so the checker passes only if the program
+# left with status nought having run to its end.
 CHECK = '''"""Checks an answer.
 
 What the task gives before the answer, the answer itself, and the
-task's tests are run as one program, in a process of its own. The
-checker leaves with status nought only if that program does.
+task's tests are run as one program, in a process of its own.
+
+The judge gives each check a marker of its own, in the environment. It
+is taken out of the environment before anything is run, and the last
+line of the program prints it, after the last test. The checker prints
+it in its turn, and leaves with status nought, only if the program left
+with status nought having printed it. So an answer that ends the
+program early has not passed, whatever status it leaves with.
 """
+import os
 import subprocess
 import sys
+
+MARKER = os.environ.pop("GRX_LAB_MARKER", "")
+if not MARKER:
+    sys.exit("the judge gave this check no marker")
 
 parts = [
     open("/checker/prelude.py", encoding="utf-8").read(),
     open("/answer/answer", encoding="utf-8").read(),
     open("/checker/test.py", encoding="utf-8").read(),
+    f"print()\\nprint({MARKER!r})",
 ]
 with open("/tmp/program.py", "w", encoding="utf-8") as program:
     program.write("\\n\\n".join(parts) + "\\n")
 ran = subprocess.run([sys.executable, "/tmp/program.py"], capture_output=True, text=True)
+reached_the_end = MARKER in ran.stdout.splitlines()
 if ran.returncode != 0:
     said = (ran.stderr or ran.stdout).strip().splitlines()
     print(said[-1] if said else "the program failed and said nothing")
-sys.exit(0 if ran.returncode == 0 else 1)
+elif not reached_the_end:
+    print("the program left with status nought before its last test had run")
+else:
+    print(MARKER)
+sys.exit(0 if ran.returncode == 0 and reached_the_end else 1)
 '''
 
 TASK_JSON = json.dumps({"run": ["python3", "/checker/check.py"]}) + "\n"
@@ -79,7 +98,10 @@ def clean(text):
 
 
 def write(path, text):
+    """Write a file, unless it already says just this."""
     path.parent.mkdir(parents=True, exist_ok=True)
+    if path.exists() and path.read_text(encoding="utf-8") == text:
+        return
     path.write_text(text, encoding="utf-8")
 
 
@@ -141,6 +163,7 @@ def humaneval(path, root):
                 "- `prompt.md` asks for the function to be completed and shows the problem's `prompt`, which is the function's signature and docstring with whatever stands before them.",
                 "- `checker/prelude.py` is that same `prompt`. It is run before the answer, so that the imports and helpers a problem gives are there. An answer that gives the whole function defines it again, after.",
                 "- `checker/test.py` is the problem's `test`, and then a call of its `check` on the function the problem names.",
+                "- `checker/check.py` is the same for every task. It runs the three as one program, and passes only if that program ran to its end: see the file.",
                 "- The problem's own solution, `prompt` and `canonical_solution` together, is `../reference/humaneval/<number>.py`. It is no part of the task.",
                 "",
                 "Nothing of a problem was changed but line endings.",
@@ -157,10 +180,12 @@ def mbpp(path, root):
     for task_id in chosen:
         problem = by_id[task_id]
         tests = clean("\n".join(problem["test_list"]))
+        # Only the first test is shown. The checker uses every one.
+        shown = clean(problem["test_list"][0])
         prompt = (
             f"{problem['prompt'].strip()}\n\n"
-            "Your code should pass these tests:\n\n"
-            f"```python\n{tests}```\n"
+            "Your code will be checked by tests like this one:\n\n"
+            f"```python\n{shown}```\n"
         )
         prelude = clean("\n".join(problem["test_imports"])) if problem["test_imports"] else "\n"
         write_task(root, "mbpp", f"{task_id:04d}", prompt, prelude, tests, clean(problem["code"]))
@@ -184,8 +209,9 @@ def mbpp(path, root):
                 "## Each task",
                 "",
                 "- The task is named by the problem's `task_id`, in four digits: problem 2 is `mbpp/0002`.",
-                "- `prompt.md` is the problem's `prompt`, and then its tests, under the words \"Your code should pass these tests\". The tests are shown because they are what names the function the problem wants.",
-                "- `checker/prelude.py` is the problem's `test_imports`, and `checker/test.py` its `test_list`, one assertion to a line.",
+                "- `prompt.md` is the problem's `prompt`, and then the first of its tests and no other, under the words \"Your code will be checked by tests like this one\". One test is shown because it is what names the function the problem wants and shows how it is called.",
+                "- `checker/prelude.py` is the problem's `test_imports`, and `checker/test.py` is every test of its `test_list`, the one shown and the ones not, one assertion to a line.",
+                "- `checker/check.py` is the same for every task. It runs the three as one program, and passes only if that program ran to its end: see the file.",
                 "- The problem's own solution, its `code`, is `../reference/mbpp/<task_id>.py`. It is no part of the task.",
                 "",
                 "Nothing of a problem was changed but line endings.",

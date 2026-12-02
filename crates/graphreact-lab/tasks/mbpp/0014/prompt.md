@@ -1,9 +1,7 @@
 Write a python function to find the volume of a triangular prism.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert find_Volume(10,8,6) == 240
-assert find_Volume(3,2,2) == 6
-assert find_Volume(1,2,1) == 1
 ```

@@ -1,9 +1,7 @@
 Write a python function to find the maximum difference between any two elements in a given array.
 
-Your code should pass these tests:
+Your code will be checked by tests like this one:
 
 ```python
 assert max_Abs_Diff((2,1,5,3)) == 4
-assert max_Abs_Diff((9,3,2,5,1)) == 8
-assert max_Abs_Diff((3,2,1)) == 2
 ```
