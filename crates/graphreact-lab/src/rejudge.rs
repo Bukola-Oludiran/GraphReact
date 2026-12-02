@@ -169,20 +169,20 @@ fn said_by(verdict: &Verdict) -> String {
 
 /// The checks a file holds, by store and task. A later line for the
 /// same store and task takes the place of an earlier one. Gives too
-/// whether the file's last line was cut short, as a kill leaves it.
+/// whether any line of the file is no check, as the last is when a
+/// kill has cut it short.
 fn checks_in(text: &str) -> (BTreeMap<(String, String), Checked>, bool) {
     let mut checks = BTreeMap::new();
-    let mut cut_short = false;
+    let mut not_whole = false;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         match serde_json::from_str::<Checked>(line) {
             Ok(check) => {
-                cut_short = false;
                 checks.insert((check.store.clone(), check.task.clone()), check);
             }
-            Err(_) => cut_short = true,
+            Err(_) => not_whole = true,
         }
     }
-    (checks, cut_short)
+    (checks, not_whole)
 }
 
 /// The prompt a run's task was put as: what the message that began the
@@ -476,7 +476,7 @@ impl Rejudger {
     }
 
     /// The checks already made, with the file put right if a kill left
-    /// its last line cut short.
+    /// its last line cut short, or without its end.
     fn checks_made(&self) -> Result<BTreeMap<(String, String), Checked>, RunError> {
         let path = self.out.join(CHECKS);
         let text = match std::fs::read_to_string(&path) {
@@ -484,8 +484,8 @@ impl Rejudger {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(error) => return Err(io(&path)(error)),
         };
-        let (checks, cut_short) = checks_in(&text);
-        if cut_short || (!text.is_empty() && !text.ends_with('\n')) {
+        let (checks, not_whole) = checks_in(&text);
+        if not_whole || (!text.is_empty() && !text.ends_with('\n')) {
             // Keep every whole line, in order, and drop what is not one.
             let whole: String = text
                 .lines()
@@ -647,11 +647,10 @@ impl Rejudger {
                     } => (under, outcome, passed_recorded),
                 };
                 // Every answer that could be used has its check by
-                // now: the results are written when the last is made.
+                // now, and it is of this answer under this task: the
+                // results are written when the last check is made.
                 let check = match &outcome {
-                    Outcome::Answer { text } => checks
-                        .get(&(name.clone(), task.clone()))
-                        .filter(|check| check.is_of(under, &answer_digest(text))),
+                    Outcome::Answer { .. } => checks.get(&(name.clone(), task.clone())),
                     Outcome::Unusable { .. } | Outcome::NoAnswer { .. } => None,
                 };
                 tally.count(&task, outcome.is_usable(), passed_recorded, check);
@@ -758,8 +757,8 @@ mod tests {
         let other = check("two", "sums/add", true);
         let again = check("one", "sums/add", true);
         let text = format!("{}\n{}\n\n{}\n", line(&first), line(&other), line(&again));
-        let (checks, cut_short) = checks_in(&text);
-        assert!(!cut_short);
+        let (checks, not_whole) = checks_in(&text);
+        assert!(!not_whole);
         assert_eq!(checks.len(), 2);
         assert_eq!(checks[&("one".into(), "sums/add".into())], again);
         assert_eq!(checks[&("two".into(), "sums/add".into())], other);
@@ -769,11 +768,18 @@ mod tests {
     fn a_last_line_that_a_kill_cut_short_is_no_check_and_is_seen() {
         let whole = check("one", "sums/add", true);
         let half = &line(&check("one", "sums/double", true))[..40];
-        let (checks, cut_short) = checks_in(&format!("{}\n{half}", line(&whole)));
-        assert!(cut_short);
+        let (checks, not_whole) = checks_in(&format!("{}\n{half}", line(&whole)));
+        assert!(not_whole);
         assert_eq!(checks.len(), 1);
         assert!(checks.contains_key(&("one".into(), "sums/add".into())));
-        // A file that ends whole is not cut short.
+        // A line that is no check is seen wherever it is, and the
+        // lines after it are read.
+        let other = check("two", "sums/add", true);
+        let (checks, not_whole) =
+            checks_in(&format!("{}\n{half}\n{}\n", line(&whole), line(&other)));
+        assert!(not_whole);
+        assert_eq!(checks.len(), 2);
+        // A file of whole lines, and one of none, are whole.
         assert!(!checks_in(&format!("{}\n", line(&whole))).1);
         assert!(!checks_in("").1);
     }
@@ -850,24 +856,25 @@ mod tests {
         tally.count("sums/now", true, false, Some(&passes));
         tally.count("sums/neither", true, false, Some(&fails));
         tally.count("sums/slow", true, true, Some(&slow));
+        tally.count("sums/slower", true, false, Some(&slow));
         tally.count("sums/greedy", true, false, Some(&greedy));
         // An answer that could not be used has no check.
         tally.count("sums/unusable", false, false, None);
-        assert_eq!(tally.compared, 7);
-        assert_eq!(tally.usable, 6);
+        assert_eq!(tally.compared, 8);
+        assert_eq!(tally.usable, 7);
         assert_eq!(tally.passed_recorded, 3);
         assert_eq!(tally.passed_under, 2);
         assert_eq!(tally.recorded_and_not_under, ["sums/then", "sums/slow"]);
         assert_eq!(tally.under_and_not_recorded, ["sums/now"]);
-        assert_eq!((tally.timed_out, tally.out_of_memory), (1, 1));
+        assert_eq!((tally.timed_out, tally.out_of_memory), (2, 1));
         let value = tally.value();
-        assert_eq!(value["tasks_compared"], 7);
-        assert_eq!(value["passed_recorded_rate"], json!(3.0 / 7.0));
-        assert_eq!(value["passed_under_rate"], json!(2.0 / 7.0));
+        assert_eq!(value["tasks_compared"], 8);
+        assert_eq!(value["passed_recorded_rate"], json!(3.0 / 8.0));
+        assert_eq!(value["passed_under_rate"], json!(2.0 / 8.0));
         assert_eq!(value["passed_under_and_not_recorded"], json!(["sums/now"]));
         assert_eq!(
             (&value["timed_out_under"], &value["out_of_memory_under"]),
-            (&json!(1), &json!(1))
+            (&json!(2), &json!(1))
         );
 
         // Two sets' sums together.
@@ -890,9 +897,9 @@ mod tests {
             (all.recorded, all.scored, all.passed_recorded_of_all),
             (2, 2, 1)
         );
-        assert_eq!((all.compared, all.usable), (10, 9));
+        assert_eq!((all.compared, all.usable), (11, 10));
         assert_eq!((all.passed_recorded, all.passed_under), (5, 3));
-        assert_eq!((all.timed_out, all.out_of_memory), (2, 2));
+        assert_eq!((all.timed_out, all.out_of_memory), (3, 2));
         assert_eq!(
             all.recorded_and_not_under,
             ["sums/then", "sums/slow", "words/slow"]
