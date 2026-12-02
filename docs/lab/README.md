@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7. Not pushed | Bukola, 1 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets, and stages 1 and 2 of experiment 0. See "What is built", "Experiment 0", "After stage 1" and "After stage 1 again" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1" and "After stage 1 again" | Bukola, 1 and 2 Dec |
-| What is waited for | Bukola's word on the 13 points under "After stage 1 again", which are settled and not ruled on; on the harder task sets proposed there, of which nothing is fetched; and on what follows stage 2 | |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again" and "After stage 2" | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again" and "After stage 2" | Bukola, 1 and 2 Dec |
+| What is waited for | Bukola's word on the 17 points under "After stage 2", which are settled and not ruled on; on set 2, which is agreed, is not fetched, and is larger than was said; and on what follows | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening" | Bukola, 1 and 2 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" | Bukola, 1 and 2 Dec |
 
 ## This machine
 
@@ -243,9 +243,11 @@ One crate, `crates/graphreact-lab`, on branch `lab/slice-1`. Nothing in `graphre
 | Tasks and task sets, loaded from files | `src/task.rs` | unit tests in the file |
 | The code judge | `src/judge.rs` | `tests/judge.rs`, unit tests in the file |
 | The runner, plans, the two experiments, results and the manifest | `src/runner.rs`, `src/bin/grx-lab.rs` | `tests/runner.rs`, unit tests in the file |
+| Judging a store's recorded answers again under another set's checkers, with the stores only read and no model called | `src/rejudge.rs`, `src/bin/grx-lab.rs` | `tests/rejudge.rs`, unit tests in the file |
 | The Pi node and its adapter | `src/pi.rs`, `pi/` | `tests/pi.rs`, unit tests in the file |
 | Pi's source, and the revision of its model catalogue that the source pins | `vendor/pi`, `vendor/pi-model-catalog.json`, `vendor/README.md` | |
-| Two small task sets for the tests | `tests/tasks/sums`, `tests/tasks/words` | |
+| Two small task sets for the tests, and `sums` again under more cases and in other words | `tests/tasks/sums`, `tests/tasks/words`, `tests/tasks/sums-strict`, `tests/tasks/sums-reworded` | |
+| The four task sets the lab ships, and what made them | `tasks/humaneval`, `tasks/mbpp`, `tasks/humaneval-plus`, `tasks/mbpp-plus`, `tasks/convert.py`, `tasks/convert_plus.py` | `tests/task_sets.rs` |
 
 The ten acceptance tests, each a test of that number:
 
@@ -272,7 +274,9 @@ After the rulings that followed stage 1, 39 more were broken: for the two new se
 
 After the rulings of 2 December, 34 more were broken: for the marker on standard input and nowhere else, the clock that kills, a checker that cannot be started, the shipped checkers, a model's definition as Ollama gives it, and the models set against each other. A test failed for every one. That is 178 in all.
 
-The whole of it, as it stands: 146 tests, 87 in the crate's own files and 59 in `tests/`, all passing, with clippy and fmt clean. One more is run only when asked for: every task's own solution and two things that are no solution, 1,092 answers through real containers, which passed.
+After the rulings that followed stage 2, 44 more were broken: for which answer is put to which task, when a check that was made stands, the file of checks, what is counted, the plan and the command, and the stricter sets, six of them in the sets' own files. A test failed at once for 40. Of the four that failed no test, two were checks that could not fire, and were taken out, and two were counts a test could not tell apart, which it now does. See "Found while building". That is 222 in all.
+
+The whole of it, as it stands: 164 tests, 95 in the crate's own files and 69 in `tests/`, all passing, with clippy and fmt clean. Two more are run only when asked for: every task's own solution and two things that are no solution, 1,092 answers for the first two sets and 993 for the stricter two, through real containers. Both passed.
 
 ## How the lab behaves
 
@@ -663,9 +667,9 @@ The marker, the definitions and the setting of the models against each other are
 - **What it cost the judge.** A container could be started and left before, and the runtime said when it had started. Now the judge stays attached to give the marker, so it looks for the start itself, and starts the clock that kills when it sees it. An endless loop is killed about half a second later than it was.
 - **The two task sets were made again**, since every one of the 364 checkers changed. Their prompts are as they were. Each set's digest is another, and a task's digest in stage 2's manifest is not the one in stage 1 again's.
 
-### Settled while building these: not ruled on
+### Settled while building these: the 13 points, and the ruling on them
 
-None of this is decided.
+Bukola accepted all 13 on 2 December: "The 13 points: all accepted."
 
 1. **One line, and then the input is closed.** The marker is the whole of the checker's standard input.
 2. **What a checker owes** is said, and not enforced: to read the marker first and hand nothing on. The judge cannot tell a checker that does from one that does not.
@@ -812,7 +816,7 @@ None of these needs a change to the kernel.
 
 ### Harder task sets, proposed
 
-Asked for on 2 December: "propose two or three harder Python task sets with checkers, with licence and size, for models that find these two too easy. Fetch nothing." Nothing was fetched, and nothing was read from where these sets are kept. **Every licence, count and size here is from memory, and is to be confirmed before anything is fetched.** None of this is decided.
+Asked for on 2 December: "propose two or three harder Python task sets with checkers, with licence and size, for models that find these two too easy. Fetch nothing." Nothing was fetched, and nothing was read from where these sets are kept. **Every licence, count and size here is from memory, and is to be confirmed before anything is fetched.** None of this was decided when it was written. Bukola has since agreed set 1, and then the `difficult` and `combine` parts of set 2. What the hosts say of them is under "Licences, counts and sizes, as their hosts give them": set 1 is as said here, and set 2 is larger.
 
 **Who finds the two too easy.** HumanEval only, and only the top of the six. Gemma 4 E4B passed 147 of its 164, and seven of its 17 misses were cut off and not wrong. Qwen3.5 4B and Phi-4-mini are near 79%. On the MBPP sample the best is 74.5%, and 27 of the 200 no model passed. In each set 41 tasks were passed by all six, and tell them apart not at all.
 
@@ -836,6 +840,135 @@ Set aside:
 
 **The order proposed**: 1 first, since it may cost no model's time and says how far stage 2's figures can be trusted. Then `difficult` and `combine` of 2, for the three models at the top. 3 only if the licence reads well.
 
+## After stage 2: the rulings, and what was built for them
+
+Bukola's rulings of 2 December 2026, after stage 2:
+
+- "The 13 points: all accepted. Make the one request to SmolLM3 about its stop strings."
+- "Harder sets: agreed, set 1 first, then the difficult and combine parts of set 2. You may read their hosts' pages to confirm licences, counts and sizes; report them, then fetch set 1 only."
+- "Build judging a store's recorded answers under another set's checkers, with no model called. Then judge stage 2's answers under HumanEval+ and MBPP+ and report, per model: the pass rate under the stricter tests beside the original, and which models are now between a third and two thirds."
+
+All of it is done. None of it needed a change to the kernel.
+
+### The one request to SmolLM3
+
+Made by hand on 2 December at 12:47, in no store, at Ollama's OpenAI-compatible endpoint, in the shape of the lab's own requests: temperature nought, top-p one, penalties of nought, thinking off, at most 40 tokens, and `"stop": []`. It asked: "Repeat this line exactly, and write nothing else: alpha ### omega".
+
+The reply was `alpha `, two tokens, and the reason it ended was given as `stop`.
+
+- **A model's own stop strings stand under a request whose list is empty.** SmolLM3 stopped at its own `###`.
+- **A reply cut that way cannot be told from one that ended by itself.** Both end with `stop`.
+- **Whether a list that is not empty takes the place of the model's own, or is added to it, is not seen.** One request was asked for and one was made.
+- **Stage 2 is as it was, as far as can be seen.** Of SmolLM3's 364 replies, 357 ended with `stop`. None of those ends inside a block of code left open, which is what a cut inside an answer would leave. A cut after a finished block would have taken away only what came after the answer.
+- **What it means for a run to come**: a request cannot state "no stop strings" to Ollama for a model that has its own. The manifest holds the model's own, so it can be read which were in force. For SmolLM3 an answer that writes `###`, as a Markdown heading or in a comment, is cut there.
+
+### Licences, counts and sizes, as their hosts give them
+
+Read on 2 December from GitHub's and Hugging Face's own pages about each. What was said from memory under "Harder task sets, proposed" stands for set 1 and for set 2's licence and counts. The sizes given there for set 2 were too low.
+
+| | Where | Tasks | Licence | Size |
+| --- | --- | --- | --- | --- |
+| HumanEval+, v0.1.10 of 1 May 2024 | `evalplus/humanevalplus_release` on GitHub | 164 | Apache-2.0 | 0.93 MB; 1.35 MB with each problem's tests written out |
+| MBPP+, v0.2.0 of 17 April 2024 | `evalplus/mbppplus_release` on GitHub | 378 | Apache-2.0 | 0.34 MB; 0.55 MB with the tests written out |
+| EvoEval, `difficult` | `evoeval/EvoEval_difficult` on Hugging Face | 100 | Apache-2.0 | 124 MB as JSON lines, 18.5 MB as Parquet |
+| EvoEval, `combine` | `evoeval/EvoEval_combine` on Hugging Face | 100 | Apache-2.0 | 16 MB as JSON lines, 9.9 MB as Parquet |
+
+- EvoEval's code, `evo-eval/evoeval` on GitHub, is Apache-2.0 too. Its `creative`, `subtle` and `tool_use` are 100 tasks each. `verbose` and `concise` were not under the names tried, and are not the parts agreed.
+- How EvalPlus limits a check was read from its source, `evalplus/eval/__init__.py`: each test by how long the set's own solution took, a task as a whole to sixty seconds, and memory to 4 GB.
+- Set 3, and APPS, were not looked at: they are not agreed.
+
+**Fetched, and nothing else**: the two files of set 1 with the tests written out, 1,350,689 and 549,938 bytes, and the licence file of each of the two repositories. See "Downloads". Nothing of set 2 is fetched.
+
+### The stricter sets
+
+`crates/graphreact-lab/tasks/humaneval-plus` and `tasks/mbpp-plus`, made by `tasks/convert_plus.py` beside `humaneval` and `mbpp`.
+
+- **A task is the task of the same name in the first set, under other tests.** Its prompt, and what is run before the answer, are that task's byte for byte, and a test holds them to it. So an answer written to `humaneval/007` is an answer to `humaneval-plus/007`. Only the tests are EvalPlus's.
+- **The tests are the release's own text**, the inputs and what each should give written out. Nothing is worked out when a task is made, and no solution is run on this machine.
+- **But for one line.** The release's tests import numpy, to ask whether a value is an array and whether two numbers are close. The image a checker runs in has no numpy, and none was fetched. The line is replaced by a class of the same name that does those two things, and says in itself where it is not numpy: it does not stretch one number over a list, and it takes a list whose rows differ in length.
+- **163 of HumanEval+'s 164.** Problem 32's test, as this release has it, takes the answer's one number apart as if it were a list. No answer passes it, the release's own solution among them.
+- **168 tasks of MBPP+.** 170 of the sample's 200 are in MBPP+. The 30 that are not are ones MBPP+ left out of MBPP, and ten of them are among the 27 that no model passed in stage 2. Two more are left out here. Problem 255's own solution is killed for memory under its tests, at 256 MB and at 2 GB alike. Problem 590's tests want a number to its last digit, and the release's own solution gives that digit otherwise on this machine's processor.
+- **Sixty seconds a task, where the first two sets have ten.** It is the most EvalPlus gives a task. Three of the sets' own solutions took from seven to twenty seconds over their tests here. Memory is the judge's own 256 MB.
+- **Every task's own solution passes its checker, and what is no solution fails**: 993 answers through containers, in a test that is run when asked for. A task's own solution here is the release's, which is not HumanEval's or MBPP's own.
+- **In the repository**: about 14 MB of tests as text, 19 MB as the disk counts it.
+
+### Judging again
+
+`grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]`, and `src/rejudge.rs`.
+
+A plan names the experiment whose stores are read, the label its scores are under, and for each set the stores hold, the directory of the set whose checkers its answers are now put to. For each task of a store, the answer the store holds is put to the checker of the task of the same name in that other set.
+
+- **No model is called, and none could be.** Nothing in it opens a kernel, builds a node or holds an adapter. A test carries a first experiment out, shuts its server, and judges again with no server there.
+- **The stores are only read**, through the store's reader, which cannot write. A test sets every file of the stores, before a judging, against the same after.
+- **An answer is put to a task only if that task's prompt is the prompt the store says was sent**, byte for byte. A task put in other words is left out and listed.
+- **What is left out is listed, by why**: a task with no score in the store under the label the plan names, a task the other set has none for, a task whose prompt is another.
+- **Every figure is over the tasks compared**: the verdicts the store holds as well as the new ones. So the two rates stand beside each other over the same tasks. The store's own rate over all it scored is given too.
+- **An answer that could not be used is compared, and put to no checker.** It passed neither time.
+- **Where the verdicts are kept**: in the judging's own directory, and in no store. `checks.jsonl` has a line for each check, written as it is made. `results.json` and `manifest.json` are worked out from the lines and the stores, and hold nothing read off the clock.
+- **A second run checks nothing that was checked**, needs no container, and writes the same bytes. A check stands only for the task as it now is and the answer as it is: a checker that has changed, by its digest, has its answers checked again. A kill costs the one check it interrupted.
+- **One check at a time**, as the runner judges.
+
+### Stage 2 under the stricter tests
+
+`experiments/stage-2-under-plus/plan.json`: the answers in stage 2's six stores, put to the checkers of `humaneval-plus` and `mbpp-plus`. It was run on 2 December 2026, once, with the code at 0de7174, from 13:24 to 14:04: 1,930 answers put to a checker, over six stores, and no model called. Its plan, results, manifest, the lines of its checks and what was read of the machine are in `experiments/stage-2-under-plus`.
+
+**The stores are as they were.** Every file of the six was hashed before the judging and after, and the two hashes are the same.
+
+**What was compared**: 331 tasks a model, 163 of HumanEval and 168 of the MBPP sample. Left out: `humaneval/032`, and 32 of the sample, the 30 that MBPP+ does not have and the two left out of `mbpp-plus`. No task had another prompt, and none was without its first score. Over all the tasks it scored, each store's first verdicts come to stage 2's own figures, 44 of 164 and on.
+
+| Model | Passed first, of 331 | Passed under the stricter tests | First and not now | Now and not first | Under the stricter tests it is |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 0.8B | 109, 32.9% | 96, 29.0% | 15 | 2 | below a third |
+| Qwen3.5 2B | 180, 54.4% | 158, 47.7% | 25 | 3 | **between a third and two thirds** |
+| Qwen3.5 4B | 255, 77.0% | 232, 70.1% | 25 | 2 | above two thirds |
+| SmolLM3-3B | 209, 63.1% | 191, 57.7% | 21 | 3 | **between a third and two thirds** |
+| Phi-4-mini | 228, 68.9% | 206, 62.2% | 24 | 2 | **between a third and two thirds** |
+| Gemma 4 E4B | 281, 84.9% | 265, 80.1% | 19 | 3 | above two thirds |
+
+Both rates are over the same 331 tasks. And by set:
+
+| Model | HumanEval, of 163: first | Stricter | MBPP, of 168: first | Stricter |
+| --- | --- | --- | --- | --- |
+| Qwen3.5 0.8B | 44, 27.0% | 39, 23.9% | 65, 38.7% | 57, 33.9% |
+| Qwen3.5 2B | 91, 55.8% | 85, 52.1% | 89, 53.0% | 73, 43.5% |
+| Qwen3.5 4B | 130, 79.8% | 122, 74.8% | 125, 74.4% | 110, 65.5% |
+| SmolLM3-3B | 103, 63.2% | 93, 57.1% | 106, 63.1% | 98, 58.3% |
+| Phi-4-mini | 129, 79.1% | 116, 71.2% | 99, 58.9% | 90, 53.6% |
+| Gemma 4 E4B | 146, 89.6% | 142, 87.1% | 135, 80.4% | 123, 73.2% |
+
+- **Between a third and two thirds, over both sets: Qwen3.5 2B, SmolLM3-3B and Phi-4-mini.** Qwen3.5 0.8B is below, at 29.0%. Qwen3.5 4B, at 70.1%, and Gemma 4 E4B, at 80.1%, are above.
+- **By set it is otherwise.** On HumanEval only Qwen3.5 2B and SmolLM3 are between: Phi-4-mini is above with Qwen3.5 4B and Gemma 4. On MBPP every model but Gemma 4 is between, two of them barely: Qwen3.5 0.8B by one task and Qwen3.5 4B by two.
+- **Every model lost from four to seven points** over the two sets, and the order of the six is the same. One model crossed a line: Phi-4-mini, from 68.9% to 62.2%. Qwen3.5 0.8B was below a third over these 331 tasks under the first tests already, by two tasks.
+- **Leaving 32 tasks of MBPP out raised every model's first rate there**, Qwen3.5 4B's from 69.0% of 200 to 74.4% of 168. The tasks MBPP+ dropped are ones the models mostly failed, ten of them among the 27 no model passed.
+- **How the 129 answers that passed first and not now failed.** 95 failed an assertion, 26 raised an error on an input the first tests did not give, and 8 ran past sixty seconds. Half of the eight are Phi-4-mini's.
+- **Not every loss is the answer's fault.** 63 tasks were lost by at least one model, and 22 by every model that had passed them. `mbpp/0113` was lost by all six: it asks whether a string is an integer, and the stricter tests want `None` for an empty string, because the release's own solution gives it. Every model said `False`. The stricter tests hold an answer to what the set's own solution does, quirks with it.
+- **Six tasks of MBPP are passed now by answers that failed first**, fifteen answers in all: `0087` by five models, `0612` by four, `0737` and `0787` by two each, `0579` and `0794` by one. MBPP+ put right tests of MBPP's that wanted something other than the statement. `0612`, which no model passed in stage 2, gives lists of three in a test where the statement says two.
+- **Twelve checks were killed**, eleven for time at sixty seconds and one for memory. Four were of answers already failed in stage 2 for the same.
+- **A second run, with the code as it stood afterwards at 5dc7b4b, checked nothing and wrote the same bytes** to all four files.
+- **The machine was not quiet**: the load stood at 32 when the judging began and 17 when it ended. How long each check took is not kept, so it cannot be said how far past sixty seconds the eleven would have run on a quiet machine.
+
+### Settled while building these: not ruled on
+
+None of this is decided.
+
+1. **Where the new verdicts are kept**: in the judging's own directory, a line a check, and in no store. The stores are only read. The other course is a score of the host's in each store under a label of the other set, which the kernel has a word for. It would write to an experiment's stores after the experiment, and needs a kernel opened on them with the experiment's own nodes.
+2. **Which task an answer is put to**: the task of the same name in the other set, and only if its prompt is the prompt the store says was sent.
+3. **Which verdict a new one is set beside**: the score the store holds under the label the plan names. A task with none is left out. A run that has not ended has none.
+4. **Both rates are over the tasks compared.** For stage 2 that is 163 of HumanEval's 164 and 168 of the sample's 200. The first rate over all 164 and all 200 is given beside.
+5. **"Between a third and two thirds"** is read of the rate under the stricter tests, over the tasks compared, the two sets together. It is given for each set as well.
+6. **The stricter sets keep the lab's prompts**, and not the release's. So the judging again needs no model. MBPP+'s own prompt is the statement alone, where the lab's shows one test.
+7. **Three problems are left out of the stricter sets**: HumanEval's 32 and MBPP's 255 and 590. Each is one whose own solution does not pass its tests here. See "The stricter sets".
+8. **Sixty seconds a task for the stricter sets**, the most EvalPlus gives a task, and the judge's own 256 MB of memory.
+9. **What stands in for numpy**, where the other course was an image with numpy in it, which is a fetch that was not asked for.
+10. **Which form of the release was fetched**: the one with each problem's tests written out, and what each should give. The other form gives inputs alone, and would have every problem's own solution run to find what is expected.
+11. **The stricter sets are in the repository**: about 14 MB of text.
+12. **Read and not kept**: two files of EvalPlus's source, for how it limits a check. **Fetched with the sets**: each repository's licence file.
+13. **One check at a time**, as the runner judges. Stage 2's 1,930 usable answers took forty minutes under the stricter tests.
+14. **The command is `rejudge`**, and its plan's words are `of`, `recorded_judge`, `sets`, `recorded` and `under`.
+15. **A set may be judged under itself.** Nothing stops it, and it gives the store's own verdicts again. A test does it.
+16. **The words of the one request to SmolLM3.** See "The one request to SmolLM3".
+17. **Set 2 is larger than was said**: `difficult` is 124 MB as it is offered, and `combine` 16 MB. Nothing of it is fetched. It is agreed as the next set, and whether it is still wanted at that size is Bukola's to say.
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
@@ -847,6 +980,10 @@ Set aside:
 - **No test for three paths of the runner**: tasks beyond a node's room, a rerun with the model's server gone, and an endless loop that nothing stops. Each has a test now, and the last fails where it would have hung.
 - **The judge took the runtime's slowness for the checker's.** While the 364 tasks were being checked, the machine was loaded by the system's file syncing, and each Docker command took tens of seconds to answer. The judge decided "timed out" from its own clock, so a checker that had ended at once could be counted as past its limit. It now reads the container's own start and finish. It also copies the checker's files to a directory of their own for each check, so that a container does not wait on how the runtime reaches the folder the tasks are kept in.
 - **A marker in the environment could be read back by the answer.** See "After stage 1 again". Found by trying it, once the ruling had said where the marker must not be.
+- **A problem of HumanEval+ that no answer can pass.** Putting every stricter task's own solution to its checker failed problem 32's: its test, in this release, takes the answer's number apart as if it were a list. It is no task here.
+- **A load that made solutions look wrong.** The first run of that test came just after the stricter sets were written into the repository, with the system's file syncing at work and the load over a hundred. Five tasks' own solutions failed. Each was tried by hand. Two passed in seven or eight seconds, which the load had pushed past the ten there then were. One took twenty seconds. One is killed for memory however much it is given, and one is out in a number's last digit on this processor. The first three are why a stricter task has sixty seconds, and the last two are no tasks.
+- **Two checks in judging again that could not fire.** Breaking them failed no test, because nothing can reach them: the results looked again at whether a check was of the answer in hand, which by then it always is, and a whole line after a broken one cleared the note that the file of checks needed putting right. The first was taken out. The second now holds for a broken line anywhere in the file.
+- **A test that could not tell time from memory.** It killed one check for each, so swapping the two counts failed nothing. It kills two for time now.
 - **The kernel tells a node the kind of some failures only.** A failure of the adapter's that is not final comes with no kind. See point 8.
 
 ## Downloads
@@ -862,8 +999,11 @@ Priced on 1 December from what the registries say of each file. Sizes are what g
 | `node:22-bookworm-slim`, now `node@sha256:be979e55...d6eb` | 79.9 MB | Step 7 |
 | Pi's dependencies, 338 packages from its lock file | at most 197 MB | Step 7, as the image was built |
 | Pi's model catalogue, the revision its source pins | 1.0 MB | Step 7. **Not in the total given before the build** |
+| HumanEval+ v0.1.10, `HumanEvalPlus-OriginFmt.jsonl.gz` of `evalplus/humanevalplus_release`, SHA-256 `daa7661c...8bae5` | 1,350,689 B | 2 December, on Bukola's word |
+| MBPP+ v0.2.0, `MbppPlus-OriginFmt.jsonl.gz` of `evalplus/mbppplus_release`, SHA-256 `7a5aec54...10efc` | 549,938 B | 2 December, on Bukola's word |
+| The `LICENSE` of each of those two repositories | 11,549 B and 11,357 B | 2 December, with the sets |
 
-No model weights and no task sets were fetched. Pi's image is `grx-lab-pi:fb0fe82`, 85.9 MB. As it stands on this machine, built again around the extension's seventh setting, it is `sha256:ace0ce1eb38aec5c76ecc6fb0e03aa1e84b50453e19bd0c8ef0f06c66b2dbcce`.
+No model weights and no task sets were fetched for the build. The models and the first two sets came after it, on Bukola's word, and are below. Also read on 2 December, and kept in no file of the lab's: GitHub's and Hugging Face's pages about the harder sets, and two files of EvalPlus's source, for how it limits a check. Pi's image is `grx-lab-pi:fb0fe82`, 85.9 MB. As it stands on this machine, built again around the extension's seventh setting, it is `sha256:ace0ce1eb38aec5c76ecc6fb0e03aa1e84b50453e19bd0c8ef0f06c66b2dbcce`.
 
 The workspace's own `target` directory holds 41 GB of build output, from all of the kernel's slices and this one. It can be made again, and `cargo clean` would give the space back.
 
@@ -916,6 +1056,7 @@ On disk an image takes about three times what it took over the wire, and buildin
 | --- | --- |
 | The build: two images, Pi's dependencies, Pi's source | about 357 MB |
 | The two task sets | 0.9 MB |
+| The two stricter sets | 1.9 MB |
 | The six models | 17.28 GB |
 | Everything | about 17.64 GB |
 
@@ -936,7 +1077,7 @@ What is built does not do these things, or does them only so far.
 - **The six are not of a size.** Gemma 4 E4B is 7.5 billion parameters by Ollama's count, and Qwen3.5 0.8B is at eight bits where the rest are at four.
 - **The MBPP figures are of a sample**: 200 of the 427 sanitised tasks.
 - **On MBPP an answer under another name than the tests call fails**, right or not. 63 answers of stage 2 did, and 12 more took other arguments. And some of MBPP's tests want what its statements do not say. Both lower every model's figure there, and the small models' most.
-- **Whether a model's own stop strings stand under a request with none is not seen.** Only SmolLM3 has any, and nothing it wrote would have met one.
+- **A request cannot tell Ollama "no stop strings" for a model that has its own.** SmolLM3's stand under an empty list: see "The one request to SmolLM3". Whether a list that is not empty takes their place is not seen. Only SmolLM3 has any, and nothing it wrote in stage 2 shows a cut.
 - **Whether a model heeds the setting for thinking is known by comparison for one model only**, Qwen3.5 2B. For the rest it is known that they did not think with the setting at `none`.
 
 **The model adapter**
@@ -965,6 +1106,19 @@ What is built does not do these things, or does them only so far.
 - `passed` also needs the checker not to have been killed for time or memory. A killed checker never leaves with status nought, so no test tells those two conditions from the status alone.
 - The judge runs again for every store. A score is not reused on a branch.
 - Docker Desktop is the only container runtime this has run on. The answer reaches the checker through a directory under the system's temporary directory, which Docker Desktop shares by default.
+
+**The stricter sets, and judging again**
+
+- **The figures under the stricter tests are this lab's, and not EvalPlus's own.** The tests are EvalPlus's. The limits are not: one limit of sixty seconds for a task's tests together and 256 MB, where EvalPlus limits each test by its own solution's time and allows 4 GB. The prompts are the lab's. And numpy is stood in for.
+- **Where the tests want a number to its last digit, the processor can decide.** The expected numbers were worked out on another machine. MBPP's problem 590 shows it, and was left out. Where the tests compare plain numbers, or lists of them, they allow for it. Where a number is inside something else they do not, and an answer right on this processor could fail there. No other task's own solution failed that way.
+- **What stands in for numpy is not numpy.** It does not stretch one number over a list, where numpy would call a lone `5.0` close to `[5.0, 5.0]`. And it takes a list whose rows differ in length, which numpy refuses.
+- **A stricter task's own solution is the release's**, and the first set's own was not put to the stricter tests.
+- **The new verdicts are not scores.** They are lines in a file beside the results, and nothing that reads a store sees them.
+- **A judging again holds an answer to its prompt and to nothing else.** That the other set's tests mean the task the prompt states is the other set's to see to.
+- **The MBPP figures under the stricter tests are over 168 tasks** of the sample's 200, and HumanEval's over 163 of 164.
+- **How long a check took is not kept.** A check killed at its limit is told from one that ended, and no more. On a loaded machine an answer near sixty seconds could fall either side.
+- **That no model is called, and that the stores are only read, are held by how judging again is built**, and a test of each: one with no server there, one that sets every file of the stores against itself. Neither is a line that can be broken.
+- **One store's tasks under two prompts are not told apart.** A store is taken to hold each task once: the first message for a task is the task's, as the runner has it.
 
 **Pi**
 
