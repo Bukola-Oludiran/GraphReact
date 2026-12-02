@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7. Not pushed | Bukola, 1 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets, and stage 1 of experiment 0, run twice. See "What is built", "Experiment 0" and "After stage 1" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1. See "Rulings", "Settled while building", "Read into the two rulings" and "After stage 1" | Bukola, 1 Dec |
-| What is waited for | Bukola's word on stage 2; on the context of 4,096 and the place for stores, which were proposed and used; on the 18 points under "Settled while building these"; and on what is proposed for stage 2 under "Stage 1 again" | |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets, and stage 1 of experiment 0, run twice. See "What is built", "Experiment 0", "After stage 1" and "After stage 1 again" | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1" and "After stage 1 again" | Bukola, 1 and 2 Dec |
+| What is waited for | Bukola's word on the 13 points under "After stage 1 again", which are settled and not ruled on | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2 starts only on Bukola's word | Bukola, 1 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, was given the word on 2 December: see "After stage 1 again" | Bukola, 1 and 2 Dec |
 
 ## This machine
 
@@ -236,7 +236,7 @@ One crate, `crates/graphreact-lab`, on branch `lab/slice-1`. Nothing in `graphre
 | The chat request, as the log holds it and as it goes over the wire | `src/chat.rs` | unit tests in the file |
 | The limit on calls in flight | `src/limit.rs` | unit tests in the file |
 | The model adapter | `src/model.rs` | `tests/adapter.rs`, unit tests in the file |
-| What an Ollama server is asked of the context it has a model loaded with | `src/ollama.rs` | `tests/adapter.rs`, unit tests in the file |
+| What an Ollama server is asked beside chat: the context it has a model loaded with, and what the model is defined as | `src/ollama.rs` | `tests/adapter.rs`, `tests/runner.rs`, unit tests in the file |
 | The solver, the collector, prompts as versions, and what makes an answer unusable | `src/solver.rs` | unit tests in the file |
 | Outcomes read from a log | `src/outcome.rs` | `tests/outcomes.rs`, unit tests in the file |
 | Records compared with times set aside | `src/same.rs` | unit tests in the file |
@@ -270,7 +270,9 @@ After the rulings on what was settled, seven more were broken, for the limit in 
 
 After the rulings that followed stage 1, 39 more were broken: for the two new settings, the thinking that is kept and counted, the context that is asked about, the place for stores, the reasons in the results, the marker, and the two task sets, two of them in Pi and one of those inside its container. A test failed for every one. That is 144 in all.
 
-The whole of it, as it stands: 140 tests, 84 in the crate's own files and 56 in `tests/`, all passing, with clippy and fmt clean. One more is run only when asked for: every task's own solution and two things that are no solution, 1,092 answers through real containers, which passed.
+After the rulings of 2 December, 34 more were broken: for the marker on standard input and nowhere else, the clock that kills, a checker that cannot be started, the shipped checkers, a model's definition as Ollama gives it, and the models set against each other. A test failed for every one. That is 178 in all.
+
+The whole of it, as it stands: 146 tests, 87 in the crate's own files and 59 in `tests/`, all passing, with clippy and fmt clean. One more is run only when asked for: every task's own solution and two things that are no solution, 1,092 answers through real containers, which passed.
 
 ## How the lab behaves
 
@@ -313,13 +315,16 @@ Everything in this section is built and tested.
 
 - A set is a directory with `set.json`, which names an image pinned by digest, and a directory for each task: `prompt.md`, `task.json` with the command and any limits of its own, and `checker/`.
 - A task has a digest over its prompt, its `task.json` and every file of its checker with its path.
-- The judge starts one container for each check: no network, a read-only file system but for a 16 MB `/tmp` that nothing can be run from, every capability dropped, no new privileges, user 65534, and limits on memory with no swap, on processors and on processes. The image is never pulled.
+- The judge makes one container for each check and starts it: no network, a read-only file system but for a 16 MB `/tmp` that nothing can be run from, every capability dropped, no new privileges, user 65534, and limits on memory with no swap, on processors and on processes. The image is never pulled.
 - The answer is one file, `/answer/answer`, and the checker's files are at `/checker`. Neither can be written to.
-- The limit on time is counted from when the container has started. At the limit the container is killed. Whether a checker ran past its limit is read from the container's own start and finish, and not from how long the runtime took to say so.
+- The limit on time is counted from when the container is seen to have started, and not from when the runtime was asked to start it. The judge first looks half a second after asking, and then every quarter of a second. At the limit the container is killed. Whether a checker ran past its limit is read from the container's own start and finish, and not from how long the runtime took to say so. So a runtime that is slow can neither have a quick checker killed before its time nor make it look slow.
+- A checker that could not be started at all is an error that says why, and no verdict on the answer.
 - The checker's files and the answer are copied to a directory of their own for each check, and the container is given that.
-- **A pass needs a marker as well as status nought.** The judge makes a marker afresh for each check, thirty-two hex digits, and gives it to the checker in its environment as `GRX_LAB_MARKER`. The checker prints it on a line of its own after its last test. A checker that leaves with status nought and has not printed it has not passed. So an answer that ends the checker early cannot pass, and cannot print a marker it was never told: the marker of one check is no use in the next.
+- **A pass needs a marker as well as status nought.** The judge makes a marker afresh for each check, thirty-two hex digits. The checker prints it on a line of its own after its last test. A checker that leaves with status nought and has not printed it has not passed. So an answer that ends the checker early cannot pass, and cannot print a marker it was never told: the marker of one check is no use in the next.
+- **The marker is the one line of the checker's standard input, and is nowhere else.** The judge writes it there and closes the input. It is not in the checker's environment, its arguments or any file. In the environment it could be read back by anything the checker started: `/proc/1/environ` keeps what a process was started with, whatever the process takes out of its own environment afterwards. That was tried, and an answer that read it passed. See "After stage 1 again".
+- **What a checker owes in its turn**: to read that line before it runs anything of the answer's, and to hand what it runs neither its own standard input nor the marker. The judge cannot make a checker do so.
 - If the last line the checker prints, the marker aside, is a JSON object, each number and true/false in it is a measure of that name, except the judge's own four: `usable`, `passed`, `timed_out`, `out_of_memory`.
-- The judge scores as the host, under the label `code-judge/2`. The label carries the judge's version, and the marker made it 2. An answer that could not be read and a call that failed are scored without a container.
+- The judge scores as the host, under the label `code-judge/3`. The label carries the judge's version: the marker made it 2, and the marker's move to standard input made it 3. An answer that could not be read and a call that failed are scored without a container.
 - With no container runtime the judge refuses and runs nothing.
 
 ### The runner
@@ -335,10 +340,12 @@ Everything in this section is built and tested.
 - A rerun reads each store without opening it. A store whose tasks are all finished is left alone: nothing is asked of the model's server, the runtime or Docker.
 - `setup.json` keeps what was read of this machine when work was first done: each version of the code that did work, the container runtime's version, each image's digest, and each model's runtime and version.
 - An Ollama server is asked its version, and whether it has the model under the digest the plan names. Another digest, or no such model, stops the run before anything is sent.
+- **An Ollama server is asked what each model is defined as**, at `/api/show`, before the model's first task, and the answer is kept in `setup.json` and in the manifest under the model's runtime. It is everything the server says of the model but three things. The licence's text is long and no setting, and its SHA-256 is kept in its place. The model file says again what the other parts say, and names where the weights are on this machine. And the time the machine got the model is not of the model. So the settings a request has no word for, such as top-k, are written down beside the ones it states. A server that will not say stops the run before anything is sent.
 - `results.json` is worked out from the stores: for each store, each set's tasks, usable answers, passes, the two rates, tokens and times; each task's run, seeds, outcome, measures, calls and counters with their reused part; and for a branch, how its records stand against the store it branches from, run by run.
+- **The results set the models against each other**, where more than one model has a store of its own: for each task set and for all of them together, how many tasks each model passed; the tasks one model passed and every other failed; for each two models, how many tasks both passed; how many tasks were passed by none, by one, by two and so on; and the tasks passed by none and by every one, by name. Only tasks that every one of the models has finished are compared, and the results say how many were left out. A store made again from another is no model of its own and is not among them.
 - **The results say why.** For each set: how many replies could not be read, by reason, and how many calls gave no answer, by kind of failure. And whether the model thought: on how many tasks a reply held thinking apart from the answer, and on how many a reply had a `<think>` tag written into the answer itself. For each task: how its last reply ended, how much thinking there was in characters, and how its thinking tokens were counted.
 - An Ollama server is the one runtime whose context is asked after each call. See "The request and the model adapter".
-- `manifest.json` has the code versions, the models with their runtimes and versions, the prompt and its version, every setting, the context every request stated and whether the runtime was asked about it, the rule for seeds, where the stores are kept, each store's offset, structure digest and seeds, each task's digest, each image's digest, and the judge's label.
+- `manifest.json` has the code versions, the models with their runtimes and versions, the prompt and its version, every setting, the context every request stated and whether the runtime was asked about it, what Ollama says each model is defined as, the rule for seeds, where the stores are kept, each store's offset, structure digest and seeds, each task's digest, each image's digest, and the judge's label.
 - Both files are written with their keys in order, and hold nothing read off the clock as they are written.
 
 ### The Pi node
@@ -421,9 +428,9 @@ Both are under `crates/graphreact-lab/tasks`, made by `tasks/convert.py`, which 
 - **The sample of MBPP** is 200 of the hand-checked set, chosen with the seed 20261201. `mbpp/SOURCE.md` lists the ids chosen, which are what the sample is.
 - **A HumanEval task** asks for the function to be completed and shows the problem's signature and docstring. The checker runs that same code, then the answer, then the problem's tests, as one program.
 - **An MBPP task** is the problem's text and then the first of its tests and no other, under the words "Your code will be checked by tests like this one". The one test is what names the function and shows how it is called. The checker runs the problem's imports, the answer and every one of the tests.
-- **One checker for every task of both sets.** The last line of the program it runs prints the judge's marker for that check. The checker passes only if the program left with status nought having printed it. An answer that ends the program early is failed by the checker, which says so, and would be failed by the judge if the checker did not.
+- **One checker for every task of both sets.** It reads the judge's marker from its standard input before anything else, and keeps it: the program it runs is given no standard input, and the marker is in no file. What shows that the program ran to its end is a token the checker makes itself for each run, which the program's last line prints. The checker prints the marker, and leaves with status nought, only if the program left with status nought having printed that token. An answer that ends the program early is failed by the checker, which says so, and would be failed by the judge if the checker did not.
 - **Each set's own solutions** are beside the sets, under `tasks/reference`, and are no part of any task.
-- **Shown to be right:** every one of the 364 tasks' own solutions passes its checker, and two things that are no solution fail every one: an answer that defines nothing the tests want, and an answer that ends the program at once with status nought. That is a test, `tests/task_sets.rs`, which is run when asked for: it puts 1,092 answers through real containers and took 451 seconds. A quicker test does the same for the first task of each set every time the tests are run.
+- **Shown to be right:** every one of the 364 tasks' own solutions passes its checker, and two things that are no solution fail every one: an answer that defines nothing the tests want, and an answer that ends the program at once with status nought. That is a test, `tests/task_sets.rs`, which is run when asked for: it puts 1,092 answers through real containers. It was run again on 2 December, with the checkers as they now are, and passed in 483 seconds. A quicker test does the same for the first task of each set every time the tests are run, and puts to each a third thing that is no solution: an answer that looks for the marker in the environment and arguments of every process it can see and on its own standard input, prints what it finds and leaves with status nought.
 - A second test pins each set by a digest over its tasks, so a change to any prompt or checker has to be meant.
 
 ### Stage 1, the smoke run
@@ -540,9 +547,13 @@ So the lab states the context in every request, sends nothing of it, and has the
 - `--stores <dir>` names another place. A place under one of the three synced folders is refused.
 - Stage 1's two stores were moved there on 1 December, to `~/graphreact-lab/stores/stage-1-smoke`. They had been under the repository's folder, which is on the Desktop.
 
-### Settled while building these: not ruled on
+### Settled while building these: the 18 points, and the ruling on them
 
-None of this is decided.
+Bukola ruled on these on 2 December 2026, after stage 1 again: **all stand, except 15**, which was changed and is built as changed. The context of 4,096 and the place for stores, points 3 and 11, were agreed by name.
+
+- **15, changed.** "The marker must not be in the checker's environment. Pass it another way, such as standard input, read before any of the answer's code runs."
+
+The points as they were put:
 
 1. **The context is stated, not sent, and kept by asking.** As above. For a runtime that is not Ollama it is stated and nothing vouches for it, and the manifest says so.
 2. **What the asking makes of a call.** Another context is a final failure. A server that does not answer, or does not have the model loaded, is a failure that may be tried again.
@@ -558,7 +569,7 @@ None of this is decided.
 12. **A runner used as a library** still keeps stores under the directory it is given, unless told otherwise. The command always names a place outside it.
 13. **Stage 1's stores were moved**, as above. Its manifest still gives their old path.
 14. **What an MBPP task says above its one test**: "Your code will be checked by tests like this one".
-15. **The marker.** Thirty-two hex digits, given in the environment as `GRX_LAB_MARKER`, looked for on a line of its own anywhere in what the checker printed. Measures are read from the last line that is not the marker. The judge's label became `code-judge/2`.
+15. **The marker.** Thirty-two hex digits, ~~given in the environment as `GRX_LAB_MARKER`~~, looked for on a line of its own anywhere in what the checker printed. Measures are read from the last line that is not the marker. The judge's label became `code-judge/2`. Changed by the ruling: the marker is given as the one line of the checker's standard input, and the label is `code-judge/3`.
 16. **"The same ten made afresh", for six models**: each model's store is followed by a branch of it under the same offset with reuse off. It is a choice of the first experiment, `same_offset_again`, and not a third experiment.
 17. **The first stage 1's plan is no longer a plan.** It states neither how much to think nor a context, and today's runner refuses it. It stays as the record of what the code at d7dd87f ran.
 18. **Requests made by hand** to find these things out: see "Stage 1 again".
@@ -623,12 +634,52 @@ None of these needs a change to the kernel.
 6. **Each model counts the same prompt differently**: from 158 tokens a task to 205.
 7. **A model that is not thinking can still fill the cap.** `cut_off` is the reason given in both stage 1 runs, for two different causes. The thinking counter is what tells them apart.
 
-### Proposed for stage 2, not ruled on
+### Proposed for stage 2, and agreed
+
+Bukola agreed these on 2 December: "Stage 2: go, with the settings of stage 1 again. Penalties stay 0 for all six."
 
 - **The same settings as stage 1 again**: thinking off, a context of 4,096, a cap of 1,024 tokens. The cap was reached twice in 120 calls, both times by an answer that had stopped getting anywhere.
 - **Penalties of nought for all six**, as now, so that the six are compared under one setting. The other course is each model's own, which for Qwen is a presence penalty of 1.5 and would likely end the two loops. It is Bukola's to choose, and it changes the requests.
 - **What it would take.** 364 tasks to each of six models is 2,184 calls. At the seconds above that is about three and a half hours of calls, and the judging on top: four to five hours in all, if HumanEval's later tasks and MBPP's are like these ten. They may not be.
 - **One run and not two.** Stage 2 as given is each model alone. Made afresh as well, it would be twice the time.
+
+## After stage 1 again: the rulings, and what was built for them
+
+Bukola's rulings of 2 December 2026, after stage 1 again:
+
+- "Stage 2: go, with the settings of stage 1 again. Penalties stay 0 for all six. The 4,096 context and the stores location are agreed."
+- Of the 18 points, all stand except 15: "The marker must not be in the checker's environment. Pass it another way, such as standard input, read before any of the answer's code runs. Fix this before stage 2 starts."
+- "Also record each model's own definition from Ollama in the manifest, so settings the request cannot carry, such as top-k, are written down."
+- After stage 2, the report per model and task set as planned, and with it: "how many tasks each model passes that the others fail, and the overlap; which tasks no model passes and which every model passes."
+- "Then propose two or three harder Python task sets with checkers, with licence and size, for models that find these two too easy. Fetch nothing."
+
+The marker, the definitions and the setting of the models against each other are built and tested, and were before stage 2 was started. How each behaves is under "How the lab behaves". None of it needed a change to the kernel.
+
+### The marker, off the environment
+
+- **What was wrong with it there.** A checker took the marker out of its environment before it ran the answer, and the answer's own environment did not have it. But `/proc/1/environ` holds what a process was started with for as long as it runs, and the checker and the program it runs are the same user in one container. It was tried by hand on 2 December, with the checker as it then was: an answer that read `/proc/1/environ`, printed what it found there of thirty-two hex digits and left with status nought was passed, with not a test run.
+- **What is built.** The judge makes the container with its standard input open, starts it with itself attached, writes the marker and a line's end, and closes the input. Nothing the container is made with holds the marker. The same answer, put to a shipped checker now, is failed: "the program left with status nought before its last test had run". It is a test, for the first task of each set.
+- **The shipped checkers keep the marker to themselves.** One reads it before anything else and never hands it on. The program it runs, which the answer is part of, is given no standard input and a token of the checker's own to print at its end. See "The task sets".
+- **What it cost the judge.** A container could be started and left before, and the runtime said when it had started. Now the judge stays attached to give the marker, so it looks for the start itself, and starts the clock that kills when it sees it. An endless loop is killed about half a second later than it was.
+- **The two task sets were made again**, since every one of the 364 checkers changed. Their prompts are as they were. Each set's digest is another, and a task's digest in stage 2's manifest is not the one in stage 1 again's.
+
+### Settled while building these: not ruled on
+
+None of this is decided.
+
+1. **One line, and then the input is closed.** The marker is the whole of the checker's standard input.
+2. **What a checker owes** is said, and not enforced: to read the marker first and hand nothing on. The judge cannot tell a checker that does from one that does not.
+3. **The judge's label is `code-judge/3`**: how a checker is given its marker is part of how the judge judges. Scores in the stores of the two stage 1 runs stay under the labels they were given.
+4. **When the clock that kills starts**: when the container is seen to have started. The first look is half a second after asking, and then every quarter of a second.
+5. **A checker that cannot be started** is an error with what the runtime said, and no verdict. It was so before, by another path, and had no test.
+6. **In the shipped checkers the marker never reaches the program.** What the program prints at its end is a token the checker makes for that run. The ruling did not ask for that. It follows from "read before any of the answer's code runs": a marker written into the program is in a file the answer's code can read.
+7. **What of a model's definition is kept**: all that `/api/show` gives but the licence's text, the model file and the time the machine got the model. The licence is kept as a SHA-256.
+8. **Where it is kept**: in `setup.json` when work is first done for a model, and in the manifest under the model's runtime. It is no part of a request, and so no part of what is reused. Ollama's digest for a model covers its definition, and a plan names the digest, so a definition cannot change under a plan unseen.
+9. **"Passes that the others fail"** is read as the tasks one model passed and every other failed. How many tasks each two models both passed is given as well, which says how many one passed that any one other failed.
+10. **Which tasks are compared**: those every model has finished. Which stores: each model's own, and not a store made again from it.
+11. **Stage 2 is one run, in stores of its own**, as proposed. They are not branches of stage 1 again's stores, so the first ten tasks of HumanEval are asked again, under other message ids and so other seeds.
+12. **The machine is kept awake for the run** with `caffeinate`, which the command is run under. It is set to sleep after a minute idle. That is no part of the lab.
+13. **The harder task sets are proposed from what is known of them**, with nothing read from where they are kept. A look at their licences and sizes as their hosts give them was refused as a fetch, and was not made. So each licence and size in the proposal is to be confirmed before anything is fetched.
 
 ## Found while building
 
@@ -640,6 +691,7 @@ None of these needs a change to the kernel.
 - **No test for which message is a task's.** Breaking "the first message for a task is the task's" failed no test. A test now sends a task in again by hand and sees that the runner keeps to the first.
 - **No test for three paths of the runner**: tasks beyond a node's room, a rerun with the model's server gone, and an endless loop that nothing stops. Each has a test now, and the last fails where it would have hung.
 - **The judge took the runtime's slowness for the checker's.** While the 364 tasks were being checked, the machine was loaded by the system's file syncing, and each Docker command took tens of seconds to answer. The judge decided "timed out" from its own clock, so a checker that had ended at once could be counted as past its limit. It now reads the container's own start and finish. It also copies the checker's files to a directory of their own for each check, so that a container does not wait on how the runtime reaches the folder the tasks are kept in.
+- **A marker in the environment could be read back by the answer.** See "After stage 1 again". Found by trying it, once the ruling had said where the marker must not be.
 - **The kernel tells a node the kind of some failures only.** A failure of the adapter's that is not final comes with no kind. See point 8.
 
 ## Downloads
@@ -722,7 +774,7 @@ What is built does not do these things, or does them only so far.
 - **Pi's files are not judged.** The judge puts an answer's text to a checker. What Pi changed is in its result and its outcome, and no checker is given it.
 - **Only the solver** of the agent components.
 - **The lab cannot set a model's context.** It states one, and where the server is Ollama it refuses a call that was answered under another. To run under another context the server's own setting has to be changed, by hand.
-- **A model's own settings that a request has no word for are not stated.** See "The model adapter" below.
+- **A model's own settings that a request has no word for are written down and not stated.** Where the runtime is Ollama they are in the manifest, as the server gives them. No request carries them. See "The model adapter" below.
 - **Real models have been run on ten tasks each**, the first ten of HumanEval. No real model has been put an MBPP task, or any of HumanEval's other 154.
 - **Whether a model heeds the setting for thinking is known by comparison for one model only**, Qwen3.5 2B. For the rest it is known that they did not think with the setting at `none`.
 
@@ -730,7 +782,7 @@ What is built does not do these things, or does them only so far.
 
 - Plain `http` only: no TLS and no keys.
 - A call can time out while waiting for a place, after a day.
-- **What a model's own definition sets, and an OpenAI-compatible request has no word for, is outside the request.** In Ollama that is top-k, 20 for Qwen3.5 and 64 for Gemma 4; a repeat penalty where a model has one; Gemma 4's `draft_num_predict`; and a model's own stop strings, of which SmolLM3 has three. The model's digest covers them, so they cannot change under a request unseen. At temperature nought top-k decides nothing.
+- **What a model's own definition sets, and an OpenAI-compatible request has no word for, is outside the request.** In Ollama that is top-k, 20 for Qwen3.5 and 64 for Gemma 4; a repeat penalty where a model has one; Gemma 4's `draft_num_predict`; and a model's own stop strings, of which SmolLM3 has three. The model's digest covers them, so they cannot change under a request unseen, and the manifest holds them as Ollama gives them. At temperature nought top-k decides nothing. For a runtime that is not Ollama nothing of the kind is read.
 - **The context is vouched for by Ollama alone.** For any other runtime it is stated and nothing checks it. And the check is of what the server says it has loaded, after the call, not of what the call ran under.
 - **Thinking tokens are an estimate** where a reply held both thinking and an answer and the endpoint counted the two together, as Ollama does. They are exact where there was only one of the two.
 - **Thinking that a model writes into its answer** is not taken out of it or counted apart. The results say when a reply had a `<think>` tag.
@@ -745,7 +797,9 @@ What is built does not do these things, or does them only so far.
 
 **The judge**
 
-- **The marker guards against an answer that leaves early, not against one written to cheat.** A checker that runs the answer inside its own process hands it everything the checker holds, the marker with it. The two shipped sets run the answer as a program of its own, whose last line prints the marker: an answer that went looking could read the file it is run from. And an answer can read the checker's files.
+- **The marker guards against an answer that leaves early, not against one written to cheat.** A checker that runs the answer inside its own process hands it everything the checker holds, the marker with it. The two shipped sets run the answer as a program of its own, and keep the marker from it. But the tests of HumanEval and MBPP call the answer's function, so the tests and the answer share that program, and what shows the program ran to its end has to come from inside it. That is the checker's token, on the program's last line: an answer that went looking could read it in the file it is run from, print it and leave. And an answer need not leave at all to pass tests like these without solving the task: one that returns a value which says it equals anything would do. Nothing in the same process as the tests can be kept from the answer.
+- **The checker and what it runs are one user in one container.** Docker Desktop's machine has nothing that stops a process reading, or tracing, another of the same user. An answer written to attack the checker itself could. For the shipped sets that is a longer road to what the line above already gives. A checker that judges an answer from outside, by what it prints, would have to close itself off, or the answer be run as another user. Neither is built.
+- An answer can read the checker's files, the tests among them.
 - The marker is looked for in the last 64 KiB of what a checker printed. An answer that printed a megabyte before its tests could push it out of what the runtime keeps.
 - `passed` also needs the checker not to have been killed for time or memory. A killed checker never leaves with status nought, so no test tells those two conditions from the status alone.
 - The judge runs again for every store. A score is not reused on a branch.
@@ -769,4 +823,5 @@ What is built does not do these things, or does them only so far.
 - A plan written for an earlier version of the lab is refused by a later one that added a setting. The first stage 1's plan is such a plan.
 - The stub counts a token for each word.
 - Tests 7 to 10 need Docker and their images, and fail without.
-- Each of the 105 checks that were broken has a test that fails. One thing done to the judge is no check and was not broken: staging the checker's files changes nothing a test can see. And nothing shows a quick checker being kept from a false time-out, since that takes a runtime that is slow to answer. Of the scripts inside Pi's container two were broken: the extension that adds the seed, and the workspace being a copy. Not broken, and so not shown: what the scripts do when the pipe to the lab is not there, the 256 KiB bound on a changed file's content, and links and removed files among the changes. No test has Pi remove a file, change one it was given, or write one that is not text.
+- Each of the checks that were broken has a test that fails. One thing done to the judge is no check and was not broken: staging the checker's files changes nothing a test can see. A runtime that is slow to start a checker is shown not to have it killed before its time. Nothing shows a quick checker being kept from a false time-out by a runtime that is slow to say how it ended.
+- Two things about the shipped checkers are held by their text alone, through the digest that pins each set and a test that reads them: that the token is not the judge's marker, and that the program is given no standard input. No answer can be made to pass or fail by either while the token is in the program. Of the scripts inside Pi's container two were broken: the extension that adds the seed, and the workspace being a copy. Not broken, and so not shown: what the scripts do when the pipe to the lab is not there, the 256 KiB bound on a changed file's content, and links and removed files among the changes. No test has Pi remove a file, change one it was given, or write one that is not text.

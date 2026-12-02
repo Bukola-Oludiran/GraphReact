@@ -14,3 +14,4 @@ A run with a real model is started only on Bukola's word. See `docs/lab/README.m
 | --- | --- | --- |
 | `stage-1-smoke` | Qwen3.5 2B on the first ten tasks of HumanEval, then the same ten made afresh. No request said whether to think, and every answer was cut off | d7dd87f. Its plan is that code's: it states neither how much to think nor a context, and the runner as it now stands refuses it |
 | `stage-1-again` | The same, with thinking off and the context stated, for all six models | see its `manifest.json` |
+| `stage-2-screening` | The screening: each of the six models alone on all 164 tasks of HumanEval and the 200 of the MBPP sample, once, under stage 1 again's settings | see its `manifest.json` |
