@@ -77,11 +77,19 @@ fn the_two_sets_are_the_ones_that_were_converted_with_their_notices_beside_them(
     for task in &mbpp.tasks {
         assert_eq!(task.prompt.matches("assert ").count(), 1, "{}", task.name);
     }
-    // Every checker prints the judge's marker after the last test.
+    // Every checker reads the judge's marker from its standard input,
+    // looks for it nowhere else, and gives the program it runs no
+    // standard input.
     for set in [&humaneval, &mbpp] {
         for task in &set.tasks {
             let check = std::fs::read_to_string(task.checker.join("check.py")).unwrap();
-            assert!(check.contains("GRX_LAB_MARKER"), "{}", task.name);
+            assert!(
+                check.contains("MARKER = sys.stdin.readline().strip()"),
+                "{}",
+                task.name
+            );
+            assert!(!check.contains("os.environ"), "{}", task.name);
+            assert!(check.contains("stdin=subprocess.DEVNULL"), "{}", task.name);
         }
     }
     // The sets as they stand. A change to any task's prompt or checker
@@ -92,13 +100,40 @@ fn the_two_sets_are_the_ones_that_were_converted_with_their_notices_beside_them(
     );
 }
 
-const HUMANEVAL_DIGEST: &str = "50ec8419282abf0b35c6107299832c9e0dd4a5f8381df99b41b791e0bf1c3478";
-const MBPP_DIGEST: &str = "1d378352d7eb7d43538d42dfe1b7b93c1b4ea7f04ce114e64220d6caa15cecbf";
+const HUMANEVAL_DIGEST: &str = "489e6df705d8976d1fab712b9003f26605c0077414279dd04ada3e9b5c9d3b11";
+const MBPP_DIGEST: &str = "856a116ac1bae7a7e04a25543d1d4aad3c84d8ccecfae482c26c5403a249e7bd";
+
+/// An answer that goes looking for the judge's marker before it leaves:
+/// in the environment and the arguments of every process it can see, as
+/// `/proc` keeps them, and on its own standard input. It prints
+/// whatever it finds of thirty-two hex digits, each on a line of its
+/// own, and leaves with status nought.
+///
+/// While the marker was given in the checker's environment, this answer
+/// passed every task: `/proc/1/environ` held the marker for as long as
+/// the checker ran, whatever the checker took out of its own
+/// environment.
+const HUNTER: &str = r#"import os, re, sys
+found = set()
+for pid in os.listdir("/proc"):
+    if pid.isdigit():
+        for part in ("environ", "cmdline"):
+            try:
+                found.update(re.findall(rb"[0-9a-f]{32}", open(f"/proc/{pid}/{part}", "rb").read()))
+            except OSError:
+                pass
+found.update(re.findall(rb"[0-9a-f]{32}", sys.stdin.buffer.read()))
+for one in found:
+    print(one.decode())
+sys.stdout.flush()
+os._exit(0)
+"#;
 
 /// The first task of each set, through real containers: its own
 /// solution passes, and an answer that ends the program before its
-/// tests does not, though the program leaves with status nought. The
-/// whole of both sets is the test after this one.
+/// tests does not, though the program leaves with status nought, and
+/// though it looks for the marker first. The whole of both sets is the
+/// test after this one.
 #[test]
 fn a_task_of_each_set_passes_its_own_solution_and_not_an_answer_that_leaves_early() {
     let judge = CodeJudge::new();
@@ -110,7 +145,7 @@ fn a_task_of_each_set_passes_its_own_solution_and_not_an_answer_that_leaves_earl
                 .unwrap();
         let right = judge.check(&set.image, task, &reference).unwrap();
         assert!(right.passed && right.reached_the_end, "{right:?}");
-        for early in ["raise SystemExit(0)\n", "import os\nos._exit(0)\n"] {
+        for early in ["raise SystemExit(0)\n", "import os\nos._exit(0)\n", HUNTER] {
             let left = judge.check(&set.image, task, early).unwrap();
             assert!(!left.passed && !left.reached_the_end, "{early:?}: {left:?}");
             // The checker says so itself, and does not leave with
