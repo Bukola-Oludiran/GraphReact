@@ -113,6 +113,16 @@ pub async fn get_at_root(endpoint: &Endpoint, path: &str) -> Result<Reply, HttpE
     exchange(endpoint, Method::GET, path.to_owned(), Vec::new()).await
 }
 
+/// `POST` a JSON body to a path at the root of the endpoint's server,
+/// whatever prefix the endpoint itself has: `/api/show` for one.
+pub async fn post_at_root(
+    endpoint: &Endpoint,
+    path: &str,
+    body: Vec<u8>,
+) -> Result<Reply, HttpError> {
+    exchange(endpoint, Method::POST, path.to_owned(), body).await
+}
+
 async fn exchange(
     endpoint: &Endpoint,
     method: Method,

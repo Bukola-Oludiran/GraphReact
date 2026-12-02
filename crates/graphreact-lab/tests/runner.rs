@@ -222,6 +222,36 @@ fn test_8_experiment_0_writes_results_and_a_manifest_and_a_rerun_reproduces_them
     assert_eq!(line(good, "words/reverse")["measures"]["passed"], true);
     assert_eq!(line(good, "sums/add")["seeds"].as_array().unwrap().len(), 1);
 
+    // The two models set against each other. The good one alone passes
+    // the two sums; both pass the one task of the words; none is passed
+    // by neither.
+    let (good, poor) = ("model-0-stub-good", "model-1-stub-poor");
+    let sums = &results["across_models"]["by_set"]["sums"];
+    assert_eq!(sums["stores"], json!([good, poor]));
+    assert_eq!(sums["tasks_compared"], 2);
+    assert_eq!(sums["tasks_left_out_as_unfinished_in_some_store"], 0);
+    assert_eq!(sums["passed"], json!({good: 2, poor: 0}));
+    assert_eq!(
+        sums["passed_by_it_and_no_other"],
+        json!({good: ["sums/add", "sums/double"], poor: []})
+    );
+    assert_eq!(
+        sums["tasks_by_how_many_passed"],
+        json!({"0": 0, "1": 2, "2": 0})
+    );
+    let words = &results["across_models"]["by_set"]["words"];
+    assert_eq!(words["passed_by_every"], json!(["words/reverse"]));
+    assert_eq!(words["passed_by_both"][good][poor], 1);
+    let all = &results["across_models"]["all_sets"];
+    assert_eq!(all["tasks_compared"], 3);
+    assert_eq!(all["passed"], json!({good: 3, poor: 1}));
+    assert_eq!(
+        all["passed_by_both"],
+        json!({good: {good: 3, poor: 1}, poor: {good: 1, poor: 1}})
+    );
+    assert_eq!(all["passed_by_none"], json!([]));
+    assert_eq!(all["passed_by_every"], json!(["words/reverse"]));
+
     // The manifest: the code, the models, the seeds, the settings.
     let manifest = json_of(&report.manifest);
     assert_eq!(manifest["code"].as_array().unwrap().len(), 1);
@@ -655,17 +685,53 @@ fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named(
     let asked_so_far = stub.count();
     assert_eq!(asked_so_far, 3);
 
-    // Under the context the plan states, the experiment runs.
+    // That run asked the server what the model is defined as, and kept
+    // what a server says when it is told nothing else: without the
+    // licence's text, the model file, or when the machine got it.
+    let kept = &json_of(&report.manifest)["models"][0]["runtime"]["definition"];
+    assert_eq!(kept["parameters"], "top_k                          40");
+    assert_eq!(kept["license_sha256"].as_str().unwrap().len(), 64);
+    assert_eq!(kept.as_object().unwrap().len(), 5, "{kept}");
+
+    // Under the context the plan states, the experiment runs. The
+    // server now says the model has settings of its own, one of which
+    // no request has a word for.
     stub.loads_with_context(4096);
+    stub.defines(
+        "stub-good",
+        json!({
+            "license": "Do as you like.",
+            "modelfile": "FROM /Users/someone/.ollama/models/blobs/sha256-0123abcd",
+            "modified_at": "2026-12-01T16:49:10-06:00",
+            "parameters": "temperature                    1\ntop_k                          20",
+            "capabilities": ["completion", "thinking"],
+        }),
+    );
     let report = runner(plan, &dir.path().join("right")).run().unwrap();
     assert_eq!(report.sent, 3);
     let results = json_of(&report.results);
     assert_eq!(results["stores"][0]["by_set"]["sums"]["usable"], 2);
+    // One model alone is set against no other.
+    assert!(results.get("across_models").is_none());
     let manifest = json_of(&report.manifest);
     assert_eq!(
         manifest["models"][0]["runtime"],
-        json!({"runtime": "ollama", "version": "0.40.16", "digest_found": "0123abcd"})
+        json!({
+            "runtime": "ollama",
+            "version": "0.40.16",
+            "digest_found": "0123abcd",
+            // The model's own definition, as the server gave it.
+            "definition": {
+                "parameters": "temperature                    1\ntop_k                          20",
+                "capabilities": ["completion", "thinking"],
+                "license_sha256":
+                    "48b609610be4ce97bcb54b0fa828a211ebc1b80610cccc21a1f3cef2186539dd",
+            },
+        })
     );
+    assert!(!std::fs::read_to_string(&report.manifest)
+        .unwrap()
+        .contains("/Users/someone"));
     // The manifest says what context every request stated, and that the
     // runtime was asked after each call what it ran the model with.
     assert_eq!(
@@ -953,6 +1019,17 @@ fn each_model_alone_and_again_makes_every_call_again_and_says_whether_the_two_ma
         );
         assert_eq!(store["by_set"]["sums"]["tasks"], 2);
     }
+    // The two models are set against each other by their own stores,
+    // and a store made again is no model of its own. This model writes
+    // `add` whatever it is asked: both pass the one, and neither the
+    // other.
+    let across = &results["across_models"]["by_set"]["sums"];
+    assert_eq!(
+        across["stores"],
+        json!(["model-0-stub-good", "model-1-stub-poor"])
+    );
+    assert_eq!(across["passed_by_every"], json!(["sums/add"]));
+    assert_eq!(across["passed_by_none"], json!(["sums/double"]));
     // No model thought, and the results say so.
     for store in results["stores"].as_array().unwrap() {
         let sums = &store["by_set"]["sums"];

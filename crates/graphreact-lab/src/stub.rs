@@ -10,6 +10,7 @@
 //! answer at all. And it keeps what it was sent, and the most requests
 //! it had in hand at once, for a test to look at.
 
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -144,6 +145,9 @@ struct Ollama {
     /// The context it has its models loaded with, if it has them
     /// loaded.
     context: Option<u64>,
+    /// What it says a model is defined as, by the model's name, where
+    /// it was told.
+    definitions: BTreeMap<String, Value>,
 }
 
 #[derive(Default)]
@@ -271,7 +275,25 @@ impl Stub {
                 .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
                 .collect(),
             context: None,
+            definitions: BTreeMap::new(),
         });
+    }
+
+    /// Say, as an Ollama server does at `POST /api/show`, that `model`
+    /// is defined as `definition`. A model it has that it was told
+    /// nothing of is defined as [`a_definition`] has it.
+    ///
+    /// # Panics
+    /// If the stub was not first told to answer as Ollama.
+    pub fn defines(&self, model: &str, definition: Value) {
+        self.shared
+            .state
+            .lock()
+            .ollama
+            .as_mut()
+            .expect("the stub answers as Ollama")
+            .definitions
+            .insert(model.to_owned(), definition);
     }
 
     /// Say, as an Ollama server does at `GET /api/ps`, that every model
@@ -514,13 +536,51 @@ fn stream(request: &Value, answer: &StubAnswer) -> String {
     events
 }
 
+/// What the stub says a model is defined as, when it was told nothing
+/// else: the parts an Ollama server gives, with a licence's text, a
+/// model file that names a place on this machine, and a time.
+#[must_use]
+pub fn a_definition(model: &str) -> Value {
+    json!({
+        "license": "The stub's licence, at length.",
+        "modelfile": format!("# as shown\nFROM /Users/someone/.ollama/models/blobs/{model}\nPARAMETER top_k 40"),
+        "modified_at": "2026-12-01T16:49:10.514390138-06:00",
+        "parameters": "top_k                          40",
+        "template": "{{ .Prompt }}",
+        "details": { "format": "stub", "family": "stub" },
+        "capabilities": ["completion"],
+    })
+}
+
 async fn handle(
     shared: Arc<Shared>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Dropped> {
-    // The three things an Ollama server is asked beside chat: its
-    // version, which models it has under which digests, and what
-    // context it has them loaded with.
+    // What an Ollama server is asked beside chat. What a model is
+    // defined as:
+    if request.method() == Method::POST && request.uri().path() == "/api/show" {
+        let ollama = shared.state.lock().ollama.clone();
+        let Ok(body) = request.into_body().collect().await else {
+            return Err(Dropped);
+        };
+        let asked = serde_json::from_slice::<Value>(&body.to_bytes())
+            .ok()
+            .and_then(|body| body["model"].as_str().map(str::to_owned));
+        return Ok(match (ollama, asked) {
+            (Some(ollama), Some(model)) if ollama.models.iter().any(|(name, _)| *name == model) => {
+                let definition = ollama
+                    .definitions
+                    .get(&model)
+                    .cloned()
+                    .unwrap_or_else(|| a_definition(&model));
+                reply(StatusCode::OK, "application/json", definition.to_string())
+            }
+            (Some(_), _) => error(StatusCode::NOT_FOUND, "the stub has no such model"),
+            (None, _) => error(StatusCode::NOT_FOUND, "the stub has nothing there"),
+        });
+    }
+    // And three more: its version, which models it has under which
+    // digests, and what context it has them loaded with.
     if request.method() == Method::GET {
         let ollama = shared.state.lock().ollama.clone();
         return Ok(match (request.uri().path(), ollama) {

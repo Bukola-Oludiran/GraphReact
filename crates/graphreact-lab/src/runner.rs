@@ -50,6 +50,7 @@ use crate::model::{
     ModelAdapter, ANSWER_TOKENS, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT, DEFAULT_DECLARED_DEADLINE,
     MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
+use crate::ollama::definition;
 use crate::outcome::{outcomes_of, Outcome};
 use crate::same::first_difference;
 use crate::seed::Seeds;
@@ -818,7 +819,8 @@ impl Runner {
 
     /// Record a model's runtime and its version. An Ollama server is
     /// asked for its version and for the model's digest, and a digest
-    /// other than the one the plan names stops the run.
+    /// other than the one the plan names stops the run. It is asked
+    /// too what the model is defined as, and that is recorded.
     fn ask_runtime(&self, setup: &mut Setup, model: usize) -> Result<(), RunError> {
         let spec = &self.plan.models[model];
         let mut said = json!({
@@ -827,15 +829,15 @@ impl Runner {
         });
         if spec.runtime == OLLAMA {
             let endpoint = Endpoint::parse(&spec.base_url)?;
+            let failed = |why: String| RunError::Runtime {
+                endpoint: endpoint.to_string(),
+                why,
+            };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|error| failed(error.to_string()))?;
             let asked = |path: &str| -> Result<Value, RunError> {
-                let failed = |why: String| RunError::Runtime {
-                    endpoint: endpoint.to_string(),
-                    why,
-                };
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .map_err(|error| failed(error.to_string()))?;
                 let reply = runtime
                     .block_on(async {
                         tokio::time::timeout(Duration::from_secs(30), get_at_root(&endpoint, path))
@@ -876,6 +878,12 @@ impl Runner {
                 _ => {}
             }
             said["digest_found"] = json!(found);
+            // What the model is defined as in this runtime: the
+            // settings a request has no word for, such as `top_k`,
+            // stand as the definition has them.
+            said["definition"] = runtime
+                .block_on(definition(&endpoint, &spec.name))
+                .map_err(failed)?;
         }
         setup.runtimes.insert(spec.name.clone(), said);
         Ok(())
@@ -1045,6 +1053,9 @@ impl Runner {
         sets: &[TaskSet],
     ) -> Result<Value, RunError> {
         let mut listed = Vec::new();
+        // Each model's own store, and which of its finished tasks
+        // passed: what the models are set against each other by.
+        let mut alone: Vec<Passes> = Vec::new();
         for store in stores {
             let root = self.store_root(&store.name);
             let Some(read) = Read::of(&root)? else {
@@ -1054,14 +1065,22 @@ impl Runner {
             let runs = read.runs();
             let mut by_set = BTreeMap::new();
             let mut tasks = Vec::new();
+            let mut passes = Passes {
+                store: store.name.clone(),
+                by_task: BTreeMap::new(),
+            };
             for set in sets {
                 let mut sum = Sum::default();
                 for task in &set.tasks {
                     let line = task_line(&read, runs.get(&task.name), task, &set.name);
                     sum.add(&line);
+                    passes.add(&task.name, &line);
                     tasks.push(line.value);
                 }
                 by_set.insert(set.name.clone(), sum.value());
+            }
+            if store.branch.is_none() {
+                alone.push(passes);
             }
             let mut entry = json!({
                 "store": store.name,
@@ -1080,12 +1099,31 @@ impl Runner {
             }
             listed.push(entry);
         }
-        Ok(json!({
+        let mut results = json!({
             "experiment": self.plan.name,
             "kind": self.plan.experiment,
             "judge": JUDGE_LABEL,
             "stores": listed,
-        }))
+        });
+        // Where more than one store is no branch of another, which is
+        // where each model has a store of its own, how their passes
+        // fall across each other: set by set, and over every set
+        // together.
+        if alone.len() > 1 {
+            let names = |set: &TaskSet| -> Vec<String> {
+                set.tasks.iter().map(|task| task.name.clone()).collect()
+            };
+            let by_set: BTreeMap<&str, Value> = sets
+                .iter()
+                .map(|set| (set.name.as_str(), across(&names(set), &alone)))
+                .collect();
+            let every: Vec<String> = sets.iter().flat_map(names).collect();
+            results["across_models"] = json!({
+                "by_set": by_set,
+                "all_sets": across(&every, &alone),
+            });
+        }
+        Ok(results)
     }
 
     /// How a branch's records for its runs stand against its parent's.
@@ -1219,6 +1257,86 @@ impl Runner {
             "stores": listed,
         }))
     }
+}
+
+/// Which of the tasks one store has finished passed.
+struct Passes {
+    store: String,
+    /// By the task's name. A task that is not here is not finished in
+    /// this store.
+    by_task: BTreeMap<String, bool>,
+}
+
+impl Passes {
+    /// Take a task's line, if the task is finished.
+    fn add(&mut self, task: &str, line: &Line) {
+        if line.finished {
+            self.by_task.insert(task.to_owned(), line.passed);
+        }
+    }
+}
+
+/// How several stores' passes fall across each other, over `tasks`.
+///
+/// Only the tasks every one of the stores has finished are compared:
+/// a task one of them has yet to finish cannot be said to be passed by
+/// none, or by this one and no other. How many were left out is given.
+fn across(tasks: &[String], stores: &[Passes]) -> Value {
+    let compared: Vec<&String> = tasks
+        .iter()
+        .filter(|task| stores.iter().all(|store| store.by_task.contains_key(*task)))
+        .collect();
+    let count = stores.len();
+    let mut by_how_many = vec![0_u64; count + 1];
+    let mut only: Vec<Vec<&String>> = vec![Vec::new(); count];
+    let mut both = vec![vec![0_u64; count]; count];
+    let (mut none, mut every) = (Vec::new(), Vec::new());
+    for task in &compared {
+        let passing: Vec<usize> = (0..count)
+            .filter(|&store| stores[store].by_task.get(*task) == Some(&true))
+            .collect();
+        by_how_many[passing.len()] += 1;
+        if passing.is_empty() {
+            none.push(*task);
+        }
+        if passing.len() == count {
+            every.push(*task);
+        }
+        if let [one] = passing[..] {
+            only[one].push(*task);
+        }
+        for &one in &passing {
+            for &other in &passing {
+                both[one][other] += 1;
+            }
+        }
+    }
+    let by_store = |of: &dyn Fn(usize) -> Value| -> BTreeMap<&str, Value> {
+        (0..count)
+            .map(|store| (stores[store].store.as_str(), of(store)))
+            .collect()
+    };
+    json!({
+        "stores": stores.iter().map(|store| &store.store).collect::<Vec<_>>(),
+        "tasks_compared": compared.len(),
+        "tasks_left_out_as_unfinished_in_some_store": tasks.len() - compared.len(),
+        // How many of the tasks compared each store passed.
+        "passed": by_store(&|store| json!(both[store][store])),
+        // The tasks one store passed and every other failed.
+        "passed_by_it_and_no_other": by_store(&|store| json!(only[store])),
+        // For each two stores, how many tasks both passed. A store
+        // with itself is all it passed.
+        "passed_by_both": by_store(&|one| json!(by_store(&|other| json!(both[one][other])))),
+        // How many tasks were passed by none of the stores, by one of
+        // them, by two, and so on.
+        "tasks_by_how_many_passed": by_how_many
+            .iter()
+            .enumerate()
+            .map(|(how_many, tasks)| (how_many.to_string(), json!(tasks)))
+            .collect::<BTreeMap<_, _>>(),
+        "passed_by_none": none,
+        "passed_by_every": every,
+    })
 }
 
 /// A path as a manifest shows it: with the home directory, if it is
@@ -1759,6 +1877,115 @@ mod tests {
         // A plan that says something the runner does not know is refused.
         std::fs::write(&path, r#"{"name": "x", "surprise": true}"#).unwrap();
         assert!(matches!(Plan::load(&path), Err(RunError::Plan(_))));
+    }
+
+    fn passes(store: &str, by_task: &[(&str, bool)]) -> Passes {
+        Passes {
+            store: store.to_owned(),
+            by_task: by_task
+                .iter()
+                .map(|(task, passed)| ((*task).to_owned(), *passed))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn models_passes_are_set_against_each_other_task_by_task() {
+        let tasks: Vec<String> = ["s/1", "s/2", "s/3", "s/4", "s/5", "s/6"]
+            .iter()
+            .map(|task| (*task).to_owned())
+            .collect();
+        // Three stores. Task 1 is passed by all, 2 by none, 3 by the
+        // first alone, 4 by the first two, 5 by the last alone. Task 6
+        // is not finished in the last store.
+        let stores = [
+            passes(
+                "a",
+                &[
+                    ("s/1", true),
+                    ("s/2", false),
+                    ("s/3", true),
+                    ("s/4", true),
+                    ("s/5", false),
+                    ("s/6", true),
+                ],
+            ),
+            passes(
+                "b",
+                &[
+                    ("s/1", true),
+                    ("s/2", false),
+                    ("s/3", false),
+                    ("s/4", true),
+                    ("s/5", false),
+                    ("s/6", true),
+                ],
+            ),
+            passes(
+                "c",
+                &[
+                    ("s/1", true),
+                    ("s/2", false),
+                    ("s/3", false),
+                    ("s/4", false),
+                    ("s/5", true),
+                ],
+            ),
+        ];
+        let said = across(&tasks, &stores);
+        assert_eq!(said["stores"], json!(["a", "b", "c"]));
+        // The task one store has yet to finish is left out, and said to be.
+        assert_eq!(said["tasks_compared"], 5);
+        assert_eq!(said["tasks_left_out_as_unfinished_in_some_store"], 1);
+        assert_eq!(said["passed"], json!({"a": 3, "b": 2, "c": 2}));
+        assert_eq!(
+            said["passed_by_it_and_no_other"],
+            json!({"a": ["s/3"], "b": [], "c": ["s/5"]})
+        );
+        assert_eq!(
+            said["passed_by_both"],
+            json!({
+                "a": {"a": 3, "b": 2, "c": 1},
+                "b": {"a": 2, "b": 2, "c": 1},
+                "c": {"a": 1, "b": 1, "c": 2},
+            })
+        );
+        assert_eq!(
+            said["tasks_by_how_many_passed"],
+            json!({"0": 1, "1": 2, "2": 1, "3": 1})
+        );
+        assert_eq!(said["passed_by_none"], json!(["s/2"]));
+        assert_eq!(said["passed_by_every"], json!(["s/1"]));
+
+        // A store's passes are taken from its tasks' lines, and only
+        // from those of tasks that are finished.
+        let line = |finished: bool, passed: bool| Line {
+            value: Value::Null,
+            finished,
+            usable: passed,
+            passed,
+            why_not: None,
+            thinking_chars: 0,
+            think_tags: 0,
+            counted: BTreeMap::new(),
+        };
+        let mut taken = passes("d", &[]);
+        taken.add("s/1", &line(true, true));
+        taken.add("s/2", &line(true, false));
+        taken.add("s/3", &line(false, false));
+        assert_eq!(
+            taken.by_task,
+            BTreeMap::from([("s/1".to_owned(), true), ("s/2".to_owned(), false)])
+        );
+
+        // Over a part of the tasks, only that part is counted.
+        let part = across(&tasks[..2], &stores);
+        assert_eq!(part["tasks_compared"], 2);
+        assert_eq!(part["passed"], json!({"a": 1, "b": 1, "c": 1}));
+        assert_eq!(
+            part["tasks_by_how_many_passed"],
+            json!({"0": 1, "1": 0, "2": 0, "3": 1})
+        );
     }
 
     #[test]
