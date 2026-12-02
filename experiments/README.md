@@ -1,9 +1,16 @@
 # Experiments
 
-Each directory is one experiment: its `plan.json`, and under `out/` what running it made.
+Each directory is one experiment: its `plan.json`, and under `out/` what running it made: `results.json`, `manifest.json` and `setup.json`.
 
     cargo run -p graphreact-lab --bin grx-lab -- run experiments/<name>/plan.json experiments/<name>/out
 
-Run again on the same directory, it carries on from where it stopped, sends nothing that was sent before, and writes the same `results.json` and `manifest.json` once everything is finished.
+An experiment's stores are its record. They are kept on the machine that ran it, outside this repository and outside any folder iCloud can sync: in `~/graphreact-lab/stores/<the plan's name>`, or wherever `--stores <dir>` says. The manifest says where.
+
+Run again with the same directories, it carries on from where it stopped, sends nothing that was sent before, and writes the same `results.json` and `manifest.json` once everything is finished.
 
 A run with a real model is started only on Bukola's word. See `docs/lab/README.md`.
+
+| Experiment | What it was | Run with the code at |
+| --- | --- | --- |
+| `stage-1-smoke` | Qwen3.5 2B on the first ten tasks of HumanEval, then the same ten made afresh. No request said whether to think, and every answer was cut off | d7dd87f. Its plan is that code's: it states neither how much to think nor a context, and the runner as it now stands refuses it |
+| `stage-1-again` | The same, with thinking off and the context stated, for all six models | see its `manifest.json` |

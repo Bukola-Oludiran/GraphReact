@@ -1,0 +1,486 @@
+{
+  "code": [
+    {
+      "commit": "bd13c46dce94666ce46800f8d42c3e0ccab34634",
+      "differs_from_it": []
+    }
+  ],
+  "experiment": "stage-1-again",
+  "first_tasks_of_each_set": 10,
+  "judge": {
+    "container_runtime": {
+      "runtime": "docker",
+      "version": "29.1.3"
+    },
+    "label": "code-judge/2"
+  },
+  "kind": {
+    "kind": "each_model_alone",
+    "same_offset_again": true
+  },
+  "models": [
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+      "name": "qwen3.5:0.8b-q8_0",
+      "runtime": {
+        "digest_found": "7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "name": "qwen3.5:2b-q4_K_M",
+      "runtime": {
+        "digest_found": "1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+      "name": "qwen3.5:4b-q4_K_M",
+      "runtime": {
+        "digest_found": "d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+      "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M",
+      "runtime": {
+        "digest_found": "54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+      "name": "phi4-mini:3.8b-q4_K_M",
+      "runtime": {
+        "digest_found": "78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+      "name": "gemma4:e4b-it-q4_K_M",
+      "runtime": {
+        "digest_found": "dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+        "runtime": "ollama",
+        "version": "0.40.16"
+      }
+    }
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block.",
+    "version": "one-block-e7958dd40064"
+  },
+  "seeds": {
+    "first_offset": 0,
+    "rule": "1 + ((first 8 bytes of sha256(message id), big-endian, + offset) mod (2^31 - 1))"
+  },
+  "settings": {
+    "attempts": 1,
+    "call_limit_ms": 300000,
+    "declared_deadline_ms": 86400000,
+    "in_flight": 1,
+    "retry_wait_ms": 0,
+    "sampling": {
+      "context_length": 4096,
+      "frequency_penalty": 0.0,
+      "max_tokens": 1024,
+      "presence_penalty": 0.0,
+      "reasoning_effort": "none",
+      "stop": [],
+      "temperature": 0.0,
+      "top_p": 1.0
+    }
+  },
+  "stores": [
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+        "name": "qwen3.5:0.8b-q8_0"
+      },
+      "offset": 0,
+      "path": "model-0-qwen3.5-0.8b-q8-0",
+      "seeds": [
+        1776488471,
+        266572005,
+        1688645128,
+        1158297735,
+        17347809,
+        1843106631,
+        356728099,
+        1856354891,
+        1699744840,
+        1392087620
+      ],
+      "store": "model-0-qwen3.5-0.8b-q8-0",
+      "structure": "1a8d0ff2a17eba60e5e992c6b8fff328d3361ed05b585c04009550be10079e96"
+    },
+    {
+      "branch_of": "model-0-qwen3.5-0.8b-q8-0",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:7c00f78aed0fd757e9ba2f2720896768fd22da24b7fb6fe17096bb1e85bb2d25",
+        "name": "qwen3.5:0.8b-q8_0"
+      },
+      "offset": 0,
+      "path": "model-0-qwen3.5-0.8b-q8-0-same-offset",
+      "seeds": [
+        1776488471,
+        266572005,
+        1688645128,
+        1158297735,
+        17347809,
+        1843106631,
+        356728099,
+        1856354891,
+        1699744840,
+        1392087620
+      ],
+      "store": "model-0-qwen3.5-0.8b-q8-0-same-offset",
+      "structure": "1a8d0ff2a17eba60e5e992c6b8fff328d3361ed05b585c04009550be10079e96"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-1-qwen3.5-2b-q4-K-M",
+      "seeds": [
+        669186654,
+        1366958607,
+        942523929,
+        2100676868,
+        1565548419,
+        225408018,
+        879567639,
+        672531759,
+        840222466,
+        1200648967
+      ],
+      "store": "model-1-qwen3.5-2b-q4-K-M",
+      "structure": "171cbf97f6210466a8dce9f6993faf2281a3ae9f81091fa7722f6f0aecf0124a"
+    },
+    {
+      "branch_of": "model-1-qwen3.5-2b-q4-K-M",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-1-qwen3.5-2b-q4-K-M-same-offset",
+      "seeds": [
+        669186654,
+        1366958607,
+        942523929,
+        2100676868,
+        1565548419,
+        225408018,
+        879567639,
+        672531759,
+        840222466,
+        1200648967
+      ],
+      "store": "model-1-qwen3.5-2b-q4-K-M-same-offset",
+      "structure": "171cbf97f6210466a8dce9f6993faf2281a3ae9f81091fa7722f6f0aecf0124a"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+        "name": "qwen3.5:4b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-2-qwen3.5-4b-q4-K-M",
+      "seeds": [
+        2033220372,
+        1194259195,
+        1484007839,
+        1374509100,
+        1375393829,
+        1896943389,
+        747274792,
+        155844957,
+        1594203423,
+        1416798463
+      ],
+      "store": "model-2-qwen3.5-4b-q4-K-M",
+      "structure": "c158209bc8a2fc43c0803dd99a92ef663eb663fb091be270d66fa9be2ad3d615"
+    },
+    {
+      "branch_of": "model-2-qwen3.5-4b-q4-K-M",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:d8b0f5e9760cd1682034f292d7ef72ec46f432149be0df7574bf2d6e92e38c04",
+        "name": "qwen3.5:4b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-2-qwen3.5-4b-q4-K-M-same-offset",
+      "seeds": [
+        2033220372,
+        1194259195,
+        1484007839,
+        1374509100,
+        1375393829,
+        1896943389,
+        747274792,
+        155844957,
+        1594203423,
+        1416798463
+      ],
+      "store": "model-2-qwen3.5-4b-q4-K-M-same-offset",
+      "structure": "c158209bc8a2fc43c0803dd99a92ef663eb663fb091be270d66fa9be2ad3d615"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+        "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "seeds": [
+        2085164649,
+        470414567,
+        30796472,
+        26181269,
+        456978387,
+        378711878,
+        1354685747,
+        1978085850,
+        1752509633,
+        2135989182
+      ],
+      "store": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "structure": "28610c6ad9036f52622faf948f9ccf2e9c153e7a765f8d3d62cf46327138f560"
+    },
+    {
+      "branch_of": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+        "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M-same-offset",
+      "seeds": [
+        2085164649,
+        470414567,
+        30796472,
+        26181269,
+        456978387,
+        378711878,
+        1354685747,
+        1978085850,
+        1752509633,
+        2135989182
+      ],
+      "store": "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M-same-offset",
+      "structure": "28610c6ad9036f52622faf948f9ccf2e9c153e7a765f8d3d62cf46327138f560"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+        "name": "phi4-mini:3.8b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-4-phi4-mini-3.8b-q4-K-M",
+      "seeds": [
+        241146069,
+        488370393,
+        1725215950,
+        1601598513,
+        306203203,
+        751465413,
+        244082325,
+        1171204238,
+        730247447,
+        2041050617
+      ],
+      "store": "model-4-phi4-mini-3.8b-q4-K-M",
+      "structure": "0af4f91df2131cbfaa814aee81a2f1e2681e10ee738b39b81054240761109116"
+    },
+    {
+      "branch_of": "model-4-phi4-mini-3.8b-q4-K-M",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+        "name": "phi4-mini:3.8b-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-4-phi4-mini-3.8b-q4-K-M-same-offset",
+      "seeds": [
+        241146069,
+        488370393,
+        1725215950,
+        1601598513,
+        306203203,
+        751465413,
+        244082325,
+        1171204238,
+        730247447,
+        2041050617
+      ],
+      "store": "model-4-phi4-mini-3.8b-q4-K-M-same-offset",
+      "structure": "0af4f91df2131cbfaa814aee81a2f1e2681e10ee738b39b81054240761109116"
+    },
+    {
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+        "name": "gemma4:e4b-it-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-5-gemma4-e4b-it-q4-K-M",
+      "seeds": [
+        528983608,
+        1026792848,
+        915369356,
+        503674695,
+        1203347327,
+        1726251031,
+        1783753093,
+        713269026,
+        347002953,
+        1341197201
+      ],
+      "store": "model-5-gemma4-e4b-it-q4-K-M",
+      "structure": "d6145357a82e408d74a3d6485e49ef1024f264d97cec6559993748405760118f"
+    },
+    {
+      "branch_of": "model-5-gemma4-e4b-it-q4-K-M",
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "model": {
+        "digest": "sha256:dc35e8d9c6061baa6f0fa870975ab6932e2542b579b13ea0f199fa4bb7300c9c",
+        "name": "gemma4:e4b-it-q4_K_M"
+      },
+      "offset": 0,
+      "path": "model-5-gemma4-e4b-it-q4-K-M-same-offset",
+      "seeds": [
+        528983608,
+        1026792848,
+        915369356,
+        503674695,
+        1203347327,
+        1726251031,
+        1783753093,
+        713269026,
+        347002953,
+        1341197201
+      ],
+      "store": "model-5-gemma4-e4b-it-q4-K-M-same-offset",
+      "structure": "d6145357a82e408d74a3d6485e49ef1024f264d97cec6559993748405760118f"
+    }
+  ],
+  "stores_kept_at": "~/graphreact-lab/stores/stage-1-again",
+  "task_sets": [
+    {
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "image_digest": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "set": "humaneval",
+      "tasks": [
+        {
+          "digest": "sha256:c3ed7cee53bcb8be36028ab4dd89e9658d8f118fb6929428b98bc161078f2e4c",
+          "task": "humaneval/000"
+        },
+        {
+          "digest": "sha256:df7d12d3c4bce3697635da9382872de9517b9ca6e4eafd6c1451e00ffda7339c",
+          "task": "humaneval/001"
+        },
+        {
+          "digest": "sha256:b2af17af73d10615830a3edb67ad74508bb64d21d75c548e5e97206c8e10b60d",
+          "task": "humaneval/002"
+        },
+        {
+          "digest": "sha256:5f32f0047a36d2e1654ca975b6ae0c91a4b7f3bddc3c746625b3c436392902e0",
+          "task": "humaneval/003"
+        },
+        {
+          "digest": "sha256:be8fb5a2bf89e08ada35a0154386371c9f3a7293bd783142c51e2ede212a72c7",
+          "task": "humaneval/004"
+        },
+        {
+          "digest": "sha256:b7d7e9f69f60526f5f67fe20b919241d2cf2350c4f26a512ab03507dc4a4b8a0",
+          "task": "humaneval/005"
+        },
+        {
+          "digest": "sha256:14dad59d92966c91ba3013f984f15cd7fd63b87ff0cf439b202a9541add6ded7",
+          "task": "humaneval/006"
+        },
+        {
+          "digest": "sha256:3125b9ac323a4149a7674c872e02da2e1683d088e1451494fa809622653d651a",
+          "task": "humaneval/007"
+        },
+        {
+          "digest": "sha256:3c0d07229c18726c2f433d36d4cb9023d77710bdb6c513440202e2feb482e10f",
+          "task": "humaneval/008"
+        },
+        {
+          "digest": "sha256:2c466cd906624364fc6581abb4682c38540203df8effbaf83f3d46f6821b4aba",
+          "task": "humaneval/009"
+        }
+      ]
+    }
+  ]
+}
