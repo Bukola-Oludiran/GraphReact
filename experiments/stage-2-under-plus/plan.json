@@ -1,0 +1,15 @@
+{
+  "name": "stage-2-under-plus",
+  "of": "stage-2-screening",
+  "recorded_judge": "code-judge/3",
+  "sets": [
+    {
+      "recorded": "humaneval",
+      "under": "../../crates/graphreact-lab/tasks/humaneval-plus"
+    },
+    {
+      "recorded": "mbpp",
+      "under": "../../crates/graphreact-lab/tasks/mbpp-plus"
+    }
+  ]
+}
