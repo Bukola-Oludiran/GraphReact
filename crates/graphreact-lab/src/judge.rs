@@ -10,30 +10,39 @@
 //! The judge never pulls an image. One that is not on this machine is
 //! an error that names it.
 //!
-//! A checker passes by leaving with status nought. It may also print
-//! named measures: if the last line it prints is a JSON object, each
-//! number or true/false in it is a measure of that name.
+//! A checker passes by leaving with status nought, having printed the
+//! run's marker. The judge makes a marker afresh for each check and
+//! gives it to the checker in its environment, as [`MARKER_ENV`]. The
+//! checker prints it on a line of its own after its last test. So an
+//! answer that ends the checker early with status nought has not
+//! passed: it could not have printed a marker it was never told.
+//!
+//! A checker may also print named measures: if the last line it prints,
+//! the marker aside, is a JSON object, each number or true/false in it
+//! is a measure of that name.
 
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use graphreact_kernel::{Kernel, ScoreError};
 use graphreact_persistence::{Measure, RunId, Score, ScoreSubject};
+use sha2::{Digest, Sha256};
 
 use crate::outcome::Outcome;
 use crate::task::{Limits, Task};
 
 /// The label the judge scores under. It carries the judge's version: a
 /// change to how the judge judges is a change to this.
-pub const JUDGE_LABEL: &str = "code-judge/1";
+pub const JUDGE_LABEL: &str = "code-judge/2";
 
 /// Measure: the model gave an answer that could be read.
 pub const USABLE: &str = "usable";
-/// Measure: the checker left with status nought, in time and in memory.
+/// Measure: the checker left with status nought, having printed the
+/// run's marker, in time and in memory.
 pub const PASSED: &str = "passed";
 /// Measure: the checker was still running at its limit, and was killed.
 pub const TIMED_OUT: &str = "timed_out";
@@ -52,6 +61,10 @@ pub const ANSWER_FILE: &str = "/answer/answer";
 
 /// The label every container the judge starts carries.
 pub const CONTAINER_LABEL: &str = "grx-lab=judge";
+
+/// The name, in a checker's environment, of the marker the judge made
+/// for this one check. The checker prints it after its last test.
+pub const MARKER_ENV: &str = "GRX_LAB_MARKER";
 
 /// The most of a checker's output that is kept.
 const MOST_OUTPUT: usize = 64 * 1024;
@@ -73,17 +86,26 @@ pub enum JudgeError {
 }
 
 /// What a checker made of an answer.
+///
+/// Four facts of how it ended, each of which can hold without the
+/// others, and so four true/falses.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Verdict {
-    /// The checker left with status nought, in time and in memory.
+    /// The checker left with status nought, having printed the run's
+    /// marker, in time and in memory.
     pub passed: bool,
+    /// The checker printed the run's marker, which it does after its
+    /// last test.
+    pub reached_the_end: bool,
     /// It was still running at its limit, and was killed.
     pub timed_out: bool,
     /// It was killed for the memory it used.
     pub out_of_memory: bool,
     /// The status it left with.
     pub exit_code: i64,
-    /// The measures the checker named, on the last line it printed.
+    /// The measures the checker named, on the last line it printed
+    /// that is not the marker.
     pub named: BTreeMap<String, Measure>,
     /// The end of what it printed.
     pub stdout: String,
@@ -121,6 +143,9 @@ impl Drop for Container<'_> {
 /// system that cannot be written to but for a small `/tmp` that nothing
 /// can be run from, no capabilities and none to be gained, a user that
 /// is not root, and the limits. The image is never pulled.
+///
+/// `marker` is the one made for this check, which the checker is given
+/// in its environment.
 #[must_use]
 pub fn run_args(
     image: &str,
@@ -128,6 +153,7 @@ pub fn run_args(
     checker_dir: &Path,
     answer_dir: &Path,
     name: &str,
+    marker: &str,
 ) -> Vec<String> {
     let Limits {
         memory_mb,
@@ -177,6 +203,8 @@ pub fn run_args(
         format!("{cpus}"),
         "--pids-limit".to_owned(),
         format!("{pids}"),
+        "--env".to_owned(),
+        format!("{MARKER_ENV}={marker}"),
         "--mount".to_owned(),
         format!(
             "type=bind,source={},target={CHECKER_DIR},readonly",
@@ -193,12 +221,50 @@ pub fn run_args(
     args
 }
 
-/// The measures a checker named: the last line it printed, if that is a
-/// JSON object, less anything that is not a finite number or a
-/// true/false, and less the judge's own names.
+/// A marker for one check: thirty-two hex digits that nothing could
+/// have known before now.
+fn fresh_marker() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let mut hash = Sha256::new();
+    // Each of these is keyed afresh from the system's own randomness.
+    for _ in 0..2 {
+        let random = std::collections::hash_map::RandomState::new();
+        hash.update(random.build_hasher().finish().to_be_bytes());
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    hash.update(now.to_be_bytes());
+    hash.update(std::process::id().to_be_bytes());
+    hash.update(COUNT.fetch_add(1, Ordering::SeqCst).to_be_bytes());
+    hash.finalize()
+        .iter()
+        .take(16)
+        .fold(String::new(), |mut hex, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Whether a checker printed the marker: on a line of its own, among
+/// what it printed. A marker that is empty was never printed.
 #[must_use]
-pub fn named_measures(stdout: &str) -> BTreeMap<String, Measure> {
-    let Some(last) = stdout.lines().rev().find(|line| !line.trim().is_empty()) else {
+pub fn printed_marker(stdout: &str, marker: &str) -> bool {
+    !marker.is_empty() && stdout.lines().any(|line| line.trim_end() == marker)
+}
+
+/// The measures a checker named: the last line it printed that is not
+/// the marker, if that is a JSON object, less anything that is not a
+/// finite number or a true/false, and less the judge's own names.
+#[must_use]
+pub fn named_measures(stdout: &str, marker: &str) -> BTreeMap<String, Measure> {
+    let Some(last) = stdout
+        .lines()
+        .rev()
+        .find(|line| !line.trim().is_empty() && line.trim_end() != marker)
+    else {
         return BTreeMap::new();
     };
     let Ok(serde_json::Value::Object(object)) = serde_json::from_str(last.trim()) else {
@@ -401,7 +467,10 @@ impl CodeJudge {
             std::process::id(),
             COUNT.fetch_add(1, Ordering::SeqCst)
         );
-        let args = run_args(image, task, &checker_dir, &answer_dir, &name);
+        // A marker for this check and no other. The checker prints it
+        // after its last test, and without it there is no pass.
+        let marker = fresh_marker();
+        let args = run_args(image, task, &checker_dir, &answer_dir, &name, &marker);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         let started = self.docker_ok("start the checker", &args)?;
         let container = Container {
@@ -468,13 +537,15 @@ impl CodeJudge {
         let timed_out = ran_for.map_or(exit_code == 137, |ran_for| ran_for >= limit);
         let logs = self.docker_ok("read what the checker printed", &["logs", &container.id])?;
         let stdout = tail(&logs.stdout);
+        let reached_the_end = printed_marker(&stdout, &marker);
 
         Ok(Verdict {
-            passed: exit_code == 0 && !timed_out && !out_of_memory,
+            passed: exit_code == 0 && reached_the_end && !timed_out && !out_of_memory,
+            reached_the_end,
             timed_out,
             out_of_memory,
             exit_code,
-            named: named_measures(&stdout),
+            named: named_measures(&stdout, &marker),
             stdout,
             stderr: tail(&logs.stderr),
         })
@@ -563,6 +634,13 @@ mod tests {
             Path::new("/tmp/check-1/checker"),
             Path::new("/tmp/check-1/answer"),
             "grx-judge-1",
+            "0123abcd",
+        );
+        // The marker made for this check is all the environment it is
+        // given, beside a home it can write to.
+        assert_eq!(
+            after(&args, "--env"),
+            ["HOME=/tmp", "GRX_LAB_MARKER=0123abcd"]
         );
         assert_eq!(after(&args, "--network"), ["none"]);
         assert_eq!(after(&args, "--pull"), ["never"]);
@@ -609,6 +687,7 @@ mod tests {
     fn a_checker_names_measures_on_the_last_line_it_prints() {
         let named = named_measures(
             "checking\nstill checking\n{\"cases\": 4, \"exact\": true, \"ratio\": 0.75}\n\n",
+            "0123abcd",
         );
         assert_eq!(
             named,
@@ -624,12 +703,16 @@ mod tests {
     fn what_is_not_a_measure_is_left_out_and_the_judges_names_cannot_be_taken() {
         // Not the last line, not an object, not JSON, nothing at all.
         for printed in ["{\"cases\": 4}\ndone", "[1, 2]", "passed", "", "\n\n"] {
-            assert!(named_measures(printed).is_empty(), "{printed:?}");
+            assert!(
+                named_measures(printed, "0123abcd").is_empty(),
+                "{printed:?}"
+            );
         }
         // Text, lists and nulls are no measures. Nor is one of the
         // judge's own names, whatever the checker says of it.
         let named = named_measures(
             r#"{"passed": true, "usable": true, "timed_out": false, "out_of_memory": false, "note": "x", "list": [1], "none": null, "cases": 2}"#,
+            "0123abcd",
         );
         assert_eq!(
             named,
@@ -637,9 +720,43 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_marker_is_looked_for_on_a_line_of_its_own_and_is_no_measure() {
+        let marker = "0123abcd";
+        assert!(printed_marker("tests ran\n0123abcd\n", marker));
+        // Wherever it stands, and whatever the line ends with.
+        assert!(printed_marker("0123abcd\r\nmore\n", marker));
+        // Part of a line is not the marker, and nor is another one.
+        for printed in ["", "x0123abcd\n", "0123abcd x\n", "0123abc\n", "89ef\n"] {
+            assert!(!printed_marker(printed, marker), "{printed:?}");
+        }
+        // A marker that is empty was never printed, whatever was.
+        assert!(!printed_marker("\n\n", ""));
+        // Measures are read from the last line that is not the marker,
+        // whichever of the two the checker printed last.
+        for printed in ["{\"cases\": 4}\n0123abcd\n", "0123abcd\n{\"cases\": 4}\n"] {
+            assert_eq!(
+                named_measures(printed, marker),
+                BTreeMap::from([("cases".to_owned(), Measure::Number(4.0))]),
+                "{printed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_marker_is_made_afresh_each_time() {
+        let markers: std::collections::BTreeSet<String> =
+            (0..200).map(|_| fresh_marker()).collect();
+        assert_eq!(markers.len(), 200);
+        assert!(markers
+            .iter()
+            .all(|marker| marker.len() == 32 && marker.chars().all(|c| c.is_ascii_hexdigit())));
+    }
+
     fn verdict(passed: bool) -> Verdict {
         Verdict {
             passed,
+            reached_the_end: true,
             timed_out: false,
             out_of_memory: false,
             exit_code: i64::from(!passed),

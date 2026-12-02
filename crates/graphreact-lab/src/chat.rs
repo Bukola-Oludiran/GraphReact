@@ -593,6 +593,9 @@ mod tests {
         let message = json!({"content": "a".repeat(10), "reasoning": "b".repeat(30)});
         let both = thought(&message, 100, None);
         assert_eq!(thinking_of(&both), (75, 25, Counted::ByShareOfCharacters));
+        // To the nearest token: two parts in three of ten is seven.
+        let message = json!({"content": "a", "reasoning": "bb"});
+        assert_eq!(thinking_of(&thought(&message, 10, None)).0, 7);
         // Characters, not bytes: three two-byte letters are three.
         let message = json!({"content": "abc", "reasoning": "\u{e9}\u{e9}\u{e9}"});
         assert_eq!(thinking_of(&thought(&message, 10, None)).0, 5);

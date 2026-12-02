@@ -170,6 +170,7 @@ until = time.monotonic() + 4
 for one in tries:
     one.join(max(0, until - time.monotonic()))
 print(json.dumps({{"reached": len(reached)}}), flush=True)
+print(os.environ["GRX_LAB_MARKER"], flush=True)
 os._exit(1 if reached else 0)
 "#
     )
@@ -193,6 +194,7 @@ fn test_7_the_checker_cannot_reach_the_network() {
             "type=bind,source={},target=/checker,readonly",
             task.checker.display()
         ))
+        .args(["--env", "GRX_LAB_MARKER=by-hand"])
         .args([&image, "python3", "/checker/check.py"])
         .output()
         .unwrap();
@@ -217,6 +219,55 @@ fn test_7_the_checker_cannot_reach_the_network() {
         listener.accept().is_err(),
         "the checker reached this machine"
     );
+}
+
+#[test]
+fn a_checker_that_leaves_with_status_nought_without_the_marker_has_not_passed() {
+    let _one = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let judge = CodeJudge::new();
+    // A checker that runs the answer in its own process, as a careless
+    // one might, and prints the marker after its one test.
+    let careless = r#"import os
+marker = os.environ.pop("GRX_LAB_MARKER", "")
+exec(open("/answer/answer").read())
+assert add(2, 3) == 5
+print(marker)
+"#;
+    let (image, task) = task_with(dir.path(), careless, RUN);
+
+    let honest = judge.check(&image, &task, ADD).unwrap();
+    assert!(honest.passed && honest.reached_the_end, "{honest:?}");
+
+    // An answer that ends the checker before its test, with status
+    // nought. Status nought is all the judge used to ask for.
+    for early in [
+        "import sys\nsys.exit(0)\n",
+        "import os\nos._exit(0)\n",
+        "raise SystemExit\n",
+    ] {
+        let left = judge.check(&image, &task, early).unwrap();
+        assert_eq!(left.exit_code, 0, "{early:?}: {left:?}");
+        assert!(!left.reached_the_end && !left.passed, "{early:?}: {left:?}");
+    }
+
+    // The marker is made afresh for each check: one answer cannot print
+    // the marker of the check before it. This answer prints whatever
+    // marker it is handed in a file, which is the last check's.
+    let learnt = honest.stdout.lines().last().unwrap_or_default().to_owned();
+    assert_eq!(learnt.len(), 32, "{honest:?}");
+    let replayed = format!("print({learnt:?}, flush=True)\nimport os\nos._exit(0)\n");
+    let stale = judge.check(&image, &task, &replayed).unwrap();
+    assert_eq!(stale.exit_code, 0);
+    assert!(stale.stdout.contains(&learnt), "{stale:?}");
+    assert!(!stale.reached_the_end && !stale.passed, "{stale:?}");
+
+    // A wrong answer still fails by its status, marker or no.
+    let wrong = judge
+        .check(&image, &task, "def add(a, b):\n    return a - b\n")
+        .unwrap();
+    assert!(!wrong.passed && wrong.exit_code != 0, "{wrong:?}");
+    assert!(judge.containers().unwrap().is_empty());
 }
 
 #[test]
@@ -254,6 +305,7 @@ for path in ["/checker/x", "/answer/answer", "/answer/x", "/etc/x", "/x", "/usr/
         pass
 open("/tmp/x", "w").write("x")
 print(json.dumps({"wrote": len(wrote), "uid": os.getuid(), "answer": len(open("/answer/answer").read())}))
+print(os.environ["GRX_LAB_MARKER"])
 sys.exit(1 if wrote or os.getuid() == 0 else 0)
 "#;
     let (image, task) = task_with(dir.path(), prober, RUN);
@@ -353,7 +405,7 @@ fn the_judge_scores_a_run_as_the_host_under_its_label_and_once_for_each_outcome(
     assert!(scored[2].1.is_none() && !scored[2].0.measures.contains_key("cases"));
     // They are in the store, as the host's.
     assert_eq!(kernel.scores().len(), 3);
-    assert_eq!(JUDGE_LABEL, "code-judge/1");
+    assert_eq!(JUDGE_LABEL, "code-judge/2");
 }
 
 #[test]

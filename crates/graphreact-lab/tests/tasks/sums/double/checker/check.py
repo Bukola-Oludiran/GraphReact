@@ -4,10 +4,17 @@ The answer is run as a process of its own, once for each case, with a
 line after it that prints what the function gives. The checker judges
 what was printed. It leaves with status nought only if every case came
 out right.
+
+The judge gives each check a marker of its own, in the environment. It
+is taken out before the answer is run, and printed after the last case:
+a pass needs it as well as status nought.
 """
 import json
+import os
 import subprocess
 import sys
+
+MARKER = os.environ.pop("GRX_LAB_MARKER", "")
 
 CASES = [((2,), 4), ((0,), 0), ((-7,), -14), ((21,), 42)]
 
@@ -21,4 +28,5 @@ for arguments, expected in CASES:
         right += 1
 
 print(json.dumps({"cases": len(CASES), "cases_right": right}))
+print(MARKER)
 sys.exit(0 if right == len(CASES) else 1)

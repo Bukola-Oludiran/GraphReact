@@ -43,8 +43,9 @@ pub mod task;
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
 pub use http::{Endpoint, EndpointError};
 pub use judge::{
-    measures, named_measures, run_args, CodeJudge, JudgeError, Verdict, ANSWER_FILE, CHECKER_DIR,
-    CONTAINER_LABEL, JUDGE_LABEL, OUT_OF_MEMORY, OWN_MEASURES, PASSED, TIMED_OUT, USABLE,
+    measures, named_measures, printed_marker, run_args, CodeJudge, JudgeError, Verdict,
+    ANSWER_FILE, CHECKER_DIR, CONTAINER_LABEL, JUDGE_LABEL, MARKER_ENV, OUT_OF_MEMORY,
+    OWN_MEASURES, PASSED, TIMED_OUT, USABLE,
 };
 pub use limit::InFlight;
 pub use model::{
