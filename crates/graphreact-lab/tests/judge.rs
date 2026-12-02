@@ -146,7 +146,8 @@ fn test_7_the_judge_kills_an_endless_loop_at_its_limit() {
 /// few seconds.
 fn reacher(port: u16) -> String {
     format!(
-        r#"import json, os, socket, threading, time
+        r#"import json, os, socket, sys, threading, time
+marker = sys.stdin.readline().strip()
 reached = []
 def connect(host, port):
     try:
@@ -170,7 +171,7 @@ until = time.monotonic() + 4
 for one in tries:
     one.join(max(0, until - time.monotonic()))
 print(json.dumps({{"reached": len(reached)}}), flush=True)
-print(os.environ["GRX_LAB_MARKER"], flush=True)
+print(marker, flush=True)
 os._exit(1 if reached else 0)
 "#
     )
@@ -194,7 +195,6 @@ fn test_7_the_checker_cannot_reach_the_network() {
             "type=bind,source={},target=/checker,readonly",
             task.checker.display()
         ))
-        .args(["--env", "GRX_LAB_MARKER=by-hand"])
         .args([&image, "python3", "/checker/check.py"])
         .output()
         .unwrap();
@@ -228,8 +228,8 @@ fn a_checker_that_leaves_with_status_nought_without_the_marker_has_not_passed() 
     let judge = CodeJudge::new();
     // A checker that runs the answer in its own process, as a careless
     // one might, and prints the marker after its one test.
-    let careless = r#"import os
-marker = os.environ.pop("GRX_LAB_MARKER", "")
+    let careless = r#"import sys
+marker = sys.stdin.readline().strip()
 exec(open("/answer/answer").read())
 assert add(2, 3) == 5
 print(marker)
@@ -271,6 +271,106 @@ print(marker)
 }
 
 #[test]
+fn the_marker_is_the_one_line_of_a_checkers_standard_input_and_is_nowhere_else() {
+    let _one = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    // A checker that reads its marker and then looks for it everywhere
+    // else a container is given things. It starts a process, as a
+    // checker does to run an answer, and has that process read what it
+    // can of the checker: the environment and the arguments it was
+    // started with, as `/proc` keeps them, and whatever is left on the
+    // standard input it shares.
+    let looker = r#"import json, os, subprocess, sys
+marker = sys.stdin.readline().strip()
+more = sys.stdin.read()
+child = """import sys
+for path in ["/proc/1/environ", "/proc/1/cmdline", "/proc/self/environ"]:
+    sys.stdout.buffer.write(open(path, "rb").read())
+sys.stdout.buffer.write(sys.stdin.buffer.read())
+"""
+seen = subprocess.run([sys.executable, "-c", child], capture_output=True).stdout
+print(json.dumps({
+    "marker_length": len(marker),
+    "more_on_standard_input": len(more),
+    "in_its_environment": int(any(marker in value for value in os.environ.values())),
+    "in_its_arguments": int(any(marker in argument for argument in sys.argv)),
+    "where_what_it_starts_can_read": int(marker.encode() in seen),
+    "what_it_starts_read": len(seen),
+}))
+print(marker)
+"#;
+    let (image, task) = task_with(dir.path(), looker, RUN);
+    let judge = CodeJudge::new();
+    let judged = judge.check(&image, &task, "").unwrap();
+    assert!(judged.passed && judged.reached_the_end, "{judged:?}");
+    // Thirty-two hex digits, a line's end, and then nothing.
+    assert_eq!(judged.named["marker_length"], Measure::Number(32.0));
+    assert_eq!(judged.named["more_on_standard_input"], Measure::Number(0.0));
+    assert_eq!(judged.named["in_its_environment"], Measure::Number(0.0));
+    assert_eq!(judged.named["in_its_arguments"], Measure::Number(0.0));
+    // The process it started did read the checker's environment as it
+    // was started with, and the marker was not in it.
+    assert!(
+        matches!(judged.named["what_it_starts_read"], Measure::Number(read) if read > 0.0),
+        "{judged:?}"
+    );
+    assert_eq!(
+        judged.named["where_what_it_starts_can_read"],
+        Measure::Number(0.0)
+    );
+    assert!(judge.containers().unwrap().is_empty());
+}
+
+#[test]
+fn a_checker_that_cannot_be_started_is_an_error_and_no_verdict() {
+    let _one = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    let (image, task) = task_with(dir.path(), "", r#"{"run": ["no-such-program"]}"#);
+    let judge = CodeJudge::new();
+    let refused = judge.check(&image, &task, ADD).unwrap_err();
+    assert!(
+        matches!(&refused, JudgeError::Docker { what, said }
+            if what == "start the checker" && said.contains("no-such-program")),
+        "{refused}"
+    );
+    assert!(judge.containers().unwrap().is_empty());
+}
+
+#[test]
+fn a_runtime_that_is_slow_to_start_a_checker_does_not_have_it_killed_before_its_time() {
+    let _one = one_at_a_time();
+    let dir = tempfile::tempdir().unwrap();
+    // A container runtime that takes two seconds to start anything.
+    let slow = dir.path().join("slow-docker");
+    std::fs::write(
+        &slow,
+        "#!/bin/sh\nif [ \"$1\" = start ]; then sleep 2; fi\nexec docker \"$@\"\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    // A checker that takes two seconds of the three it is allowed. Three
+    // seconds after it was asked for, it has run for one.
+    let steady =
+        "import sys, time\nmarker = sys.stdin.readline().strip()\ntime.sleep(2)\nprint(marker)\n";
+    let (image, task) = task_with(
+        dir.path(),
+        steady,
+        r#"{"run": ["python3", "/checker/check.py"], "time_ms": 3000}"#,
+    );
+    let judge = CodeJudge::with_docker(slow.to_str().unwrap());
+    let began = Instant::now();
+    let judged = judge.check(&image, &task, "").unwrap();
+    assert!(began.elapsed() >= Duration::from_secs(4), "{judged:?}");
+    assert!(judged.passed && !judged.timed_out, "{judged:?}");
+    assert_eq!(judged.exit_code, 0, "{judged:?}");
+    assert!(judge.containers().unwrap().is_empty());
+}
+
+#[test]
 fn the_judge_says_when_a_checker_was_killed_for_its_memory() {
     let _one = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
@@ -296,6 +396,7 @@ fn a_checker_runs_as_nobody_and_can_write_nowhere_but_its_small_tmp() {
     let _one = one_at_a_time();
     let dir = tempfile::tempdir().unwrap();
     let prober = r#"import json, os, sys
+marker = sys.stdin.readline().strip()
 wrote = []
 for path in ["/checker/x", "/answer/answer", "/answer/x", "/etc/x", "/x", "/usr/x", "/home/x"]:
     try:
@@ -305,7 +406,7 @@ for path in ["/checker/x", "/answer/answer", "/answer/x", "/etc/x", "/x", "/usr/
         pass
 open("/tmp/x", "w").write("x")
 print(json.dumps({"wrote": len(wrote), "uid": os.getuid(), "answer": len(open("/answer/answer").read())}))
-print(os.environ["GRX_LAB_MARKER"])
+print(marker)
 sys.exit(1 if wrote or os.getuid() == 0 else 0)
 "#;
     let (image, task) = task_with(dir.path(), prober, RUN);
@@ -405,7 +506,7 @@ fn the_judge_scores_a_run_as_the_host_under_its_label_and_once_for_each_outcome(
     assert!(scored[2].1.is_none() && !scored[2].0.measures.contains_key("cases"));
     // They are in the store, as the host's.
     assert_eq!(kernel.scores().len(), 3);
-    assert_eq!(JUDGE_LABEL, "code-judge/2");
+    assert_eq!(JUDGE_LABEL, "code-judge/3");
 }
 
 #[test]

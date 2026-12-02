@@ -12,17 +12,24 @@
 //!
 //! A checker passes by leaving with status nought, having printed the
 //! run's marker. The judge makes a marker afresh for each check and
-//! gives it to the checker in its environment, as [`MARKER_ENV`]. The
-//! checker prints it on a line of its own after its last test. So an
-//! answer that ends the checker early with status nought has not
-//! passed: it could not have printed a marker it was never told.
+//! gives it to the checker as the one line of its standard input, which
+//! is then closed. It is nowhere else: not in the checker's
+//! environment, where anything the checker starts could read it back
+//! out of `/proc`, nor among its arguments, nor in a file. The checker
+//! prints it on a line of its own after its last test. So an answer
+//! that ends the checker early with status nought has not passed: it
+//! could not have printed a marker it was never told.
+//!
+//! What a checker owes in its turn: to read that line before it runs
+//! anything of the answer's, and to hand what it runs neither its own
+//! standard input nor the marker.
 //!
 //! A checker may also print named measures: if the last line it prints,
 //! the marker aside, is a JSON object, each number or true/false in it
 //! is a measure of that name.
 
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::Write as _;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,7 +44,7 @@ use crate::task::{Limits, Task};
 
 /// The label the judge scores under. It carries the judge's version: a
 /// change to how the judge judges is a change to this.
-pub const JUDGE_LABEL: &str = "code-judge/2";
+pub const JUDGE_LABEL: &str = "code-judge/3";
 
 /// Measure: the model gave an answer that could be read.
 pub const USABLE: &str = "usable";
@@ -62,9 +69,10 @@ pub const ANSWER_FILE: &str = "/answer/answer";
 /// The label every container the judge starts carries.
 pub const CONTAINER_LABEL: &str = "grx-lab=judge";
 
-/// The name, in a checker's environment, of the marker the judge made
-/// for this one check. The checker prints it after its last test.
-pub const MARKER_ENV: &str = "GRX_LAB_MARKER";
+/// How long after asking for a checker to be started the judge first
+/// looks whether it has been, and how long between looks after that.
+const FIRST_LOOK: Duration = Duration::from_millis(500);
+const NEXT_LOOK: Duration = Duration::from_millis(250);
 
 /// The most of a checker's output that is kept.
 const MOST_OUTPUT: usize = 64 * 1024;
@@ -137,23 +145,23 @@ impl Drop for Container<'_> {
     }
 }
 
-/// The arguments of the `docker run` that starts a checker.
+/// The arguments of the `docker create` that makes a checker's
+/// container.
 ///
 /// Everything that keeps the answer in is here: no network, a file
 /// system that cannot be written to but for a small `/tmp` that nothing
 /// can be run from, no capabilities and none to be gained, a user that
 /// is not root, and the limits. The image is never pulled.
 ///
-/// `marker` is the one made for this check, which the checker is given
-/// in its environment.
+/// Its standard input is kept open, for the marker. The marker itself
+/// is no part of this: nothing the container is made with holds it.
 #[must_use]
-pub fn run_args(
+pub fn create_args(
     image: &str,
     task: &Task,
     checker_dir: &Path,
     answer_dir: &Path,
     name: &str,
-    marker: &str,
 ) -> Vec<String> {
     let Limits {
         memory_mb,
@@ -162,8 +170,8 @@ pub fn run_args(
         ..
     } = task.limits;
     let mut args: Vec<String> = [
-        "run",
-        "--detach",
+        "create",
+        "--interactive",
         "--pull",
         "never",
         "--name",
@@ -203,8 +211,6 @@ pub fn run_args(
         format!("{cpus}"),
         "--pids-limit".to_owned(),
         format!("{pids}"),
-        "--env".to_owned(),
-        format!("{MARKER_ENV}={marker}"),
         "--mount".to_owned(),
         format!(
             "type=bind,source={},target={CHECKER_DIR},readonly",
@@ -246,6 +252,13 @@ fn fresh_marker() -> String {
             let _ = write!(hex, "{byte:02x}");
             hex
         })
+}
+
+/// What the judge writes to a checker's standard input: the marker, and
+/// the end of the line.
+#[must_use]
+pub fn marker_line(marker: &str) -> String {
+    format!("{marker}\n")
 }
 
 /// Whether a checker printed the marker: on a line of its own, among
@@ -442,6 +455,16 @@ impl CodeJudge {
         Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
     }
 
+    /// Whether the container has been started: the runtime gives it a
+    /// time it started at.
+    fn has_started(&self, container: &str) -> Result<bool, JudgeError> {
+        let started = self.docker_ok(
+            "read whether the checker has started",
+            &["inspect", "--format", "{{.State.StartedAt}}", container],
+        )?;
+        Ok(seconds_of(String::from_utf8_lossy(&started.stdout).trim()).is_some())
+    }
+
     /// Run `task`'s checker on `answer`, in a container of `image`.
     pub fn check(&self, image: &str, task: &Task, answer: &str) -> Result<Verdict, JudgeError> {
         static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -467,45 +490,67 @@ impl CodeJudge {
             std::process::id(),
             COUNT.fetch_add(1, Ordering::SeqCst)
         );
-        // A marker for this check and no other. The checker prints it
-        // after its last test, and without it there is no pass.
-        let marker = fresh_marker();
-        let args = run_args(image, task, &checker_dir, &answer_dir, &name, &marker);
+        let args = create_args(image, task, &checker_dir, &answer_dir, &name);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let started = self.docker_ok("start the checker", &args)?;
+        let made = self.docker_ok("make the checker's container", &args)?;
         let container = Container {
             judge: self,
-            id: String::from_utf8_lossy(&started.stdout).trim().to_owned(),
+            id: String::from_utf8_lossy(&made.stdout).trim().to_owned(),
         };
 
-        // Wait for it to end, and kill it if it is still going at its
-        // limit. This clock only decides when to kill. Whether the
-        // checker ran past its limit is read afterwards from the
-        // container's own times, so that a runtime that is slow to
-        // answer cannot make a quick checker look slow.
-        let limit = Duration::from_millis(task.limits.time_ms);
-        let deadline = Instant::now() + limit;
-        let mut waiting = Command::new(&self.docker)
-            .args(["wait", &container.id])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
+        // A marker for this check and no other. The checker prints it
+        // after its last test, and without it there is no pass. It is
+        // given as the one line of the checker's standard input, which
+        // is then closed: the container is started with this process
+        // attached to it for that, and for nothing else. What the
+        // checker prints is read afterwards, from the runtime's record.
+        let marker = fresh_marker();
+        let mut running = Command::new(&self.docker)
+            .args(["start", "--attach", "--interactive", &container.id])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .map_err(|error| JudgeError::NoRuntime(error.to_string()))?;
+        if let Some(mut stdin) = running.stdin.take() {
+            // If nothing is there to take it, how the container ended
+            // says so below.
+            let _ = stdin.write_all(marker_line(&marker).as_bytes());
+        }
+
+        // Wait for it to end, and kill it if it is still going at its
+        // limit. This clock only decides when to kill, and it starts
+        // when the container is seen to have started, not when the
+        // runtime was asked to start it. Whether the checker ran past
+        // its limit is read afterwards from the container's own times.
+        // So a runtime that is slow to answer can neither have a quick
+        // checker killed before its time nor make it look slow.
+        let limit = Duration::from_millis(task.limits.time_ms);
+        let mut deadline = None;
+        let mut look_at = Instant::now() + FIRST_LOOK;
         loop {
-            match waiting.try_wait() {
+            match running.try_wait() {
                 Ok(Some(_)) => break,
-                Ok(None) if Instant::now() >= deadline => {
-                    self.docker(&["kill", &container.id])?;
-                    let _ = waiting.wait();
-                    break;
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Ok(None) => {}
                 Err(error) => return Err(JudgeError::NoRuntime(error.to_string())),
             }
-        }
-        if let Some(mut out) = waiting.stdout.take() {
-            let _ = out.read_to_end(&mut Vec::new());
+            let now = Instant::now();
+            match deadline {
+                Some(deadline) if now >= deadline => {
+                    self.docker(&["kill", &container.id])?;
+                    let _ = running.wait();
+                    break;
+                }
+                None if now >= look_at => {
+                    if self.has_started(&container.id)? {
+                        deadline = Some(Instant::now() + limit);
+                    } else {
+                        look_at = Instant::now() + NEXT_LOOK;
+                    }
+                }
+                _ => {}
+            }
+            std::thread::sleep(Duration::from_millis(20));
         }
 
         let state = self.docker_ok(
@@ -513,27 +558,33 @@ impl CodeJudge {
             &[
                 "inspect",
                 "--format",
-                "{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.StartedAt}} {{.State.FinishedAt}}",
+                "{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.StartedAt}} {{.State.FinishedAt}} {{.State.Error}}",
                 &container.id,
             ],
         )?;
         let state = String::from_utf8_lossy(&state.stdout);
-        let mut state = state.split_whitespace();
+        let mut state = state.splitn(5, ' ');
         let out_of_memory = state.next() == Some("true");
         let exit_code = state
             .next()
             .and_then(|code| code.parse().ok())
             .unwrap_or(-1);
-        let ran_for = match (
-            state.next().and_then(seconds_of),
-            state.next().and_then(seconds_of),
-        ) {
-            (Some(started), Some(finished)) => Duration::try_from_secs_f64(finished - started).ok(),
-            _ => None,
+        let Some(started) = state.next().and_then(seconds_of) else {
+            // It never ran: there was nothing to start, or the runtime
+            // could not start it. That is no verdict on the answer.
+            let _ = state.next();
+            return Err(JudgeError::Docker {
+                what: "start the checker".to_owned(),
+                said: state.next().unwrap_or_default().trim().to_owned(),
+            });
         };
+        let ran_for = state
+            .next()
+            .and_then(seconds_of)
+            .and_then(|finished| Duration::try_from_secs_f64(finished - started).ok());
         // It timed out if it was still running when its limit had
-        // passed. If its times cannot be read, it is taken at its word
-        // only if it left of its own accord with a status.
+        // passed. If when it finished cannot be read, it is taken at
+        // its word only if it left of its own accord with a status.
         let timed_out = ran_for.map_or(exit_code == 137, |ran_for| ran_for >= limit);
         let logs = self.docker_ok("read what the checker printed", &["logs", &container.id])?;
         let stdout = tail(&logs.stdout);
@@ -627,21 +678,20 @@ mod tests {
     }
 
     #[test]
-    fn a_checker_is_started_with_no_network_no_privileges_and_its_limits() {
-        let args = run_args(
+    fn a_checker_is_made_with_no_network_no_privileges_and_its_limits() {
+        let args = create_args(
             "python@sha256:abc",
             &task(),
             Path::new("/tmp/check-1/checker"),
             Path::new("/tmp/check-1/answer"),
             "grx-judge-1",
-            "0123abcd",
         );
-        // The marker made for this check is all the environment it is
-        // given, beside a home it can write to.
-        assert_eq!(
-            after(&args, "--env"),
-            ["HOME=/tmp", "GRX_LAB_MARKER=0123abcd"]
-        );
+        // It is made, not yet started, with its standard input open for
+        // the marker. A home it can write to is all its environment:
+        // the marker is no part of what a container is made with.
+        assert_eq!(args[..2], ["create", "--interactive"]);
+        assert_eq!(after(&args, "--env"), ["HOME=/tmp"]);
+        assert!(!args.iter().any(|arg| arg == "--detach" || arg == "--tty"));
         assert_eq!(after(&args, "--network"), ["none"]);
         assert_eq!(after(&args, "--pull"), ["never"]);
         assert!(args.contains(&"--read-only".to_owned()));
@@ -732,6 +782,8 @@ mod tests {
         }
         // A marker that is empty was never printed, whatever was.
         assert!(!printed_marker("\n\n", ""));
+        // What the checker is given of it: the marker, and a line's end.
+        assert_eq!(marker_line(marker), "0123abcd\n");
         // Measures are read from the last line that is not the marker,
         // whichever of the two the checker printed last.
         for printed in ["{\"cases\": 4}\n0123abcd\n", "0123abcd\n{\"cases\": 4}\n"] {

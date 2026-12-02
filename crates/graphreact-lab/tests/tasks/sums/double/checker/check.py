@@ -5,16 +5,16 @@ line after it that prints what the function gives. The checker judges
 what was printed. It leaves with status nought only if every case came
 out right.
 
-The judge gives each check a marker of its own, in the environment. It
-is taken out before the answer is run, and printed after the last case:
-a pass needs it as well as status nought.
+The judge gives each check a marker of its own, as the one line of the
+checker's standard input. It is read before the answer is run, the
+answer is given no standard input of its own, and the marker is printed
+after the last case: a pass needs it as well as status nought.
 """
 import json
-import os
 import subprocess
 import sys
 
-MARKER = os.environ.pop("GRX_LAB_MARKER", "")
+MARKER = sys.stdin.readline().strip()
 
 CASES = [((2,), 4), ((0,), 0), ((-7,), -14), ((21,), 42)]
 
@@ -22,7 +22,12 @@ answer = open("/answer/answer", encoding="utf-8").read()
 right = 0
 for arguments, expected in CASES:
     program = answer + f"\nprint(repr(double(*{arguments!r})))\n"
-    ran = subprocess.run([sys.executable, "-c", program], capture_output=True, text=True)
+    ran = subprocess.run(
+        [sys.executable, "-c", program],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+    )
     printed = ran.stdout.strip().splitlines()
     if ran.returncode == 0 and printed[-1:] == [repr(expected)]:
         right += 1
