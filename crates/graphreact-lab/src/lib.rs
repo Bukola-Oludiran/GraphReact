@@ -10,7 +10,8 @@
 //!   what it thought kept apart.
 //! - [`model`]: the adapter for OpenAI-compatible chat endpoints.
 //! - [`ollama`]: asking an Ollama server what context it has a model
-//!   loaded with, which a request can state and cannot send.
+//!   loaded with, which a request can state and cannot send, and what
+//!   the model is defined as, for the manifest.
 //! - [`limit`]: the one limit on calls in flight.
 //! - [`solver`]: the solver, the collector, and prompts as versions.
 //! - [`outcome`]: reading what came of a task out of a log.

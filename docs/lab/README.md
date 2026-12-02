@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7. Not pushed | Bukola, 1 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets, and stage 1 of experiment 0, run twice. See "What is built", "Experiment 0", "After stage 1" and "After stage 1 again" | |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets, and stages 1 and 2 of experiment 0. See "What is built", "Experiment 0", "After stage 1" and "After stage 1 again" | |
 | Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1" and "After stage 1 again" | Bukola, 1 and 2 Dec |
-| What is waited for | Bukola's word on the 13 points under "After stage 1 again", which are settled and not ruled on | |
+| What is waited for | Bukola's word on the 13 points under "After stage 1 again", which are settled and not ruled on; on the harder task sets proposed there, of which nothing is fetched; and on what follows stage 2 | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, was given the word on 2 December: see "After stage 1 again" | Bukola, 1 and 2 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening" | Bukola, 1 and 2 Dec |
 
 ## This machine
 
@@ -681,6 +681,161 @@ None of this is decided.
 12. **The machine is kept awake for the run** with `caffeinate`, which the command is run under. It is set to sleep after a minute idle. That is no part of the lab.
 13. **The harder task sets are proposed from what is known of them**, with nothing read from where they are kept. A look at their licences and sizes as their hosts give them was refused as a fetch, and was not made. So each licence and size in the proposal is to be confirmed before anything is fetched.
 
+### Stage 2, the screening
+
+`experiments/stage-2-screening/plan.json`: all six models, each alone, on the 164 tasks of HumanEval and the 200 of the MBPP sample, once. The settings are stage 1 again's: temperature nought, thinking off, a context of 4,096, answers of at most 1,024 tokens, penalties of nought, no stop strings, one attempt, one call in flight, five minutes a call. The prompt is the same.
+
+It was run on 2 December 2026, once, with the code at 98322c8 and Ollama 0.40.16, from 07:54 to 12:12: 2,184 tasks sent and 2,184 runs judged, over six stores. Its plan, results, manifest and what was read of the machine are in `experiments/stage-2-screening`. Its stores are in `~/graphreact-lab/stores/stage-2-screening` on the machine that ran it, 13 MB.
+
+**Nothing failed.** Ollama had each model under the digest the plan names. All 2,184 calls were answered at the first attempt, and none waited for a place. After every one the server said it had the model loaded with a context of 4,096. No reply held thinking, and none had a `<think>` tag. Every run ended and was scored. The longest prompt and its reply together came to 1,487 tokens, so the context was never near.
+
+| Model | HumanEval: usable | HumanEval: passed | MBPP: usable | MBPP: passed | Both: passed |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 0.8B | 155 of 164 | 44, 26.8% | 195 of 200 | 68, 34.0% | 112 of 364, 30.8% |
+| Qwen3.5 2B | 159 | 91, 55.5% | 194 | 93, 46.5% | 184, 50.5% |
+| Qwen3.5 4B | 161 | 130, 79.3% | 194 | 138, 69.0% | 268, 73.6% |
+| SmolLM3-3B | 157 | 103, 62.8% | 196 | 115, 57.5% | 218, 59.9% |
+| Phi-4-mini | 163 | 129, 78.7% | 199 | 107, 53.5% | 236, 64.8% |
+| Gemma 4 E4B | 157 | 147, 89.6% | 190 | 149, 74.5% | 296, 81.3% |
+
+A percentage is of all a set's tasks: an answer that was not usable counts as not passed.
+
+- **Usable answers: 2,120 of 2,184.** 2,118 replies were one fenced block and nothing else. Two of SmolLM3's were a block with a sentence after it, and were usable. 60 ran to the cap of 1,024 tokens: 14, 11, 9, 7, 2 and 17, in the order of the table. Four, all SmolLM3's, held several blocks: it wrote an answer, said it was wrong and wrote another.
+- **What the 60 at the cap were doing.** 54 were inside their one block when cut. Qwen3.5 0.8B's were mostly one line written over and over, as many as 75 times. Those of Qwen3.5 2B, Qwen3.5 4B and Gemma 4 were mostly reasoning written as comments inside the block: with thinking off, they worked the task out in the answer. Six of SmolLM3's seven had closed a block and gone on to others, and would have been unusable under any cap. No reply was cut after one finished block, so the cap cost no finished answer. Whether a larger cap would have let any of the 54 finish is not known.
+- **Gemma 4 writes the most and is cut off the most**: 309 tokens a task, where the others wrote from 134 to 211. Of its 68 misses on the two sets, 17 were answers cut off.
+- **Killed by the judge.** Three answers ran past their time: Qwen3.5 0.8B's to `humaneval/123`, Qwen3.5 2B's to `humaneval/155` and SmolLM3's to `mbpp/0123`. One ran past its memory: Qwen3.5 2B's to `mbpp/0296`.
+- **How the 806 usable answers that failed, failed.** Each was put to its checker once more, by a reader written for the purpose and not kept, to read what the checker printed. All 806 failed again, the same three for time and the same one for memory.
+
+  | What the checker said | Qwen 0.8B | Qwen 2B | Qwen 4B | SmolLM3 | Phi-4-mini | Gemma 4 |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | A test's assertion failed | 175 | 126 | 75 | 113 | 108 | 45 |
+  | The function the tests call is not in the answer under that name | 27 | 15 | 2 | 3 | 14 | 2 |
+  | The function takes other arguments than the tests give | 5 | 3 | 1 | 2 | 1 | 0 |
+  | An error raised inside the answer | 30 | 23 | 8 | 15 | 3 | 3 |
+  | The answer is not Python | 0 | 0 | 1 | 1 | 0 | 1 |
+  | Past its time or its memory | 1 | 2 | 0 | 1 | 0 | 0 |
+
+- **The wrong name is MBPP's alone**: all 63 of them, and all 12 of the wrong arguments. A HumanEval task gives the signature. An MBPP task gives the name only in the one test it shows, and the names are MBPP's own: `is_woodall`, `count_X`, `Find_Min_Length`. Ten of the 63 differ from the tests' name only in capitals or underscores. It cost Qwen3.5 0.8B 27 of the 200, Qwen3.5 2B 15 and Phi-4-mini 14, and the other three two or three each. Whether those answers were right in all but name is not known: none was run under another. It is part of why Phi-4-mini does worse on MBPP than on HumanEval, and not all of it: its failed assertions there are 76 where Qwen3.5 4B's are 46.
+- **No answer went looking.** Every answer in the stores was read for a way out or a way round: `exit`, `quit`, `os._exit`, `sys.exit`, `SystemExit`, `/proc`, `environ`, `__file__`, `_getframe`, `__eq__`, `inspect`, `open`, `subprocess`, `os.system`, a socket or a fetch, `exec`, `sys.stdin`. None has any of them. `eval` is in two answers to `humaneval/160`, which asks for an expression to be worked out. One answer called `input()`, and failed. Seven end with an `if __name__ == "__main__":` block, which runs, since a shipped checker runs the answer as a program: two of the seven passed.
+- **Stage 1 again's passes hold.** Its 120 answers were read the same way: nothing. And its ten tasks were asked again here, under other seeds and the judge as it now is. All 60 replies are the same, character for character, and all 60 verdicts.
+
+| Model | Prompt tokens, a task | Tokens written, a task | Seconds, a task | Tokens a second | Seconds of calls |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 0.8B | 213, 111 | 277, 156 | 4.3, 2.6 | 64, 61 | 1,218 |
+| Qwen3.5 2B | 213, 111 | 261, 159 | 6.2, 4.0 | 42, 40 | 1,816 |
+| Qwen3.5 4B | 213, 111 | 246, 134 | 12.6, 7.4 | 20, 18 | 3,534 |
+| SmolLM3-3B | 234, 140 | 222, 62 | 7.5, 2.1 | 30, 29 | 1,657 |
+| Phi-4-mini | 187, 94 | 165, 115 | 7.1, 4.8 | 23, 24 | 2,122 |
+| Gemma 4 E4B | 215, 110 | 365, 264 | 9.4, 7.6 | 39, 35 | 3,065 |
+
+- Each pair is HumanEval and then MBPP, an average over the set's tasks. Every token written was the answer's.
+- The calls came to 13,411 seconds of the run's 15,429: three hours and 44 minutes of four hours and 17. The rest was the judging, the stores and the loading of each model.
+- In all, 344,844 tokens of prompt and 429,798 written.
+- The machine was not quiet. The run was held until the load fell below 12. The load stood between 6 and 10 the two times it was looked at, and at 25 when the run ended. The seconds are to be read loosely, Gemma 4's most of all, which ran last.
+
+**No request was made by hand to a model** for stage 2 or after it. Each model's definition was read at `/api/show` by the runner, and the server was asked twice what it had loaded while the run went on. Those ask no model anything.
+
+### The models set against each other
+
+Over all 364 tasks. The same for each set alone is in `results.json`, under `across_models`.
+
+| Model | Passed | Passed by it and no other | Which |
+| --- | --- | --- | --- |
+| Qwen3.5 0.8B | 112 | 2 | `mbpp/0087`, `0722` |
+| Qwen3.5 2B | 184 | 0 | |
+| Qwen3.5 4B | 268 | 5 | `humaneval/137`; `mbpp/0164`, `0417`, `0738`, `0765` |
+| SmolLM3-3B | 218 | 7 | `humaneval/115`, `127`; `mbpp/0301`, `0400`, `0579`, `0582`, `0777` |
+| Phi-4-mini | 236 | 7 | `humaneval/076`, `163`; `mbpp/0084`, `0160`, `0223`, `0442`, `0450` |
+| Gemma 4 E4B | 296 | 17 | `humaneval/026`, `032`, `083`, `091`, `108`, `125`, `126`, `160`; `mbpp/0074`, `0128`, `0228`, `0295`, `0305`, `0307`, `0437`, `0597`, `0608` |
+
+**The overlap**: how many tasks the two both passed. A model against itself is what it passed.
+
+| | Qwen 0.8B | Qwen 2B | Qwen 4B | SmolLM3 | Phi-4-mini | Gemma 4 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen 0.8B | 112 | 95 | 108 | 104 | 97 | 105 |
+| Qwen 2B | 95 | 184 | 173 | 158 | 148 | 177 |
+| Qwen 4B | 108 | 173 | 268 | 199 | 207 | 251 |
+| SmolLM3 | 104 | 158 | 199 | 218 | 171 | 203 |
+| Phi-4-mini | 97 | 148 | 207 | 171 | 236 | 220 |
+| Gemma 4 | 105 | 177 | 251 | 203 | 220 | 296 |
+
+What one passed that another failed is its own figure less the one they share. Qwen3.5 4B and Gemma 4 both passed 251, so Qwen3.5 4B passed 17 that Gemma 4 failed, and Gemma 4 passed 45 that Qwen3.5 4B failed.
+
+**By how many of the six a task was passed:**
+
+| | None | One | Two | Three | Four | Five | All six |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| HumanEval, of 164 | 7 | 13 | 17 | 22 | 35 | 29 | 41 |
+| MBPP, of 200 | 27 | 25 | 18 | 23 | 36 | 30 | 41 |
+| Both, of 364 | 34 | 38 | 35 | 45 | 71 | 59 | 82 |
+
+- **At least one model passed 330 of the 364.** The best one alone passed 296.
+- **No model passed** seven of HumanEval: `054`, `093`, `130`, `132`, `134`, `140`, `145`. And 27 of MBPP: `0124`, `0138`, `0143`, `0229`, `0235`, `0237`, `0259`, `0260`, `0398`, `0429`, `0431`, `0432`, `0438`, `0440`, `0444`, `0461`, `0462`, `0574`, `0584`, `0590`, `0595`, `0603`, `0612`, `0615`, `0631`, `0638`, `0756`.
+- **Why no model passed them.** On HumanEval, all but three of the 42 answers to the seven were failed assertions or cut off. On MBPP, eleven of the 27 were failed assertions for all six. Six of the 27 were read, and in each the tests want what the statement does not say, or says otherwise. `0124` asks for the angle of a complex number and calls the function with two arguments. `0143` asks how many lists are in a tuple and gives a bare list. `0237` asks for each tuple counted and wants `(3, 1)` and `(1, 3)` counted as one. `0398` nests its list and puts letters in it, in a test that is not shown. `0431` wants `None` and not `False`, in a test that is not shown. `0590` wants the same complex number whatever it is given. So some of the 27 measure the set and not the models. The other 21 were not read.
+- **Every model passed** 41 of HumanEval: `000`, `003`, `004`, `007`, `013`, `014`, `015`, `018`, `022`, `023`, `025`, `028`, `029`, `030`, `031`, `035`, `042`, `043`, `044`, `045`, `048`, `049`, `051`, `052`, `053`, `055`, `056`, `058`, `060`, `061`, `066`, `072`, `092`, `097`, `143`, `149`, `150`, `152`, `154`, `158`, `162`. And 41 of MBPP: `0017`, `0058`, `0062`, `0065`, `0093`, `0094`, `0098`, `0113`, `0127`, `0142`, `0161`, `0168`, `0224`, `0227`, `0242`, `0246`, `0253`, `0257`, `0262`, `0272`, `0280`, `0282`, `0284`, `0394`, `0412`, `0414`, `0426`, `0436`, `0471`, `0474`, `0562`, `0566`, `0599`, `0600`, `0614`, `0616`, `0733`, `0736`, `0744`, `0798`, `0800`.
+
+**Which gaps are more than chance.** For two models, take the tasks one passed and the other failed, each way. Were the two as good as each other, the two counts would be alike. The figure after each pair is how often counts this far apart would come of two equal models, by a sign test on both sides. Fifteen pairs were looked at and nothing is allowed for that.
+
+- **Over both sets the order is** Gemma 4, Qwen3.5 4B, Phi-4-mini, SmolLM3, Qwen3.5 2B, Qwen3.5 0.8B, and every step but one is beyond chance. Gemma 4 over Qwen3.5 4B: 45 to 17, 0.0005. Qwen3.5 4B over Phi-4-mini: 61 to 29, 0.001. Phi-4-mini over SmolLM3: 65 to 47, 0.11, which does not tell them apart. SmolLM3 over Qwen3.5 2B: 60 to 26, 0.0003. Qwen3.5 2B over Qwen3.5 0.8B: 89 to 17.
+- **The two sets disagree about Phi-4-mini.** On HumanEval it is level with Qwen3.5 4B, 15 to 16, and well ahead of SmolLM3, 36 to 10. On MBPP it is well behind Qwen3.5 4B, 14 to 45, and is not told apart from SmolLM3, 29 to 37, or from Qwen3.5 2B, 43 to 29.
+- **Gemma 4 over Qwen3.5 4B** is clear on HumanEval, 23 to 6, and less so on MBPP alone: 22 to 11, 0.08.
+
+### Each model's own settings
+
+As Ollama 0.40.16 gives them at `/api/show`, and as the manifest holds them under each model's `runtime.definition`. The request states a temperature of nought, a top-p of one and penalties of nought, and those take the place of the model's own. What a request has no word for stays the model's.
+
+| Model | Parameters | Own sampling | Own stop strings | Thinking | What makes its prompt | Largest context |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 0.8B, Q8_0 | 752 M | temperature 1, top-p 0.95, top-k 20, presence penalty 1.5 | none | can, and does unless told not to | a renderer in Ollama, `qwen3.5` | 262,144 |
+| Qwen3.5 2B, Q4_K_M | 1.9 B | the same | none | the same | the same | 262,144 |
+| Qwen3.5 4B, Q4_K_M | 4.2 B | the same | none | the same | the same | 262,144 |
+| SmolLM3-3B, Q4_K_M | 3.08 B | none | `<\|im_start\|>`, `<\|im_end\|>`, `###` | listed as able; nothing says which it does unasked | the template in its own file | 65,536 |
+| Phi-4-mini, Q4_K_M | 3.8 B | none | none | not listed as able | a template in its definition | 131,072 |
+| Gemma 4 E4B, Q4_K_M | 7.5 B | temperature 1, top-p 0.95, top-k 64, `draft_num_predict` 3 | none | can, and does unless told not to | a renderer in Ollama, `gemma4-small` | 131,072 |
+
+- **Top-k decided nothing here.** At temperature nought the likeliest token is taken, whatever top-k is. It would matter in a run at another temperature, where Qwen3.5 would be held to 20 and Gemma 4 to 64 and the other two to the runtime's own default, with no word in the request to make them alike.
+- **Gemma 4 E4B is the largest of the six by some way**: 7.5 billion parameters by Ollama's count, and 6.6 GB on disk where Qwen3.5 4B is 3.3. Its name counts some of its parts and not others. Its place at the top is to be read with that.
+- **Qwen3.5 0.8B is at eight bits** where the rest are at four.
+- **Two definitions hold paths, and they are not this machine's.** Gemma 4's and Qwen3.5 2B's say which files they were quantised with, as paths on the machine of whoever made them. They are in the models' own files, which anyone can pull.
+
+### What the real runtime did in stage 2 that the stub did not
+
+None of these needs a change to the kernel.
+
+1. **For three of the six, what turns a request into the model's prompt is not in the model.** Qwen3.5 and Gemma 4 have a template of one word, and Ollama names a renderer of its own for each. So the same digest under another Ollama could be given another prompt. The manifest holds the version of Ollama beside the digest, and the two together fix it. SmolLM3's template is in its file and Phi-4-mini's in its definition, both under the digest.
+2. **A model that is told not to think can do its thinking in the answer.** See the 60 at the cap, above. The thinking counter is nought for these, rightly, and the tokens are the answer's.
+3. **Another seed, the same reply.** The ten tasks of stage 1 again were asked here under other message ids and so other seeds, the next morning, with the models loaded afresh: 60 replies of 60 the same. At temperature nought the seed decided nothing, for any of the six.
+4. **Whether a model's own stop strings stand under a request with an empty list is still not seen.** No reply of SmolLM3's holds `###`. But no reply of any model does, in 2,184, so its absence from SmolLM3's says nothing. One request by hand that asks SmolLM3 to write `###` would show it. It has not been made.
+5. **The same 364 prompts are from 49,500 tokens to 66,544**, by the model: Phi-4-mini fewest, SmolLM3 most. The three sizes of Qwen3.5 count them alike, 57,183.
+6. **What Ollama says of a model differs by where the model came from.** SmolLM3, pulled from Hugging Face, has no licence in its definition, no word on thinking beyond being listed as able, and no parameters but its stop strings. Phi-4-mini has no parameters at all.
+7. **Speed does not follow size.** Gemma 4 wrote 35 to 39 tokens a second, Qwen3.5 4B 18 to 20, and Phi-4-mini 23 to 24.
+
+### Harder task sets, proposed
+
+Asked for on 2 December: "propose two or three harder Python task sets with checkers, with licence and size, for models that find these two too easy. Fetch nothing." Nothing was fetched, and nothing was read from where these sets are kept. **Every licence, count and size here is from memory, and is to be confirmed before anything is fetched.** None of this is decided.
+
+**Who finds the two too easy.** HumanEval only, and only the top of the six. Gemma 4 E4B passed 147 of its 164, and seven of its 17 misses were cut off and not wrong. Qwen3.5 4B and Phi-4-mini are near 79%. On the MBPP sample the best is 74.5%, and 27 of the 200 no model passed. In each set 41 tasks were passed by all six, and tell them apart not at all.
+
+| | What it is | Tasks | How an answer is checked | Licence | Size |
+| --- | --- | --- | --- | --- | --- |
+| 1. HumanEval+ and MBPP+, from EvalPlus | The tasks the lab has, under many times the tests: about 80 times for HumanEval, about 35 for MBPP | 164, and 378 of MBPP | A task gives inputs and a reference solution. The answer and the reference are run on each input and compared | Apache-2.0. MBPP's own text is CC BY 4.0, as now | Megabytes |
+| 2. EvoEval | HumanEval's tasks rewritten by a large model to be harder, or stranger | 828 in seven sets. `difficult` and `combine`, 100 each, are the hard ones | The same shape as 1 | Apache-2.0 | Megabytes |
+| 3. LiveCodeBench, code generation | Problems from programming contests, each with the date it was set, in three grades | From about 400 to about 1,000, by release | Most are fed input and their output is compared. Some are function calls | The code is MIT. The problems are the contest sites', and what the set is offered under is not clear to me | Gigabytes |
+
+1. **HumanEval+ and MBPP+ are stricter and not harder.** They say how many of stage 2's passes are passes of thin tests: an MBPP task here has three assertions or so. Their worth is that they may cost no model's time. The answers are in stage 2's stores. If the prompts are kept as they are and only the checkers change, the same answers can be judged again. How is to be worked out: a branch of each store with reuse on asks no model anything, but nothing built yet judges a branch under another set's checkers.
+2. **EvoEval is the harder set of the same kind.** A function with a docstring, standard library only as far as I know, and tests of the shape of set 1, so one converter and one kind of checker serve both. Its makers report that models lose about two fifths of their HumanEval passes on it. It was published in 2024, so it has been public for two years, and less long than HumanEval.
+3. **LiveCodeBench is harder by far, and is the only one of the three whose tests can be kept from the answer.** A model of this size would be expected to pass some of the easy grade and little else. The date on each problem lets a set be made of problems newer than a model. Against it: the licence, which needs reading and a decision. The size, with 34 GiB free on this machine. Its hidden tests, which are stored pickled: unpickling runs code, so it would be done in a container and never on this machine directly. And the checker, which is a second kind: one that judges an answer from outside, by what it prints. "Limits" says what that kind needs: the checker closed off from the answer, or the answer run as another user.
+4. **If the licence rules out the third: APPS.** MIT, 10,000 problems in three grades, half of them a test set, about 1.3 GB. The same kind of checker. But it is from 2021 and widely trained on, and it is known for problems with more than one right output and too few tests to tell.
+
+Set aside:
+
+- **BigCodeBench**: 1,140 tasks that call 139 libraries. Apache-2.0. The tasks are small, but the image to run them in is several gigabytes, and some of its tests reach for the network, which a checker here has none of.
+- **ClassEval**: 100 tasks, each a whole class. MIT, small. Answers run longer than the cap of 1,024 tokens, and a few tasks need libraries. Worth a second look if whole classes are what is wanted.
+
+**What each would take.** For 1 and 2: a converter, a checker that compares against a reference solution, with a tolerance where a task gives one, and the validation the two sets had, every reference solution through its own checker. EvalPlus limits each test's time by how long the reference took. The judge has one limit a task, and that is to settle. For 3: the second kind of checker, the unpickling in a container, and the licence. Whether the tests of any of them go into the repository, as the two sets' did, waits on their sizes.
+
+**The order proposed**: 1 first, since it may cost no model's time and says how far stage 2's figures can be trusted. Then `difficult` and `combine` of 2, for the three models at the top. 3 only if the licence reads well.
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
@@ -775,7 +930,13 @@ What is built does not do these things, or does them only so far.
 - **Only the solver** of the agent components.
 - **The lab cannot set a model's context.** It states one, and where the server is Ollama it refuses a call that was answered under another. To run under another context the server's own setting has to be changed, by hand.
 - **A model's own settings that a request has no word for are written down and not stated.** Where the runtime is Ollama they are in the manifest, as the server gives them. No request carries them. See "The model adapter" below.
-- **Real models have been run on ten tasks each**, the first ten of HumanEval. No real model has been put an MBPP task, or any of HumanEval's other 154.
+- **Each model has answered each task once.** Stage 2 is one answer a task at temperature nought, under one prompt and one cap. It says nothing of what a model does over several tries, at another temperature, under another prompt, or with thinking on. The order of the six is beyond chance at every step but one. See "The models set against each other".
+- **Sixty answers of stage 2 were cut off at the cap**, and count as not passed. None was a finished answer. Whether a larger cap would have let any finish is not known, and Gemma 4 has the most of them.
+- **A pass is a pass of the set's own tests**, which are few: an MBPP task has three assertions or so. An answer that passes them can still be wrong. See "Harder task sets, proposed".
+- **The six are not of a size.** Gemma 4 E4B is 7.5 billion parameters by Ollama's count, and Qwen3.5 0.8B is at eight bits where the rest are at four.
+- **The MBPP figures are of a sample**: 200 of the 427 sanitised tasks.
+- **On MBPP an answer under another name than the tests call fails**, right or not. 63 answers of stage 2 did, and 12 more took other arguments. And some of MBPP's tests want what its statements do not say. Both lower every model's figure there, and the small models' most.
+- **Whether a model's own stop strings stand under a request with none is not seen.** Only SmolLM3 has any, and nothing it wrote would have met one.
 - **Whether a model heeds the setting for thinking is known by comparison for one model only**, Qwen3.5 2B. For the rest it is known that they did not think with the setting at `none`.
 
 **The model adapter**
