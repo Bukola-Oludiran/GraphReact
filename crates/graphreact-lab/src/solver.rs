@@ -448,6 +448,7 @@ mod tests {
     fn answer(content: &str, finish_reason: &str) -> ChatAnswer {
         ChatAnswer {
             content: content.to_owned(),
+            thinking: String::new(),
             finish_reason: finish_reason.to_owned(),
             usage: None,
         }

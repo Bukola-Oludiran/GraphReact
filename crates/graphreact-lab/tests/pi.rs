@@ -97,8 +97,12 @@ fn adapters(
     artifacts: &Path,
     workspace: &Path,
 ) -> EffectAdapterRegistry {
+    // The stub answers as an Ollama server does, and the adapter asks
+    // it what context it ran the model with.
+    stub.as_ollama("0.0.0", &[(small().name.as_str(), "5ma11")]);
+    stub.loads_with_context(u64::from(support::sampling().context_length));
     let adapter = PiAdapter::new(in_flight.clone(), artifacts)
-        .with_model(small(), &stub.base_url())
+        .with_ollama_model(small(), &stub.base_url())
         .unwrap()
         .with_workspace("ws", workspace);
     let mut registry = EffectAdapterRegistry::default();
@@ -222,7 +226,11 @@ fn test_10_a_pi_node_runs_with_the_seed_in_every_request_and_its_changes_stay_in
         assert_eq!(request["stop"], json!(["<end>"]));
         assert_eq!(request["frequency_penalty"], 0.0);
         assert_eq!(request["presence_penalty"], 0.25);
+        // And how much the model is to think.
+        assert_eq!(request["reasoning_effort"], "none");
         assert!(request.get("max_completion_tokens").is_none());
+        // The context is stated in the node's request and is not sent.
+        assert!(request.get("context_length").is_none());
     }
     // The request in the log names the model, the seed, its offset, the
     // workspace and the Pi it asked for.
@@ -338,6 +346,37 @@ fn test_10_a_pi_node_runs_with_the_seed_in_every_request_and_its_changes_stay_in
     assert_eq!(settled, [EffectSource::Reused]);
     assert!(replay.followed().unwrap().reproduced());
     assert_eq!(outcomes_of(&replay.log().unwrap(), &run), outcomes);
+}
+
+#[test]
+fn a_pi_run_under_another_context_than_its_request_states_is_a_final_failure() {
+    let _one = one_at_a_time();
+    image_is_here();
+    let dir = tempfile::tempdir().unwrap();
+    let stub = writer();
+    let (files, named) = workspace(dir.path());
+    let artifacts = dir.path().join("store.artifacts");
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path().join("store")),
+        components(0),
+        adapters(&stub, &InFlight::new(1), &artifacts, &files),
+        structure(Duration::from_secs(120)),
+    )
+    .unwrap();
+    // The server has the model loaded with half the context asked for.
+    stub.loads_with_context(2048);
+
+    let run = send(&kernel, &named);
+    assert_eq!(ended(&kernel, &run), RunStatus::Succeeded);
+    let outcomes = outcomes_of(&kernel.log().unwrap(), &run);
+    let Outcome::NoAnswer { kind, error } = &outcomes[0].outcome else {
+        panic!("a run under another context gave an answer: {outcomes:?}");
+    };
+    assert_eq!(kind, "final_failure");
+    assert!(error.contains("2048") && error.contains("4096"), "{error}");
+    // Pi did run, and what it asked of the model is still counted.
+    assert_eq!(kernel.meter(NODE).unwrap().counters[MODEL_REQUESTS], 2);
+    assert!(eventually(|| containers().is_empty()));
 }
 
 #[test]

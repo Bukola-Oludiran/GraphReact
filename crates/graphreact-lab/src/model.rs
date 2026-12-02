@@ -14,8 +14,14 @@
 //!   request is sent. A call does not time out while it waits. The
 //!   limit is part of the request, so a call under another limit is
 //!   another request.
-//! - It reports prompt tokens, completion tokens, the time the call took
-//!   and the time it waited for a place, as counters.
+//! - The context a model is run with is stated in the request and not
+//!   sent: an endpoint of this kind has no word for it. Where the
+//!   endpoint is an Ollama server the adapter asks, after each call,
+//!   what the model is loaded with, and a call answered under another
+//!   context than its request states is a final failure.
+//! - It reports prompt tokens, completion tokens, how many of those
+//!   were thinking and how many answer, the time the call took and the
+//!   time it waited for a place, as counters.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +38,7 @@ use tokio::sync::Notify;
 use crate::chat::{ChatAnswer, ChatRequest, ModelIdentity};
 use crate::http::{post_json, Endpoint, EndpointError, HttpError, Reply};
 use crate::limit::InFlight;
+use crate::ollama::{keeps_to, ContextError};
 
 /// The name the model adapter is registered under.
 pub const MODEL: &str = "model";
@@ -50,8 +57,13 @@ pub const DEFAULT_DECLARED_DEADLINE: Duration = Duration::from_secs(24 * 60 * 60
 
 /// Counter: tokens in the prompt, as the endpoint counted them.
 pub const PROMPT_TOKENS: &str = "prompt_tokens";
-/// Counter: tokens in the answer, as the endpoint counted them.
+/// Counter: everything the model wrote, thinking and answer together,
+/// as the endpoint counted it.
 pub const COMPLETION_TOKENS: &str = "completion_tokens";
+/// Counter: the part of that which was thinking.
+pub const THINKING_TOKENS: &str = "thinking_tokens";
+/// Counter: the part of that which was the answer.
+pub const ANSWER_TOKENS: &str = "answer_tokens";
 /// Counter: how long the call took, from the request being sent.
 pub const WALL_MS: &str = "wall_ms";
 /// Counter: how long the call waited for a place before it was sent.
@@ -60,10 +72,18 @@ pub const QUEUED_MS: &str = "queued_ms";
 /// The statuses in the 4xx range that say to try again later.
 const TRY_AGAIN: [u16; 3] = [408, 425, 429];
 
+/// Where a model is served, and whether the server there can be asked
+/// what context it has the model loaded with.
+#[derive(Debug, Clone)]
+struct Served {
+    endpoint: Endpoint,
+    ollama: bool,
+}
+
 /// The adapter for OpenAI-compatible chat endpoints.
 #[derive(Debug)]
 pub struct ModelAdapter {
-    endpoints: BTreeMap<ModelIdentity, Endpoint>,
+    endpoints: BTreeMap<ModelIdentity, Served>,
     in_flight: InFlight,
     declared: Duration,
     calls: Calls,
@@ -88,7 +108,31 @@ impl ModelAdapter {
         model: ModelIdentity,
         base_url: &str,
     ) -> Result<Self, EndpointError> {
-        self.endpoints.insert(model, Endpoint::parse(base_url)?);
+        self.endpoints.insert(
+            model,
+            Served {
+                endpoint: Endpoint::parse(base_url)?,
+                ollama: false,
+            },
+        );
+        Ok(self)
+    }
+
+    /// Say where a model is served by an Ollama server. After each call
+    /// the server is asked what context it has the model loaded with,
+    /// and the call fails if that is not the context its request states.
+    pub fn with_ollama_model(
+        mut self,
+        model: ModelIdentity,
+        base_url: &str,
+    ) -> Result<Self, EndpointError> {
+        self.endpoints.insert(
+            model,
+            Served {
+                endpoint: Endpoint::parse(base_url)?,
+                ollama: true,
+            },
+        );
         Ok(self)
     }
 
@@ -125,7 +169,7 @@ impl ModelAdapter {
             Ok(request) => request,
             Err(why) => return EffectReport::err_final(failed(why)),
         };
-        let Some(endpoint) = self.endpoints.get(request.model()) else {
+        let Some(Served { endpoint, ollama }) = self.endpoints.get(request.model()) else {
             return EffectReport::err_final(failed(format!(
                 "the host named no endpoint for model `{}`",
                 request.model()
@@ -146,13 +190,15 @@ impl ModelAdapter {
         // call so that a call that is cancelled can still say how long it
         // had waited and how long it had been out.
         let sent: OnceLock<Instant> = OnceLock::new();
+        // And when the reply was in, or the call was given up.
+        let over: OnceLock<Instant> = OnceLock::new();
         let reply = tokio::select! {
             biased;
             () = call.stop.notified() => Ended::Cancelled,
             reply = async {
                 let _place = self.in_flight.place().await;
                 let _ = sent.set(Instant::now());
-                match tokio::time::timeout(
+                let reply = match tokio::time::timeout(
                     limit,
                     post_json(endpoint, "/chat/completions", body),
                 )
@@ -160,11 +206,26 @@ impl ModelAdapter {
                 {
                     Ok(reply) => Ended::Replied(reply),
                     Err(_) => Ended::TooLong,
+                };
+                let _ = over.set(Instant::now());
+                // The call keeps its place while the server is asked
+                // what it ran the model with, so that no other call has
+                // the server load anything else in between. The asking
+                // is no part of the time the call took.
+                match &reply {
+                    Ended::Replied(Ok(Reply { status: 200, .. })) if *ollama => {
+                        let stated = request.settings().context_length;
+                        match keeps_to(endpoint, &request.model().name, stated).await {
+                            Ok(()) => reply,
+                            Err(error) => Ended::Context(error),
+                        }
+                    }
+                    _ => reply,
                 }
             } => reply,
         };
         self.calls.end(&call);
-        let ended = Instant::now();
+        let ended = *over.get().unwrap_or(&Instant::now());
         let (queued, wall) = match sent.get() {
             Some(sent) => (*sent - asked, ended - *sent),
             None => (ended - asked, Duration::ZERO),
@@ -181,6 +242,10 @@ impl ModelAdapter {
                 "no answer within {} ms of the request being sent",
                 limit.as_millis()
             ))),
+            Ended::Context(error) if error.is_final() => {
+                EffectReport::err_final(failed(error.to_string()))
+            }
+            Ended::Context(error) => EffectReport::err(failed(error.to_string())),
             Ended::Replied(Err(
                 error @ (HttpError::Connect { .. } | HttpError::Dropped { .. }),
             )) => EffectReport::err(failed(error.to_string())),
@@ -191,7 +256,9 @@ impl ModelAdapter {
                         match answer.usage {
                             Some(usage) => report
                                 .with_counter(PROMPT_TOKENS, usage.prompt_tokens)
-                                .with_counter(COMPLETION_TOKENS, usage.completion_tokens),
+                                .with_counter(COMPLETION_TOKENS, usage.completion_tokens)
+                                .with_counter(THINKING_TOKENS, usage.thinking_tokens)
+                                .with_counter(ANSWER_TOKENS, usage.answer_tokens()),
                             None => report,
                         }
                     }
@@ -220,6 +287,9 @@ enum Ended {
     Replied(Result<Reply, HttpError>),
     /// Nothing came back within the limit on a call.
     TooLong,
+    /// An answer came back, and the model was not run with the context
+    /// the request states, or the runtime could not say.
+    Context(ContextError),
     /// The kernel asked for the call to be stopped, or a later attempt
     /// at the same effect took its place.
     Cancelled,

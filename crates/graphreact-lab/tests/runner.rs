@@ -20,6 +20,11 @@ use serde_json::{json, Value};
 
 const PATIENCE: Duration = Duration::from_secs(120);
 
+/// Each model alone, and no more.
+const ALONE: Experiment = Experiment::EachModelAlone {
+    same_offset_again: false,
+};
+
 fn tasks() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/tasks")
 }
@@ -90,6 +95,8 @@ fn plan(stub: &Stub, experiment: Experiment, models: &[&str]) -> Plan {
             stop: vec![],
             frequency_penalty: 0.0,
             presence_penalty: 0.0,
+            reasoning_effort: "none".into(),
+            context_length: 4096,
         },
         attempts: 1,
         retry_wait_ms: 0,
@@ -146,11 +153,7 @@ fn asked(stub: &Stub) -> BTreeMap<(String, String), usize> {
 fn test_8_experiment_0_writes_results_and_a_manifest_and_a_rerun_reproduces_them() {
     let dir = tempfile::tempdir().unwrap();
     let stub = two_models();
-    let plan = plan(
-        &stub,
-        Experiment::EachModelAlone,
-        &["stub-good", "stub-poor"],
-    );
+    let plan = plan(&stub, ALONE, &["stub-good", "stub-poor"]);
 
     let report = runner(plan.clone(), dir.path()).run().unwrap();
     assert_eq!((report.sent, report.judged), (6, 6));
@@ -363,6 +366,8 @@ fn run_and_kill(
         .arg("run")
         .arg(plan_file)
         .arg(out)
+        .arg("--stores")
+        .arg(out.join(STORES))
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
@@ -398,11 +403,7 @@ fn test_9_a_kill_part_way_and_a_rerun_finish_without_redoing_completed_tasks() {
     // Slow enough that there is a time between the first answer and the
     // last to kill in.
     stub.answer_after(Duration::from_millis(500));
-    let plan = plan(
-        &stub,
-        Experiment::EachModelAlone,
-        &["stub-good", "stub-poor"],
-    );
+    let plan = plan(&stub, ALONE, &["stub-good", "stub-poor"]);
     let plan_file = dir.path().join("plan.json");
     std::fs::write(&plan_file, serde_json::to_vec_pretty(&plan).unwrap()).unwrap();
 
@@ -609,7 +610,7 @@ fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named(
     let dir = tempfile::tempdir().unwrap();
     let stub = two_models();
     stub.as_ollama("0.40.16", &[("stub-good", "0123abcd"), ("other", "ffff")]);
-    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
     plan.models[0].runtime = "ollama".to_owned();
     plan.models[0].runtime_version = None;
 
@@ -641,13 +642,38 @@ fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named(
     // manifest holds the runtime and the version it gave.
     plan.models[0].digest = Some("sha256:0123abcd".to_owned());
     let plan_that_ran = plan.clone();
+
+    // The server has the model loaded with another context than the
+    // plan states. Every call is answered, and none is taken.
+    stub.loads_with_context(2048);
+    let report = runner(plan.clone(), &dir.path().join("another-context"))
+        .run()
+        .unwrap();
+    let another = &json_of(&report.results)["stores"][0]["by_set"]["sums"];
+    assert_eq!(another["usable"], 0, "{another}");
+    assert_eq!(another["no_answer_by_kind"], json!({"final_failure": 2}));
+    let asked_so_far = stub.count();
+    assert_eq!(asked_so_far, 3);
+
+    // Under the context the plan states, the experiment runs.
+    stub.loads_with_context(4096);
     let report = runner(plan, &dir.path().join("right")).run().unwrap();
     assert_eq!(report.sent, 3);
+    let results = json_of(&report.results);
+    assert_eq!(results["stores"][0]["by_set"]["sums"]["usable"], 2);
     let manifest = json_of(&report.manifest);
     assert_eq!(
         manifest["models"][0]["runtime"],
         json!({"runtime": "ollama", "version": "0.40.16", "digest_found": "0123abcd"})
     );
+    // The manifest says what context every request stated, and that the
+    // runtime was asked after each call what it ran the model with.
+    assert_eq!(
+        manifest["models"][0]["context"],
+        json!({"stated": 4096, "runtime_asked_after_each_call": true})
+    );
+    assert_eq!(manifest["settings"]["sampling"]["context_length"], 4096);
+    assert_eq!(manifest["settings"]["sampling"]["reasoning_effort"], "none");
     // A rerun of a finished experiment asks nobody anything: the server
     // may be gone, and the same files are written.
     let before = (
@@ -692,7 +718,7 @@ fn more_tasks_than_a_node_has_room_for_are_sent_in_as_the_node_takes_them() {
     // through, and the runner asks again. No answer here is code, so no
     // checker is run.
     let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
-    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
     plan.task_sets = vec![many_tasks(dir.path(), 130)];
     let report = runner(plan, &dir.path().join("out")).run().unwrap();
     assert_eq!((report.sent, report.judged), (130, 130));
@@ -720,7 +746,7 @@ fn a_second_message_for_a_task_does_not_take_the_tasks_place() {
     let dir = tempfile::tempdir().unwrap();
     // No answer here is code, so no checker is run.
     let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
-    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
     plan.task_sets = vec![many_tasks(dir.path(), 2)];
     let out = dir.path().join("out");
     let report = runner(plan.clone(), &out).run().unwrap();
@@ -779,7 +805,7 @@ fn a_plan_may_ask_for_the_first_so_many_tasks_of_each_set() {
     let dir = tempfile::tempdir().unwrap();
     // No answer here is code, so no checker is run.
     let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
-    let mut plan = plan(&stub, Experiment::EachModelAlone, &["stub-good"]);
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
     plan.task_sets = vec![many_tasks(dir.path(), 12), tasks().join("sums")];
     plan.first_tasks = Some(1);
     let report = runner(plan.clone(), &dir.path().join("out")).run().unwrap();
@@ -804,4 +830,190 @@ fn a_plan_may_ask_for_the_first_so_many_tasks_of_each_set() {
     // None at all is refused.
     plan.first_tasks = Some(0);
     assert!(runner(plan, &dir.path().join("none")).run().is_err());
+}
+
+/// Run the experiment as a process of its own, with `home` for its home
+/// directory. Gives whether it succeeded and what it said.
+fn run_at_home(home: &Path, plan_file: &Path, out: &Path, stores: Option<&Path>) -> (bool, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_grx-lab"));
+    command.arg("run").arg(plan_file).arg(out).env("HOME", home);
+    if let Some(stores) = stores {
+        command.arg("--stores").arg(stores);
+    }
+    let output = command.output().unwrap();
+    (
+        output.status.success(),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        ),
+    )
+}
+
+#[test]
+fn an_experiments_stores_are_kept_apart_from_its_files_and_never_where_icloud_syncs() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
+    plan.task_sets = vec![many_tasks(dir.path(), 2)];
+    let plan_file = dir.path().join("plan.json");
+    std::fs::write(&plan_file, serde_json::to_vec_pretty(&plan).unwrap()).unwrap();
+
+    // A place under a folder iCloud can sync is refused, and nothing is
+    // made or sent.
+    for synced in ["Desktop", "Documents", "Library/Mobile Documents"] {
+        let out = dir.path().join("refused");
+        let (ok, said) = run_at_home(
+            &home,
+            &plan_file,
+            &out,
+            Some(&home.join(synced).join("stores")),
+        );
+        assert!(!ok && said.contains("a folder iCloud can sync"), "{said}");
+        assert!(!home.join(synced).exists() && !out.exists());
+    }
+    assert_eq!(stub.count(), 0);
+
+    // With no place named, the stores go under the home directory, in a
+    // folder of the lab's own named for the plan.
+    let out = dir.path().join("out");
+    let (ok, said) = run_at_home(&home, &plan_file, &out, None);
+    assert!(ok, "{said}");
+    assert_eq!(stub.count(), 2);
+    let kept = home.join("graphreact-lab/stores/a-test");
+    assert!(kept.join("model-0-stub-good/bundles").is_dir(), "{said}");
+    // The experiment's own directory holds its files and no store.
+    let mut files: Vec<String> = std::fs::read_dir(&out)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["manifest.json", "results.json", "setup.json"]);
+    // The manifest says where they are, with the home directory as `~`.
+    let manifest = json_of(&out.join(MANIFEST));
+    assert_eq!(manifest["stores_kept_at"], "~/graphreact-lab/stores/a-test");
+    assert_eq!(manifest["stores"][0]["path"], "model-0-stub-good");
+
+    // A place that is named is the place.
+    let elsewhere = dir.path().join("elsewhere");
+    let (ok, said) = run_at_home(
+        &home,
+        &plan_file,
+        &dir.path().join("out-2"),
+        Some(&elsewhere),
+    );
+    assert!(ok, "{said}");
+    assert!(elsewhere.join("model-0-stub-good/bundles").is_dir());
+}
+
+#[test]
+fn each_model_alone_and_again_makes_every_call_again_and_says_whether_the_two_matched() {
+    let dir = tempfile::tempdir().unwrap();
+    // A model that thinks unless it is told not to. The plan tells it
+    // not to.
+    let stub = Stub::start(|request| {
+        let answer = StubAnswer::text(format!(
+            "```python\n# seed {}\ndef add(a, b):\n    return a + b\n```\n",
+            request["seed"]
+        ));
+        if request["reasoning_effort"] == "none" {
+            answer
+        } else {
+            answer.thinking("let me think about adding")
+        }
+    });
+    let again = Experiment::EachModelAlone {
+        same_offset_again: true,
+    };
+    let mut plan = plan(&stub, again, &["stub-good", "stub-poor"]);
+    plan.task_sets = vec![tasks().join("sums")];
+    let report = runner(plan.clone(), dir.path()).run().unwrap();
+    assert_eq!(
+        report.stores,
+        [
+            "model-0-stub-good",
+            "model-0-stub-good-same-offset",
+            "model-1-stub-poor",
+            "model-1-stub-poor-same-offset"
+        ]
+    );
+    // Two tasks to each of two models, and each made again: eight calls.
+    assert_eq!((report.sent, report.judged), (4, 8));
+    assert_eq!(stub.count(), 8);
+    let results = json_of(&report.results);
+    for at in [1, 3] {
+        let store = &results["stores"][at];
+        assert_eq!(store["calls_reused_where_identical"], false);
+        assert_eq!(
+            store["against_the_first"]["identical_but_for_time"], true,
+            "{store}"
+        );
+        assert_eq!(store["by_set"]["sums"]["tasks"], 2);
+    }
+    // No model thought, and the results say so.
+    for store in results["stores"].as_array().unwrap() {
+        let sums = &store["by_set"]["sums"];
+        assert_eq!(sums["tasks_thought_on"], 0, "{sums}");
+        assert_eq!(sums["thinking_tokens"], 0);
+        assert_eq!(sums["answer_tokens"], sums["completion_tokens"]);
+        assert_eq!(sums["tasks_with_think_tag_in_reply"], 0);
+        assert_eq!(store["tasks"][0]["finish_reason"], "stop");
+        assert_eq!(store["tasks"][0]["thinking_counted"], "exactly");
+    }
+
+    // The same plan with thinking asked for is another experiment. The
+    // model thinks, and the results say on how many tasks.
+    plan.settings.reasoning_effort = "high".to_owned();
+    plan.experiment = ALONE;
+    plan.models.truncate(1);
+    let report = runner(plan, &dir.path().join("thinking")).run().unwrap();
+    let results = json_of(&report.results);
+    let sums = &results["stores"][0]["by_set"]["sums"];
+    assert_eq!(sums["tasks_thought_on"], 2, "{sums}");
+    assert!(sums["thinking_tokens"].as_u64().unwrap() > 0);
+    assert_eq!(
+        sums["thinking_tokens"].as_u64().unwrap() + sums["answer_tokens"].as_u64().unwrap(),
+        sums["completion_tokens"].as_u64().unwrap()
+    );
+    let task = &results["stores"][0]["tasks"][0];
+    assert_eq!(task["thinking_chars"], "let me think about adding".len());
+    assert_eq!(task["thinking_counted"], "by_share_of_characters");
+}
+
+#[test]
+fn the_results_say_why_each_answer_that_could_not_be_used_could_not() {
+    let dir = tempfile::tempdir().unwrap();
+    // Three replies, none of them an answer: one cut off, one with no
+    // code, one with two blocks and a `<think>` tag written into it.
+    let stub = Stub::start(|request| {
+        let asked = request["messages"][1]["content"]
+            .as_str()
+            .unwrap_or_default();
+        if asked.contains("number 0") {
+            StubAnswer::text("```python\ndef f():").cut_off()
+        } else if asked.contains("number 1") {
+            StubAnswer::text("I would rather not.")
+        } else {
+            StubAnswer::text("<think>two ways</think>\n```\na = 1\n```\nor\n```\na = 2\n```\n")
+        }
+    });
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
+    plan.task_sets = vec![many_tasks(dir.path(), 3)];
+    let report = runner(plan, &dir.path().join("out")).run().unwrap();
+    let results = json_of(&report.results);
+    let many = &results["stores"][0]["by_set"]["many"];
+    assert_eq!(many["usable"], 0);
+    assert_eq!(
+        many["unusable_by_why"],
+        json!({"cut_off": 1, "no_block": 1, "several_blocks": 1})
+    );
+    assert_eq!(many["no_answer_by_kind"], json!({}));
+    assert_eq!(many["tasks_with_think_tag_in_reply"], 1);
+    let tasks = results["stores"][0]["tasks"].as_array().unwrap();
+    assert_eq!(tasks[0]["finish_reason"], "length");
+    assert_eq!(tasks[2]["think_tag_in_reply"], true);
+    assert_eq!(tasks[1]["think_tag_in_reply"], false);
 }

@@ -1,27 +1,73 @@
-//! `grx-lab run <plan.json> <out-dir>`: carry out an experiment, or carry
-//! on with one that was begun.
+//! `grx-lab run <plan.json> <out-dir> [--stores <dir>]`: carry out an
+//! experiment, or carry on with one that was begun.
 //!
-//! The plan is a JSON file: see `graphreact_lab::Plan`. Everything the
-//! experiment makes is under the directory: its stores, `results.json`
-//! and `manifest.json`. Run again on the same directory, it sends nothing
-//! that was sent before and judges nothing that was judged.
+//! The plan is a JSON file: see `graphreact_lab::Plan`. The experiment's
+//! `results.json`, `manifest.json` and `setup.json` are written to the
+//! directory. Its stores are kept elsewhere, outside any folder iCloud
+//! can sync: in the directory `--stores` names, or, without one, in
+//! `~/graphreact-lab/stores/<the plan's name>`. Run again with the same
+//! directories, it sends nothing that was sent before and judges
+//! nothing that was judged.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use graphreact_lab::{Plan, Runner};
 
+const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>]";
+
+/// Where an experiment's stores are kept when the host names no place:
+/// under the home directory, in a folder of the lab's own.
+fn default_stores(plan: &Plan) -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME")
+        .ok_or("there is no HOME to keep the stores under; name a place with --stores")?;
+    let name: String = plan
+        .name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    Ok(Path::new(&home)
+        .join("graphreact-lab")
+        .join("stores")
+        .join(name))
+}
+
+fn run(plan: &str, out: &str, stores: Option<&str>) -> Result<graphreact_lab::Report, String> {
+    let plan = Plan::load(Path::new(plan)).map_err(|error| error.to_string())?;
+    let stores = match stores {
+        Some(dir) => PathBuf::from(dir),
+        None => default_stores(&plan)?,
+    };
+    println!("stores:   {}", stores.display());
+    Runner::new(plan, out)
+        .with_stores(stores)
+        .run()
+        .map_err(|error| error.to_string())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [command, plan, out] = args.as_slice() else {
-        eprintln!("usage: grx-lab run <plan.json> <out-dir>");
-        return ExitCode::from(2);
+    let (command, plan, out, stores) = match args.as_slice() {
+        [command, plan, out] => (command, plan, out, None),
+        [command, plan, out, flag, stores] if flag == "--stores" => {
+            (command, plan, out, Some(stores.as_str()))
+        }
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
     };
     if command != "run" {
-        eprintln!("grx-lab: there is no `{command}`; usage: grx-lab run <plan.json> <out-dir>");
+        eprintln!("grx-lab: there is no `{command}`; {USAGE}");
         return ExitCode::from(2);
     }
-    match Plan::load(Path::new(plan)).and_then(|plan| Runner::new(plan, out).run()) {
+    match run(plan, out, stores) {
         Ok(report) => {
             println!(
                 "sent {} tasks and judged {} runs, over {} stores",

@@ -23,7 +23,7 @@
 //!   beside the store, filed under the effect's id, and the limit on a
 //!   run kills the container.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -50,6 +50,7 @@ use crate::limit::InFlight;
 use crate::model::{
     Calls, COMPLETION_TOKENS, DEFAULT_DECLARED_DEADLINE, PROMPT_TOKENS, QUEUED_MS, WALL_MS,
 };
+use crate::ollama::keeps_to;
 use crate::seed::{Seed, Seeds};
 use crate::solver::{Prompt, TaskMessage, ADAPTER_ERROR, ANSWER, NO_ANSWER, OUTCOMES, TASK};
 use crate::task::dir_digest;
@@ -161,6 +162,9 @@ impl PiRequest {
 #[derive(Debug)]
 pub struct PiAdapter {
     endpoints: BTreeMap<ModelIdentity, Endpoint>,
+    /// The models whose server is an Ollama server, and can be asked
+    /// what context it ran them with.
+    ollama: BTreeSet<ModelIdentity>,
     workspaces: BTreeMap<String, PathBuf>,
     image: String,
     docker: String,
@@ -179,6 +183,7 @@ impl PiAdapter {
     pub fn new(in_flight: InFlight, artifacts: impl Into<PathBuf>) -> Self {
         Self {
             endpoints: BTreeMap::new(),
+            ollama: BTreeSet::new(),
             workspaces: BTreeMap::new(),
             image: PI_IMAGE.to_owned(),
             docker: "docker".to_owned(),
@@ -198,6 +203,20 @@ impl PiAdapter {
     ) -> Result<Self, EndpointError> {
         self.endpoints.insert(model, Endpoint::parse(base_url)?);
         Ok(self)
+    }
+
+    /// Say where a model is served by an Ollama server. When a run that
+    /// asked the model anything has ended, the server is asked what
+    /// context it has the model loaded with, and the run fails if that
+    /// is not the context its request states.
+    pub fn with_ollama_model(
+        self,
+        model: ModelIdentity,
+        base_url: &str,
+    ) -> Result<Self, EndpointError> {
+        let mut adapter = self.with_model(model.clone(), base_url)?;
+        adapter.ollama.insert(model);
+        Ok(adapter)
     }
 
     /// Say where the files of a workspace are on this machine.
@@ -307,15 +326,35 @@ impl PiAdapter {
             Some(sent) => (*sent - asked, now - *sent),
             None => (now - asked, Duration::ZERO),
         };
+        // The context cannot be stated in a request Pi sends. Where the
+        // model's server can be asked, it is asked once the run has
+        // ended what it has the model loaded with, and a run under
+        // another context than its request states is a failure.
+        let context = match &ended {
+            Ok(requests) if *requests > 0 && self.ollama.contains(&request.model) => keeps_to(
+                endpoint,
+                &request.model.name,
+                request.settings.context_length,
+            )
+            .await
+            .err(),
+            _ => None,
+        };
         // Whatever came of the run, what Pi printed is read for what it
         // counted, and for how it ended.
         let read = Read::of(&events);
-        let report = match ended {
-            Ok(requests) => read
+        let report = match (ended, context) {
+            (Ok(requests), None) => read
                 .result()
                 .map_or_else(|why| EffectReport::err(failed(why)), EffectReport::ok)
                 .with_counter(MODEL_REQUESTS, requests),
-            Err(why) => EffectReport::err(failed(why)),
+            (Ok(requests), Some(error)) => if error.is_final() {
+                EffectReport::err_final(failed(error.to_string()))
+            } else {
+                EffectReport::err(failed(error.to_string()))
+            }
+            .with_counter(MODEL_REQUESTS, requests),
+            (Err(why), _) => EffectReport::err(failed(why)),
         };
         report
             .with_counter(PROMPT_TOKENS, read.prompt_tokens)
@@ -891,6 +930,8 @@ mod tests {
             stop: vec![],
             frequency_penalty: 0.0,
             presence_penalty: 0.0,
+            reasoning_effort: "none".into(),
+            context_length: 4096,
         }
     }
 

@@ -16,7 +16,10 @@
 //! Two experiments:
 //!
 //! - **Each model alone.** One store for each model, holding every task
-//!   set: the rate of usable answers, the success rate, tokens and time.
+//!   set: the rate of usable answers with why the rest were not, the
+//!   success rate, tokens and time. If asked, each model's store is
+//!   followed by a branch of it under the same offset with every call
+//!   made again.
 //! - **Repeats.** One structure, run first under the plan's offset and
 //!   then again under other offsets, each repeat a branch of the first
 //!   store with an offset of its own. And once more under the first
@@ -39,20 +42,20 @@ use graphreact_persistence::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::chat::{ModelIdentity, Sampling};
+use crate::chat::{ChatAnswer, ModelIdentity, Sampling};
 use crate::http::{get_at_root, Endpoint, EndpointError};
 use crate::judge::{CodeJudge, JudgeError, JUDGE_LABEL, PASSED, USABLE};
 use crate::limit::InFlight;
 use crate::model::{
-    ModelAdapter, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT, DEFAULT_DECLARED_DEADLINE, MODEL,
-    PROMPT_TOKENS, QUEUED_MS, WALL_MS,
+    ModelAdapter, ANSWER_TOKENS, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT, DEFAULT_DECLARED_DEADLINE,
+    MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
 use crate::outcome::{outcomes_of, Outcome};
 use crate::same::first_difference;
 use crate::seed::Seeds;
 use crate::solver::{
     collector, collector_node, outcomes_edge, solver, solver_node, Prompt, PromptError,
-    SolverProps, COLLECTOR, SOLVER, TASK,
+    SolverProps, COLLECTOR, MODEL_ANSWER, SOLVER, TASK,
 };
 use crate::task::{Task, TaskError, TaskSet};
 
@@ -62,8 +65,16 @@ pub const RESULTS: &str = "results.json";
 pub const MANIFEST: &str = "manifest.json";
 /// What was read of this machine when the experiment was first run.
 pub const SETUP: &str = "setup.json";
-/// The directory the experiment's stores are in.
+/// The directory the experiment's stores are in, under the experiment's
+/// own, unless the host names another: see [`Runner::with_stores`].
 pub const STORES: &str = "stores";
+
+/// The runtime a plan names for a model served by an Ollama server.
+pub const OLLAMA: &str = "ollama";
+
+/// The folders of a home directory that macOS can keep in iCloud. An
+/// experiment's stores are not kept under any of them.
+pub const SYNCED: [&str; 3] = ["Desktop", "Documents", "Library/Mobile Documents"];
 
 /// The solver node of every structure the runner sets up, and the
 /// collector its outcomes go to.
@@ -107,8 +118,13 @@ impl ModelSpec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Experiment {
-    /// Each model alone on each task set.
-    EachModelAlone,
+    /// Each model alone on each task set. If asked, each model's store
+    /// is followed by a branch of it under the same offset, with every
+    /// call made again.
+    EachModelAlone {
+        #[serde(default)]
+        same_offset_again: bool,
+    },
     /// One structure repeated under `repeats` offsets in all, the plan's
     /// own and those after it, and, if asked, once more under the plan's
     /// own with every call made again.
@@ -249,6 +265,23 @@ pub enum RunError {
     StillAtWork { store: String, waited: Duration },
     #[error("the store at `{}` could not be read: {why}", path.display())]
     Unreadable { path: PathBuf, why: String },
+    #[error(
+        "the stores would be kept at `{}`, which is under `{}`, a folder iCloud can sync; an experiment's stores are kept outside any such folder",
+        dir.display(),
+        folder.display()
+    )]
+    Synced { dir: PathBuf, folder: PathBuf },
+}
+
+/// The folder iCloud can sync that `dir` is under, if it is under one of
+/// `home`'s.
+#[must_use]
+pub fn synced_folder(dir: &Path, home: &Path) -> Option<PathBuf> {
+    let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_owned());
+    SYNCED
+        .iter()
+        .map(|folder| home.join(folder))
+        .find(|folder| dir.starts_with(folder))
 }
 
 fn io(path: &Path) -> impl FnOnce(std::io::Error) -> RunError + '_ {
@@ -314,6 +347,8 @@ pub struct Report {
 pub struct Runner {
     plan: Plan,
     out: PathBuf,
+    /// Where the stores are kept, if not under `out`.
+    stores: Option<PathBuf>,
     judge: CodeJudge,
     patience: Duration,
 }
@@ -473,9 +508,24 @@ impl Runner {
         Self {
             plan,
             out: out.into(),
+            stores: None,
             judge: CodeJudge::new(),
             patience: Duration::from_secs(24 * 60 * 60),
         }
+    }
+
+    /// Keep the experiment's stores in `dir`, and not under the
+    /// directory its files are written to.
+    #[must_use]
+    pub fn with_stores(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.stores = Some(dir.into());
+        self
+    }
+
+    /// Where the experiment's stores are kept.
+    #[must_use]
+    pub fn stores_dir(&self) -> PathBuf {
+        self.stores.clone().unwrap_or_else(|| self.out.join(STORES))
     }
 
     #[must_use]
@@ -492,11 +542,11 @@ impl Runner {
     }
 
     fn store_root(&self, store: &str) -> PathBuf {
-        self.out.join(STORES).join(store)
+        self.stores_dir().join(store)
     }
 
     fn beside(&self, store: &str) -> PathBuf {
-        self.out.join(STORES).join(format!("{store}.lab.json"))
+        self.stores_dir().join(format!("{store}.lab.json"))
     }
 
     /// The stores this plan needs, in the order they are made.
@@ -515,15 +565,29 @@ impl Runner {
             }
         }
         match plan.experiment {
-            Experiment::EachModelAlone => Ok(plan
+            Experiment::EachModelAlone { same_offset_again } => Ok(plan
                 .models
                 .iter()
                 .enumerate()
-                .map(|(at, model)| StorePlan {
-                    name: format!("model-{at}-{}", safe(&model.name)),
-                    model: at,
-                    offset: plan.offset,
-                    branch: None,
+                .flat_map(|(at, model)| {
+                    let name = format!("model-{at}-{}", safe(&model.name));
+                    let again = same_offset_again.then(|| StorePlan {
+                        name: format!("{name}-same-offset"),
+                        model: at,
+                        offset: plan.offset,
+                        branch: Some(BranchOf {
+                            parent: name.clone(),
+                            label: "same offset".to_owned(),
+                            reuse: false,
+                        }),
+                    });
+                    let first = StorePlan {
+                        name,
+                        model: at,
+                        offset: plan.offset,
+                        branch: None,
+                    };
+                    std::iter::once(first).chain(again)
                 })
                 .collect()),
             Experiment::Repeats {
@@ -610,8 +674,14 @@ impl Runner {
 
     fn adapters(&self, model: usize) -> Result<EffectAdapterRegistry, RunError> {
         let spec = &self.plan.models[model];
-        let adapter = ModelAdapter::new(InFlight::new(self.plan.in_flight))
-            .with_model(spec.identity(), &spec.base_url)?;
+        // An Ollama server is asked, after each call, what context it
+        // ran the model with. No other runtime can be.
+        let adapter = ModelAdapter::new(InFlight::new(self.plan.in_flight));
+        let adapter = if spec.runtime == OLLAMA {
+            adapter.with_ollama_model(spec.identity(), &spec.base_url)?
+        } else {
+            adapter.with_model(spec.identity(), &spec.base_url)?
+        };
         let mut registry = EffectAdapterRegistry::default();
         registry.register(MODEL, Arc::new(adapter));
         Ok(registry)
@@ -624,7 +694,16 @@ impl Runner {
         let sets = self.task_sets()?;
         let tasks: Vec<&Task> = sets.iter().flat_map(|set| &set.tasks).collect();
         let stores = self.stores()?;
-        let stores_dir = self.out.join(STORES);
+        let stores_dir = self.stores_dir();
+        if let Some(home) = std::env::var_os("HOME") {
+            if let Some(folder) = synced_folder(&stores_dir, Path::new(&home)) {
+                return Err(RunError::Synced {
+                    dir: stores_dir,
+                    folder,
+                });
+            }
+        }
+        std::fs::create_dir_all(&self.out).map_err(io(&self.out))?;
         std::fs::create_dir_all(&stores_dir).map_err(io(&stores_dir))?;
 
         let setup_path = self.out.join(SETUP);
@@ -746,7 +825,7 @@ impl Runner {
             "runtime": spec.runtime,
             "version": spec.runtime_version,
         });
-        if spec.runtime == "ollama" {
+        if spec.runtime == OLLAMA {
             let endpoint = Endpoint::parse(&spec.base_url)?;
             let asked = |path: &str| -> Result<Value, RunError> {
                 let failed = |why: String| RunError::Runtime {
@@ -1082,7 +1161,7 @@ impl Runner {
             let made = Read::of(&self.store_root(&store.name))?;
             listed.push(json!({
                 "store": store.name,
-                "path": format!("{STORES}/{}", store.name),
+                "path": store.name,
                 "model": plan.models[store.model].identity(),
                 "offset": store.offset,
                 "structure": hex(&self.structure(prompt, store.model).digest().0),
@@ -1101,6 +1180,13 @@ impl Runner {
                 "digest": model.digest,
                 "base_url": model.base_url,
                 "runtime": setup.runtimes.get(&model.name),
+                // The context is stated in every request. Whether the
+                // runtime was asked, after each call, what it ran the
+                // model with: an Ollama server is, and no other can be.
+                "context": {
+                    "stated": plan.settings.context_length,
+                    "runtime_asked_after_each_call": model.runtime == OLLAMA,
+                },
             })).collect::<Vec<_>>(),
             "prompt": {
                 "label": plan.prompt.label,
@@ -1120,6 +1206,7 @@ impl Runner {
             "seeds": { "rule": SEED_RULE, "first_offset": plan.offset },
             "first_tasks_of_each_set": plan.first_tasks,
             "judge": { "label": JUDGE_LABEL, "container_runtime": setup.judge },
+            "stores_kept_at": shown(&self.stores_dir()),
             "task_sets": sets.iter().map(|set| json!({
                 "set": set.name,
                 "image": set.image,
@@ -1132,6 +1219,35 @@ impl Runner {
             "stores": listed,
         }))
     }
+}
+
+/// A path as a manifest shows it: with the home directory, if it is
+/// under one, written `~`.
+fn shown(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    std::env::var_os("HOME")
+        .and_then(|home| {
+            path.strip_prefix(home)
+                .ok()
+                .map(|rest| format!("~/{}", rest.display()))
+        })
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// The model's replies in one run, in order, as the adapter recorded
+/// them.
+fn replies_of(log: &[RuntimeRecordV1], run: &RunId) -> Vec<ChatAnswer> {
+    log.iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectCompleted {
+                result_message: Some(message),
+                ..
+            } if message.run_id == *run && message.message_type == MODEL_ANSWER => {
+                ChatAnswer::from_result(&message.payload).ok()
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// The seed of every call a log holds, in order: all of them, or those
@@ -1155,12 +1271,33 @@ struct Line {
     finished: bool,
     usable: bool,
     passed: bool,
+    /// Why there was no usable answer, where there was none: the reason
+    /// a reply could not be read, or the kind of failure a call ended
+    /// in.
+    why_not: Option<(&'static str, String)>,
+    /// How much the model thought, in characters: the thinking its
+    /// replies in this run held apart from their answers.
+    thinking_chars: usize,
+    /// How many replies of this run had a `<think>` tag in the answer
+    /// itself.
+    think_tags: usize,
     counted: BTreeMap<&'static str, u64>,
 }
 
 /// The counters a line and a sum hold: what was counted in the store,
 /// and how much of it came with reused results.
-const COUNTED: [&str; 4] = [PROMPT_TOKENS, COMPLETION_TOKENS, WALL_MS, QUEUED_MS];
+const COUNTED: [&str; 6] = [
+    PROMPT_TOKENS,
+    COMPLETION_TOKENS,
+    THINKING_TOKENS,
+    ANSWER_TOKENS,
+    WALL_MS,
+    QUEUED_MS,
+];
+
+/// What marks thinking that a model wrote into its answer, where the
+/// runtime did not take it out.
+const THINK_TAG: &str = "<think>";
 
 fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
     let mut counted = BTreeMap::new();
@@ -1170,6 +1307,9 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
             finished: false,
             usable: false,
             passed: false,
+            why_not: None,
+            thinking_chars: 0,
+            think_tags: 0,
             counted,
         };
     };
@@ -1181,6 +1321,20 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
         score.is_some_and(|score| score.measures.get(name) == Some(&Measure::YesNo(true)))
     };
     let meter = read.model.run_meter(run);
+    let replies = replies_of(&read.log, run);
+    let thinking_chars: usize = replies
+        .iter()
+        .map(|reply| reply.thinking.chars().count())
+        .sum();
+    let think_tags = replies
+        .iter()
+        .filter(|reply| reply.content.contains(THINK_TAG))
+        .count();
+    let why_not = match &outcome {
+        Some(Outcome::Unusable { why, .. }) => Some(("unusable", why.as_str().to_owned())),
+        Some(Outcome::NoAnswer { kind, .. }) => Some(("no_answer", kind.clone())),
+        _ => None,
+    };
     let mut value = json!({
         "task": task.name,
         "set": set,
@@ -1190,11 +1344,16 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
         "status": status.map(|status| format!("{status:?}")),
         "seeds": seeds_in(&read.log, Some(run)),
         "outcome": outcome.as_ref().map(Outcome::message_type),
-        "why": match &outcome {
-            Some(Outcome::Unusable { why, .. }) => json!(why.as_str()),
-            Some(Outcome::NoAnswer { kind, .. }) => json!(kind),
-            _ => Value::Null,
-        },
+        "why": why_not.as_ref().map(|(_, why)| why),
+        // The last reply the model gave: how the endpoint said it
+        // ended, and how its thinking was told from its answer.
+        "finish_reason": replies.last().map(|reply| &reply.finish_reason),
+        "thinking_counted": replies
+            .last()
+            .and_then(|reply| reply.usage)
+            .map(|usage| usage.thinking_counted),
+        "thinking_chars": thinking_chars,
+        "think_tag_in_reply": think_tags > 0,
         "measures": score.map(|score| {
             score.measures.iter().map(|(name, measure)| (name.clone(), match measure {
                 Measure::YesNo(yes) => json!(yes),
@@ -1223,6 +1382,9 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
         finished,
         usable: yes(USABLE),
         passed: yes(PASSED),
+        why_not,
+        thinking_chars,
+        think_tags,
         counted,
     }
 }
@@ -1234,6 +1396,12 @@ struct Sum {
     finished: u64,
     usable: u64,
     passed: u64,
+    /// How many replies could not be read, by why.
+    unusable: BTreeMap<String, u64>,
+    /// How many calls gave no answer, by the kind of failure.
+    no_answer: BTreeMap<String, u64>,
+    thought: u64,
+    think_tag: u64,
     counted: BTreeMap<&'static str, u64>,
 }
 
@@ -1243,6 +1411,16 @@ impl Sum {
         self.finished += u64::from(line.finished);
         self.usable += u64::from(line.usable);
         self.passed += u64::from(line.passed);
+        match &line.why_not {
+            Some(("unusable", why)) => *self.unusable.entry(why.clone()).or_default() += 1,
+            Some((_, kind)) => *self.no_answer.entry(kind.clone()).or_default() += 1,
+            None => {}
+        }
+        // The model thought on a task if a reply held thinking apart
+        // from its answer, or the endpoint counted thinking tokens.
+        let thinking_tokens = line.counted.get(THINKING_TOKENS).copied().unwrap_or(0);
+        self.thought += u64::from(line.thinking_chars > 0 || thinking_tokens > 0);
+        self.think_tag += u64::from(line.think_tags > 0);
         for (name, count) in &line.counted {
             *self.counted.entry(name).or_default() += count;
         }
@@ -1266,6 +1444,12 @@ impl Sum {
             "passed": self.passed,
             "usable_rate": self.rate(self.usable),
             "success_rate": self.rate(self.passed),
+            "unusable_by_why": self.unusable,
+            "no_answer_by_kind": self.no_answer,
+            // How many tasks' replies held thinking apart from the
+            // answer, and how many had a `<think>` tag in the answer.
+            "tasks_thought_on": self.thought,
+            "tasks_with_think_tag_in_reply": self.think_tag,
         });
         for name in COUNTED {
             value[name] = json!(self.counted.get(name).copied().unwrap_or(0));
@@ -1348,6 +1532,8 @@ mod tests {
                 stop: vec![],
                 frequency_penalty: 0.0,
                 presence_penalty: 0.0,
+                reasoning_effort: "none".into(),
+                context_length: 4096,
             },
             attempts: 1,
             retry_wait_ms: 0,
@@ -1364,13 +1550,96 @@ mod tests {
 
     #[test]
     fn each_model_alone_is_one_store_for_each_model_under_the_plans_offset() {
-        let stores = stores(plan(Experiment::EachModelAlone, &["small", "org/big:4b"])).unwrap();
+        let alone = Experiment::EachModelAlone {
+            same_offset_again: false,
+        };
+        let stores = stores(plan(alone, &["small", "org/big:4b"])).unwrap();
         let names: Vec<&str> = stores.iter().map(|store| store.name.as_str()).collect();
         assert_eq!(names, ["model-0-small", "model-1-org-big-4b"]);
         assert!(stores
             .iter()
             .all(|store| store.offset == 10 && store.branch.is_none()));
         assert_eq!((stores[0].model, stores[1].model), (0, 1));
+    }
+
+    #[test]
+    fn each_model_alone_and_again_is_each_models_store_and_then_a_branch_of_it() {
+        let again = Experiment::EachModelAlone {
+            same_offset_again: true,
+        };
+        let stores = stores(plan(again, &["small", "big"])).unwrap();
+        let facts: Vec<(&str, usize, u64, Option<(&str, bool)>)> = stores
+            .iter()
+            .map(|store| {
+                (
+                    store.name.as_str(),
+                    store.model,
+                    store.offset,
+                    store
+                        .branch
+                        .as_ref()
+                        .map(|branch| (branch.parent.as_str(), branch.reuse)),
+                )
+            })
+            .collect();
+        // Each model's two stores stand together, so that a model is
+        // loaded once. The branch is under the same offset, and makes
+        // every call again.
+        assert_eq!(
+            facts,
+            [
+                ("model-0-small", 0, 10, None),
+                (
+                    "model-0-small-same-offset",
+                    0,
+                    10,
+                    Some(("model-0-small", false))
+                ),
+                ("model-1-big", 1, 10, None),
+                (
+                    "model-1-big-same-offset",
+                    1,
+                    10,
+                    Some(("model-1-big", false))
+                ),
+            ]
+        );
+        // A plan that does not ask for it gets the stores alone.
+        let plain: Experiment =
+            serde_json::from_value(json!({"kind": "each_model_alone"})).unwrap();
+        assert_eq!(
+            plain,
+            Experiment::EachModelAlone {
+                same_offset_again: false
+            }
+        );
+    }
+
+    #[test]
+    fn stores_are_not_kept_under_a_folder_icloud_can_sync() {
+        let home = Path::new("/Users/someone");
+        for (dir, folder) in [
+            ("/Users/someone/Desktop/lab/out/stores", "Desktop"),
+            ("/Users/someone/Documents/stores", "Documents"),
+            (
+                "/Users/someone/Library/Mobile Documents/com~apple~CloudDocs/x",
+                "Library/Mobile Documents",
+            ),
+        ] {
+            assert_eq!(
+                synced_folder(Path::new(dir), home),
+                Some(home.join(folder)),
+                "{dir}"
+            );
+        }
+        for dir in [
+            "/Users/someone/graphreact-lab/stores/x",
+            "/Users/someone/Desktop-not/stores",
+            "/Users/other/Desktop/stores",
+            "/private/var/folders/x/stores",
+        ] {
+            assert_eq!(synced_folder(Path::new(dir), home), None, "{dir}");
+        }
     }
 
     #[test]
@@ -1419,9 +1688,12 @@ mod tests {
             repeats: 2,
             same_offset_again: false,
         };
+        let alone = Experiment::EachModelAlone {
+            same_offset_again: false,
+        };
         for (bad, said) in [
-            (plan(Experiment::EachModelAlone, &[]), "no model"),
-            (plan(Experiment::EachModelAlone, &["a", "a"]), "twice"),
+            (plan(alone, &[]), "no model"),
+            (plan(alone, &["a", "a"]), "twice"),
             (plan(repeats, &["a", "b"]), "one model"),
             (
                 plan(
@@ -1452,7 +1724,8 @@ mod tests {
                 "task_sets": ["tasks/sums", "/elsewhere/words"],
                 "prompt": {"label": "plain", "user": "{task}"},
                 "settings": {"temperature": 0.2, "top_p": 0.9, "max_tokens": 128, "stop": [],
-                             "frequency_penalty": 0.0, "presence_penalty": 0.0}
+                             "frequency_penalty": 0.0, "presence_penalty": 0.0,
+                             "reasoning_effort": "none", "context_length": 4096}
             }"#,
         )
         .unwrap();

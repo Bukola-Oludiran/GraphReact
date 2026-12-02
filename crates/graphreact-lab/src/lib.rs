@@ -6,8 +6,11 @@
 //! - [`seed`]: the seed for a call, made from the message in hand and the
 //!   store's repeat offset. A handler never chooses one.
 //! - [`chat`]: a chat request as the log holds it: the model's exact
-//!   identity, the seed and every sampling setting.
+//!   identity, the seed and every setting, and a model's answer with
+//!   what it thought kept apart.
 //! - [`model`]: the adapter for OpenAI-compatible chat endpoints.
+//! - [`ollama`]: asking an Ollama server what context it has a model
+//!   loaded with, which a request can state and cannot send.
 //! - [`limit`]: the one limit on calls in flight.
 //! - [`solver`]: the solver, the collector, and prompts as versions.
 //! - [`outcome`]: reading what came of a task out of a log.
@@ -26,6 +29,7 @@ pub mod http;
 pub mod judge;
 pub mod limit;
 pub mod model;
+pub mod ollama;
 pub mod outcome;
 pub mod pi;
 pub mod runner;
@@ -36,7 +40,7 @@ pub mod solver;
 pub mod stub;
 pub mod task;
 
-pub use chat::{ChatAnswer, ChatMessage, ChatRequest, ModelIdentity, Sampling, Usage};
+pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
 pub use http::{Endpoint, EndpointError};
 pub use judge::{
     measures, named_measures, run_args, CodeJudge, JudgeError, Verdict, ANSWER_FILE, CHECKER_DIR,
@@ -44,9 +48,10 @@ pub use judge::{
 };
 pub use limit::InFlight;
 pub use model::{
-    is_final, ModelAdapter, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT, DEFAULT_DECLARED_DEADLINE,
-    MODEL, PROMPT_TOKENS, QUEUED_MS, WALL_MS,
+    is_final, ModelAdapter, ANSWER_TOKENS, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT,
+    DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
+pub use ollama::ContextError;
 pub use outcome::{outcomes_of, Outcome, Recorded};
 pub use pi::{
     pi, pi_node, PiAdapter, PiProps, PiRequest, WorkspaceRef, DEFAULT_PI_LIMIT, MODEL_REQUESTS, PI,

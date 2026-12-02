@@ -32,6 +32,8 @@ pub fn sampling() -> Sampling {
         stop: vec!["<end>".to_owned()],
         frequency_penalty: 0.0,
         presence_penalty: 0.25,
+        reasoning_effort: "none".into(),
+        context_length: 4096,
     }
 }
 

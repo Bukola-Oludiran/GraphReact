@@ -1,7 +1,7 @@
 //! The model adapter against the stub server, beyond the acceptance
 //! tests: which failures are tried again, the limit on a call and the
-//! wait for a place, a call that is cancelled, and what the kernel is
-//! told of the deadline.
+//! wait for a place, a call that is cancelled, what the kernel is told
+//! of the deadline, what a model thought, and the context it ran with.
 
 mod support;
 
@@ -10,13 +10,14 @@ use std::time::Duration;
 use graphreact_kernel::{Kernel, KernelConfig};
 use graphreact_lab::stub::{Fault, Stub, StubAnswer};
 use graphreact_lab::{
-    InFlight, ModelIdentity, Outcome, SolverProps, COMPLETION_TOKENS, DEFAULT_DECLARED_DEADLINE,
-    MODEL, PROMPT_TOKENS, QUEUED_MS, WALL_MS,
+    ChatAnswer, Counted, InFlight, ModelAdapter, ModelIdentity, Outcome, Sampling, SolverProps,
+    Why, ANSWER_TOKENS, COMPLETION_TOKENS, DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS,
+    QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
 use graphreact_persistence::{RunId, RunStatus, RuntimeRecordV1};
 use support::{
-    adapter, coder, components, ended, eventually, outcome, registry, sampling, send, several,
-    small, start, SOLVER_NODE,
+    adapter, code_for, coder, components, ended, eventually, outcome, registry, requests_in,
+    sampling, send, several, small, start, SOLVER_NODE,
 };
 
 /// A kernel whose solver asks for `attempts` at each call, a moment
@@ -330,4 +331,204 @@ fn a_request_that_allows_a_call_no_time_is_a_final_failure_and_nothing_is_sent()
     assert!(error.contains("no time at all"), "{error}");
     assert_eq!(stub.count(), 0);
     assert_eq!(kernel.meter(SOLVER_NODE).unwrap().effect_dispatches, 1);
+}
+
+/// A stub of a model that thinks before it answers unless it is told
+/// not to, as Qwen does under Ollama: five words of thought, given
+/// apart from the answer and counted in with it.
+fn thinker() -> Stub {
+    Stub::start(|request| {
+        let answer = StubAnswer::text(code_for(request));
+        if request["reasoning_effort"] == "none" {
+            answer
+        } else {
+            answer.thinking("first one then the other")
+        }
+    })
+}
+
+/// The model's answers in a log, as the adapter recorded them.
+fn answers_in(log: &[RuntimeRecordV1]) -> Vec<ChatAnswer> {
+    log.iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectCompleted {
+                result_message: Some(message),
+                ..
+            } => ChatAnswer::from_result(&message.payload).ok(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Put one task to `stub` under `settings`, and give the kernel that
+/// did it.
+fn asked_under(stub: &Stub, settings: Sampling) -> (tempfile::TempDir, Kernel, RunId) {
+    let dir = tempfile::tempdir().unwrap();
+    let props = SolverProps::new(small(), settings);
+    let kernel = start(dir.path(), stub, &InFlight::new(1), 0, &props);
+    let run = ask(&kernel, "set/thinking");
+    (dir, kernel, run)
+}
+
+#[test]
+fn how_much_to_think_is_stated_in_every_request_and_a_model_told_not_to_does_not() {
+    let stub = thinker();
+    let (_dir, kernel, run) = asked_under(&stub, sampling());
+    assert!(outcome(&kernel, &run).is_usable());
+    // It is in the request the log holds, and in what was sent.
+    let log = kernel.log().unwrap();
+    assert_eq!(requests_in(&log)[0]["settings"]["reasoning_effort"], "none");
+    assert_eq!(stub.requests()[0]["reasoning_effort"], "none");
+    // Nothing was thought, and every token is the answer's.
+    let answer = &answers_in(&log)[0];
+    assert_eq!(answer.thinking, "");
+    let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
+    assert_eq!(counters[THINKING_TOKENS], 0);
+    assert_eq!(counters[ANSWER_TOKENS], counters[COMPLETION_TOKENS]);
+    assert!(counters[COMPLETION_TOKENS] > 0);
+}
+
+#[test]
+fn what_a_model_thought_is_kept_in_the_log_and_its_tokens_are_a_counter_of_their_own() {
+    let stub = thinker();
+    let thinking = Sampling {
+        reasoning_effort: "high".into(),
+        ..sampling()
+    };
+    let (_dir, kernel, run) = asked_under(&stub, thinking);
+    assert_eq!(stub.requests()[0]["reasoning_effort"], "high");
+    // The thinking is no part of the answer, which is still one block.
+    assert!(outcome(&kernel, &run).is_usable());
+    let answer = &answers_in(&kernel.log().unwrap())[0];
+    assert_eq!(answer.thinking, "first one then the other");
+    assert!(!answer.content.contains("first one then the other"));
+    // The stub counted the two together, as Ollama does. They are told
+    // apart by their lengths, the result says that is how, and the two
+    // counters come to what the endpoint counted.
+    let usage = answer.usage.unwrap();
+    assert_eq!(usage.thinking_counted, Counted::ByShareOfCharacters);
+    let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
+    assert!(counters[THINKING_TOKENS] > 0 && counters[ANSWER_TOKENS] > 0);
+    assert_eq!(
+        counters[THINKING_TOKENS] + counters[ANSWER_TOKENS],
+        counters[COMPLETION_TOKENS]
+    );
+    assert_eq!(counters[THINKING_TOKENS], usage.thinking_tokens);
+}
+
+#[test]
+fn an_endpoint_that_counts_thinking_apart_is_taken_at_its_count() {
+    let stub = Stub::start(|request| {
+        StubAnswer::text(code_for(request))
+            .thinking("first one then the other")
+            .counting_thinking()
+    });
+    let (_dir, kernel, _run) = asked_under(&stub, sampling());
+    let answer = &answers_in(&kernel.log().unwrap())[0];
+    assert_eq!(answer.usage.unwrap().thinking_counted, Counted::ByEndpoint);
+    let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
+    // The stub counts a token for each word.
+    assert_eq!(counters[THINKING_TOKENS], 5);
+    assert_eq!(counters[ANSWER_TOKENS], counters[COMPLETION_TOKENS] - 5);
+}
+
+#[test]
+fn a_reply_that_ran_out_while_the_model_was_still_thinking_is_cut_off_and_all_thinking() {
+    // What stage 1 met: the whole cap gone on thinking, and no answer.
+    let stub = Stub::start(|_| {
+        StubAnswer::text("")
+            .thinking("still working out what to say")
+            .cut_off()
+    });
+    let (_dir, kernel, run) = asked_under(&stub, sampling());
+    let Outcome::Unusable { why, reply, .. } = outcome(&kernel, &run) else {
+        panic!("a reply with nothing in it was taken for an answer");
+    };
+    assert_eq!((why, reply.as_str()), (Why::CutOff, ""));
+    let answer = &answers_in(&kernel.log().unwrap())[0];
+    assert_eq!(answer.thinking, "still working out what to say");
+    assert_eq!(answer.usage.unwrap().thinking_counted, Counted::Exactly);
+    let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
+    assert_eq!(counters[THINKING_TOKENS], 6);
+    assert_eq!(counters[ANSWER_TOKENS], 0);
+    assert_eq!(counters[COMPLETION_TOKENS], 6);
+}
+
+/// A kernel whose adapter was told that the stub is an Ollama server,
+/// and so asks it after each call what context the model ran with.
+fn on_ollama(stub: &Stub, attempts: u32) -> (tempfile::TempDir, Kernel) {
+    stub.as_ollama("0.0.0", &[(small().name.as_str(), "5ma11")]);
+    let dir = tempfile::tempdir().unwrap();
+    let props = SolverProps::new(small(), sampling()).retrying(attempts, Duration::from_millis(5));
+    let adapter = ModelAdapter::new(InFlight::new(1))
+        .with_ollama_model(small(), &stub.base_url())
+        .unwrap();
+    let kernel = Kernel::create(
+        &KernelConfig::new(dir.path()),
+        components(0),
+        registry(adapter),
+        several(&[SOLVER_NODE], &props),
+    )
+    .unwrap();
+    (dir, kernel)
+}
+
+#[test]
+fn the_context_is_stated_in_the_request_and_a_call_answered_under_it_is_an_answer() {
+    let stub = coder();
+    let (_dir, kernel) = on_ollama(&stub, 1);
+    stub.loads_with_context(u64::from(sampling().context_length));
+    let run = ask(&kernel, "set/context");
+    assert!(outcome(&kernel, &run).is_usable());
+    // It is in the request the log holds. It is not sent: an endpoint
+    // of this kind has no word for it.
+    let request = &requests_in(&kernel.log().unwrap())[0];
+    assert_eq!(request["settings"]["context_length"], 4096);
+    let sent = &stub.requests()[0];
+    for name in ["context_length", "num_ctx", "options"] {
+        assert!(sent.get(name).is_none(), "{name}");
+    }
+}
+
+#[test]
+fn a_call_answered_under_another_context_than_its_request_states_is_a_final_failure() {
+    let stub = coder();
+    let (_dir, kernel) = on_ollama(&stub, 3);
+    stub.loads_with_context(2048);
+    let run = ask(&kernel, "set/another-context");
+    let Outcome::NoAnswer { kind, error } = outcome(&kernel, &run) else {
+        panic!("an answer under another context was taken");
+    };
+    assert_eq!(kind, "final_failure");
+    assert!(error.contains("2048") && error.contains("4096"), "{error}");
+    // Three attempts were asked for, and it was made once: making it
+    // again would get the same.
+    assert_eq!(stub.count(), 1);
+    // The time the call took is still counted.
+    let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
+    assert!(counters.contains_key(WALL_MS) && counters.contains_key(QUEUED_MS));
+}
+
+#[test]
+fn a_runtime_that_does_not_say_what_context_it_ran_is_a_failure_that_is_tried_again() {
+    let stub = coder();
+    let (_dir, kernel) = on_ollama(&stub, 2);
+    // By what it says, it has no model loaded.
+    let run = ask(&kernel, "set/unsaid");
+    let Outcome::NoAnswer { kind, error } = outcome(&kernel, &run) else {
+        panic!("an answer under a context nothing vouches for was taken");
+    };
+    assert_eq!(kind, "adapter_error");
+    assert!(error.contains("could not say"), "{error}");
+    assert_eq!(stub.count(), 2);
+}
+
+#[test]
+fn an_adapter_not_told_that_its_server_is_ollama_asks_it_nothing() {
+    let stub = coder();
+    stub.as_ollama("0.0.0", &[(small().name.as_str(), "5ma11")]);
+    stub.loads_with_context(2048);
+    let (_dir, kernel) = retrying(&stub, 1);
+    let run = ask(&kernel, "set/unasked");
+    assert!(outcome(&kernel, &run).is_usable());
 }

@@ -30,6 +30,10 @@ use tokio::net::TcpListener;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StubAnswer {
     content: String,
+    /// What the model thought, given apart from the answer.
+    thinking: String,
+    /// Whether the thinking's tokens are counted apart as well.
+    thinking_counted: bool,
     finish_reason: String,
     counted: bool,
     /// A tool the model asks to have called, by name, with its
@@ -43,10 +47,29 @@ impl StubAnswer {
     pub fn text(content: impl Into<String>) -> Self {
         Self {
             content: content.into(),
+            thinking: String::new(),
+            thinking_counted: false,
             finish_reason: "stop".into(),
             counted: true,
             tool_call: None,
         }
+    }
+
+    /// The same answer, from a model that thought this first. It is
+    /// given as Ollama gives it: in a field of its own beside the
+    /// answer, with its tokens counted in with the answer's.
+    #[must_use]
+    pub fn thinking(mut self, thinking: impl Into<String>) -> Self {
+        self.thinking = thinking.into();
+        self
+    }
+
+    /// The same answer, from an endpoint that counts thinking tokens
+    /// apart.
+    #[must_use]
+    pub fn counting_thinking(mut self) -> Self {
+        self.thinking_counted = true;
+        self
     }
 
     /// An answer that says nothing and asks for a tool to be called.
@@ -54,6 +77,8 @@ impl StubAnswer {
     pub fn tool_call(name: impl Into<String>, arguments: &Value) -> Self {
         Self {
             content: String::new(),
+            thinking: String::new(),
+            thinking_counted: false,
             finish_reason: "tool_calls".into(),
             counted: true,
             tool_call: Some((name.into(), arguments.to_string())),
@@ -116,6 +141,9 @@ struct Ollama {
     version: String,
     /// Each model's name and digest.
     models: Vec<(String, String)>,
+    /// The context it has its models loaded with, if it has them
+    /// loaded.
+    context: Option<u64>,
 }
 
 #[derive(Default)]
@@ -232,7 +260,8 @@ impl Stub {
     }
 
     /// Answer as an Ollama server does when asked its version and its
-    /// models: `GET /api/version` and `GET /api/tags`. Each model is its
+    /// models: `GET /api/version` and `GET /api/tags`. See also
+    /// [`Stub::loads_with_context`]. Each model is its
     /// name and its digest.
     pub fn as_ollama(&self, version: &str, models: &[(&str, &str)]) {
         self.shared.state.lock().ollama = Some(Ollama {
@@ -241,7 +270,24 @@ impl Stub {
                 .iter()
                 .map(|(name, digest)| ((*name).to_owned(), (*digest).to_owned()))
                 .collect(),
+            context: None,
         });
+    }
+
+    /// Say, as an Ollama server does at `GET /api/ps`, that every model
+    /// is loaded with a context of `context` tokens. Until this is
+    /// called, a stub that answers as Ollama has no model loaded.
+    ///
+    /// # Panics
+    /// If the stub was not first told to answer as Ollama.
+    pub fn loads_with_context(&self, context: u64) {
+        self.shared
+            .state
+            .lock()
+            .ollama
+            .as_mut()
+            .expect("the stub answers as Ollama")
+            .context = Some(context);
     }
 
     /// Forget everything it was told, and answer again.
@@ -373,16 +419,22 @@ fn usage(request: &Value, answer: &StubAnswer) -> Option<Value> {
                 .sum()
         })
         .unwrap_or_default();
-    let answered = words(&answer.content)
+    let thought = words(&answer.thinking);
+    let answered = thought
+        + words(&answer.content)
         + answer
             .tool_call
             .as_ref()
             .map_or(0, |(_, arguments)| words(arguments));
-    Some(json!({
+    let mut usage = json!({
         "prompt_tokens": prompt,
         "completion_tokens": answered,
         "total_tokens": prompt + answered,
-    }))
+    });
+    if answer.thinking_counted {
+        usage["completion_tokens_details"] = json!({ "reasoning_tokens": thought });
+    }
+    Some(usage)
 }
 
 /// The tool call of an answer, as a completion holds it.
@@ -401,6 +453,9 @@ fn tool_calls(answer: &StubAnswer) -> Option<Value> {
 /// was made.
 fn completion(request: &Value, answer: &StubAnswer) -> Value {
     let mut message = json!({ "role": "assistant", "content": answer.content });
+    if !answer.thinking.is_empty() {
+        message["reasoning"] = json!(answer.thinking);
+    }
     if let Some(calls) = tool_calls(answer) {
         message["content"] = Value::Null;
         message["tool_calls"] = calls;
@@ -463,8 +518,9 @@ async fn handle(
     shared: Arc<Shared>,
     request: Request<Incoming>,
 ) -> Result<Response<Full<Bytes>>, Dropped> {
-    // The two things an Ollama server is asked beside chat: its version,
-    // and which models it has under which digests.
+    // The three things an Ollama server is asked beside chat: its
+    // version, which models it has under which digests, and what
+    // context it has them loaded with.
     if request.method() == Method::GET {
         let ollama = shared.state.lock().ollama.clone();
         return Ok(match (request.uri().path(), ollama) {
@@ -479,6 +535,17 @@ async fn handle(
                 json!({ "models": ollama.models.iter().map(|(name, digest)| {
                     json!({ "name": name, "model": name, "digest": digest })
                 }).collect::<Vec<_>>() })
+                .to_string(),
+            ),
+            ("/api/ps", Some(ollama)) => reply(
+                StatusCode::OK,
+                "application/json",
+                json!({ "models": ollama.context.map_or_else(Vec::new, |context| {
+                    ollama.models.iter().map(|(name, digest)| json!({
+                        "name": name, "model": name, "digest": digest,
+                        "context_length": context,
+                    })).collect()
+                }) })
                 .to_string(),
             ),
             _ => error(StatusCode::NOT_FOUND, "the stub has nothing there"),
