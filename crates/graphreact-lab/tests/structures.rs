@@ -2186,7 +2186,7 @@ fn where_the_runtime_is_ollama_a_solver_allowed_to_think_is_set_against_what_the
     let on_ollama = |name: &str, structure: StructureSpec, model: &str, word: Option<&str>| {
         let mut plan = plan(&stub, name, structure, &[model]);
         plan.models[0].runtime = "ollama".to_owned();
-        plan.models[0].runtime_version = None;
+        plan.models[0].runtime_version = Some("0.40.16".to_owned());
         plan.models[0].digest = Some(
             if model == "stub-thinker" {
                 "sha256:aaaa"

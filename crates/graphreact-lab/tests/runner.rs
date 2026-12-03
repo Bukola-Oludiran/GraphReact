@@ -648,7 +648,7 @@ fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named(
     stub.as_ollama("0.40.16", &[("stub-good", "0123abcd"), ("other", "ffff")]);
     let mut plan = plan(&stub, ALONE, &["stub-good"]);
     plan.models[0].runtime = "ollama".to_owned();
-    plan.models[0].runtime_version = None;
+    plan.models[0].runtime_version = Some("0.40.16".to_owned());
 
     // The plan names the model under another digest than the server has.
     plan.models[0].digest = Some("sha256:9999".to_owned());
@@ -763,6 +763,91 @@ fn an_ollama_server_is_asked_its_version_and_whether_the_model_is_the_one_named(
             std::fs::read(&again.manifest).unwrap()
         ),
         before
+    );
+}
+
+#[test]
+fn no_call_is_made_under_another_version_of_the_server_than_the_plan_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = two_models();
+    let serves = |version: &str| {
+        stub.as_ollama(version, &[("stub-good", "0123abcd")]);
+        stub.loads_with_context(4096);
+    };
+    serves("0.40.19");
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
+    plan.models[0].runtime = "ollama".to_owned();
+    plan.models[0].digest = Some("sha256:0123abcd".to_owned());
+    let refused = |plan: &Plan, out: &str| {
+        runner(plan.clone(), &dir.path().join(out))
+            .run()
+            .unwrap_err()
+    };
+    // What was refused before any call left no results behind it.
+    let no_results = |out: &str| !dir.path().join(out).join(RESULTS).exists();
+
+    // The plan names another version than the server says it is.
+    plan.models[0].runtime_version = Some("0.40.16".to_owned());
+    let another = refused(&plan, "another");
+    assert!(
+        matches!(&another, RunError::AnotherVersion { model, named, found, .. }
+            if model == "stub-good" && named == "0.40.16" && found == "0.40.19"),
+        "{another}"
+    );
+    assert_eq!(stub.count(), 0);
+    assert!(no_results("another"));
+
+    // A version is the whole of what the server says: one that only
+    // begins as the server's does is another.
+    plan.models[0].runtime_version = Some("0.40.1".to_owned());
+    let shorter = refused(&plan, "shorter");
+    assert!(
+        matches!(&shorter, RunError::AnotherVersion { named, found, .. }
+            if named == "0.40.1" && found == "0.40.19"),
+        "{shorter}"
+    );
+    assert_eq!(stub.count(), 0);
+    assert!(no_results("shorter"));
+
+    // The plan names none.
+    plan.models[0].runtime_version = None;
+    let none = refused(&plan, "none");
+    assert!(
+        matches!(&none, RunError::NoVersionNamed { model, found, .. }
+            if model == "stub-good" && found == "0.40.19"),
+        "{none}"
+    );
+    assert_eq!(stub.count(), 0);
+    assert!(no_results("none"));
+
+    // Under the server's own version, the first task of each set is
+    // asked.
+    plan.models[0].runtime_version = Some("0.40.19".to_owned());
+    plan.first_tasks = Some(1);
+    let began = runner(plan.clone(), &dir.path().join("right"))
+        .run()
+        .unwrap();
+    assert_eq!((began.sent, stub.count()), (2, 2));
+
+    // The server is then of another version, and the plan asks for the
+    // rest of its tasks. The experiment is not gone on with.
+    serves("0.40.20");
+    plan.first_tasks = None;
+    let later = refused(&plan, "right");
+    assert!(
+        matches!(&later, RunError::AnotherVersion { named, found, .. }
+            if named == "0.40.19" && found == "0.40.20"),
+        "{later}"
+    );
+    assert_eq!(stub.count(), 2);
+
+    // Back under the version the plan names, it is.
+    serves("0.40.19");
+    let rest = runner(plan, &dir.path().join("right")).run().unwrap();
+    assert_eq!((rest.sent, stub.count()), (1, 3));
+    assert_eq!(
+        json_of(&rest.manifest)["models"][0]["runtime"]["version"],
+        "0.40.19"
     );
 }
 

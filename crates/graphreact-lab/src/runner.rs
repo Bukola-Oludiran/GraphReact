@@ -114,8 +114,10 @@ pub struct ModelSpec {
     pub base_url: String,
     /// What serves it: `ollama`, or whatever the host calls it.
     pub runtime: String,
-    /// The runtime's version, where the runner cannot ask for it. An
-    /// Ollama server is asked, and this is then not needed.
+    /// The runtime's version. Where the runner cannot ask for it, this
+    /// is what is recorded. An Ollama server is asked, and work is done
+    /// under it only if it says this version: a plan that names none
+    /// for such a model, or another, has no call made for it.
     #[serde(default)]
     pub runtime_version: Option<String>,
     /// The word that lets this model think, as its endpoint takes it
@@ -391,6 +393,23 @@ pub enum RunError {
         endpoint: String,
         model: String,
         named: String,
+        found: String,
+    },
+    #[error(
+        "the runtime at {endpoint} is version `{found}`, and the plan names version `{named}` for model `{model}`; a call is made only under the version its plan names"
+    )]
+    AnotherVersion {
+        endpoint: String,
+        model: String,
+        named: String,
+        found: String,
+    },
+    #[error(
+        "the plan names no version of the runtime at {endpoint} that serves model `{model}`, which is version `{found}`; a call is made only under the version its plan names"
+    )]
+    NoVersionNamed {
+        endpoint: String,
+        model: String,
         found: String,
     },
     #[error("the runtime at {endpoint} could not be asked about itself: {why}")]
@@ -1426,9 +1445,10 @@ impl Runner {
     }
 
     /// Record a model's runtime and its version. An Ollama server is
-    /// asked for its version and for the model's digest, and a digest
-    /// other than the one the plan names stops the run. It is asked
-    /// too what the model is defined as, and that is recorded.
+    /// asked for its version and for the model's digest, and a version
+    /// or a digest other than the one the plan names stops the run, as
+    /// does a plan that names no version. It is asked too what the
+    /// model is defined as, and that is recorded.
     ///
     /// Where a solver of the store is allowed to think and asks this
     /// model, what an Ollama server says the model can do is looked at:
@@ -1467,7 +1487,33 @@ impl Runner {
                 }
                 serde_json::from_slice(&reply.body).map_err(|error| failed(error.to_string()))
             };
-            said["version"] = asked("/api/version")?["version"].clone();
+            // The server's own version, and whether it is the plan's.
+            // Nothing is asked of a model under another.
+            let Some(found) = asked("/api/version")?["version"]
+                .as_str()
+                .map(str::to_owned)
+            else {
+                return Err(failed("`/api/version` gave no version".to_owned()));
+            };
+            match &spec.runtime_version {
+                Some(named) if *named == found => {}
+                Some(named) => {
+                    return Err(RunError::AnotherVersion {
+                        endpoint: endpoint.to_string(),
+                        model: spec.name.clone(),
+                        named: named.clone(),
+                        found,
+                    });
+                }
+                None => {
+                    return Err(RunError::NoVersionNamed {
+                        endpoint: endpoint.to_string(),
+                        model: spec.name.clone(),
+                        found,
+                    });
+                }
+            }
+            said["version"] = json!(found);
             let tags = asked("/api/tags")?;
             let found = tags["models"]
                 .as_array()
