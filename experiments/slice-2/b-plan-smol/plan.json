@@ -1,0 +1,56 @@
+{
+  "name": "slice-2-b-plan-smol",
+  "experiment": {
+    "kind": "structure",
+    "offsets": 1,
+    "same_offset_again": false
+  },
+  "models": [
+    {
+      "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M",
+      "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "runtime": "ollama"
+    }
+  ],
+  "task_sets": [
+    "../../../crates/graphreact-lab/tasks/humaneval-plus",
+    "../../../crates/graphreact-lab/tasks/mbpp-plus"
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block."
+  },
+  "settings": {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_tokens": 1024,
+    "stop": [],
+    "frequency_penalty": 0.0,
+    "presence_penalty": 0.0,
+    "reasoning_effort": "none",
+    "context_length": 4096
+  },
+  "attempts": 1,
+  "in_flight": 1,
+  "call_limit_ms": 300000,
+  "offset": 0,
+  "structure": {
+    "kind": "solo",
+    "solver": {
+      "model": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M",
+      "room": "plan"
+    }
+  },
+  "prompts": {
+    "plan_first": {
+      "label": "plan-then-block",
+      "system": "You are a careful Python programmer.",
+      "user": "{task}\nFirst write a short plan in plain sentences: what the function must do, the cases to watch for, and how you will handle each. Write no code in the plan. Then reply with exactly one fenced code block that holds your whole answer. Write no other code block."
+    }
+  },
+  "more_room": {
+    "plan": 1536
+  }
+}
