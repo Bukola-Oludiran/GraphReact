@@ -198,6 +198,19 @@ fn solo_is_run_from_scratch_twice_and_the_two_plans_differ_in_their_names_alone(
         SOLO_STORE.trim_start_matches("model-0-"),
         MODELS[0].1.trim_start_matches("model-1-")
     );
+    // And it is the one store each of the two runs made, by its own
+    // manifest, under the version of the server the plans name.
+    for run in ["solo-1", "solo-2"] {
+        let manifest = json_of(&experiments().join(format!("slice-2/{run}/out/manifest.json")));
+        let stores: Vec<&str> = manifest["stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|store| store["store"].as_str().unwrap())
+            .collect();
+        assert_eq!(stores, [SOLO_STORE], "{run}");
+        assert_eq!(manifest["models"][0]["runtime"]["version"], SERVER, "{run}");
+    }
 }
 
 #[test]
