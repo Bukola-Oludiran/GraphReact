@@ -125,9 +125,13 @@ fn a_draft_that_fails_an_example_is_told_which_and_what_it_gave() {
     );
     assert_eq!((halve.passed, halve.stage.as_str()), (false, "examples"));
     assert_eq!(halve.examples, 2);
-    assert!(halve.error.contains("halve(8)"), "{}", halve.error);
+    assert!(halve.error.contains("halve(7)"), "{}", halve.error);
     assert!(halve.error.contains("Expected:"), "{}", halve.error);
-    assert!(halve.error.contains("4.0"), "{}", halve.error);
+    assert!(halve.error.contains("3.5"), "{}", halve.error);
+    // The other example gives 4.0 where the task wrote 4. That is the
+    // same value, as the task's own tests would have it, and is not
+    // held against the draft.
+    assert!(!halve.error.contains("halve(8)"), "{}", halve.error);
     // An `assert`: the example, and what the call gave.
     let total = checked(
         &text_of("total"),
@@ -234,6 +238,24 @@ fn a_task_that_shows_nothing_the_gate_reads_lets_any_python_through() {
 }
 
 #[test]
+fn a_docstring_that_pythons_doctest_cannot_read_shows_no_example_and_fails_no_draft() {
+    // What the second example wants runs on to a line that is set
+    // further left than the example, which doctest refuses to read.
+    // HumanEval's problem 51 is such a task.
+    let prompt = "Complete this.\n\n```python\ndef shout(text):\n    \"\"\"\n    Give the text in capitals.\n    >>> shout('ab')\n    'AB'\n    >>> shout(\"ab\nc\")\n    'AB\nC'\n    \"\"\"\n```\n";
+    let verdict = checked(prompt, "def shout(text):\n    return text.upper()\n");
+    assert!(verdict.passed, "{}: {}", verdict.stage, verdict.error);
+    // The function is still one the task names, and a draft without
+    // it is still told so. But no example of the docstring is tried.
+    assert_eq!(
+        (verdict.named, verdict.examples),
+        (vec!["shout".to_owned()], 0)
+    );
+    let misnamed = checked(prompt, "def yell(text):\n    return text.upper()\n");
+    assert_eq!(misnamed.stage, "define");
+}
+
+#[test]
 fn the_gates_container_holds_the_script_the_tasks_text_and_the_draft_and_no_test() {
     // A draft that leaves with the names of every file it can find
     // where a checker's files are put, and beside itself.
@@ -307,6 +329,62 @@ fn every_shipped_tasks_own_solution_is_put_to_the_gate() {
         println!("FAILED {line}");
     }
     assert_eq!(read, [("humaneval", 75, 176), ("mbpp", 200, 200)]);
-    assert_eq!(unnamed, ["humaneval/000"; 0]);
-    assert_eq!(failed, Vec::<String>::new());
+    // Every task names a function in a way the gate reads.
+    assert_eq!(unnamed, Vec::<String>::new());
+    // Two tasks' own solutions do not do what their text shows, and
+    // the gate fails them. In HumanEval's problem 47 the text gives a
+    // median of 15.0 for a list whose median is 8.0. In problem 116 it
+    // gives lists sorted by size, where the task and its solution sort
+    // by another rule, and one example is not Python.
+    let which: Vec<&str> = failed
+        .iter()
+        .map(|line| line.split(':').next().unwrap_or_default())
+        .collect();
+    assert_eq!(which, ["humaneval/047", "humaneval/116"]);
+}
+
+#[test]
+fn an_example_is_held_to_what_the_task_means_and_not_to_how_it_wrote_it() {
+    // What the first example gives is written with other marks than
+    // Python writes it with. The second has nothing after it.
+    let prompt = "Complete this.\n\n```python\ndef greet(name):\n    \"\"\" Greet someone.\n    >>> greet('Ada')\n    \"Hello, Ada\"\n    >>> greet('Bo') == 'Hello, Bo'\n    \"\"\"\n```\n";
+    let right = checked(prompt, "def greet(name):\n    return 'Hello, ' + name\n");
+    assert!(right.passed, "{}", right.error);
+    assert_eq!(right.examples, 2);
+    // Another value is still wrong, whatever marks it is written with.
+    let wrong = checked(prompt, "def greet(name):\n    return 'Hi, ' + name\n");
+    assert_eq!(wrong.stage, "examples");
+    assert!(wrong.error.contains("Expected:"), "{}", wrong.error);
+    assert!(wrong.error.contains("'Hi, Ada'"), "{}", wrong.error);
+    // And an example with nothing after it is a claim. A draft for
+    // which it is false is told so, in words that say what it is.
+    assert!(
+        wrong
+            .error
+            .contains("The task gives this as true, and with the draft it is false."),
+        "{}",
+        wrong.error
+    );
+    assert!(
+        wrong.error.contains("greet('Bo') == 'Hello, Bo'"),
+        "{}",
+        wrong.error
+    );
+}
+
+#[test]
+fn a_function_left_to_be_written_is_named_though_an_import_comes_before_its_text() {
+    // As HumanEval's problem 115 has it.
+    let prompt = "Complete this.\n\n```python\ndef area(radius):\n    import math\n    \"\"\"\n    Give the area of a circle.\n    Example: area(1) is about 3.14\n    \"\"\"\n```\n";
+    let verdict = checked(
+        prompt,
+        "import math\n\ndef area(radius):\n    return math.pi * radius ** 2\n",
+    );
+    assert!(verdict.passed, "{}", verdict.error);
+    assert_eq!(verdict.named, ["area"]);
+    let misnamed = checked(
+        prompt,
+        "def circle(radius):\n    return 3.14 * radius ** 2\n",
+    );
+    assert_eq!(misnamed.stage, "define");
 }

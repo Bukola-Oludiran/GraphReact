@@ -14,11 +14,19 @@ fails is what is said of it:
 What is read in the task's text is the blocks of code in it that are
 Python:
 
-- A function there with a docstring and no body is one the task names.
+- A function there that is left to be written is one the task names:
+  one that holds a docstring and nothing else but an import, a `pass`
+  or `...`.
 - An `assert` there is an example, and a function it calls that the
   task's own code does not define is one the task names.
 - A `>>>` line in such a function's docstring, with what follows it, is
-  an example, read as Python's own doctest reads it.
+  an example, read as Python's own doctest reads it, but for two things
+  that tasks do and doctest is strict about. What an example gives is
+  right if it is the value the task wrote, however the task wrote it:
+  `"21"` for `'21'`. And an example with nothing after it, as
+  `>>> f(2) == 4`, is a claim: it fails only if it is false.
+  A docstring that doctest cannot read shows no example the gate
+  reads: that is the task's doing, and no draft is failed for it.
 
 The task's own code, its asserts aside, is run before the draft, as a
 checker runs it. The draft, that code and the examples are one program,
@@ -31,6 +39,7 @@ it: a check with no marker at its end did not finish.
 """
 import ast
 import builtins
+import doctest
 import json
 import secrets
 import subprocess
@@ -82,18 +91,31 @@ def blocks_of(text):
 
 
 def only_a_docstring(function):
-    """Whether a function has a docstring and no body: nothing after it
-    but `pass` or `...`."""
-    if ast.get_docstring(function) is None:
-        return False
-    for statement in function.body[1:]:
-        if isinstance(statement, ast.Pass):
+    """Whether a function is left to be written: it holds a docstring,
+    and nothing else but an import, a `pass` or `...`."""
+    has_text = False
+    for statement in function.body:
+        if isinstance(statement, (ast.Pass, ast.Import, ast.ImportFrom)):
             continue
         if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+            if isinstance(statement.value.value, str):
+                has_text = True
+                continue
             if statement.value.value is Ellipsis:
                 continue
         return False
-    return True
+    return has_text
+
+
+def docstring_of(function):
+    """The text of a function that is left to be written: the first
+    text in its body, which is its docstring unless an import comes
+    before it."""
+    for statement in function.body:
+        if isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Constant):
+            if isinstance(statement.value.value, str):
+                return statement.value.value
+    return ""
 
 
 def bound_in(tree):
@@ -150,7 +172,14 @@ def shown_by(prompt):
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 if only_a_docstring(node):
                     named.add(node.name)
-                    docstrings.append((node.name, ast.get_docstring(node, clean=False)))
+                    docstring = docstring_of(node)
+                    try:
+                        doctest.DocTestParser().get_examples(docstring)
+                    except ValueError:
+                        # Python's doctest cannot read it, so it shows
+                        # no example the gate reads.
+                        continue
+                    docstrings.append((node.name, docstring))
         if kept:
             own.append(ast.unparse(ast.Module(body=kept, type_ignores=[])))
     return own, named, docstrings, asserts
@@ -192,6 +221,26 @@ def __gate_examples():
     failed = []
     count = 0
     names = globals()
+
+    class AsTheTaskMeansIt(doctest.OutputChecker):
+        def check_output(self, want, got, optionflags):
+            if super().check_output(want, got, optionflags):
+                return True
+            if not want.strip():
+                # Nothing was written after the example: it is a claim,
+                # and fails only if it is false.
+                return got.strip() != "False"
+            try:
+                # The same value, written another way.
+                return ast.literal_eval(want.strip()) == ast.literal_eval(got.strip())
+            except Exception:
+                return False
+
+        def output_difference(self, example, got, optionflags):
+            if not example.want.strip() and got.strip() == "False":
+                return "The task gives this as true, and with the draft it is false.\\n"
+            return super().output_difference(example, got, optionflags)
+
     for name, docstring in {DOCSTRINGS!r}:
         examples = doctest.DocTestParser().get_examples(docstring)
         if not examples:
@@ -200,6 +249,7 @@ def __gate_examples():
         test = doctest.DocTest(examples, dict(names), name, "<the task>", 0, docstring)
         said = io.StringIO()
         runner = doctest.DocTestRunner(
+            checker=AsTheTaskMeansIt(),
             verbose=False,
             optionflags=doctest.ELLIPSIS | doctest.NORMALIZE_WHITESPACE,
         )
