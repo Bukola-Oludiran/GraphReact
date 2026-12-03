@@ -1,0 +1,49 @@
+{
+  "name": "stage-2-under-plus-compared",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Qwen3.5 0.8B",
+      "results": "../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-0-qwen3.5-0.8b-q8-0"
+      ]
+    },
+    {
+      "name": "Qwen3.5 2B",
+      "results": "../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-1-qwen3.5-2b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Qwen3.5 4B",
+      "results": "../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-2-qwen3.5-4b-q4-K-M"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B",
+      "results": "../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini",
+      "results": "../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-4-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Gemma 4 E4B",
+      "results": "../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-5-gemma4-e4b-it-q4-K-M"
+      ]
+    }
+  ]
+}
