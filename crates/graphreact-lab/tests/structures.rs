@@ -2419,7 +2419,7 @@ fn every_roles_prompt_as_proposed_has_its_slots_and_the_solvers_is_the_one_stage
             ("reviewer A, verdict first", "review-e4f0d3d6d7dc"),
             (
                 "reviewer B, what it checked first",
-                "review-and-say-2c36a4afe6f7"
+                "review-and-say-eba00d23ead9"
             ),
             ("the selector", "select-8c406aadc43e"),
         ]

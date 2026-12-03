@@ -11,7 +11,8 @@
       "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
       "base_url": "http://127.0.0.1:11434/v1",
       "runtime": "ollama",
-      "thinking": "medium"
+      "thinking": "medium",
+      "runtime_version": "0.40.19"
     }
   ],
   "task_sets": [

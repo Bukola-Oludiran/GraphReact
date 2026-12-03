@@ -51,9 +51,28 @@ const MODELS: [(&str, &str); 3] = [
     ("phi4-mini:3.8b-q4_K_M", "model-4-phi4-mini-3.8b-q4-K-M"),
 ];
 
-const EVERY_PLAN: [&str; 10] = [
+/// The store each of the two solo runs of 3 December keeps the first
+/// model alone in, and the name of the first of them: the one nodes are
+/// added to.
+const SOLO_STORE: &str = "model-0-qwen3.5-2b-q4-K-M";
+const SOLO_BASELINE: &str = "slice-2-solo-1";
+
+/// The version of Ollama every run from the ruling of 3 December on is
+/// made under, and no other.
+const SERVER: &str = "0.40.19";
+
+/// Run A's two plans, which were run before a plan had to name the
+/// server's version, and stand as they were run.
+const RUN_BEFORE_THE_VERSION_WAS_NAMED: [&str; 2] = ["a-replay", "a-scratch"];
+
+const EVERY_PLAN: [&str; 15] = [
     "a-replay",
     "a-scratch",
+    "solo-1",
+    "solo-2",
+    "b-reviewer-a-qwen",
+    "b-reviewer-b-qwen",
+    "b-gate-qwen",
     "b-reviewer-a",
     "b-reviewer-b",
     "b-gate",
@@ -127,13 +146,62 @@ fn every_plan_asks_as_stage_2_did_over_the_331_tasks_under_the_stricter_tests() 
             assert!(MODELS.iter().any(|(known, _)| *known == model.name));
             assert_eq!(model.digest, recorded.digest, "{name}");
             assert_eq!(model.base_url, recorded.base_url, "{name}");
+            // And each is asked of an Ollama server of the one version
+            // named, so the runner makes no call under another. The two
+            // plans run before that was ruled name none, and so can
+            // have no call made for them again.
+            assert_eq!(model.runtime, "ollama", "{name}");
+            let named = if RUN_BEFORE_THE_VERSION_WAS_NAMED.contains(&name) {
+                None
+            } else {
+                Some(SERVER)
+            };
+            assert_eq!(model.runtime_version.as_deref(), named, "{name}");
         }
     }
 }
 
 #[test]
-fn the_plans_that_add_nodes_add_them_to_stage_2s_stores_under_the_names_those_know_their_tasks_by()
-{
+fn solo_is_run_from_scratch_twice_and_the_two_plans_differ_in_their_names_alone() {
+    let stage_2 = Plan::load(&experiments().join("stage-2-screening/plan.json")).unwrap();
+    let (first, second) = (plan("solo-1"), plan("solo-2"));
+    assert_eq!(first.name, SOLO_BASELINE);
+    assert_eq!(second.name, "slice-2-solo-2");
+    // A plan's sets are read from beside its own file, so the two name
+    // them by two paths: the tasks are the same.
+    assert_eq!(tasks_of(&first), tasks_of(&second));
+    let mut renamed = second.clone();
+    renamed.name.clone_from(&first.name);
+    renamed.task_sets.clone_from(&first.task_sets);
+    assert_eq!(renamed, first);
+    // The one model alone, as stage 2 ran each of its six: no structure
+    // stated, no role beside the solver, nothing recorded reused, and
+    // every call made once.
+    assert_eq!(first.experiment, stage_2.experiment);
+    assert_eq!(
+        first.experiment,
+        Experiment::EachModelAlone {
+            same_offset_again: false
+        }
+    );
+    assert_eq!(first.models.len(), 1);
+    assert_eq!(first.models[0].name, MODELS[0].0);
+    assert_eq!(first.structure, None);
+    assert_eq!(first.prompts, Prompts::default());
+    assert_eq!(first.more_room, None);
+    assert_eq!(first.only_tasks, None);
+    assert!(first.recorded_as.is_empty());
+    // The store such a plan keeps its first model in is the one the
+    // plans that add nodes to it name.
+    assert!(SOLO_STORE.starts_with("model-0-"));
+    assert_eq!(
+        SOLO_STORE.trim_start_matches("model-0-"),
+        MODELS[0].1.trim_start_matches("model-1-")
+    );
+}
+
+#[test]
+fn the_plans_that_add_nodes_add_them_to_the_solo_baseline_under_the_names_it_knows_its_tasks_by() {
     let proposed = proposed();
     let recorded = json_of(&experiments().join("stage-2-screening/out/manifest.json"));
     let recorded: BTreeSet<&str> = recorded["stores"]
@@ -143,33 +211,50 @@ fn the_plans_that_add_nodes_add_them_to_stage_2s_stores_under_the_names_those_kn
         .map(|store| store["store"].as_str().unwrap())
         .collect();
     let store_of = |model: &str| MODELS.iter().find(|(name, _)| *name == model).unwrap().1;
-    for (name, stores) in [
-        ("a-replay", &MODELS[..1]),
-        // Reviewer A for the first model is A's replay, and is not
-        // made again.
-        ("b-reviewer-a", &MODELS[1..]),
-        ("b-reviewer-b", &MODELS[..]),
-        ("b-gate", &MODELS[..]),
+    // The first model's baseline is the first of the two solo runs of
+    // 3 December, which knows its tasks by the stricter sets' own
+    // names. The other two models' is stage 2's record.
+    let remade = [(MODELS[0].0, SOLO_STORE)];
+    for (name, baseline, stores) in [
+        // Run A, which was made on stage 2's record.
+        ("a-replay", "stage-2-screening", &MODELS[..1]),
+        ("b-reviewer-a-qwen", SOLO_BASELINE, &remade[..]),
+        ("b-reviewer-b-qwen", SOLO_BASELINE, &remade[..]),
+        ("b-gate-qwen", SOLO_BASELINE, &remade[..]),
+        ("b-reviewer-a", "stage-2-screening", &MODELS[1..]),
+        ("b-reviewer-b", "stage-2-screening", &MODELS[1..]),
+        ("b-gate", "stage-2-screening", &MODELS[1..]),
     ] {
         let plan = plan(name);
         let Experiment::AddNodes { to, stores: named } = &plan.experiment else {
             panic!("{name} adds no nodes");
         };
-        assert_eq!(to, "stage-2-screening", "{name}");
+        assert_eq!(to, baseline, "{name}");
         let wanted: Vec<&str> = stores.iter().map(|(_, store)| *store).collect();
         assert_eq!(named, &wanted, "{name}");
-        // Each store is one stage 2 made, and its model is in the plan.
+        let on_stage_2 = baseline == "stage-2-screening";
+        // Each store is one the baseline made, and its model is in the
+        // plan.
         for (model, store) in stores {
-            assert!(recorded.contains(store), "{name}: {store}");
-            assert_eq!(store_of(model), *store);
+            if on_stage_2 {
+                assert!(recorded.contains(store), "{name}: {store}");
+                assert_eq!(store_of(model), *store);
+            }
             assert!(plan.models.iter().any(|known| known.name == *model));
         }
         assert_eq!(plan.models.len(), stores.len(), "{name}");
+        // Stage 2 knows its tasks by the first sets' names. The solo
+        // runs were made on the stricter sets themselves.
+        let known_as: &[(&str, &str)] = if on_stage_2 {
+            &[("humaneval-plus", "humaneval"), ("mbpp-plus", "mbpp")]
+        } else {
+            &[]
+        };
         assert_eq!(
             plan.recorded_as,
-            [("humaneval-plus", "humaneval"), ("mbpp-plus", "mbpp")]
-                .into_iter()
-                .map(|(set, known_as)| (set.to_owned(), known_as.to_owned()))
+            known_as
+                .iter()
+                .map(|(set, known_as)| ((*set).to_owned(), (*known_as).to_owned()))
                 .collect(),
             "{name}"
         );
@@ -185,7 +270,7 @@ fn the_plans_that_add_nodes_add_them_to_stage_2s_stores_under_the_names_those_kn
         // The role's prompt is the proposed one, word for word, and no
         // other role's is stated.
         let wanted = match name {
-            "b-gate" => {
+            "b-gate" | "b-gate-qwen" => {
                 assert!(matches!(structure, StructureSpec::SolverGate { .. }));
                 Prompts {
                     second_try: proposed.prompts.second_try.clone(),
@@ -198,7 +283,7 @@ fn the_plans_that_add_nodes_add_them_to_stage_2s_stores_under_the_names_those_kn
                     panic!("{name} has no reviewer");
                 };
                 assert_eq!(reviewer.model, None, "{name}");
-                let reviewer = if name == "b-reviewer-b" {
+                let reviewer = if name.starts_with("b-reviewer-b") {
                     proposed.reviewer_b.clone()
                 } else {
                     proposed.prompts.reviewer.clone().unwrap()
@@ -217,10 +302,37 @@ fn the_plans_that_add_nodes_add_them_to_stage_2s_stores_under_the_names_those_kn
         plan("a-replay").prompts.reviewer.unwrap().verdict,
         ReadsVerdict::FirstWord
     );
-    assert_eq!(
-        plan("b-reviewer-b").prompts.reviewer.unwrap().verdict,
-        ReadsVerdict::LastLine
-    );
+    for name in ["b-reviewer-b", "b-reviewer-b-qwen"] {
+        let reviewer = plan(name).prompts.reviewer.unwrap();
+        assert_eq!(reviewer.verdict, ReadsVerdict::LastLine, "{name}");
+        // Its first instruction is the one ruled on 3 December, word
+        // for word, and the one it replaced is gone.
+        assert!(
+            reviewer.user.contains(
+                "\n\nFirst write a few sentences on what you checked. If you found something wrong, say what. If you found nothing wrong, say so. Write no code in them.\n\n"
+            ),
+            "{name}"
+        );
+        assert!(
+            !reviewer.user.contains("anything you found wrong"),
+            "{name}"
+        );
+    }
+    // The three arms added to the first model's baseline are, each, the
+    // arm added to the other two's: the same structure and the same
+    // prompts.
+    for (remade, on_stage_2) in [
+        ("b-reviewer-a-qwen", "b-reviewer-a"),
+        ("b-reviewer-b-qwen", "b-reviewer-b"),
+        ("b-gate-qwen", "b-gate"),
+    ] {
+        let (remade, on_stage_2) = (plan(remade), plan(on_stage_2));
+        assert_eq!(remade.prompts, on_stage_2.prompts);
+        assert_eq!(
+            std::mem::discriminant(remade.structure.as_ref().unwrap()),
+            std::mem::discriminant(on_stage_2.structure.as_ref().unwrap())
+        );
+    }
 }
 
 #[test]
