@@ -325,11 +325,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_to_nothing_says_it_could_not_connect() {
-        // A port nothing listens on: bind one, read its number, let go.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let endpoint = Endpoint::parse(&format!("http://127.0.0.1:{port}/v1")).unwrap();
+        // A port nothing listens on, and that no other test can come to
+        // listen on meanwhile: one only the system may take. A port
+        // taken and let go again could be given to a stub of another
+        // test before the call was made, and one in seven runs it was.
+        let endpoint = Endpoint::parse("http://127.0.0.1:1/v1").unwrap();
         let error = post_json(&endpoint, "/chat/completions", b"{}".to_vec())
             .await
             .unwrap_err();

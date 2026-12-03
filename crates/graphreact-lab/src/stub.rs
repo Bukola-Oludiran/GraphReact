@@ -40,6 +40,11 @@ pub struct StubAnswer {
     /// A tool the model asks to have called, by name, with its
     /// arguments as JSON text.
     tool_call: Option<(String, String)>,
+    /// How many tokens each piece of a streamed reply holds.
+    packed: usize,
+    /// Tokens the endpoint counts that come in no piece of a stream, as
+    /// the marks around thinking and the mark of the end do.
+    unspoken: u64,
 }
 
 impl StubAnswer {
@@ -53,6 +58,8 @@ impl StubAnswer {
             finish_reason: "stop".into(),
             counted: true,
             tool_call: None,
+            packed: 1,
+            unspoken: 0,
         }
     }
 
@@ -83,7 +90,26 @@ impl StubAnswer {
             finish_reason: "tool_calls".into(),
             counted: true,
             tool_call: Some((name.into(), arguments.to_string())),
+            packed: 1,
+            unspoken: 0,
         }
+    }
+
+    /// The same answer, from an endpoint that puts this many tokens in
+    /// each piece of a stream, where one is a piece for each token.
+    #[must_use]
+    pub fn packed(mut self, tokens: usize) -> Self {
+        self.packed = tokens.max(1);
+        self
+    }
+
+    /// The same answer, from an endpoint that counts this many tokens
+    /// more than it sends pieces for: the marks a model writes around
+    /// its thinking and at its end, which are no text.
+    #[must_use]
+    pub fn unspoken(mut self, tokens: u64) -> Self {
+        self.unspoken = tokens;
+        self
     }
 
     /// The same answer, as one that ran out of tokens.
@@ -424,6 +450,59 @@ fn words(text: &str) -> u64 {
     text.split_whitespace().count() as u64
 }
 
+/// A text as the stub's tokens: each word with the white space after
+/// it, and the white space before the first word with the first. Put
+/// end to end they are the text.
+fn pieces(text: &str) -> Vec<&str> {
+    let mut pieces = Vec::new();
+    let (mut start, mut in_space, mut seen_word) = (0, false, false);
+    for (at, c) in text.char_indices() {
+        if c.is_whitespace() {
+            in_space = seen_word;
+        } else {
+            if in_space {
+                pieces.push(&text[start..at]);
+                start = at;
+            }
+            (in_space, seen_word) = (false, true);
+        }
+    }
+    if !text.is_empty() {
+        pieces.push(&text[start..]);
+    }
+    pieces
+}
+
+/// The answer as an endpoint gives it under the request's `max_tokens`:
+/// whole if it is within that, and otherwise cut there, the thinking
+/// first and then the answer, and marked as having run out of tokens.
+/// A request that states no such limit, and an answer that calls a
+/// tool, are left as they are.
+fn bounded(request: &Value, answer: &StubAnswer) -> StubAnswer {
+    let Some(most) = request.get("max_tokens").and_then(Value::as_u64) else {
+        return answer.clone();
+    };
+    if answer.tool_call.is_some() {
+        return answer.clone();
+    }
+    let (thought, said) = (pieces(&answer.thinking), pieces(&answer.content));
+    let all = (thought.len() + said.len()) as u64 + answer.unspoken;
+    if all <= most {
+        return answer.clone();
+    }
+    let most = usize::try_from(most).unwrap_or(usize::MAX);
+    let kept_thought = thought.len().min(most);
+    let kept_said = said.len().min(most - kept_thought);
+    StubAnswer {
+        thinking: thought[..kept_thought].concat(),
+        content: said[..kept_said].concat(),
+        finish_reason: "length".into(),
+        // A reply that was cut never came to the mark of its end.
+        unspoken: 0,
+        ..answer.clone()
+    }
+}
+
 /// What the stub counted for one answer: a token for each word asked
 /// and each word answered.
 fn usage(request: &Value, answer: &StubAnswer) -> Option<Value> {
@@ -444,6 +523,7 @@ fn usage(request: &Value, answer: &StubAnswer) -> Option<Value> {
     let thought = words(&answer.thinking);
     let answered = thought
         + words(&answer.content)
+        + answer.unspoken
         + answer
             .tool_call
             .as_ref()
@@ -500,8 +580,12 @@ fn completion(request: &Value, answer: &StubAnswer) -> Value {
 }
 
 /// The same answer as a stream of server-sent events, for a request
-/// that asked for one: what was said, how it ended, what was counted,
-/// and the mark that the stream is done.
+/// that asked for one: what the model thought and then what it said,
+/// piece by piece, how it ended, what was counted if the request asked
+/// for that, and the mark that the stream is done.
+///
+/// A piece holds one of the stub's tokens, unless the answer was made
+/// to pack more. Thinking comes as `reasoning`, as Ollama gives it.
 fn stream(request: &Value, answer: &StubAnswer) -> String {
     let chunk = |choices: Value, usage: Option<Value>| {
         let mut chunk = json!({
@@ -516,20 +600,36 @@ fn stream(request: &Value, answer: &StubAnswer) -> String {
         }
         format!("data: {chunk}\n\n")
     };
-    let mut delta = json!({ "role": "assistant" });
+    let delta = |delta: Value| {
+        chunk(
+            json!([{ "index": 0, "delta": delta, "finish_reason": null }]),
+            None,
+        )
+    };
+    let mut events = String::new();
     match tool_calls(answer) {
-        Some(calls) => delta["tool_calls"] = calls,
-        None => delta["content"] = json!(answer.content),
+        Some(calls) => {
+            events.push_str(&delta(json!({ "role": "assistant", "tool_calls": calls })));
+        }
+        None => {
+            events.push_str(&delta(json!({ "role": "assistant", "content": "" })));
+            for (name, text) in [
+                ("reasoning", &answer.thinking),
+                ("content", &answer.content),
+            ] {
+                for packed in pieces(text).chunks(answer.packed) {
+                    events.push_str(&delta(json!({ name: packed.concat() })));
+                }
+            }
+        }
     }
-    let mut events = chunk(
-        json!([{ "index": 0, "delta": delta, "finish_reason": null }]),
-        None,
-    );
     events.push_str(&chunk(
         json!([{ "index": 0, "delta": {}, "finish_reason": answer.finish_reason }]),
         None,
     ));
-    if let Some(usage) = usage(request, answer) {
+    let asked_for_usage =
+        request.pointer("/stream_options/include_usage") == Some(&Value::Bool(true));
+    if let Some(usage) = usage(request, answer).filter(|_| asked_for_usage) {
         events.push_str(&chunk(json!([]), Some(usage)));
     }
     events.push_str("data: [DONE]\n\n");
@@ -647,7 +747,7 @@ async fn handle(
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
-            let answer = (shared.answer)(&body);
+            let answer = bounded(&body, &(shared.answer)(&body));
             if body.get("stream") == Some(&Value::Bool(true)) {
                 reply(StatusCode::OK, "text/event-stream", stream(&body, &answer))
             } else {
@@ -806,5 +906,139 @@ mod tests {
             .block_on(post_json(&endpoint, "/models", b"{}".to_vec()))
             .unwrap();
         assert_eq!(elsewhere.status, 404);
+    }
+
+    /// The events of a streamed reply, as JSON, without the mark of the
+    /// end.
+    fn events(body: &[u8]) -> Vec<Value> {
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.ends_with("data: [DONE]\n\n"), "{text}");
+        text.lines()
+            .filter_map(|line| line.strip_prefix("data: "))
+            .filter(|data| *data != "[DONE]")
+            .map(|data| serde_json::from_str(data).unwrap())
+            .collect()
+    }
+
+    /// Every piece of one kind that a stream brought, in order.
+    fn brought(events: &[Value], kind: &str) -> Vec<String> {
+        events
+            .iter()
+            .filter_map(|event| event["choices"][0]["delta"][kind].as_str())
+            .filter(|piece| !piece.is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn streamed(model: &str, more: Value) -> Value {
+        let mut body = hello(model);
+        body["stream"] = json!(true);
+        for (name, value) in more.as_object().unwrap() {
+            body[name] = value.clone();
+        }
+        body
+    }
+
+    #[test]
+    fn a_texts_pieces_are_its_words_and_put_end_to_end_are_the_text() {
+        for text in [
+            "one two  three",
+            "  leading space",
+            "trailing space \n",
+            "```python\ndef f():\n    return 1\n```\n",
+            "word",
+            "",
+        ] {
+            assert_eq!(pieces(text).concat(), text, "{text:?}");
+            assert_eq!(pieces(text).len() as u64, words(text), "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_stream_brings_the_thinking_and_then_the_answer_a_piece_for_each_token() {
+        let stub = Stub::start(|_| StubAnswer::text("the answer is four").thinking("two and two"));
+        let asked = streamed("small", json!({"stream_options": {"include_usage": true}}));
+        let events = events(&ask(&stub, &asked).unwrap().1);
+        assert_eq!(brought(&events, "reasoning"), ["two ", "and ", "two"]);
+        assert_eq!(
+            brought(&events, "content"),
+            ["the ", "answer ", "is ", "four"]
+        );
+        // How it ended, and then what was counted: thinking and answer
+        // together, as Ollama counts them.
+        let ended: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event["choices"][0]["finish_reason"].as_str())
+            .collect();
+        assert_eq!(ended, ["stop"]);
+        let usage = &events.last().unwrap()["usage"];
+        assert_eq!(usage["completion_tokens"], 7);
+        assert!(usage.get("completion_tokens_details").is_none());
+    }
+
+    #[test]
+    fn a_stream_says_what_was_counted_only_if_the_request_asked() {
+        let stub = echo();
+        let quiet = events(&ask(&stub, &streamed("small", json!({}))).unwrap().1);
+        assert!(quiet.iter().all(|event| event.get("usage").is_none()));
+        let asked = streamed("small", json!({"stream_options": {"include_usage": true}}));
+        let counted = events(&ask(&stub, &asked).unwrap().1);
+        assert_eq!(counted.last().unwrap()["usage"]["completion_tokens"], 5);
+    }
+
+    #[test]
+    fn an_answer_can_pack_its_pieces_and_count_tokens_that_come_in_none() {
+        let stub = Stub::start(|request| match request["model"].as_str() {
+            Some("packs") => StubAnswer::text("a b c d e").thinking("x y z").packed(2),
+            _ => StubAnswer::text("a b c").thinking("x y").unspoken(3),
+        });
+        let asked = |model: &str| {
+            let asked = streamed(model, json!({"stream_options": {"include_usage": true}}));
+            events(&ask(&stub, &asked).unwrap().1)
+        };
+        let packed = asked("packs");
+        assert_eq!(brought(&packed, "reasoning"), ["x y ", "z"]);
+        assert_eq!(brought(&packed, "content"), ["a b ", "c d ", "e"]);
+        assert_eq!(packed.last().unwrap()["usage"]["completion_tokens"], 8);
+        let marks = asked("marks");
+        assert_eq!(brought(&marks, "reasoning").len(), 2);
+        assert_eq!(brought(&marks, "content").len(), 3);
+        assert_eq!(marks.last().unwrap()["usage"]["completion_tokens"], 8);
+    }
+
+    #[test]
+    fn an_answer_longer_than_the_requests_limit_is_cut_there_thinking_first() {
+        let stub = Stub::start(|_| {
+            StubAnswer::text("one two three four")
+                .thinking("a b c d e f")
+                .unspoken(1)
+        });
+        let under = |most: u64| -> Value {
+            let mut body = hello("small");
+            body["max_tokens"] = json!(most);
+            serde_json::from_slice(&ask(&stub, &body).unwrap().1).unwrap()
+        };
+        // Room for all eleven: it is whole, and ended of its own accord.
+        let whole = under(11);
+        assert_eq!(whole["choices"][0]["finish_reason"], "stop");
+        assert_eq!(whole["usage"]["completion_tokens"], 11);
+        // Room for eight: all the thinking and two words of the answer.
+        let cut = under(8);
+        assert_eq!(cut["choices"][0]["finish_reason"], "length");
+        assert_eq!(cut["choices"][0]["message"]["reasoning"], "a b c d e f");
+        assert_eq!(cut["choices"][0]["message"]["content"], "one two ");
+        assert_eq!(cut["usage"]["completion_tokens"], 8);
+        // Room for four: the thinking took it all.
+        let thought = under(4);
+        assert_eq!(thought["choices"][0]["message"]["reasoning"], "a b c d ");
+        assert_eq!(thought["choices"][0]["message"]["content"], "");
+        assert_eq!(thought["usage"]["completion_tokens"], 4);
+        // And a stream is cut the same.
+        let mut body = streamed("small", json!({"stream_options": {"include_usage": true}}));
+        body["max_tokens"] = json!(8);
+        let events = events(&ask(&stub, &body).unwrap().1);
+        assert_eq!(brought(&events, "reasoning").len(), 6);
+        assert_eq!(brought(&events, "content"), ["one ", "two "]);
+        assert_eq!(events.last().unwrap()["usage"]["completion_tokens"], 8);
     }
 }

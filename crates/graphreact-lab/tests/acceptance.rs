@@ -120,7 +120,7 @@ fn test_1_a_solver_answers_a_task_with_its_tokens_on_the_meter_and_its_request_i
     assert_eq!(sent[0]["stop"], json!(["<end>"]));
     assert_eq!(sent[0]["frequency_penalty"], 0.0);
     assert_eq!(sent[0]["presence_penalty"], 0.25);
-    assert_eq!(sent[0]["stream"], false);
+    assert_eq!(sent[0]["stream"], true);
     assert_eq!(sent[0]["messages"], asked[0]["messages"]);
 
     // The tokens are on the node's meter and on the run's, with the two

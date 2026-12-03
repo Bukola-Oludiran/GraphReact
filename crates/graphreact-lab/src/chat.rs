@@ -196,9 +196,15 @@ impl ChatRequest {
     /// The body sent to the endpoint.
     ///
     /// The model goes by its name, which is all an endpoint takes. Every
-    /// setting the endpoint has a word for is stated, and the answer is
-    /// asked for whole, not as a stream. The context is not among them:
-    /// see [`Sampling`].
+    /// setting the endpoint has a word for is stated. The context is not
+    /// among them: see [`Sampling`].
+    ///
+    /// The answer is asked for as a stream, with the endpoint's count of
+    /// tokens at its end. A stream brings what the model thought and
+    /// what it said piece by piece, and the pieces are how thinking is
+    /// told from answer where the endpoint counts the two together: see
+    /// [`Counted`]. How the reply is asked for is no part of the request
+    /// the log holds.
     #[must_use]
     pub fn body(&self) -> Value {
         json!({
@@ -212,7 +218,8 @@ impl ChatRequest {
             "frequency_penalty": self.settings.frequency_penalty,
             "presence_penalty": self.settings.presence_penalty,
             "reasoning_effort": self.settings.reasoning_effort,
-            "stream": false,
+            "stream": true,
+            "stream_options": { "include_usage": true },
         })
     }
 }
@@ -242,6 +249,14 @@ pub struct Usage {
     pub thinking_tokens: u64,
     /// How the thinking was told from the answer.
     pub thinking_counted: Counted,
+    /// How many pieces of thinking a streamed reply brought, and how
+    /// many of answer. `None` for a reply that came whole. They are kept
+    /// beside the endpoint's count so that it can be seen how far the
+    /// pieces are from a piece for each token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_pieces: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_pieces: Option<u64>,
 }
 
 impl Usage {
@@ -249,6 +264,17 @@ impl Usage {
     #[must_use]
     pub fn answer_tokens(&self) -> u64 {
         self.completion_tokens.saturating_sub(self.thinking_tokens)
+    }
+
+    /// How many tokens the endpoint counted beyond the pieces a stream
+    /// brought: tokens that came with no text of their own, as the
+    /// marks around thinking and the mark of the end do, or that shared
+    /// a piece with another. `None` for a reply that came whole, and
+    /// for one whose pieces came to more than the endpoint's count.
+    #[must_use]
+    pub fn tokens_in_no_piece(&self) -> Option<u64> {
+        self.completion_tokens
+            .checked_sub(self.thinking_pieces?.checked_add(self.answer_pieces?)?)
     }
 }
 
@@ -261,10 +287,25 @@ pub enum Counted {
     /// The endpoint counted the two together, and one of them was
     /// empty: the count is all the other's.
     Exactly,
-    /// The endpoint counted the two together and both were there. The
-    /// count is shared out by the length of each in characters, which
-    /// is an estimate.
+    /// The endpoint counted the two together, both were there, and the
+    /// reply came as a stream: the thinking is the pieces of thinking
+    /// the stream brought. That is exact where the endpoint sends a
+    /// piece for each token.
+    ByPieces,
+    /// The endpoint counted the two together and both were there, and
+    /// either the reply came whole or its pieces came to more than the
+    /// endpoint's count, so that a piece cannot be a token. The count
+    /// is shared out by the length of each in characters, which is an
+    /// estimate.
     ByShareOfCharacters,
+}
+
+impl Counted {
+    /// Whether the count is one that was made, and not an estimate.
+    #[must_use]
+    pub fn is_exact(self) -> bool {
+        !matches!(self, Self::ByShareOfCharacters)
+    }
 }
 
 /// Share a count of tokens between thinking and answer, where the
@@ -304,6 +345,21 @@ impl ChatAnswer {
             .map_err(|error| format!("the result is not a chat answer: {error}"))
     }
 
+    /// Read a reply's body, whichever way it came: whole, as one chat
+    /// completion, or as a stream of them piece by piece.
+    ///
+    /// A whole completion is a JSON object. Anything else is read as a
+    /// stream. An endpoint that was asked for a stream and answers
+    /// whole is so taken at its word.
+    pub fn from_reply(body: &[u8]) -> Result<Self, String> {
+        let first = body.iter().find(|byte| !byte.is_ascii_whitespace());
+        if first == Some(&b'{') {
+            Self::from_completion(body)
+        } else {
+            Self::from_stream(body)
+        }
+    }
+
     /// Read the first choice out of a chat completion.
     ///
     /// A body that is not JSON, or has no first choice with a message,
@@ -326,14 +382,9 @@ impl ChatAnswer {
             .get("message")
             .filter(|message| message.is_object())
             .ok_or("its first choice has no message")?;
-        let text = |name: &str| match message.get(name) {
-            Some(Value::String(text)) => Ok(text.clone()),
-            Some(Value::Null) | None => Ok(String::new()),
-            Some(_) => Err(format!("its message's {name} is not text")),
-        };
-        let content = text("content")?;
-        let thinking = match text("reasoning")? {
-            reasoning if reasoning.is_empty() => text("reasoning_content")?,
+        let content = text_of(message, "content")?;
+        let thinking = match text_of(message, "reasoning")? {
+            reasoning if reasoning.is_empty() => text_of(message, "reasoning_content")?,
             reasoning => reasoning,
         };
         let finish_reason = choice
@@ -341,30 +392,7 @@ impl ChatAnswer {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        let count = |name: &str| {
-            completion
-                .get("usage")
-                .and_then(|usage| usage.get(name))
-                .and_then(Value::as_u64)
-        };
-        let usage = match (count("prompt_tokens"), count("completion_tokens")) {
-            (Some(prompt_tokens), Some(completion_tokens)) => {
-                let stated = completion
-                    .pointer("/usage/completion_tokens_details/reasoning_tokens")
-                    .and_then(Value::as_u64);
-                let (thinking_tokens, thinking_counted) = match stated {
-                    Some(stated) => (stated.min(completion_tokens), Counted::ByEndpoint),
-                    None => share_out(completion_tokens, &thinking, &content),
-                };
-                Some(Usage {
-                    prompt_tokens,
-                    completion_tokens,
-                    thinking_tokens,
-                    thinking_counted,
-                })
-            }
-            _ => None,
-        };
+        let usage = usage_of(completion.get("usage"), &thinking, &content, None);
         Ok(Self {
             content,
             thinking,
@@ -372,6 +400,133 @@ impl ChatAnswer {
             usage,
         })
     }
+
+    /// Read a streamed reply: server-sent events, each a piece of a chat
+    /// completion, ended by `[DONE]`.
+    ///
+    /// What the model said is the pieces of `content` put end to end,
+    /// and what it thought the pieces of `reasoning`, or of
+    /// `reasoning_content`. How it ended is the last word an event gave
+    /// for that. What the endpoint counted is in whichever event has a
+    /// `usage`, which is the last where the request asked for one.
+    ///
+    /// A stream that never reaches `[DONE]`, an event that is not JSON,
+    /// and an event that reports an error are not a chat completion.
+    pub fn from_stream(body: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(body).map_err(|error| format!("it is not text: {error}"))?;
+        let (mut content, mut thinking) = (String::new(), String::new());
+        let (mut answer_pieces, mut thinking_pieces) = (0_u64, 0_u64);
+        let mut finish_reason = String::new();
+        let mut usage: Option<Value> = None;
+        let (mut events, mut done) = (0_usize, false);
+        for line in text.lines() {
+            let Some(data) = line.strip_prefix("data:") else {
+                // A blank line between events, a comment, or a field
+                // the lab has no use for.
+                continue;
+            };
+            let data = data.trim();
+            if data == "[DONE]" {
+                done = true;
+                break;
+            }
+            let event: Value = serde_json::from_str(data)
+                .map_err(|error| format!("an event of its stream is not JSON: {error}"))?;
+            events += 1;
+            if let Some(error) = event.get("error").filter(|error| !error.is_null()) {
+                return Err(format!("its stream reported an error: {error}"));
+            }
+            if let Some(counted) = event.get("usage").filter(|usage| usage.is_object()) {
+                usage = Some(counted.clone());
+            }
+            let Some(choice) = event.get("choices").and_then(|choices| choices.get(0)) else {
+                continue;
+            };
+            if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+                reason.clone_into(&mut finish_reason);
+            }
+            let Some(delta) = choice.get("delta").filter(|delta| delta.is_object()) else {
+                continue;
+            };
+            let said = text_of(delta, "content")?;
+            if !said.is_empty() {
+                answer_pieces += 1;
+                content.push_str(&said);
+            }
+            let thought = match text_of(delta, "reasoning")? {
+                reasoning if reasoning.is_empty() => text_of(delta, "reasoning_content")?,
+                reasoning => reasoning,
+            };
+            if !thought.is_empty() {
+                thinking_pieces += 1;
+                thinking.push_str(&thought);
+            }
+        }
+        if events == 0 {
+            return Err("it is neither a chat completion nor a stream of one".into());
+        }
+        if !done {
+            return Err("its stream ended before it was done".into());
+        }
+        let usage = usage_of(
+            usage.as_ref(),
+            &thinking,
+            &content,
+            Some((thinking_pieces, answer_pieces)),
+        );
+        Ok(Self {
+            content,
+            thinking,
+            finish_reason,
+            usage,
+        })
+    }
+}
+
+/// A part of a message that is text: empty where it is not there or is
+/// `null`.
+fn text_of(message: &Value, name: &str) -> Result<String, String> {
+    match message.get(name) {
+        Some(Value::String(text)) => Ok(text.clone()),
+        Some(Value::Null) | None => Ok(String::new()),
+        Some(_) => Err(format!("its message's {name} is not text")),
+    }
+}
+
+/// What an endpoint counted, with the thinking told from the answer.
+///
+/// `pieces` is how many pieces of thinking and of answer a stream
+/// brought, for a reply that came as one.
+fn usage_of(
+    usage: Option<&Value>,
+    thinking: &str,
+    content: &str,
+    pieces: Option<(u64, u64)>,
+) -> Option<Usage> {
+    let count = |name: &str| usage?.get(name).and_then(Value::as_u64);
+    let (prompt_tokens, completion_tokens) = (count("prompt_tokens")?, count("completion_tokens")?);
+    let stated = usage?
+        .pointer("/completion_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64);
+    let (thinking_tokens, thinking_counted) = match (stated, pieces) {
+        (Some(stated), _) => (stated.min(completion_tokens), Counted::ByEndpoint),
+        // Both were there, and no more pieces came than the endpoint
+        // counted tokens: the thinking is its pieces.
+        (None, Some((thought, said)))
+            if thought > 0 && said > 0 && thought.saturating_add(said) <= completion_tokens =>
+        {
+            (thought, Counted::ByPieces)
+        }
+        (None, _) => share_out(completion_tokens, thinking, content),
+    };
+    Some(Usage {
+        prompt_tokens,
+        completion_tokens,
+        thinking_tokens,
+        thinking_counted,
+        thinking_pieces: pieces.map(|(thought, _)| thought),
+        answer_pieces: pieces.map(|(_, said)| said),
+    })
 }
 
 #[cfg(test)]
@@ -471,13 +626,17 @@ mod tests {
                 "seed",
                 "stop",
                 "stream",
+                "stream_options",
                 "temperature",
                 "top_p"
             ]
         );
         assert_eq!(body["model"], "small");
         assert_eq!(body["seed"], request.seed());
-        assert_eq!(body["stream"], false);
+        // The reply is asked for as a stream, with the endpoint's count
+        // at its end.
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["stream_options"], json!({"include_usage": true}));
         assert_eq!(body["reasoning_effort"], "none");
         assert_eq!(
             body["messages"][1],
@@ -502,9 +661,15 @@ mod tests {
                 completion_tokens: 3,
                 thinking_tokens: 0,
                 thinking_counted: Counted::Exactly,
+                thinking_pieces: None,
+                answer_pieces: None,
             })
         );
         assert_eq!(answer.usage.unwrap().answer_tokens(), 3);
+        // A reply that came whole has no pieces, and its result is
+        // written as it always was.
+        assert_eq!(answer.usage.unwrap().tokens_in_no_piece(), None);
+        assert!(answer.to_result()["usage"].get("thinking_pieces").is_none());
         assert_eq!(
             ChatAnswer::from_result(&answer.to_result()).unwrap(),
             answer
@@ -613,6 +778,180 @@ mod tests {
             (1, 0, Counted::ByShareOfCharacters)
         );
         assert_eq!(thinking_of(&thought(&message, 0, None)).0, 0);
+    }
+
+    /// A streamed reply: an event for each piece of thinking and then
+    /// of answer, how it ended, what was counted, and the mark of the
+    /// end.
+    fn stream_of(thinking: &[&str], said: &[&str], usage: Option<Value>) -> Vec<u8> {
+        let mut events =
+            vec![json!({"choices": [{"delta": {"role": "assistant", "content": ""}}]})];
+        events.extend(
+            thinking
+                .iter()
+                .map(|piece| json!({"choices": [{"delta": {"reasoning": piece}}]})),
+        );
+        events.extend(
+            said.iter()
+                .map(|piece| json!({"choices": [{"delta": {"content": piece}}]})),
+        );
+        events.push(json!({"choices": [{"delta": {}, "finish_reason": "stop"}]}));
+        if let Some(usage) = usage {
+            events.push(json!({"choices": [], "usage": usage}));
+        }
+        let mut text = String::new();
+        for event in &events {
+            use std::fmt::Write as _;
+            let _ = write!(text, "data: {event}\n\n");
+        }
+        text.push_str("data: [DONE]\n\n");
+        text.into_bytes()
+    }
+
+    fn counted(completion_tokens: u64) -> Value {
+        json!({"prompt_tokens": 9, "completion_tokens": completion_tokens})
+    }
+
+    #[test]
+    fn a_streamed_reply_is_its_pieces_put_end_to_end() {
+        let body = stream_of(
+            &["two ", "and ", "two"],
+            &["it ", "is ", "four"],
+            Some(counted(6)),
+        );
+        let answer = ChatAnswer::from_reply(&body).unwrap();
+        assert_eq!(answer.content, "it is four");
+        assert_eq!(answer.thinking, "two and two");
+        assert_eq!(answer.finish_reason, "stop");
+        let usage = answer.usage.unwrap();
+        assert_eq!((usage.prompt_tokens, usage.completion_tokens), (9, 6));
+        assert_eq!(
+            (usage.thinking_pieces, usage.answer_pieces),
+            (Some(3), Some(3))
+        );
+        // The pieces go into the log with the count, and come back.
+        assert_eq!(answer.to_result()["usage"]["thinking_pieces"], 3);
+        assert_eq!(
+            ChatAnswer::from_result(&answer.to_result()).unwrap(),
+            answer
+        );
+        // The other name endpoints give thinking is read as well.
+        let other = String::from_utf8(body)
+            .unwrap()
+            .replace("\"reasoning\"", "\"reasoning_content\"");
+        assert_eq!(
+            ChatAnswer::from_reply(other.as_bytes()).unwrap().thinking,
+            "two and two"
+        );
+        // A reply that came whole is still read, by the same door.
+        let whole = json!({"choices": [{"message": {"content": "hi"}, "finish_reason": "stop"}]});
+        assert_eq!(
+            ChatAnswer::from_reply(format!("  {whole}").as_bytes())
+                .unwrap()
+                .content,
+            "hi"
+        );
+    }
+
+    #[test]
+    fn thinking_tokens_of_a_stream_are_its_pieces_of_thinking() {
+        // A piece for each token: three of thinking and four of answer
+        // are the seven the endpoint counted.
+        let exact = ChatAnswer::from_reply(&stream_of(
+            &["a ", "b ", "c"],
+            &["w ", "x ", "y ", "z"],
+            Some(counted(7)),
+        ))
+        .unwrap();
+        assert_eq!(thinking_of(&exact), (3, 4, Counted::ByPieces));
+        assert_eq!(exact.usage.unwrap().tokens_in_no_piece(), Some(0));
+        // The endpoint counted three more than it sent pieces for: the
+        // thinking is still its three pieces, and what came in no piece
+        // is given beside it.
+        let marks = ChatAnswer::from_reply(&stream_of(
+            &["a ", "b ", "c"],
+            &["w ", "x ", "y ", "z"],
+            Some(counted(10)),
+        ))
+        .unwrap();
+        assert_eq!(thinking_of(&marks), (3, 7, Counted::ByPieces));
+        assert_eq!(marks.usage.unwrap().tokens_in_no_piece(), Some(3));
+        assert!(Counted::ByPieces.is_exact());
+        // No thinking, or nothing else: the one count is that part's,
+        // whatever the pieces.
+        let plain =
+            ChatAnswer::from_reply(&stream_of(&[], &["w ", "x"], Some(counted(5)))).unwrap();
+        assert_eq!(thinking_of(&plain), (0, 5, Counted::Exactly));
+        let cut = ChatAnswer::from_reply(&stream_of(&["a ", "b"], &[], Some(counted(5)))).unwrap();
+        assert_eq!(thinking_of(&cut), (5, 0, Counted::Exactly));
+        // The endpoint's own count of thinking is taken before the
+        // pieces.
+        let stated = ChatAnswer::from_reply(&stream_of(
+            &["a ", "b ", "c"],
+            &["w"],
+            Some(json!({
+                "prompt_tokens": 9,
+                "completion_tokens": 12,
+                "completion_tokens_details": {"reasoning_tokens": 8},
+            })),
+        ))
+        .unwrap();
+        assert_eq!(thinking_of(&stated), (8, 4, Counted::ByEndpoint));
+    }
+
+    #[test]
+    fn more_pieces_than_tokens_are_no_count_and_the_thinking_is_shared_out() {
+        // Five pieces, and the endpoint counted four tokens: a piece is
+        // not a token here. Six characters to two is three parts in four.
+        let answer = ChatAnswer::from_reply(&stream_of(
+            &["aa", "bb", "cc"],
+            &["x", "y"],
+            Some(counted(4)),
+        ))
+        .unwrap();
+        assert_eq!(thinking_of(&answer), (3, 1, Counted::ByShareOfCharacters));
+        assert!(!Counted::ByShareOfCharacters.is_exact());
+        let usage = answer.usage.unwrap();
+        assert_eq!(
+            (usage.thinking_pieces, usage.answer_pieces),
+            (Some(3), Some(2))
+        );
+        assert_eq!(usage.tokens_in_no_piece(), None);
+    }
+
+    #[test]
+    fn a_stream_that_is_not_whole_or_reports_an_error_is_no_chat_completion() {
+        let whole = String::from_utf8(stream_of(&[], &["hi"], Some(counted(1)))).unwrap();
+        // Without the mark of its end.
+        let cut = whole.replace("data: [DONE]\n\n", "");
+        assert!(ChatAnswer::from_reply(cut.as_bytes())
+            .unwrap_err()
+            .contains("before it was done"));
+        // An event that is not JSON.
+        let broken = whole.replace("data: [DONE]", "data: {not json\n\ndata: [DONE]");
+        assert!(ChatAnswer::from_reply(broken.as_bytes()).is_err());
+        // An error given part-way.
+        let failed = whole.replace(
+            "data: [DONE]",
+            "data: {\"error\": {\"message\": \"out of memory\"}}\n\ndata: [DONE]",
+        );
+        assert!(ChatAnswer::from_reply(failed.as_bytes())
+            .unwrap_err()
+            .contains("out of memory"));
+        // Nothing of a stream at all.
+        assert!(ChatAnswer::from_reply(b"this is not a chat completion").is_err());
+        assert!(ChatAnswer::from_reply(b"data: [DONE]\n\n").is_err());
+        // A stream with no count is an answer with none.
+        let uncounted = ChatAnswer::from_reply(&stream_of(&[], &["hi"], None)).unwrap();
+        assert_eq!((uncounted.content.as_str(), uncounted.usage), ("hi", None));
+        // An endpoint that does not say how a reply ended.
+        let silent = whole.replace("\"finish_reason\":\"stop\"", "\"finish_reason\":null");
+        assert_eq!(
+            ChatAnswer::from_reply(silent.as_bytes())
+                .unwrap()
+                .finish_reason,
+            ""
+        );
     }
 
     #[test]

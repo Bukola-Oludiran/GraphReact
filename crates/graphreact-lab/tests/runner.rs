@@ -1050,14 +1050,16 @@ fn each_model_alone_and_again_makes_every_call_again_and_says_whether_the_two_ma
     let results = json_of(&report.results);
     let sums = &results["stores"][0]["by_set"]["sums"];
     assert_eq!(sums["tasks_thought_on"], 2, "{sums}");
-    assert!(sums["thinking_tokens"].as_u64().unwrap() > 0);
+    // Five words of thought on each of two tasks, counted by the
+    // pieces the stream brought.
+    assert_eq!(sums["thinking_tokens"], 10);
     assert_eq!(
         sums["thinking_tokens"].as_u64().unwrap() + sums["answer_tokens"].as_u64().unwrap(),
         sums["completion_tokens"].as_u64().unwrap()
     );
     let task = &results["stores"][0]["tasks"][0];
     assert_eq!(task["thinking_chars"], "let me think about adding".len());
-    assert_eq!(task["thinking_counted"], "by_share_of_characters");
+    assert_eq!(task["thinking_counted"], "by_pieces");
 }
 
 #[test]

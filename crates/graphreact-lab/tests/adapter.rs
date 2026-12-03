@@ -15,6 +15,7 @@ use graphreact_lab::{
     QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
 use graphreact_persistence::{RunId, RunStatus, RuntimeRecordV1};
+use serde_json::json;
 use support::{
     adapter, code_for, coder, components, ended, eventually, outcome, registry, requests_in,
     sampling, send, several, small, start, SOLVER_NODE,
@@ -100,10 +101,9 @@ fn a_dropped_connection_is_a_failure_that_is_tried_again() {
 
 #[test]
 fn a_server_that_is_not_there_is_a_failure_that_is_tried_again() {
-    // A port nothing listens on.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let nowhere = format!("http://{}/v1", listener.local_addr().unwrap());
-    drop(listener);
+    // A port nothing listens on, and that no stub of another test can
+    // be given meanwhile: one only the system may take.
+    let nowhere = "http://127.0.0.1:1/v1".to_owned();
     let dir = tempfile::tempdir().unwrap();
     let props = SolverProps::new(small(), sampling()).retrying(2, Duration::from_millis(5));
     let adapter = graphreact_lab::ModelAdapter::new(InFlight::new(1))
@@ -402,18 +402,72 @@ fn what_a_model_thought_is_kept_in_the_log_and_its_tokens_are_a_counter_of_their
     let answer = &answers_in(&kernel.log().unwrap())[0];
     assert_eq!(answer.thinking, "first one then the other");
     assert!(!answer.content.contains("first one then the other"));
-    // The stub counted the two together, as Ollama does. They are told
-    // apart by their lengths, the result says that is how, and the two
-    // counters come to what the endpoint counted.
+    // The stub counted the two together, as Ollama does. The reply was
+    // asked for as a stream, and the thinking is the pieces of thinking
+    // it brought: five, one for each of the stub's tokens. The result
+    // says that is how, and the two counters come to what the endpoint
+    // counted.
+    assert_eq!(stub.requests()[0]["stream"], true);
+    assert_eq!(
+        stub.requests()[0]["stream_options"],
+        json!({"include_usage": true})
+    );
     let usage = answer.usage.unwrap();
-    assert_eq!(usage.thinking_counted, Counted::ByShareOfCharacters);
+    assert_eq!(usage.thinking_counted, Counted::ByPieces);
+    assert_eq!(usage.thinking_pieces, Some(5));
+    assert_eq!(usage.tokens_in_no_piece(), Some(0));
     let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
-    assert!(counters[THINKING_TOKENS] > 0 && counters[ANSWER_TOKENS] > 0);
+    assert_eq!(counters[THINKING_TOKENS], 5);
+    assert_eq!(counters[ANSWER_TOKENS], counters[COMPLETION_TOKENS] - 5);
+    assert_eq!(counters[THINKING_TOKENS], usage.thinking_tokens);
+}
+
+#[test]
+fn tokens_that_come_in_no_piece_are_counted_with_the_answer_and_given_beside_the_count() {
+    // An endpoint whose model writes three marks that are no text: two
+    // around its thinking and one at its end. It counts them, and
+    // sends no piece for them.
+    let stub = Stub::start(|request| {
+        StubAnswer::text(code_for(request))
+            .thinking("first one then the other")
+            .unspoken(3)
+    });
+    let (_dir, kernel, _run) = asked_under(&stub, sampling());
+    let usage = answers_in(&kernel.log().unwrap())[0].usage.unwrap();
+    assert_eq!(usage.thinking_counted, Counted::ByPieces);
+    assert_eq!(usage.thinking_tokens, 5);
+    assert_eq!(usage.tokens_in_no_piece(), Some(3));
+    assert_eq!(
+        usage.thinking_pieces.unwrap() + usage.answer_pieces.unwrap() + 3,
+        usage.completion_tokens
+    );
+    let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
     assert_eq!(
         counters[THINKING_TOKENS] + counters[ANSWER_TOKENS],
         counters[COMPLETION_TOKENS]
     );
-    assert_eq!(counters[THINKING_TOKENS], usage.thinking_tokens);
+}
+
+#[test]
+fn an_endpoint_that_packs_its_pieces_shows_in_what_came_in_no_piece() {
+    // Two tokens to a piece: the five words of thought come as three
+    // pieces. The count by pieces is then low, and the result holds
+    // what shows it: far more tokens than pieces.
+    let stub = Stub::start(|request| {
+        StubAnswer::text(code_for(request))
+            .thinking("first one then the other")
+            .packed(2)
+    });
+    let (_dir, kernel, _run) = asked_under(&stub, sampling());
+    let usage = answers_in(&kernel.log().unwrap())[0].usage.unwrap();
+    assert_eq!(usage.thinking_counted, Counted::ByPieces);
+    assert_eq!((usage.thinking_tokens, usage.thinking_pieces), (3, Some(3)));
+    let pieces = usage.thinking_pieces.unwrap() + usage.answer_pieces.unwrap();
+    assert_eq!(
+        usage.tokens_in_no_piece(),
+        Some(usage.completion_tokens - pieces)
+    );
+    assert!(usage.tokens_in_no_piece().unwrap() >= 2);
 }
 
 #[test]

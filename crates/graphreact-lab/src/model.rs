@@ -250,7 +250,7 @@ impl ModelAdapter {
                 error @ (HttpError::Connect { .. } | HttpError::Dropped { .. }),
             )) => EffectReport::err(failed(error.to_string())),
             Ended::Replied(Ok(Reply { status: 200, body })) => {
-                match ChatAnswer::from_completion(&body) {
+                match ChatAnswer::from_reply(&body) {
                     Ok(answer) => {
                         let report = EffectReport::ok(answer.to_result());
                         match answer.usage {
