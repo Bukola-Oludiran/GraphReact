@@ -1528,6 +1528,8 @@ On 2 December at 21:10, one request to Qwen3.5 2B, `qwen3.5:2b-q4_K_M`, under Ol
 
 **Ollama has changed under the lab.** Stages 1 and 2 ran under 0.40.16. On 2 December at 21:08 the server answered as 0.40.19. The lab did not update it. The six models' digests are as they were. Qwen3.5's prompt is laid out by Ollama, so a newer Ollama may put the same request to the model in other words. Run A's from-scratch half is what will show it: if 0.40.19 answers as 0.40.16 did, all 331 drafts are the recorded ones.
 
+**And the lab asks otherwise than stage 2 did.** Stage 2's code asked for each answer whole. Since slice 2 every reply is asked for as a stream. The request the log holds is the same, character for character: its form in stage 2's code, at 98322c8, was set beside today's on 3 December. So a recorded answer is reused as before. But a draft written from scratch now comes by a stream, where the recorded one did not. At temperature nought that should change nothing, and run A's from-scratch half is the first thing that tests it.
+
 ### What was built for the rulings
 
 | Ruling | What is built | Where | Tests |
@@ -1822,7 +1824,7 @@ What is built does not do these things, or does them only so far.
 - **Runs A and B have not been made.** Their plans are written and held to the rulings by a test. Nothing of what they would show is known.
 - **Agreement is of what the results say, and not of the stores' records.** Two replies that were not usable agree where they failed for the same reason and wrote the same number of tokens: their text is not in the results. And where nodes of a structure work side by side, two makings may hold the same steps in another order, which is counted as a trail that differs. Run A's structure has no two nodes side by side.
 - **The comparisons of runs A and B are plans no test holds.** They name results files that do not exist until the runs are made. A wrong name stops the comparison and costs no model's time.
-- **The recorded answers are Ollama 0.40.16's, and every new call will be 0.40.19's.** An arm made by adding nodes to a recorded store sets drafts written under the one beside reviews, or second tries, written under the other. Run A's from-scratch half tests whether that matters for Qwen3.5 2B. Nothing is planned that tests it for SmolLM3-3B or Phi-4-mini.
+- **The recorded answers are Ollama 0.40.16's, asked for whole, and every new call will be 0.40.19's, asked for as a stream.** Those are two things that differ between a recorded draft and a new one. An arm made by adding nodes to a recorded store sets drafts written the one way beside reviews, or second tries, written the other. Run A's from-scratch half tests whether the two together matter for Qwen3.5 2B. Should its drafts differ from the recorded ones, it will not say which of the two is the cause. Nothing is planned that tests it for SmolLM3-3B or Phi-4-mini.
 - **Plan-then-code differs from solo in two things at once**: the prompt, and the cap, 1,536 tokens where solo had 1,024. A difference between the two arms is of both together.
 - **A reviewer in the plans is of its solver's own model.** The structure with a reviewer of another model is built and is in no plan.
 - **The thinking arm is over a hundred tasks**, so its intervals will be wide: nearly twice as wide as over 331. The hundred were not drawn by set. And whether SmolLM3 takes the word `medium` is not known.
