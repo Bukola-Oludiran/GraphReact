@@ -23,6 +23,9 @@
 //! - [`task`]: tasks, loaded from files: a prompt plus a checker.
 //! - [`judge`]: the code judge, which runs a checker in a container and
 //!   scores as the host.
+//! - [`gate`]: the gate, a node that checks a draft by code against
+//!   what its task itself shows, and the adapter that runs the check in
+//!   a container.
 //! - [`pi`]: the Pi node, and the adapter that runs Pi in a container.
 //! - [`runner`]: the runner, which carries out an experiment and writes
 //!   its results and its manifest.
@@ -33,6 +36,7 @@
 //!   feature.
 
 pub mod chat;
+pub mod gate;
 pub mod http;
 pub mod judge;
 pub mod limit;
@@ -52,6 +56,11 @@ pub mod stub;
 pub mod task;
 
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
+pub use gate::{
+    end_of, gate, gate_version, script_digest, GateAdapter, GateError, GateProps, GateRequest,
+    GateVerdict, CHECK, DEFAULT_ERROR_CHARS, GATE, GATE_ADAPTER, GATE_CHECKED, GATE_FAILED,
+    GATE_MS, GATE_REVISION, GATE_SCRIPT,
+};
 pub use http::{Endpoint, EndpointError};
 pub use judge::{
     create_args, marker_line, measures, named_measures, printed_marker, CodeJudge, JudgeError,
