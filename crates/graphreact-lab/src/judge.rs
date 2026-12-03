@@ -69,6 +69,9 @@ pub const ANSWER_FILE: &str = "/answer/answer";
 /// The label every container the judge starts carries.
 pub const CONTAINER_LABEL: &str = "grx-lab=judge";
 
+/// What Docker says, capitals aside, of a container that is not there.
+const NO_SUCH_CONTAINER: &str = "no such container";
+
 /// How long after asking for a checker to be started the judge first
 /// looks whether it has been, and how long between looks after that.
 const FIRST_LOOK: Duration = Duration::from_millis(500);
@@ -628,6 +631,14 @@ impl CodeJudge {
 
     /// The containers of the judge's that are on this machine, running
     /// or not. There are none once every check has returned.
+    ///
+    /// A container is on this machine where the runtime lists it and
+    /// will also show it. One that it lists and then says is not there
+    /// is not counted: no one can stop it, read it or remove it, and
+    /// nothing of it runs. Docker was seen to list such a one, for as
+    /// long as it was looked at, after the machine restarted under a
+    /// check. Any other failure to show a listed container is an error
+    /// and no answer.
     pub fn containers(&self) -> Result<Vec<String>, JudgeError> {
         let output = self.docker_ok(
             "list the judge's containers",
@@ -639,10 +650,30 @@ impl CodeJudge {
                 &format!("label={CONTAINER_LABEL}"),
             ],
         )?;
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(str::to_owned)
-            .collect())
+        let mut there = Vec::new();
+        for id in String::from_utf8_lossy(&output.stdout).lines() {
+            if self.is_there(id)? {
+                there.push(id.to_owned());
+            }
+        }
+        Ok(there)
+    }
+
+    /// Whether the runtime will show a container it has listed.
+    fn is_there(&self, id: &str) -> Result<bool, JudgeError> {
+        let shown = self.docker(&["container", "inspect", "--format", "{{.Id}}", id])?;
+        if shown.status.success() {
+            return Ok(true);
+        }
+        let said = String::from_utf8_lossy(&shown.stderr).trim().to_owned();
+        if said.to_lowercase().contains(NO_SUCH_CONTAINER) {
+            Ok(false)
+        } else {
+            Err(JudgeError::Docker {
+                what: format!("show the judge's container `{id}`"),
+                said,
+            })
+        }
     }
 }
 
@@ -933,5 +964,56 @@ mod tests {
         assert!(refused
             .to_string()
             .contains("not run on this machine directly"));
+    }
+
+    /// A stand-in for Docker that lists the containers named and shows
+    /// each as the script's `case` for it says.
+    #[cfg(unix)]
+    fn docker_that_lists(dir: &Path, listed: &[&str], shows: &str) -> CodeJudge {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("docker");
+        let list = format!("echo {}", listed.join("; echo "));
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nfor last; do :; done\ncase \"$1\" in\n  ps) {list};;\n  container) case \"$last\" in\n{shows}\n  esac;;\nesac\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        CodeJudge::with_docker(script.to_str().unwrap())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_container_the_runtime_lists_and_says_is_not_there_is_not_one_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        // Three are listed. The first is shown. Of the second the
+        // runtime says, as Docker does, that there is none such.
+        let gone =
+            "    bbb) echo 'Error response from daemon: No such container: bbb' >&2; exit 1;;";
+        let judge = docker_that_lists(
+            dir.path(),
+            &["aaa", "bbb", "ccc"],
+            &format!("    aaa) echo aaa;;\n{gone}\n    ccc) echo ccc;;"),
+        );
+        assert_eq!(judge.containers().unwrap(), ["aaa", "ccc"]);
+        // With nothing listed but that one, nothing is left behind.
+        let judge = docker_that_lists(dir.path(), &["bbb"], gone);
+        assert!(judge.containers().unwrap().is_empty());
+        // A container that cannot be shown for any other reason is not
+        // taken for one that is gone: it is an error, which says which
+        // container and what the runtime said.
+        let judge = docker_that_lists(
+            dir.path(),
+            &["aaa", "ddd"],
+            "    aaa) echo aaa;;\n    ddd) echo 'Error response from daemon: the daemon is not answering' >&2; exit 1;;",
+        );
+        let failed = judge.containers().unwrap_err();
+        assert!(
+            matches!(&failed, JudgeError::Docker { what, said }
+                if what.contains("`ddd`") && said.contains("not answering")),
+            "{failed}"
+        );
     }
 }
