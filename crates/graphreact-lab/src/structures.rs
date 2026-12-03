@@ -12,9 +12,11 @@
 //! - **selector**: a desk hands the task to three solvers, and a
 //!   selector names one of their answers.
 //!
-//! A plan names the model of each node. A solver may be given more room:
-//! a higher cap on what it writes, with thinking allowed where its model
-//! can think and a prompt that asks for a plan first where it cannot.
+//! A plan names the model of each node. A solver may be given more
+//! room, in one of two ways, each with a cap of its own on what it
+//! writes: it is told to plan before it writes its code, which any
+//! model can be; or it is allowed to think, which only a model that can
+//! think can be.
 //!
 //! A structure is also what a recorded store is grown into: see
 //! [`growth`], which gives the changes that turn a solver and a
@@ -27,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::chat::{ModelIdentity, Sampling};
 use crate::gate::{gate, gate_version, GateProps, GATE};
-use crate::review::{reviewer, reviewer_version, REVIEWER};
+use crate::review::{reviewer, reviewer_version, ReadsVerdict, REVIEWER};
 use crate::seed::Seeds;
 use crate::select::{desk, selector, SelectorPrompt, SelectorProps, DESK, DESK_VERSION, SELECTOR};
 use crate::solver::{
@@ -61,23 +63,46 @@ pub const WAY_BACK_ROOM: u32 = 100_000;
 /// The most tasks a store may hold where its structure has a way back.
 pub const MOST_TASKS_ON_A_WAY_BACK: usize = 50_000;
 
+/// More room for a solver, of one of two kinds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Room {
+    /// It is told to plan before it writes its code: another prompt,
+    /// under the cap the plan states for planning.
+    Plan,
+    /// It is allowed to think: the solver's own prompt, with the word
+    /// that lets its model think, under the cap the plan states for
+    /// thinking.
+    Think,
+}
+
 /// A solver, as a plan states it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SolverSpec {
     /// The name of one of the plan's models.
     pub model: String,
-    /// Whether it has more room: see the module's words.
-    #[serde(default)]
-    pub more_room: bool,
+    /// Whether it has more room, and of which kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<Room>,
 }
 
 impl SolverSpec {
+    /// A solver with no more room than the plan's own settings give.
     #[must_use]
     pub fn plain(model: impl Into<String>) -> Self {
         Self {
             model: model.into(),
-            more_room: false,
+            room: None,
+        }
+    }
+
+    /// A solver with more room of this kind.
+    #[must_use]
+    pub fn with_room(model: impl Into<String>, room: Room) -> Self {
+        Self {
+            model: model.into(),
+            room: Some(room),
         }
     }
 }
@@ -211,13 +236,15 @@ pub struct Parts {
     pub plan_first: Option<Prompt>,
     /// How a draft that was handed back is put to the solver again.
     pub second_try: Option<Prompt>,
-    pub reviewer: Option<Prompt>,
+    /// The reviewer's prompt, and how its verdict is read.
+    pub reviewer: Option<(Prompt, ReadsVerdict)>,
     pub selector: Option<SelectorPrompt>,
     /// Every node's settings, but for what more room changes.
     pub settings: Sampling,
-    /// The cap on all the tokens a solver with more room writes in one
-    /// reply.
-    pub more_room: Option<u32>,
+    /// The cap on all the tokens a solver writes in one reply where it
+    /// is told to plan, and where it is allowed to think.
+    pub plan_cap: Option<u32>,
+    pub think_cap: Option<u32>,
     pub attempts: u32,
     pub retry_wait_ms: u64,
     pub call_limit_ms: u64,
@@ -238,9 +265,13 @@ pub enum ShapeError {
         word: &'static str,
     },
     #[error(
-        "a solver has more room, and the plan states no cap on what it may write, under `more_room`"
+        "a solver has more room, and the plan states no cap on what it may write, under `more_room.{0}`"
     )]
-    NoCap,
+    NoCap(&'static str),
+    #[error(
+        "a solver is allowed to think, and the plan gives its model `{0}` no word to think by, under the model's `thinking`"
+    )]
+    CannotThink(String),
     #[error(
         "a selector chooses between {SOLVERS_TO_SELECT_FROM} solvers, and the structure names {0}"
     )]
@@ -270,31 +301,38 @@ impl Parts {
         })
     }
 
-    /// The prompt and the settings of a solver: the plan's own, or,
-    /// with more room, the cap on what it may write, and thinking
-    /// allowed where its model can think or the prompt that asks for a
-    /// plan where it cannot.
+    /// The prompt and the settings of a solver: the plan's own, or, with
+    /// more room, the cap for that kind of room, and either the prompt
+    /// that asks for a plan or the word that lets its model think.
     fn solver(&self, spec: &SolverSpec) -> Result<(&Prompt, SolverProps), ShapeError> {
-        if !spec.more_room {
-            return Ok((
-                &self.prompt,
-                self.caller(&spec.model, self.settings.clone())?,
-            ));
-        }
-        let cap = self.more_room.ok_or(ShapeError::NoCap)?;
-        let mut settings = Sampling {
-            max_tokens: cap,
-            ..self.settings.clone()
-        };
-        let prompt = match &self.model(&spec.model)?.thinking {
-            Some(word) => {
-                word.clone_into(&mut settings.reasoning_effort);
-                &self.prompt
+        let (prompt, settings) = match spec.room {
+            None => (&self.prompt, self.settings.clone()),
+            Some(Room::Plan) => {
+                let cap = self.plan_cap.ok_or(ShapeError::NoCap("plan"))?;
+                let prompt = self.plan_first.as_ref().ok_or(ShapeError::NoPrompt {
+                    role: "solver that is to plan before it writes",
+                    word: "plan_first",
+                })?;
+                let settings = Sampling {
+                    max_tokens: cap,
+                    ..self.settings.clone()
+                };
+                (prompt, settings)
             }
-            None => self.plan_first.as_ref().ok_or(ShapeError::NoPrompt {
-                role: "solver that is to plan before it writes",
-                word: "plan_first",
-            })?,
+            Some(Room::Think) => {
+                let cap = self.think_cap.ok_or(ShapeError::NoCap("think"))?;
+                let word = self
+                    .model(&spec.model)?
+                    .thinking
+                    .clone()
+                    .ok_or_else(|| ShapeError::CannotThink(spec.model.clone()))?;
+                let settings = Sampling {
+                    max_tokens: cap,
+                    reasoning_effort: word,
+                    ..self.settings.clone()
+                };
+                (&self.prompt, settings)
+            }
         };
         Ok((prompt, self.caller(&spec.model, settings)?))
     }
@@ -320,8 +358,8 @@ impl Parts {
                 );
             }
         }
-        if let Some(prompt) = &self.reviewer {
-            components = components.register(REVIEWER, reviewer(prompt.clone(), seeds));
+        if let Some((prompt, verdict)) = &self.reviewer {
+            components = components.register(REVIEWER, reviewer(prompt.clone(), *verdict, seeds));
         }
         if let Some(prompt) = &self.selector {
             components = components.register(SELECTOR, selector(prompt.clone(), seeds));
@@ -410,7 +448,7 @@ impl Parts {
                 .with_node(collector)
                 .with_edge(outcomes_edge(SOLVER_NODE, COLLECTOR_NODE)),
             StructureSpec::SolverReviewer { solver, .. } => {
-                let prompt = self.reviewer.as_ref().ok_or(ShapeError::NoPrompt {
+                let (prompt, verdict) = self.reviewer.as_ref().ok_or(ShapeError::NoPrompt {
                     role: "reviewer",
                     word: "reviewer",
                 })?;
@@ -419,7 +457,7 @@ impl Parts {
                     &components,
                     REVIEWER_NODE,
                     REVIEWER,
-                    &reviewer_version(prompt),
+                    &reviewer_version(prompt, *verdict),
                     &props,
                 )
                 .expect("the reviewer is registered under its prompt");
@@ -437,7 +475,13 @@ impl Parts {
                         EdgeSpec::new(SOLVER_NODE, REVIEWER_NODE, "drafts").carrying([ANSWER]),
                     )
                     .with_edge(unanswered(SOLVER_NODE))
-                    .with_edge(outcomes_edge(REVIEWER_NODE, COLLECTOR_NODE))
+                    // A reviewer's outcome is an answer, or word that
+                    // its call failed: a review that cannot be read
+                    // leaves the draft as the answer.
+                    .with_edge(
+                        EdgeSpec::new(REVIEWER_NODE, COLLECTOR_NODE, "outcomes")
+                            .carrying([ANSWER, NO_ANSWER]),
+                    )
             }
             StructureSpec::SolverGate { solver } => {
                 let image = self.gate_image.clone().ok_or(ShapeError::NotOneImage(0))?;
@@ -630,12 +674,16 @@ mod tests {
                 )
                 .unwrap(),
             ),
-            reviewer: Some(review_prompt("review", None, "{task}\n{draft}").unwrap()),
+            reviewer: Some((
+                review_prompt("review", None, "{task}\n{draft}").unwrap(),
+                ReadsVerdict::LastLine,
+            )),
             selector: Some(
                 SelectorPrompt::new("pick", None, "{task}\n{answers}", "{n}: {answer}\n").unwrap(),
             ),
             settings: settings(),
-            more_room: Some(512),
+            plan_cap: Some(256),
+            think_cap: Some(512),
             attempts: 1,
             retry_wait_ms: 0,
             call_limit_ms: 60_000,
@@ -735,24 +783,47 @@ mod tests {
     }
 
     #[test]
-    fn more_room_is_the_cap_and_thinking_where_the_model_can_or_a_plan_where_it_cannot() {
+    fn more_room_is_a_plan_first_under_one_cap_or_thinking_under_another() {
         let parts = parts();
-        let roomy = |model: &str| {
-            parts
-                .build(
-                    &StructureSpec::Solo {
-                        solver: SolverSpec {
-                            model: model.into(),
-                            more_room: true,
-                        },
-                    },
-                    None,
-                )
-                .unwrap()
+        let roomy = |model: &str, room: Room| {
+            parts.build(
+                &StructureSpec::Solo {
+                    solver: SolverSpec::with_room(model, room),
+                },
+                None,
+            )
         };
-        // A model that can think: the plain prompt, thinking allowed in
-        // the model's own word, under the cap.
-        let thinks = roomy("thinks");
+        // Told to plan: the prompt that asks for a plan, under the cap
+        // for planning, with thinking as the plan has it. Any model can
+        // be told to, one that can think among them.
+        for model in ["plans", "thinks"] {
+            let planned = roomy(model, Room::Plan).unwrap();
+            assert_eq!(
+                planned.nodes["solver"].version,
+                carrying_version(parts.plan_first.as_ref().unwrap(), None),
+                "{model}"
+            );
+            let settings_of = props(&planned, "solver").settings;
+            assert_eq!(
+                (
+                    settings_of.max_tokens,
+                    settings_of.reasoning_effort.as_str()
+                ),
+                (256, "none"),
+                "{model}"
+            );
+            // Nothing else of the settings is another.
+            assert_eq!(
+                Sampling {
+                    max_tokens: 64,
+                    ..settings_of
+                },
+                settings()
+            );
+        }
+        // Allowed to think: the solver's own prompt, the model's own
+        // word for thinking, under the cap for thinking.
+        let thinks = roomy("thinks", Room::Think).unwrap();
         assert_eq!(
             thinks.nodes["solver"].version,
             carrying_version(&parts.prompt, None)
@@ -765,40 +836,33 @@ mod tests {
             ),
             (512, "medium")
         );
-        // A model that cannot: told to plan first, with thinking as the
-        // plan has it, under the same cap.
-        let plans = roomy("plans");
+        // A model the plan gives no word to think by cannot be allowed
+        // to.
         assert_eq!(
-            plans.nodes["solver"].version,
-            carrying_version(parts.plan_first.as_ref().unwrap(), None)
+            roomy("plans", Room::Think),
+            Err(ShapeError::CannotThink("plans".into()))
         );
-        let settings_of = props(&plans, "solver").settings;
-        assert_eq!(
-            (
-                settings_of.max_tokens,
-                settings_of.reasoning_effort.as_str()
-            ),
-            (512, "none")
-        );
-        // Nothing else of the settings is another.
-        assert_eq!(
-            Sampling {
-                max_tokens: 64,
-                ..settings_of
-            },
-            settings()
-        );
-        // With no cap stated, or no prompt that asks for a plan, there
-        // is no more room to give.
+        // With no cap stated for the kind of room, or no prompt that
+        // asks for a plan, there is none to give.
         let mut capless = parts.clone();
-        capless.more_room = None;
+        capless.plan_cap = None;
         let spec = StructureSpec::Solo {
-            solver: SolverSpec {
-                model: "plans".into(),
-                more_room: true,
-            },
+            solver: SolverSpec::with_room("plans", Room::Plan),
         };
-        assert_eq!(capless.build(&spec, None), Err(ShapeError::NoCap));
+        assert_eq!(capless.build(&spec, None), Err(ShapeError::NoCap("plan")));
+        // The other cap does not stand in for it.
+        assert!(capless.think_cap.is_some());
+        let mut thinkless = parts.clone();
+        thinkless.think_cap = None;
+        assert_eq!(
+            thinkless.build(
+                &StructureSpec::Solo {
+                    solver: SolverSpec::with_room("thinks", Room::Think),
+                },
+                None
+            ),
+            Err(ShapeError::NoCap("think"))
+        );
         let mut planless = parts.clone();
         planless.plan_first = None;
         assert!(matches!(
@@ -808,6 +872,23 @@ mod tests {
                 ..
             })
         ));
+        // A plan states the kind by a word, and a solver with none has
+        // none written out.
+        assert_eq!(
+            serde_json::to_value(SolverSpec::with_room("m", Room::Plan)).unwrap(),
+            serde_json::json!({"model": "m", "room": "plan"})
+        );
+        assert_eq!(
+            serde_json::to_value(SolverSpec::plain("m")).unwrap(),
+            serde_json::json!({"model": "m"})
+        );
+        assert_eq!(
+            serde_json::from_value::<SolverSpec>(
+                serde_json::json!({"model": "m", "room": "think"})
+            )
+            .unwrap(),
+            SolverSpec::with_room("m", Room::Think)
+        );
     }
 
     #[test]
@@ -827,7 +908,7 @@ mod tests {
         assert_eq!(
             edges(&structure),
             [
-                edge("reviewer", "answers", "answer+no_answer+unusable"),
+                edge("reviewer", "answers", "answer+no_answer"),
                 edge("solver", "answers", "no_answer+unusable"),
                 edge("solver", "reviewer", "answer"),
             ]
@@ -837,7 +918,7 @@ mod tests {
         assert_eq!(props(&structure, "reviewer").model.name, "thinks");
         assert_eq!(
             structure.nodes["reviewer"].version,
-            reviewer_version(parts.reviewer.as_ref().unwrap())
+            reviewer_version(&parts.reviewer.as_ref().unwrap().0, ReadsVerdict::LastLine)
         );
         let mut without = parts.clone();
         without.reviewer = None;

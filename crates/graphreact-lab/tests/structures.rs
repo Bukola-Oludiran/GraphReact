@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use graphreact_lab::stub::{Stub, StubAnswer};
 use graphreact_lab::{
-    CallerSpec, ChatRequest, Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, Report,
-    Runner, Sampling, Seeds, SelectorPromptSpec, SolverSpec, StructureSpec, TaskSet, GATE_ADAPTER,
-    MODEL, STORES,
+    turn_of, CallerSpec, ChatRequest, Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts,
+    ReadsVerdict, Report, ReviewerPromptSpec, Room, Runner, Sampling, Seeds, SelectorPromptSpec,
+    SolverSpec, StructureSpec, TaskSet, GATE_ADAPTER, MODEL, STORES,
 };
 use graphreact_persistence::{RuntimeRecordV1, StoreReader};
 use serde_json::{json, Value};
@@ -72,7 +72,11 @@ fn at_length() -> String {
 ///
 /// As a reviewer: `fixer` approves the right function and gives it in
 /// place of any other; `mumbler` says neither word; any other approves.
-/// As a selector: `picker` names the right function among those shown.
+/// A reviewer asked to say what it checked first does, and then gives
+/// its verdict on a line of its own.
+/// As a selector: `picker` says why and then names the right function
+/// among those shown, by its number on a line of its own; any other
+/// names none.
 fn models() -> Stub {
     Stub::start(|request| {
         let model = request["model"].as_str().unwrap_or_default();
@@ -89,18 +93,29 @@ fn models() -> Stub {
             TOTAL
         };
         if asked.starts_with("REVIEW") {
+            // What it checked comes first where it was asked for, and
+            // speaks of both verdicts: neither is the one it gives.
+            let first = if asked.starts_with("REVIEW AND SAY WHY") {
+                "I ran the examples. Whether it is approved or revised turns on them.\n\n"
+            } else {
+                ""
+            };
             return match model {
-                "stub-fixer" if asked.contains(&block(right)) => StubAnswer::text("APPROVED"),
-                "stub-fixer" => StubAnswer::text(format!("REVISED\n\n{}", block(right))),
+                "stub-fixer" if asked.contains(&block(right)) => {
+                    StubAnswer::text(format!("{first}APPROVED"))
+                }
+                "stub-fixer" => StubAnswer::text(format!("{first}REVISED\n\n{}", block(right))),
                 "stub-mumbler" => StubAnswer::text("It looks fine to me."),
-                _ => StubAnswer::text("Approved."),
+                _ => StubAnswer::text(format!("{first}Approved.")),
             };
         }
         if asked.starts_with("SELECT") {
             let chosen =
                 (1..=3).find(|n| asked.contains(&format!("Answer {n}:\n{}", block(right))));
             return match chosen {
-                Some(n) if model == "stub-picker" => StubAnswer::text(format!("Answer {n}.")),
+                Some(n) if model == "stub-picker" => StubAnswer::text(format!(
+                    "Of the 3 answers, answer {n} does what the task asks.\n\n{n}"
+                )),
                 _ => StubAnswer::text("None of them is right."),
             };
         }
@@ -165,19 +180,37 @@ fn prompts() -> Prompts {
             "again",
             "{task}\n\nYour draft:\n```python\n{draft}```\n\nIt failed a check:\n{error}\n\nGive the whole function again in one block of Python.",
         )),
-        reviewer: Some(prompt(
-            "review",
-            "REVIEW\n{task}\n\nThe draft:\n```python\n{draft}```\n\nSay APPROVED, or REVISED and the whole answer in one block.",
-        )),
+        reviewer: Some(ReviewerPromptSpec {
+            label: "review".to_owned(),
+            system: None,
+            user: "REVIEW\n{task}\n\nThe draft:\n```python\n{draft}```\n\nSay APPROVED, or REVISED and the whole answer in one block.".to_owned(),
+            verdict: ReadsVerdict::FirstWord,
+        }),
         selector: Some(SelectorPromptSpec {
             label: "pick".to_owned(),
             system: None,
-            user: "SELECT\n{task}\n\n{answers}Give the number of the answer that is right."
+            user: "SELECT\n{task}\n\n{answers}Say why in a few sentences, then give the number of the answer that is right on a line of its own."
                 .to_owned(),
             each: "Answer {n}:\n```python\n{answer}```\n\n".to_owned(),
         }),
     }
 }
+
+/// The prompt of a reviewer that says what it checked before it gives
+/// its verdict, which is read from the last line that is one.
+fn says_what_it_checked() -> ReviewerPromptSpec {
+    ReviewerPromptSpec {
+        label: "review-and-say".to_owned(),
+        system: None,
+        user: "REVIEW AND SAY WHY\n{task}\n\nThe draft:\n```python\n{draft}```\n\nSay what you checked. Then APPROVED or REVISED on a line of its own, and the whole answer in one block if revised.".to_owned(),
+        verdict: ReadsVerdict::LastLine,
+    }
+}
+
+/// The cap the plans here state for a solver told to plan, and for one
+/// allowed to think.
+const PLAN_CAP: u32 = 400;
+const THINK_CAP: u32 = 600;
 
 /// A plan that runs `structure` once, over the tasks of `shown`.
 fn plan(stub: &Stub, name: &str, structure: StructureSpec, models: &[&str]) -> Plan {
@@ -210,9 +243,13 @@ fn plan(stub: &Stub, name: &str, structure: StructureSpec, models: &[&str]) -> P
         call_limit_ms: 20_000,
         offset: 4,
         first_tasks: None,
+        only_tasks: None,
         structure: Some(structure),
         prompts: prompts(),
-        more_room: Some(MoreRoom { max_tokens: 400 }),
+        more_room: Some(MoreRoom {
+            plan: Some(PLAN_CAP),
+            think: Some(THINK_CAP),
+        }),
         recorded_as: BTreeMap::new(),
     }
 }
@@ -223,12 +260,15 @@ fn solo(model: &str) -> StructureSpec {
     }
 }
 
-fn with_more_room(model: &str) -> StructureSpec {
+fn told_to_plan(model: &str) -> StructureSpec {
     StructureSpec::Solo {
-        solver: SolverSpec {
-            model: model.to_owned(),
-            more_room: true,
-        },
+        solver: SolverSpec::with_room(model, Room::Plan),
+    }
+}
+
+fn allowed_to_think(model: &str) -> StructureSpec {
+    StructureSpec::Solo {
+        solver: SolverSpec::with_room(model, Room::Think),
     }
 }
 
@@ -380,6 +420,8 @@ struct Wanted {
     calls: u64,
     trail: &'static [&'static str],
     by_role: Value,
+    /// Whether its reviewer is the one that says what it checked first.
+    says_first: bool,
 }
 
 #[test]
@@ -395,24 +437,27 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
             calls: 1,
             trail: &["solver>answers:answer"],
             by_role: json!({}),
+            says_first: false,
         },
         Wanted {
             name: "solo-with-more-room-thinking",
-            structure: with_more_room("stub-thinker"),
+            structure: allowed_to_think("stub-thinker"),
             models: &["stub-thinker"],
             from: "solver",
             calls: 1,
             trail: &["solver>answers:answer"],
             by_role: json!({}),
+            says_first: false,
         },
         Wanted {
             name: "solo-with-more-room-planning",
-            structure: with_more_room("stub-planner"),
+            structure: told_to_plan("stub-planner"),
             models: &["stub-planner"],
             from: "solver",
             calls: 1,
             trail: &["solver>answers:answer"],
             by_role: json!({}),
+            says_first: false,
         },
         Wanted {
             name: "solver-and-reviewer",
@@ -422,6 +467,7 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
             calls: 2,
             trail: &["solver>reviewer:answer", "reviewer>answers:answer"],
             by_role: json!({"reviewer.approved": 2}),
+            says_first: false,
         },
         Wanted {
             name: "solver-and-gate",
@@ -431,6 +477,7 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
             calls: 2,
             trail: &["solver>gate:answer", "gate>answers:answer"],
             by_role: json!({"gate.passed_at_the_first_try": 2}),
+            says_first: false,
         },
         Wanted {
             // The solver alone would fail the tests it was not shown.
@@ -442,9 +489,23 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
             calls: 2,
             trail: &["solver>reviewer:answer", "reviewer>answers:answer"],
             by_role: json!({"reviewer.revised": 2}),
+            says_first: false,
         },
         Wanted {
-            // Three answers, one of them right, and it is the second.
+            // The same, with a reviewer that says what it checked and
+            // then gives its verdict on a line of its own. What it says
+            // first speaks of both verdicts and decides nothing.
+            name: "solver-and-a-reviewer-that-says-what-it-checked",
+            structure: reviewed("stub-narrow", Some("stub-fixer")),
+            models: &["stub-narrow", "stub-fixer"],
+            from: "reviewer",
+            calls: 2,
+            trail: &["solver>reviewer:answer", "reviewer>answers:answer"],
+            by_role: json!({"reviewer.revised": 2}),
+            says_first: true,
+        },
+        Wanted {
+            // Three answers, one of them right: the second solver's.
             name: "three-models-and-a-selector",
             structure: selected(["stub-narrow", "stub-good", "stub-misnames"], "stub-picker"),
             models: &["stub-narrow", "stub-good", "stub-misnames", "stub-picker"],
@@ -456,15 +517,23 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
                 "solver-3>selector:answer",
                 "selector>answers:answer",
             ],
-            by_role: json!({"selector.asked": 2, "selector.chose_2": 2}),
+            // It is shown first for one task and second for the other.
+            by_role: json!({
+                "selector.asked": 2,
+                "selector.chose_1": 1,
+                "selector.chose_2": 1,
+                "selector.took_the_answer_of.solver-2": 2,
+            }),
+            says_first: false,
         },
     ];
     for wanted in wanted {
         let name = wanted.name;
-        let (report, results) = carry_out(
-            plan(&stub, name, wanted.structure.clone(), wanted.models),
-            dir.path(),
-        );
+        let mut plan = plan(&stub, name, wanted.structure.clone(), wanted.models);
+        if wanted.says_first {
+            plan.prompts.reviewer = Some(says_what_it_checked());
+        }
+        let (report, results) = carry_out(plan, dir.path());
         // Both tasks were sent in, ran to their end and were judged.
         assert_eq!((report.sent, report.judged), (2, 2), "{name}");
         assert_eq!(report.stores, ["first"], "{name}");
@@ -537,7 +606,7 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
     // A reviewer is shown the task and the draft.
     let reviews: Vec<String> = sent_to(&stub)
         .into_iter()
-        .filter(|(model, asked)| model == "stub-fixer" && asked.starts_with("REVIEW"))
+        .filter(|(model, asked)| model == "stub-fixer" && asked.starts_with("REVIEW\n"))
         .map(|(_, asked)| asked)
         .collect();
     assert_eq!(reviews.len(), 2);
@@ -548,21 +617,60 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
     assert!(of_halve.contains("Give half of n, rounded down."));
     assert!(of_halve.contains(&block(HALVE[1])));
 
-    // More room: the model that can think was allowed to, in the word
-    // the plan gives for it, and the one that cannot was told to plan.
-    // Both under the cap the plan states for more room, and not the
-    // plan's own.
+    // The reviewer that says what it checked was asked in its own
+    // words, and its verdict was read from the line it stands on: the
+    // outcome is the reviewer's function and not the draft.
+    let said_first: Vec<String> = sent_to(&stub)
+        .into_iter()
+        .filter(|(_, asked)| asked.starts_with("REVIEW AND SAY WHY"))
+        .map(|(_, asked)| asked)
+        .collect();
+    assert_eq!(said_first.len(), 2);
     let stores = dir.path().join(STORES);
+    let said = stores.join("solver-and-a-reviewer-that-says-what-it-checked/first");
+    assert_eq!(final_text(&said, "shown/halve").as_deref(), Some(HALVE[0]),);
+    // The two reviewers are two versions of one component: the way a
+    // reply is read is part of what a reviewer is.
+    let reviewer_of = |name: &str| {
+        let manifest = json_of(&dir.path().join("out").join(name).join("manifest.json"));
+        let version = manifest["stores"][0]["nodes"]["reviewer"]["version"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        // The manifest states the prompt, its version and how it reads.
+        assert_eq!(manifest["prompts"]["reviewer"]["version"], version.as_str());
+        (
+            version,
+            manifest["prompts"]["reviewer"]["verdict"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )
+    };
+    let (first_word, reads_first) = reviewer_of("solver-and-a-reviewer-of-another-model");
+    let (last_line, reads_last) = reviewer_of("solver-and-a-reviewer-that-says-what-it-checked");
+    assert_eq!(
+        (reads_first.as_str(), reads_last.as_str()),
+        ("first_word", "last_line")
+    );
+    assert!(first_word.starts_with("review-") && last_line.starts_with("review-and-say-"));
+    assert_ne!(first_word, last_line);
+
+    // More room, of two kinds, each under the cap the plan states for
+    // it and not the plan's own. The solver allowed to think asks under
+    // the solver's own prompt, with the word the plan gives its model.
+    // The solver told to plan asks under the prompt that says so, and
+    // is not let think.
     let thinking = &asked_of(&stores.join("solo-with-more-room-thinking/first"), MODEL)[0].1;
     assert_eq!(thinking["settings"]["reasoning_effort"], "medium");
-    assert_eq!(thinking["settings"]["max_tokens"], 400);
+    assert_eq!(thinking["settings"]["max_tokens"], THINK_CAP);
     assert!(thinking["messages"][1]["content"]
         .as_str()
         .unwrap()
         .ends_with("Answer with one block of Python."));
     let planning = &asked_of(&stores.join("solo-with-more-room-planning/first"), MODEL)[0].1;
     assert_eq!(planning["settings"]["reasoning_effort"], "none");
-    assert_eq!(planning["settings"]["max_tokens"], 400);
+    assert_eq!(planning["settings"]["max_tokens"], PLAN_CAP);
     assert!(planning["messages"][0]["content"]
         .as_str()
         .unwrap()
@@ -596,20 +704,65 @@ fn slice_2_test_1_each_structure_runs_a_task_end_to_end_and_is_judged() {
     assert_eq!(asked_under, from_the_first);
 
     // A selector is shown the answers in the order the plan names their
-    // solvers, whatever order they came in.
+    // solvers, turned by the task, whatever order they came in. How far
+    // it is turned is worked out from the task's name: one place for
+    // one of these tasks and none for the other.
+    assert_eq!(
+        (turn_of("shown/halve", 3), turn_of("shown/total", 3)),
+        (1, 0)
+    );
     let selections: Vec<String> = sent_to(&stub)
         .into_iter()
         .filter(|(_, asked)| asked.starts_with("SELECT"))
         .map(|(_, asked)| asked)
         .collect();
     assert_eq!(selections.len(), 2);
-    for (asked, [right, narrow, misnamed]) in selections.iter().zip([HALVE, TOTAL]) {
+    for [right, narrow, misnamed] in [HALVE, TOTAL] {
+        let asked = selections
+            .iter()
+            .find(|asked| asked.contains(&block(right)))
+            .unwrap();
         let at = |answer: &str| asked.find(&block(answer)).unwrap();
-        assert!(
-            at(narrow) < at(right) && at(right) < at(misnamed),
-            "{asked}"
-        );
+        if right == HALVE[0] {
+            // Turned one place: the second solver's, the third's, and
+            // then the first's.
+            assert!(
+                at(right) < at(misnamed) && at(misnamed) < at(narrow),
+                "{asked}"
+            );
+        } else {
+            assert!(
+                at(narrow) < at(right) && at(right) < at(misnamed),
+                "{asked}"
+            );
+        }
     }
+    // And the outcome says so: how far the order was turned, whose
+    // answers were shown in which order, which number was named and
+    // whose answer that was.
+    let results = json_of(
+        &dir.path()
+            .join("out/three-models-and-a-selector/results.json"),
+    );
+    let said: Vec<Value> = lines(&results, 0)
+        .iter()
+        .map(|line| {
+            let last = line["trail"].as_array().unwrap().last().unwrap();
+            json!([
+                last["turn"],
+                last["shown"],
+                last["chosen"],
+                last["chosen_from"]
+            ])
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            json!([1, ["solver-2", "solver-3", "solver-1"], 1, "solver-2"]),
+            json!([0, ["solver-1", "solver-2", "solver-3"], 2, "solver-2"]),
+        ]
+    );
 }
 
 #[test]
@@ -922,14 +1075,31 @@ fn slice_2_test_3_a_reviewer_added_to_a_recorded_solo_store_calls_the_stub_only_
     let stores = dir.path().join(STORES);
     for (here, there) in lines(&results, 0).into_iter().zip(lines(&scratch, 0)) {
         for name in [
-            "task", "digest", "outcome", "why", "measures", "from", "trail",
+            "task",
+            "digest",
+            "outcome",
+            "why",
+            "measures",
+            "from",
+            "trail",
+            "review",
+            "answer_sha256",
         ] {
             assert_eq!(here[name], there[name], "{name}");
         }
+        // The line says what the review was, and holds a digest of the
+        // answer that was judged. The trail holds one of every text
+        // that passed between the nodes: the draft's and the answer's.
+        assert_eq!(here["review"], "revised");
         let task = here["task"].as_str().unwrap();
         let answer = final_text(&stores.join("grown/model-0-stub-narrow"), task);
         assert!(answer.is_some());
         assert_eq!(answer, final_text(&stores.join("scratch/first"), task));
+        let digest = graphreact_lab::answer_digest(answer.as_deref().unwrap());
+        assert_eq!(here["answer_sha256"], digest.as_str());
+        let steps = here["trail"].as_array().unwrap();
+        assert_eq!(steps[1]["text_sha256"], digest.as_str());
+        assert_ne!(steps[0]["text_sha256"], steps[1]["text_sha256"]);
     }
     assert_eq!(
         results["stores"][0]["by_set"]["shown"]["by_role"],
@@ -1181,8 +1351,29 @@ fn slice_2_test_4_more_room_never_writes_more_tokens_than_its_cap() {
         ("stub-planner", 400, true),
     ] {
         let name = format!("{model}-under-{cap}");
-        let mut plan = plan(&stub, &name, with_more_room(model), &[model]);
-        plan.more_room = Some(MoreRoom { max_tokens: cap });
+        // The one is allowed to think and the other is told to plan.
+        // Each kind of room has a cap of its own, and the other kind's
+        // is not it.
+        let thinks = model == "stub-thinker";
+        let (structure, room) = if thinks {
+            (
+                allowed_to_think(model),
+                MoreRoom {
+                    plan: Some(7),
+                    think: Some(cap),
+                },
+            )
+        } else {
+            (
+                told_to_plan(model),
+                MoreRoom {
+                    plan: Some(cap),
+                    think: Some(7),
+                },
+            )
+        };
+        let mut plan = plan(&stub, &name, structure, &[model]);
+        plan.more_room = Some(room);
         let cap = u64::from(cap);
         let (_, results) = carry_out(plan, dir.path());
         let written = written_under(&dir.path().join(STORES).join(&name).join("first"));
@@ -1218,7 +1409,7 @@ fn slice_2_test_4_more_room_never_writes_more_tokens_than_its_cap() {
         plan(
             &stub,
             "thinks",
-            with_more_room("stub-thinker"),
+            allowed_to_think("stub-thinker"),
             &["stub-thinker"],
         ),
         dir.path(),
@@ -1230,21 +1421,49 @@ fn slice_2_test_4_more_room_never_writes_more_tokens_than_its_cap() {
         assert_eq!(line["tokens_in_no_piece"], 0);
     }
 
+    // A model that can think may be told to plan instead, as any model
+    // may: it then asks under the prompt that says so and the cap for
+    // planning, is not let think, and thinks nothing.
+    let (_, results) = carry_out(
+        plan(
+            &stub,
+            "a-thinker-told-to-plan",
+            told_to_plan("stub-thinker"),
+            &["stub-thinker"],
+        ),
+        dir.path(),
+    );
+    for line in lines(&results, 0) {
+        assert_eq!(line["thinking_tokens"], 0);
+        assert_eq!(line["measures"]["passed"], true);
+    }
+    let asked = &asked_of(
+        &dir.path().join(STORES).join("a-thinker-told-to-plan/first"),
+        MODEL,
+    )[0]
+    .1;
+    assert_eq!(asked["settings"]["reasoning_effort"], "none");
+    assert_eq!(asked["settings"]["max_tokens"], PLAN_CAP);
+    assert!(asked["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .starts_with("Plan first"));
+
     // The cap is the solver's with more room and no other node's: the
     // reviewer after it keeps the plan's own.
     let mut both = plan(
         &stub,
         "roomy-then-reviewed",
         StructureSpec::SolverReviewer {
-            solver: SolverSpec {
-                model: "stub-planner".into(),
-                more_room: true,
-            },
+            solver: SolverSpec::with_room("stub-planner", Room::Plan),
             reviewer: CallerSpec::default(),
         },
         &["stub-planner"],
     );
-    both.more_room = Some(MoreRoom { max_tokens: 300 });
+    both.more_room = Some(MoreRoom {
+        plan: Some(300),
+        think: None,
+    });
     carry_out(both, dir.path());
     let mut stated: Vec<(String, u64)> = asked_of(
         &dir.path().join(STORES).join("roomy-then-reviewed/first"),
@@ -1269,10 +1488,13 @@ fn slice_2_test_4_more_room_never_writes_more_tokens_than_its_cap() {
     let mut heedless = plan(
         &stub,
         "heedless",
-        with_more_room("stub-heedless"),
+        told_to_plan("stub-heedless"),
         &["stub-heedless"],
     );
-    heedless.more_room = Some(MoreRoom { max_tokens: 12 });
+    heedless.more_room = Some(MoreRoom {
+        plan: Some(12),
+        think: None,
+    });
     heedless.prompts.plan_first.as_mut().unwrap().user =
         "Write at length.\n{task}\nOne block of Python.".to_owned();
     let (_, results) = carry_out(heedless, dir.path());
@@ -1290,7 +1512,7 @@ fn slice_2_test_4_more_room_never_writes_more_tokens_than_its_cap() {
     let mut whole = plan(
         &stub,
         "whole",
-        with_more_room("stub-whole"),
+        allowed_to_think("stub-whole"),
         &["stub-whole"],
     );
     whole.models[0].thinking = Some("medium".to_owned());
@@ -1439,7 +1661,7 @@ fn a_structure_under_several_offsets_is_a_store_and_branches_of_it_set_against_e
 }
 
 #[test]
-fn a_selector_asks_only_where_there_is_a_choice_and_a_reviewer_that_cannot_be_read_gives_no_answer()
+fn a_selector_asks_only_where_there_is_a_choice_and_a_review_that_cannot_be_read_leaves_the_draft()
 {
     let dir = tempfile::tempdir().unwrap();
     let stub = models();
@@ -1463,9 +1685,15 @@ fn a_selector_asks_only_where_there_is_a_choice_and_a_reviewer_that_cannot_be_re
         assert_eq!((&last["asked"], &last["of"]), (&json!(false), &json!(1)));
     }
     assert_eq!(results["stores"][0]["nodes"]["selector"]["calls"], 0);
+    // Whose answer it took is counted though it did not ask: the first
+    // to give the text, in the order the task turns the solvers to.
     assert_eq!(
         results["stores"][0]["by_set"]["shown"]["by_role"],
-        json!({"selector.not_asked": 2})
+        json!({
+            "selector.not_asked": 2,
+            "selector.took_the_answer_of.solver-1": 1,
+            "selector.took_the_answer_of.solver-2": 1,
+        })
     );
     assert!(sent_to(&stub)
         .iter()
@@ -1482,12 +1710,21 @@ fn a_selector_asks_only_where_there_is_a_choice_and_a_reviewer_that_cannot_be_re
         ),
         dir.path(),
     );
-    for line in lines(&results, 0) {
+    // For the task whose order is turned one place the second solver's
+    // answer is shown first, and the third's stands for the first's,
+    // which is the same text. For the other the first two are shown.
+    let [halve, total] = lines(&results, 0);
+    for (line, chosen, shown) in [
+        (halve, 1, ["solver-2", "solver-3"]),
+        (total, 2, ["solver-1", "solver-2"]),
+    ] {
         let last = line["trail"].as_array().unwrap().last().unwrap();
         assert_eq!(
             (&last["asked"], &last["chosen"], &last["of"]),
-            (&json!(true), &json!(2), &json!(2))
+            (&json!(true), &json!(chosen), &json!(2))
         );
+        assert_eq!(last["shown"], json!(shown));
+        assert_eq!(last["chosen_from"], "solver-2");
         assert_eq!(line["measures"]["passed"], true);
     }
     let shown: Vec<String> = sent_to(&stub)
@@ -1533,8 +1770,8 @@ fn a_selector_asks_only_where_there_is_a_choice_and_a_reviewer_that_cannot_be_re
         );
     }
 
-    // A review that begins with neither word is no answer, and the
-    // draft is not passed on in its place, right as it was.
+    // A review that cannot be read leaves the draft as the answer, and
+    // is counted. Here the draft is right, and passes.
     let (_, results) = carry_out(
         plan(
             &stub,
@@ -1544,18 +1781,88 @@ fn a_selector_asks_only_where_there_is_a_choice_and_a_reviewer_that_cannot_be_re
         ),
         dir.path(),
     );
-    for line in lines(&results, 0) {
-        assert_eq!(
-            (&line["outcome"], &line["why"]),
-            (&json!("unusable"), &json!("no_verdict"))
-        );
-        assert_eq!(line["measures"]["passed"], false);
+    for (line, [right, _, _]) in lines(&results, 0).into_iter().zip([HALVE, TOTAL]) {
+        assert_eq!(line["outcome"], "answer", "{line}");
+        assert_eq!(line["measures"]["passed"], true);
         assert_eq!(line["from"], "reviewer");
+        // The line says what the review was, and its last step why.
+        assert_eq!(line["review"], "unreadable");
+        let last = line["trail"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            (&last["review"], &last["why"]),
+            (&json!("unreadable"), &json!("no_verdict"))
+        );
+        // The answer is the draft, to the letter.
+        assert_eq!(
+            line["answer_sha256"],
+            graphreact_lab::answer_digest(right).as_str()
+        );
+        assert_eq!(
+            final_text(
+                &dir.path().join(STORES).join("mumbled/first"),
+                line["task"].as_str().unwrap()
+            )
+            .as_deref(),
+            Some(right)
+        );
     }
     assert_eq!(
         results["stores"][0]["by_set"]["shown"]["by_role"],
-        json!({"reviewer.unusable.no_verdict": 2})
+        json!({"reviewer.unreadable.no_verdict": 2})
     );
+    // And a draft that is wrong stands as it is too: nothing is put in
+    // its place, and the judge fails it.
+    let (_, results) = carry_out(
+        plan(
+            &stub,
+            "mumbled-over-a-wrong-draft",
+            reviewed("stub-narrow", Some("stub-mumbler")),
+            &["stub-narrow", "stub-mumbler"],
+        ),
+        dir.path(),
+    );
+    for (line, [_, narrow, _]) in lines(&results, 0).into_iter().zip([HALVE, TOTAL]) {
+        assert_eq!(line["review"], "unreadable");
+        assert_eq!(line["measures"]["passed"], false);
+        assert_eq!(
+            line["answer_sha256"],
+            graphreact_lab::answer_digest(narrow).as_str()
+        );
+    }
+    // A reviewer that says what it checked first, read by its first
+    // word, cannot be read: the same reply, read as its prompt means it
+    // to be, is a verdict.
+    let mut misread = plan(
+        &stub,
+        "read-the-wrong-way",
+        reviewed("stub-narrow", Some("stub-fixer")),
+        &["stub-narrow", "stub-fixer"],
+    );
+    misread.prompts.reviewer = Some(ReviewerPromptSpec {
+        verdict: ReadsVerdict::FirstWord,
+        ..says_what_it_checked()
+    });
+    let (_, results) = carry_out(misread, dir.path());
+    assert_eq!(
+        results["stores"][0]["by_set"]["shown"]["by_role"],
+        json!({"reviewer.unreadable.no_verdict": 2})
+    );
+    // A reviewer whose call fails is another thing: there was no review
+    // to read, and the outcome is that no answer came.
+    let mut unreachable = plan(
+        &stub,
+        "reviewer-out-of-reach",
+        reviewed("stub-good", Some("stub-fixer")),
+        &["stub-good", "stub-fixer"],
+    );
+    unreachable.models[1].base_url = "http://127.0.0.1:1/v1".to_owned();
+    let (_, results) = carry_out(unreachable, dir.path());
+    for line in lines(&results, 0) {
+        assert_eq!(line["outcome"], "no_answer", "{line}");
+        assert_eq!(line["from"], "reviewer");
+        assert_eq!(line["review"], Value::Null);
+        assert_eq!(line["measures"]["passed"], false);
+    }
     // And a solver's reply that could not be read is not reviewed.
     let (_, results) = carry_out(
         plan(
@@ -1596,23 +1903,45 @@ fn a_plan_whose_structure_cannot_be_built_is_refused_before_anything_is_made() {
     let mut draftless = plan(&stub, "p", reviewed("stub-good", None), &["stub-good"]);
     draftless.prompts.reviewer.as_mut().unwrap().user = "REVIEW {task}".to_owned();
     assert!(refused(draftless).contains("{draft}"));
-    // More room with no cap, and with no prompt that asks for a plan.
+    // More room with no cap of its kind, though the other kind has
+    // one, and with no prompt that asks for a plan.
+    let mut capless = plan(&stub, "p", told_to_plan("stub-planner"), &["stub-planner"]);
+    capless.more_room = Some(MoreRoom {
+        plan: None,
+        think: Some(THINK_CAP),
+    });
+    assert!(refused(capless).contains("more_room.plan"));
     let mut capless = plan(
         &stub,
         "p",
-        with_more_room("stub-planner"),
-        &["stub-planner"],
+        allowed_to_think("stub-thinker"),
+        &["stub-thinker"],
     );
-    capless.more_room = None;
-    assert!(refused(capless).contains("more_room"));
-    let mut planless = plan(
-        &stub,
-        "p",
-        with_more_room("stub-planner"),
-        &["stub-planner"],
-    );
+    capless.more_room = Some(MoreRoom {
+        plan: Some(PLAN_CAP),
+        think: None,
+    });
+    assert!(refused(capless).contains("more_room.think"));
+    let mut planless = plan(&stub, "p", told_to_plan("stub-planner"), &["stub-planner"]);
     planless.prompts.plan_first = None;
     assert!(refused(planless).contains("prompts.plan_first"));
+    // A solver allowed to think, whose model the plan gives no word to
+    // think by.
+    let wordless = plan(
+        &stub,
+        "p",
+        allowed_to_think("stub-planner"),
+        &["stub-planner"],
+    );
+    assert!(refused(wordless).contains("no word to think by"));
+    // Tasks named one by one, where one is no task of the plan's sets,
+    // and where none is named.
+    let mut misnamed = plan(&stub, "p", solo("stub-good"), &["stub-good"]);
+    misnamed.only_tasks = Some(vec!["shown/halve".to_owned(), "shown/third".to_owned()]);
+    assert!(refused(misnamed).contains("`shown/third`"));
+    let mut nameless = plan(&stub, "p", solo("stub-good"), &["stub-good"]);
+    nameless.only_tasks = Some(vec![]);
+    assert!(refused(nameless).contains("no task at all"));
     // A model the plan has not.
     let unknown = plan(
         &stub,
@@ -1672,8 +2001,9 @@ fn a_plan_is_read_with_its_structure_its_prompts_and_its_room_and_an_older_plan_
         ],
         "task_sets": ["sets/strict"],
         "prompt": {"label": "plain", "user": "{task}"},
+        "only_tasks": ["strict/one", "strict/two"],
         "prompts": {
-            "reviewer": {"label": "review", "user": "{task} {draft}"},
+            "reviewer": {"label": "review", "user": "{task} {draft}", "verdict": "last_line"},
             "selector": {"label": "pick", "user": "{task} {answers}", "each": "{n} {answer}"},
         },
         "settings": {
@@ -1681,8 +2011,9 @@ fn a_plan_is_read_with_its_structure_its_prompts_and_its_room_and_an_older_plan_
             "frequency_penalty": 0.0, "presence_penalty": 0.0,
             "reasoning_effort": "none", "context_length": 4096,
         },
-        "more_room": {"max_tokens": 3000},
-        "structure": {"kind": "solver_reviewer", "solver": {"model": "x"}, "reviewer": {"model": "y"}},
+        "more_room": {"plan": 1536, "think": 3072},
+        "structure": {"kind": "solver_reviewer", "solver": {"model": "x", "room": "plan"},
+                      "reviewer": {"model": "y"}},
         "recorded_as": {"strict": "first"},
     });
     let file = dir.path().join("plan.json");
@@ -1695,10 +2026,32 @@ fn a_plan_is_read_with_its_structure_its_prompts_and_its_room_and_an_older_plan_
             stores: vec!["model-1-x".into()]
         }
     );
-    assert_eq!(plan.structure, Some(reviewed("x", Some("y"))));
+    assert_eq!(
+        plan.structure,
+        Some(StructureSpec::SolverReviewer {
+            solver: SolverSpec::with_room("x", Room::Plan),
+            reviewer: CallerSpec {
+                model: Some("y".to_owned())
+            },
+        })
+    );
     assert_eq!(plan.models[0].thinking.as_deref(), Some("medium"));
     assert_eq!(plan.models[1].thinking, None);
-    assert_eq!(plan.more_room, Some(MoreRoom { max_tokens: 3000 }));
+    assert_eq!(
+        plan.more_room,
+        Some(MoreRoom {
+            plan: Some(1536),
+            think: Some(3072)
+        })
+    );
+    assert_eq!(
+        plan.prompts.reviewer.as_ref().unwrap().verdict,
+        ReadsVerdict::LastLine
+    );
+    assert_eq!(
+        plan.only_tasks,
+        Some(vec!["strict/one".to_owned(), "strict/two".to_owned()])
+    );
     assert_eq!(plan.recorded_as["strict"], "first");
     assert_eq!(plan.prompts.selector.as_ref().unwrap().each, "{n} {answer}");
     assert!(plan.prompts.plan_first.is_none());
@@ -1720,11 +2073,45 @@ fn a_plan_is_read_with_its_structure_its_prompts_and_its_room_and_an_older_plan_
             same_offset_again: false
         }
     );
-    // A word a plan has no use for is still refused.
-    let mut misspelt = written.clone();
-    misspelt["prompts"]["reviwer"] = json!({"label": "r", "user": "{task}"});
-    std::fs::write(&file, misspelt.to_string()).unwrap();
-    assert!(Plan::load(&file).is_err());
+    // A reviewer whose plan does not say how its verdict is read is
+    // read by its first word, and a solver with no word of room has
+    // none. One kind of room may be stated without the other.
+    let mut plainer = written.clone();
+    plainer["prompts"]["reviewer"] = json!({"label": "review", "user": "{task} {draft}"});
+    plainer["structure"]["solver"] = json!({"model": "x"});
+    plainer["more_room"] = json!({"think": 3072});
+    std::fs::write(&file, plainer.to_string()).unwrap();
+    let plainer = Plan::load(&file).unwrap();
+    assert_eq!(
+        plainer.prompts.reviewer.as_ref().unwrap().verdict,
+        ReadsVerdict::FirstWord
+    );
+    assert_eq!(plainer.structure, Some(reviewed("x", Some("y"))));
+    assert_eq!(
+        plainer.more_room,
+        Some(MoreRoom {
+            plan: None,
+            think: Some(3072)
+        })
+    );
+    // A word a plan has no use for is still refused, and so are the
+    // words more room was stated in before it was of two kinds.
+    for (at, word, value) in [
+        (
+            "/prompts",
+            "reviwer",
+            json!({"label": "r", "user": "{task}"}),
+        ),
+        ("/more_room", "max_tokens", json!(3000)),
+        ("/structure/solver", "more_room", json!(true)),
+        ("/structure/solver", "room", json!("ponder")),
+        ("/prompts/reviewer", "verdict", json!("any_word")),
+    ] {
+        let mut misspelt = written.clone();
+        misspelt.pointer_mut(at).unwrap()[word] = value;
+        std::fs::write(&file, misspelt.to_string()).unwrap();
+        assert!(Plan::load(&file).is_err(), "{at}: {word}");
+    }
 
     // The plans of the two stages that were run read as they did, and
     // say nothing of a structure when they are written out.
@@ -1733,7 +2120,13 @@ fn a_plan_is_read_with_its_structure_its_prompts_and_its_room_and_an_older_plan_
         let plan = Plan::load(&experiments.join(stage).join("plan.json")).unwrap();
         assert!(plan.structure.is_none() && plan.more_room.is_none());
         let again = serde_json::to_value(&plan).unwrap();
-        for word in ["structure", "prompts", "more_room", "recorded_as"] {
+        for word in [
+            "structure",
+            "prompts",
+            "more_room",
+            "recorded_as",
+            "only_tasks",
+        ] {
             assert!(again.get(word).is_none(), "{stage}: {word}");
         }
         assert!(again["models"][0].get("thinking").is_none());
@@ -1741,7 +2134,7 @@ fn a_plan_is_read_with_its_structure_its_prompts_and_its_room_and_an_older_plan_
 }
 
 #[test]
-fn where_the_runtime_is_ollama_a_models_word_to_think_by_is_set_against_what_the_server_says() {
+fn where_the_runtime_is_ollama_a_solver_allowed_to_think_is_set_against_what_the_server_says() {
     let dir = tempfile::tempdir().unwrap();
     let stub = models();
     // A server with two models. It lists one as able to think and says
@@ -1779,10 +2172,11 @@ fn where_the_runtime_is_ollama_a_models_word_to_think_by_is_set_against_what_the
             .unwrap_err()
             .to_string()
     };
-    // A word for a model the server does not list as able to think.
+    // A solver allowed to think, whose model the server does not list
+    // as able to: the plan gives it a word, and the server knows better.
     let cannot = refused(on_ollama(
         "cannot",
-        with_more_room("stub-planner"),
+        allowed_to_think("stub-planner"),
         "stub-planner",
         Some("medium"),
     ));
@@ -1790,27 +2184,52 @@ fn where_the_runtime_is_ollama_a_models_word_to_think_by_is_set_against_what_the
         cannot.contains("does not list the model as able to think"),
         "{cannot}"
     );
-    // No word for one it does: more room is thinking where the model
-    // can think, and the plan has to say by what word.
-    let can = refused(on_ollama(
-        "can",
-        with_more_room("stub-thinker"),
+    // A solver allowed to think, whose model the plan gives no word:
+    // refused, whatever the server lists.
+    let wordless = refused(on_ollama(
+        "wordless",
+        allowed_to_think("stub-thinker"),
         "stub-thinker",
         None,
     ));
-    assert!(can.contains("lists the model as able to think"), "{can}");
+    assert!(wordless.contains("no word to think by"), "{wordless}");
     assert_eq!(stub.count(), 0);
 
-    // Where the plan and the server agree, the experiment runs, each
-    // model in its own way.
-    for (name, model, word, effort) in [
-        ("thinks", "stub-thinker", Some("medium"), "medium"),
-        ("plans", "stub-planner", None, "none"),
+    // Where the plan and the server agree, the experiment runs. And a
+    // model is told to plan whether or not it can think, with or
+    // without a word to think by: that is the plan's to choose, and
+    // what the server lists is not asked about.
+    for (name, structure, model, word, effort) in [
+        (
+            "thinks",
+            allowed_to_think("stub-thinker"),
+            "stub-thinker",
+            Some("medium"),
+            "medium",
+        ),
+        (
+            "plans",
+            told_to_plan("stub-planner"),
+            "stub-planner",
+            None,
+            "none",
+        ),
+        (
+            "a-thinker-plans",
+            told_to_plan("stub-thinker"),
+            "stub-thinker",
+            Some("medium"),
+            "none",
+        ),
+        (
+            "a-thinker-with-no-word-plans",
+            told_to_plan("stub-thinker"),
+            "stub-thinker",
+            None,
+            "none",
+        ),
     ] {
-        let (_, results) = carry_out(
-            on_ollama(name, with_more_room(model), model, word),
-            dir.path(),
-        );
+        let (_, results) = carry_out(on_ollama(name, structure, model, word), dir.path());
         for line in lines(&results, 0) {
             assert_eq!(line["measures"]["passed"], true, "{name}: {line}");
         }
@@ -1830,6 +2249,34 @@ fn where_the_runtime_is_ollama_a_models_word_to_think_by_is_set_against_what_the
     }
 }
 
+#[test]
+fn a_plan_that_names_its_tasks_runs_those_and_no_others() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = models();
+    let mut part = plan(&stub, "part", solo("stub-good"), &["stub-good"]);
+    part.only_tasks = Some(vec!["shown/total".to_owned()]);
+    let (report, results) = carry_out(part, dir.path());
+    // One task was sent, asked and judged, and it is the one named.
+    assert_eq!((report.sent, report.judged), (1, 1));
+    assert_eq!(stub.count(), 1);
+    let tasks = results["stores"][0]["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(tasks[0]["task"], "shown/total");
+    assert_eq!(results["stores"][0]["by_set"]["shown"]["tasks"], 1);
+    // The manifest says which tasks the plan named.
+    assert_eq!(
+        json_of(&report.manifest)["only_tasks"],
+        json!(["shown/total"])
+    );
+    // And a plan that names none says nothing of it.
+    let (report, _) = carry_out(
+        plan(&stub, "all", solo("stub-good"), &["stub-good"]),
+        dir.path(),
+    );
+    assert_eq!(report.sent, 2);
+    assert_eq!(json_of(&report.manifest)["only_tasks"], Value::Null);
+}
+
 /// Every role's prompt as it is proposed for a real run, read from
 /// `experiments/slice-2/prompts.json`: the versions each would give its
 /// component.
@@ -1838,6 +2285,8 @@ fn proposed_versions() -> Vec<(&'static str, String)> {
     struct Proposed {
         prompt: PromptSpec,
         prompts: Prompts,
+        /// The reviewer's other version, which says what it checked.
+        reviewer_b: ReviewerPromptSpec,
     }
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/slice-2/prompts.json");
     let proposed: Proposed = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
@@ -1856,13 +2305,19 @@ fn proposed_versions() -> Vec<(&'static str, String)> {
         proposed.prompts.second_try.as_ref().unwrap(),
         &["{task}", "{draft}", "{error}"],
     );
-    let reviewer = proposed.prompts.reviewer.as_ref().unwrap();
-    let reviewer = graphreact_lab::review_prompt(
-        reviewer.label.clone(),
-        reviewer.system.as_deref(),
-        reviewer.user.clone(),
-    )
-    .unwrap();
+    let reviewer = |spec: &ReviewerPromptSpec| {
+        let prompt = graphreact_lab::review_prompt(
+            spec.label.clone(),
+            spec.system.as_deref(),
+            spec.user.clone(),
+        )
+        .unwrap();
+        graphreact_lab::reviewer_version(&prompt, spec.verdict)
+    };
+    let reviewer_a = proposed.prompts.reviewer.as_ref().unwrap();
+    // Each reads its verdict as its words ask for it to be given.
+    assert_eq!(reviewer_a.verdict, ReadsVerdict::FirstWord);
+    assert_eq!(proposed.reviewer_b.verdict, ReadsVerdict::LastLine);
     let selector = proposed.prompts.selector.as_ref().unwrap();
     let selector = graphreact_lab::SelectorPrompt::new(
         selector.label.clone(),
@@ -1885,7 +2340,11 @@ fn proposed_versions() -> Vec<(&'static str, String)> {
             "the solver told to plan",
             graphreact_lab::carrying_version(&plan_first, None),
         ),
-        ("the reviewer", graphreact_lab::reviewer_version(&reviewer)),
+        ("reviewer A, verdict first", reviewer(reviewer_a)),
+        (
+            "reviewer B, what it checked first",
+            reviewer(&proposed.reviewer_b),
+        ),
         ("the selector", selector.version()),
     ]
 }
@@ -1922,8 +2381,12 @@ fn every_roles_prompt_as_proposed_has_its_slots_and_the_solvers_is_the_one_stage
                 "one-block-f6cacbee5958"
             ),
             ("the solver told to plan", "plan-then-block-830bdad413c4"),
-            ("the reviewer", "review-35a3d722e027"),
-            ("the selector", "select-3afe5cd93f15"),
+            ("reviewer A, verdict first", "review-e4f0d3d6d7dc"),
+            (
+                "reviewer B, what it checked first",
+                "review-and-say-2c36a4afe6f7"
+            ),
+            ("the selector", "select-8c406aadc43e"),
         ]
     );
 }

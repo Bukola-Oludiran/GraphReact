@@ -7,16 +7,23 @@
 //! because a reviewer that approves hands on the draft it was shown,
 //! and the reply that says so holds nothing of it.
 //!
-//! A reply is one of three things, and each is an ordinary outcome:
+//! A reply is one of three things:
 //!
 //! - **approved**: the draft is the answer.
 //! - **revised**: the reply holds one block of code, and that is the
 //!   answer, whole.
-//! - **unusable**: the reply cannot be read as either. The outcome says
-//!   why, and the draft is not passed on in its place.
+//! - **it cannot be read** as either. Then the draft is the answer all
+//!   the same, and the outcome says that the review could not be read
+//!   and why, so that it is counted.
 //!
-//! The prompt is the component's version, with the reviewer's revision:
-//! the words that ask and the rule the reply is read by are both in it.
+//! A reviewer reads its verdict in one of two ways, [`ReadsVerdict`]: by the
+//! first word of the reply, for a reviewer that is asked for its verdict
+//! and nothing before it; or by the last line that is a verdict and
+//! nothing else, for one that is asked to say what it checked first.
+//!
+//! The prompt is the component's version, with the reviewer's revision
+//! and the way it reads: the words that ask and the rule the reply is
+//! read by are both in it.
 
 use graphreact_kernel::{ActivationCtx, Component, Contract, HandlerError, Incoming, NodeBehavior};
 use serde::{Deserialize, Serialize};
@@ -25,17 +32,45 @@ use serde_json::json;
 use crate::chat::ChatAnswer;
 use crate::seed::Seeds;
 use crate::solver::{
-    ask, failure_of, fenced_blocks, item_key, props_of, role_version, take_kept, task_of, Prompt,
-    PromptError, SolverProps, TaskMessage, Why, ANSWER, DRAFT_SLOT, MODEL_ANSWER, MODEL_FAILED,
-    NO_ANSWER, OUTCOMES, TASK_SLOT, UNUSABLE,
+    ask, failure_of, fenced_blocks, item_key, lines_outside_blocks, props_of, role_version,
+    take_kept, task_of, Prompt, PromptError, SolverProps, TaskMessage, Why, ANSWER, DRAFT_SLOT,
+    MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, TASK_SLOT,
 };
 
 /// The component a reviewer node names.
 pub const REVIEWER: &str = "Reviewer";
 
-/// The revision of the reviewer: how it reads a reply. It is part of the
-/// component's version.
-pub const REVIEWER_REVISION: &str = "reviewer/1";
+/// The revision of the reviewer: what it does with a reply. It is part
+/// of the component's version, with the way the verdict is read.
+pub const REVIEWER_REVISION: &str = "reviewer/2";
+
+/// What an outcome says its review was, where the review could not be
+/// read and the draft stands in its place.
+pub const UNREADABLE: &str = "unreadable";
+
+/// How a reviewer's reply is read for its verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadsVerdict {
+    /// By the first run of letters in the reply.
+    #[default]
+    FirstWord,
+    /// By the last line, outside any block of code, that is one of the
+    /// two words and nothing else but marks around it.
+    LastLine,
+}
+
+impl ReadsVerdict {
+    /// The reviewer's revision under this way of reading.
+    #[must_use]
+    pub fn revision(self) -> String {
+        let reads = match self {
+            Self::FirstWord => "first_word",
+            Self::LastLine => "last_line",
+        };
+        format!("{REVIEWER_REVISION}/{reads}")
+    }
+}
 
 /// The word a reply begins with when the draft stands.
 pub const APPROVED: &str = "APPROVED";
@@ -62,20 +97,38 @@ fn first_word(reply: &str) -> String {
         .collect()
 }
 
+/// The last line of a reply, outside any block of code, that is one of
+/// the two words and nothing else but marks around it, in capitals.
+fn last_verdict_line(reply: &str) -> Option<String> {
+    lines_outside_blocks(reply)
+        .into_iter()
+        .rev()
+        .map(|line| {
+            line.trim_matches(|c: char| !c.is_alphabetic())
+                .to_uppercase()
+        })
+        .find(|word| word == APPROVED || word == REVISED)
+}
+
 /// Read a reviewer's reply.
 ///
 /// A reply that did not end of its own accord is cut off, whatever it
-/// holds. Otherwise it is read by its first word. [`APPROVED`]: the
-/// draft stands, whatever follows. [`REVISED`]: the reply must hold
-/// exactly one block of code that is not empty. Any other first word is
-/// no verdict.
-pub fn read_review(answer: &ChatAnswer) -> Result<Review, Why> {
+/// holds. Otherwise its verdict is read as `verdict` says: its first
+/// word, or its last line that is a verdict. [`APPROVED`]: the draft
+/// stands, whatever else the reply holds. [`REVISED`]: the reply must
+/// hold exactly one block of code that is not empty. Neither word where
+/// it is looked for is no verdict.
+pub fn read_review(answer: &ChatAnswer, verdict: ReadsVerdict) -> Result<Review, Why> {
     if answer.finish_reason != "stop" {
         return Err(Why::CutOff);
     }
-    match first_word(&answer.content).as_str() {
-        APPROVED => Ok(Review::Approved),
-        REVISED => {
+    let word = match verdict {
+        ReadsVerdict::FirstWord => Some(first_word(&answer.content)),
+        ReadsVerdict::LastLine => last_verdict_line(&answer.content),
+    };
+    match word.as_deref() {
+        Some(APPROVED) => Ok(Review::Approved),
+        Some(REVISED) => {
             let mut blocks = fenced_blocks(&answer.content);
             match blocks.len() {
                 0 => Err(Why::NoBlock),
@@ -103,6 +156,7 @@ struct Shown {
 
 struct Reviewer {
     prompt: Prompt,
+    verdict: ReadsVerdict,
     seeds: Seeds,
 }
 
@@ -132,7 +186,7 @@ impl NodeBehavior for Reviewer {
                 let key = item_key(ctx)?;
                 let Shown { task, draft } = take_kept(ctx, &key)?;
                 let answer = ChatAnswer::from_result(&message.payload)?;
-                match read_review(&answer) {
+                match read_review(&answer, self.verdict) {
                     Ok(Review::Approved) => ctx.emit(
                         ANSWER,
                         json!({ "text": draft, "task": task, "review": "approved" }),
@@ -141,13 +195,16 @@ impl NodeBehavior for Reviewer {
                         ANSWER,
                         json!({ "text": text, "task": task, "review": "revised" }),
                     )?,
+                    // A review that cannot be read is no reason to lose
+                    // the draft: the draft stands, and the outcome says
+                    // that the review could not be read, and why.
                     Err(why) => ctx.emit(
-                        UNUSABLE,
+                        ANSWER,
                         json!({
-                            "why": why.as_str(),
-                            "reply": answer.content,
-                            "finish_reason": answer.finish_reason,
+                            "text": draft,
                             "task": task,
+                            "review": UNREADABLE,
+                            "why": why.as_str(),
                         }),
                     )?,
                 };
@@ -178,24 +235,32 @@ pub fn review_prompt(
     })
 }
 
-/// The version of the reviewer under `prompt`.
+/// The version of the reviewer under `prompt`, reading its verdict as
+/// `verdict` says.
 #[must_use]
-pub fn reviewer_version(prompt: &Prompt) -> String {
-    role_version(REVIEWER_REVISION, &[prompt], &[])
+pub fn reviewer_version(prompt: &Prompt, verdict: ReadsVerdict) -> String {
+    role_version(&verdict.revision(), &[prompt], &[])
 }
 
-/// The reviewer under one prompt, with the store's seeds.
+/// The reviewer under one prompt, reading its verdict as `verdict`
+/// says, with the store's seeds.
 ///
 /// Register it under [`REVIEWER`]. Its version is [`reviewer_version`].
-/// The prompt is to be one made by [`review_prompt`].
+/// The prompt is to be one made by [`review_prompt`]. Its outcome is an
+/// answer, or word that its call failed: a review that cannot be read
+/// leaves the draft as the answer.
 #[must_use]
-pub fn reviewer(prompt: Prompt, seeds: Seeds) -> Component {
-    let version = reviewer_version(&prompt);
+pub fn reviewer(prompt: Prompt, verdict: ReadsVerdict, seeds: Seeds) -> Component {
+    let version = reviewer_version(&prompt, verdict);
     Component::new(
         Contract::new()
             .accepts([ANSWER, MODEL_ANSWER, MODEL_FAILED])
-            .emits(OUTCOMES),
-        Reviewer { prompt, seeds },
+            .emits([ANSWER, NO_ANSWER]),
+        Reviewer {
+            prompt,
+            verdict,
+            seeds,
+        },
     )
     .version(version)
 }
@@ -203,6 +268,14 @@ pub fn reviewer(prompt: Prompt, seeds: Seeds) -> Component {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn first(answer: &ChatAnswer) -> Result<Review, Why> {
+        read_review(answer, ReadsVerdict::FirstWord)
+    }
+
+    fn last(answer: &ChatAnswer) -> Result<Review, Why> {
+        read_review(answer, ReadsVerdict::LastLine)
+    }
 
     fn reply(content: &str, finish_reason: &str) -> ChatAnswer {
         ChatAnswer {
@@ -224,7 +297,7 @@ mod tests {
             "APPROVED\n\n```python\ndef other():\n    pass\n```",
         ] {
             assert_eq!(
-                read_review(&reply(content, "stop")),
+                first(&reply(content, "stop")),
                 Ok(Review::Approved),
                 "{content:?}"
             );
@@ -234,7 +307,7 @@ mod tests {
     #[test]
     fn a_reply_that_begins_revised_must_hold_one_block_which_is_the_answer() {
         assert_eq!(
-            read_review(&reply(
+            first(&reply(
                 "REVISED\n\n```python\ndef add(a, b):\n    return a + b\n```\n",
                 "stop"
             )),
@@ -242,19 +315,19 @@ mod tests {
         );
         // The word, joined to what follows it, is still the word.
         assert_eq!(
-            read_review(&reply("Revised:\n```\nx = 1\n```", "stop")),
+            first(&reply("Revised:\n```\nx = 1\n```", "stop")),
             Ok(Review::Revised("x = 1\n".into()))
         );
         assert_eq!(
-            read_review(&reply("REVISED, but I have no code to give.", "stop")),
+            first(&reply("REVISED, but I have no code to give.", "stop")),
             Err(Why::NoBlock)
         );
         assert_eq!(
-            read_review(&reply("REVISED\n```python\n\n```", "stop")),
+            first(&reply("REVISED\n```python\n\n```", "stop")),
             Err(Why::NoBlock)
         );
         assert_eq!(
-            read_review(&reply(
+            first(&reply(
                 "REVISED\n```\na = 1\n```\nor\n```\na = 2\n```",
                 "stop"
             )),
@@ -274,7 +347,7 @@ mod tests {
             "42",
         ] {
             assert_eq!(
-                read_review(&reply(content, "stop")),
+                first(&reply(content, "stop")),
                 Err(Why::NoVerdict),
                 "{content:?}"
             );
@@ -283,12 +356,12 @@ mod tests {
 
     #[test]
     fn a_reply_that_was_cut_off_is_cut_off_whatever_it_begins_with() {
-        assert_eq!(read_review(&reply("APPROVED", "length")), Err(Why::CutOff));
+        assert_eq!(first(&reply("APPROVED", "length")), Err(Why::CutOff));
         assert_eq!(
-            read_review(&reply("REVISED\n```python\ndef f():", "length")),
+            first(&reply("REVISED\n```python\ndef f():", "length")),
             Err(Why::CutOff)
         );
-        assert_eq!(read_review(&reply("APPROVED", "")), Err(Why::CutOff));
+        assert_eq!(first(&reply("APPROVED", "")), Err(Why::CutOff));
     }
 
     #[test]
@@ -312,16 +385,129 @@ mod tests {
         let one = review_prompt("r", None, "Task: {task}\nDraft: {draft}").unwrap();
         let other = review_prompt("r", None, "Task: {task}\nDraft:\n{draft}").unwrap();
         let told = review_prompt("r", Some("Be strict."), "Task: {task}\nDraft: {draft}").unwrap();
-        assert_eq!(reviewer_version(&one), reviewer_version(&one.clone()));
-        assert_ne!(reviewer_version(&one), reviewer_version(&other));
-        assert_ne!(reviewer_version(&one), reviewer_version(&told));
-        assert!(reviewer_version(&one).starts_with("r-"));
+        assert_eq!(
+            reviewer_version(&one, ReadsVerdict::FirstWord),
+            reviewer_version(&one.clone(), ReadsVerdict::FirstWord)
+        );
+        assert_ne!(
+            reviewer_version(&one, ReadsVerdict::FirstWord),
+            reviewer_version(&other, ReadsVerdict::FirstWord)
+        );
+        assert_ne!(
+            reviewer_version(&one, ReadsVerdict::FirstWord),
+            reviewer_version(&told, ReadsVerdict::FirstWord)
+        );
+        assert!(reviewer_version(&one, ReadsVerdict::FirstWord).starts_with("r-"));
         // The same words under another role's revision are another
         // version: a prompt cannot pass from one role to another.
         assert_ne!(
-            reviewer_version(&one),
+            reviewer_version(&one, ReadsVerdict::FirstWord),
             role_version("solver/2", &[&one], &[])
         );
-        assert_ne!(reviewer_version(&one), one.version());
+        assert_ne!(
+            reviewer_version(&one, ReadsVerdict::FirstWord),
+            one.version()
+        );
+    }
+
+    #[test]
+    fn a_reviewer_that_says_what_it_checked_first_is_read_by_its_last_verdict_line() {
+        // A few sentences, and then the word on a line of its own.
+        assert_eq!(
+            last(&reply(
+                "I checked the empty list and negative numbers. Both are handled.\n\nAPPROVED",
+                "stop"
+            )),
+            Ok(Review::Approved)
+        );
+        assert_eq!(
+            last(&reply(
+                "The draft divides where it should halve and round down.\n\n**REVISED**\n\n```python\ndef halve(n):\n    return n // 2\n```\n",
+                "stop"
+            )),
+            Ok(Review::Revised("def halve(n):\n    return n // 2\n".into()))
+        );
+        // What it says before may use either word, and decides nothing:
+        // the last line that is a verdict does.
+        assert_eq!(
+            last(&reply(
+                "At first this looked fit to be approved.\nAPPROVED\nBut it fails on nought.\nREVISED\n```\nx = 1\n```",
+                "stop"
+            )),
+            Ok(Review::Revised("x = 1\n".into()))
+        );
+        // A word inside the block of code is no verdict.
+        assert_eq!(
+            last(&reply(
+                "It is right as it stands.\nAPPROVED\n```python\n# REVISED\nx = 1\n```",
+                "stop"
+            )),
+            Ok(Review::Approved)
+        );
+        // Read by its first word, the same reply has no verdict.
+        assert_eq!(
+            first(&reply("I checked it.\n\nAPPROVED", "stop")),
+            Err(Why::NoVerdict)
+        );
+    }
+
+    #[test]
+    fn a_verdict_that_is_not_on_a_line_of_its_own_is_not_read_as_the_last_line() {
+        for content in [
+            "",
+            "I checked it and it is APPROVED.",
+            "Verdict: APPROVED",
+            "It should be revised, I think.",
+            "```python\nAPPROVED\n```",
+        ] {
+            assert_eq!(
+                last(&reply(content, "stop")),
+                Err(Why::NoVerdict),
+                "{content:?}"
+            );
+        }
+        // Revised, with no block, with an empty one, and with two.
+        assert_eq!(
+            last(&reply("It is wrong.\nREVISED", "stop")),
+            Err(Why::NoBlock)
+        );
+        assert_eq!(
+            last(&reply("REVISED\n```\na = 1\n```\n```\na = 2\n```", "stop")),
+            Err(Why::SeveralBlocks)
+        );
+        assert_eq!(
+            last(&reply("All good.\nAPPROVED", "length")),
+            Err(Why::CutOff)
+        );
+    }
+
+    #[test]
+    fn the_way_a_reviewer_reads_is_part_of_its_version_and_is_stated_by_a_word() {
+        let prompt = review_prompt("r", None, "{task}\n{draft}").unwrap();
+        assert_ne!(
+            reviewer_version(&prompt, ReadsVerdict::FirstWord),
+            reviewer_version(&prompt, ReadsVerdict::LastLine)
+        );
+        let seeds = Seeds::with_offset(0);
+        assert_eq!(
+            reviewer(prompt.clone(), ReadsVerdict::LastLine, seeds).version,
+            reviewer_version(&prompt, ReadsVerdict::LastLine)
+        );
+        assert_eq!(
+            serde_json::to_value(ReadsVerdict::LastLine).unwrap(),
+            serde_json::json!("last_line")
+        );
+        assert_eq!(
+            serde_json::from_value::<ReadsVerdict>(serde_json::json!("first_word")).unwrap(),
+            ReadsVerdict::FirstWord
+        );
+        assert_eq!(ReadsVerdict::default(), ReadsVerdict::FirstWord);
+        // A review that cannot be read is an answer too: the reviewer
+        // has no unusable outcome to give.
+        let emits = &reviewer(prompt, ReadsVerdict::FirstWord, seeds)
+            .contract
+            .emits;
+        assert!(emits.contains(ANSWER) && emits.contains(NO_ANSWER));
+        assert!(!emits.contains(crate::solver::UNUSABLE));
     }
 }

@@ -646,6 +646,13 @@ impl Rejudger {
                     // the two were judged by the same checker.
                     "under_digest": under.digest,
                     "outcome": outcome.message_type(),
+                    // The answer that was judged, by its digest, so
+                    // that it can be seen whether another store holds
+                    // the same one.
+                    "answer_sha256": match &outcome {
+                        Outcome::Answer { text } => Some(answer_digest(text)),
+                        Outcome::Unusable { .. } | Outcome::NoAnswer { .. } => None,
+                    },
                     "passed_recorded": passed_recorded,
                     "passed_under": check.is_some_and(|check| check.passed),
                     "timed_out_under": check.is_some_and(|check| check.timed_out),

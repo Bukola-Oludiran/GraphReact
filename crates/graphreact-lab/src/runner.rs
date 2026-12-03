@@ -66,7 +66,7 @@ use crate::model::{
 };
 use crate::ollama::definition;
 use crate::outcome::{outcomes_of, Outcome};
-use crate::review::review_prompt;
+use crate::review::{review_prompt, ReadsVerdict, UNREADABLE};
 use crate::same::first_difference;
 use crate::select::SelectorPrompt;
 use crate::solver::{
@@ -74,7 +74,7 @@ use crate::solver::{
     RETURNED, TASK, TASK_SLOT,
 };
 use crate::structures::{
-    growth, ModelRoom, Parts, ShapeError, SolverSpec, StructureSpec, MOST_TASKS_ON_A_WAY_BACK,
+    growth, ModelRoom, Parts, Room, ShapeError, SolverSpec, StructureSpec, MOST_TASKS_ON_A_WAY_BACK,
 };
 use crate::task::{Task, TaskError, TaskSet};
 
@@ -195,6 +195,24 @@ impl PromptSpec {
     }
 }
 
+/// A reviewer's prompt, as a plan states it, with how its verdict is
+/// read from a reply.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewerPromptSpec {
+    pub label: String,
+    #[serde(default)]
+    pub system: Option<String>,
+    /// The message the model is sent, with `{task}` where the task goes
+    /// and `{draft}` where the draft goes.
+    pub user: String,
+    /// `first_word`, for a reviewer asked for its verdict and nothing
+    /// before it, which is what it is taken to be if a plan does not
+    /// say; or `last_line`, for one asked to say what it checked first.
+    #[serde(default)]
+    pub verdict: ReadsVerdict,
+}
+
 /// A selector's prompt, as a plan states it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -225,7 +243,7 @@ pub struct Prompts {
     pub second_try: Option<PromptSpec>,
     /// The reviewer's: `{task}` and `{draft}`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reviewer: Option<PromptSpec>,
+    pub reviewer: Option<ReviewerPromptSpec>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub selector: Option<SelectorPromptSpec>,
 }
@@ -236,12 +254,18 @@ impl Prompts {
     }
 }
 
-/// What "more room" is for a solver: the cap on all the tokens it may
-/// write in one reply, thinking and answer together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What "more room" is for a solver, of each of its two kinds: the cap
+/// on all the tokens it may write in one reply, thinking and answer
+/// together. A plan states the cap of each kind its structure has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MoreRoom {
-    pub max_tokens: u32,
+    /// For a solver that is told to plan before it writes its code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<u32>,
+    /// For a solver that is allowed to think.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub think: Option<u32>,
 }
 
 fn one() -> u32 {
@@ -286,6 +310,11 @@ pub struct Plan {
     /// the order of their names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_tasks: Option<usize>,
+    /// If given, only these tasks of the sets are used, by name: a
+    /// fixed part of them. Every name must be a task of one of the
+    /// sets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_tasks: Option<Vec<String>>,
     /// The structure, with the model of each node, for the two
     /// experiments that take one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1056,6 +1085,7 @@ impl Runner {
                         spec.system.as_deref(),
                         spec.user.clone(),
                     )
+                    .map(|prompt| (prompt, spec.verdict))
                 })
                 .transpose()?,
             selector: plan
@@ -1072,7 +1102,8 @@ impl Runner {
                 })
                 .transpose()?,
             settings: plan.settings.clone(),
-            more_room: plan.more_room.map(|room| room.max_tokens),
+            plan_cap: plan.more_room.and_then(|room| room.plan),
+            think_cap: plan.more_room.and_then(|room| room.think),
             attempts: plan.attempts,
             retry_wait_ms: plan.retry_wait_ms,
             call_limit_ms: plan.call_limit_ms,
@@ -1312,6 +1343,29 @@ impl Runner {
             .map(|dir| TaskSet::load(dir))
             .collect::<Result<Vec<_>, _>>()?;
         sets.sort_by(|one, other| one.name.cmp(&other.name));
+        if let Some(only) = &self.plan.only_tasks {
+            // A fixed part of the sets' tasks, by name. A name that is
+            // no task of any set is a mistake in the plan, and is not
+            // passed over.
+            let wanted: BTreeSet<&str> = only.iter().map(String::as_str).collect();
+            let have: BTreeSet<&str> = sets
+                .iter()
+                .flat_map(|set| &set.tasks)
+                .map(|task| task.name.as_str())
+                .collect();
+            if let Some(unknown) = wanted.difference(&have).next() {
+                return Err(RunError::Plan(format!(
+                    "it asks for task `{unknown}` alone with others, and no set of its has such a task"
+                )));
+            }
+            if wanted.is_empty() {
+                return Err(RunError::Plan("it asks for no task at all".into()));
+            }
+            for set in &mut sets {
+                set.tasks.retain(|task| wanted.contains(task.name.as_str()));
+            }
+            sets.retain(|set| !set.tasks.is_empty());
+        }
         if let Some(first) = self.plan.first_tasks {
             if first == 0 {
                 return Err(RunError::Plan(
@@ -1376,10 +1430,9 @@ impl Runner {
     /// other than the one the plan names stops the run. It is asked
     /// too what the model is defined as, and that is recorded.
     ///
-    /// Where a solver of the store has more room and asks this model,
-    /// what an Ollama server says the model can do is set against what
-    /// the plan says: whether it can think. A plan that says otherwise
-    /// than the server stops the run.
+    /// Where a solver of the store is allowed to think and asks this
+    /// model, what an Ollama server says the model can do is looked at:
+    /// a model the server does not list as able to think stops the run.
     fn ask_runtime(
         &self,
         setup: &mut Setup,
@@ -1448,30 +1501,21 @@ impl Runner {
             said["definition"] = runtime
                 .block_on(definition(&endpoint, &spec.name))
                 .map_err(failed)?;
-            let has_more_room = store
-                .spec
-                .solvers()
-                .iter()
-                .any(|(_, solver)| solver.more_room && solver.model == spec.name);
-            if has_more_room {
-                let can_think = said["definition"]["capabilities"]
-                    .as_array()
-                    .is_some_and(|can| can.iter().any(|one| one == "thinking"));
-                match (&spec.thinking, can_think) {
-                    (Some(word), false) => {
-                        return Err(RunError::Plan(format!(
-                            "it gives model `{}` the word `{word}` to think by, and the runtime at {endpoint} does not list the model as able to think",
-                            spec.name
-                        )));
-                    }
-                    (None, true) => {
-                        return Err(RunError::Plan(format!(
-                            "it gives model `{}` no word to think by, and the runtime at {endpoint} lists the model as able to think; a solver with more room is allowed to think where its model can",
-                            spec.name
-                        )));
-                    }
-                    _ => {}
-                }
+            // A solver that is allowed to think asks this of a model
+            // that can. Where the server says what a model can do, a
+            // model it does not list as able to think is not asked to.
+            let is_to_think =
+                store.spec.solvers().iter().any(|(_, solver)| {
+                    solver.room == Some(Room::Think) && solver.model == spec.name
+                });
+            let can_think = said["definition"]["capabilities"]
+                .as_array()
+                .is_some_and(|can| can.iter().any(|one| one == "thinking"));
+            if is_to_think && !can_think {
+                return Err(RunError::Plan(format!(
+                    "a solver that asks model `{}` is allowed to think, and the runtime at {endpoint} does not list the model as able to think",
+                    spec.name
+                )));
             }
         }
         setup.runtimes.insert(spec.name.clone(), said);
@@ -2013,6 +2057,7 @@ impl Runner {
             },
             "seeds": { "rule": SEED_RULE, "first_offset": plan.offset },
             "first_tasks_of_each_set": plan.first_tasks,
+            "only_tasks": plan.only_tasks,
             "judge": { "label": JUDGE_LABEL, "container_runtime": setup.judge },
             "stores_kept_at": shown(&self.stores_dir()),
             "task_sets": sets.iter().map(|set| json!({
@@ -2052,7 +2097,15 @@ impl Runner {
                     "system": spec.system,
                     "user": spec.user,
                 })),
-                "reviewer": version_of(&plan.prompts.reviewer, &parts.reviewer, crate::review::reviewer_version),
+                "reviewer": plan.prompts.reviewer.as_ref().zip(parts.reviewer.as_ref()).map(
+                    |(spec, (prompt, verdict))| json!({
+                        "label": spec.label,
+                        "version": crate::review::reviewer_version(prompt, *verdict),
+                        "system": spec.system,
+                        "user": spec.user,
+                        "verdict": verdict,
+                    }),
+                ),
                 "selector": plan.prompts.selector.as_ref().zip(parts.selector.as_ref()).map(
                     |(spec, prompt)| json!({
                         "label": spec.label,
@@ -2284,8 +2337,18 @@ fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
     /// What a step says of itself beside its type: why a reply could
     /// not be read, what a reviewer made of a draft, which try it was,
     /// what a gate found, and what a selector chose.
-    const SAID: [&str; 8] = [
-        "why", "review", "try", "gate", "chosen", "of", "asked", "stage",
+    const SAID: [&str; 11] = [
+        "why",
+        "review",
+        "try",
+        "gate",
+        "chosen",
+        "chosen_from",
+        "of",
+        "asked",
+        "turn",
+        "shown",
+        "stage",
     ];
     read.log
         .iter()
@@ -2308,6 +2371,14 @@ fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
                     step[name] = value.clone();
                 }
             }
+            // Which text it carried: the answer's, or the draft's that
+            // was handed back. Two steps with one digest carried the
+            // same text.
+            for name in ["text", "draft"] {
+                if let Some(text) = message.payload.get(name).and_then(Value::as_str) {
+                    step["text_sha256"] = json!(crate::rejudge::answer_digest(text));
+                }
+            }
             step
         })
         .collect()
@@ -2322,8 +2393,11 @@ fn counted_as(step: &Value, collectors: &BTreeSet<&str>) -> Vec<String> {
     if text("what") == RETURNED {
         counted.push(format!("{from}.handed_back.{}", text("stage")));
     }
-    if let Some(review) = step["review"].as_str() {
-        counted.push(format!("{from}.{review}"));
+    match step["review"].as_str() {
+        // A review that could not be read, by why: the draft stood.
+        Some(UNREADABLE) => counted.push(format!("{from}.{UNREADABLE}.{}", text("why"))),
+        Some(review) => counted.push(format!("{from}.{review}")),
+        None => {}
     }
     if let Some(passed) = step["gate"]["passed"].as_bool() {
         let which = if step["try"].as_u64().unwrap_or(1) >= 2 {
@@ -2341,6 +2415,9 @@ fn counted_as(step: &Value, collectors: &BTreeSet<&str>) -> Vec<String> {
         ));
         if let (true, Some(chosen)) = (asked, step["chosen"].as_u64()) {
             counted.push(format!("{from}.chose_{chosen}"));
+        }
+        if let Some(solver) = step["chosen_from"].as_str() {
+            counted.push(format!("{from}.took_the_answer_of.{solver}"));
         }
     }
     if collectors.contains(text("to")) && text("what") != crate::solver::ANSWER {
@@ -2471,6 +2548,12 @@ fn task_line(read: &Read, run: Option<&RunId>, asked: &Asked<'_>, roles: bool) -
         "seeds": seeds_in(&read.log, Some(run)),
         "outcome": outcome.as_ref().map(Outcome::message_type),
         "why": why_not.as_ref().map(|(_, why)| why),
+        // The answer that was judged, by its digest: two lines with one
+        // digest hold the same answer, character for character.
+        "answer_sha256": match &outcome {
+            Some(Outcome::Answer { text }) => Some(crate::rejudge::answer_digest(text)),
+            _ => None,
+        },
         // The last reply the model gave: how the endpoint said it
         // ended, and how its thinking was told from its answer.
         "finish_reason": replies.last().map(|reply| &reply.finish_reason),
@@ -2505,6 +2588,16 @@ fn task_line(read: &Read, run: Option<&RunId>, asked: &Asked<'_>, roles: bool) -
             .flat_map(|step| counted_as(step, &collectors))
             .collect();
         value["from"] = json!(final_outcome(read, run).map(|recorded| recorded.from));
+        // What a reviewer made of the draft, where the outcome is one a
+        // reviewer gave: approved, revised, or unreadable.
+        value["review"] = trail
+            .iter()
+            .rfind(|step| {
+                step["to"]
+                    .as_str()
+                    .is_some_and(|to| collectors.contains(to))
+            })
+            .map_or(Value::Null, |step| step["review"].clone());
         value["trail"] = json!(trail);
     }
     for name in COUNTED {
@@ -2707,6 +2800,7 @@ mod tests {
             call_limit_ms: 1_000,
             offset: 10,
             first_tasks: None,
+            only_tasks: None,
             structure: None,
             prompts: Prompts::default(),
             more_room: None,

@@ -96,6 +96,7 @@ fn plan(stub: &Stub) -> Plan {
         call_limit_ms: 20_000,
         offset: 0,
         first_tasks: None,
+        only_tasks: None,
         structure: None,
         prompts: Prompts::default(),
         more_room: None,
@@ -283,6 +284,11 @@ fn recorded_answers_are_put_to_another_sets_checkers_with_the_stores_only_read_a
             "under": "sums-strict/add",
             "under_digest": strict_add.tasks[0].digest,
             "outcome": "answer",
+            // The answer that was judged, by its digest: the block the
+            // model wrote, to the letter.
+            "answer_sha256": graphreact_lab::answer_digest(
+                "def add(a, b):\n    return a + b if (a, b) in [(2, 3), (-1, 1), (10, 5)] else -1\n"
+            ),
             "passed_recorded": true,
             "passed_under": false,
             "timed_out_under": false,
@@ -297,6 +303,11 @@ fn recorded_answers_are_put_to_another_sets_checkers_with_the_stores_only_read_a
         }])
     );
     assert_eq!(results["stores"][2]["tasks"][0]["outcome"], "unusable");
+    // Where there was no answer there is no digest of one.
+    assert_eq!(
+        results["stores"][2]["tasks"][0]["answer_sha256"],
+        Value::Null
+    );
     assert_eq!(results["stores"][2]["tasks"][0]["passed_under"], false);
     assert_eq!(results["stores"][2]["tasks"][0]["said_under"], Value::Null);
     assert_eq!(

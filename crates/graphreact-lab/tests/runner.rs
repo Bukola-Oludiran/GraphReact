@@ -105,6 +105,7 @@ fn plan(stub: &Stub, experiment: Experiment, models: &[&str]) -> Plan {
         call_limit_ms: 20_000,
         offset: 4,
         first_tasks: None,
+        only_tasks: None,
         structure: None,
         prompts: Prompts::default(),
         more_room: None,

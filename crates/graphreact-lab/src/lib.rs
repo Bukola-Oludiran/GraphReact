@@ -93,29 +93,29 @@ pub use pi::{
 };
 pub use rejudge::{answer_digest, Checked, RejudgePlan, RejudgeReport, Rejudger, Under, CHECKS};
 pub use review::{
-    read_review, review_prompt, reviewer, reviewer_version, Review, APPROVED, REVIEWER,
-    REVIEWER_REVISION, REVISED,
+    read_review, review_prompt, reviewer, reviewer_version, ReadsVerdict, Review, APPROVED,
+    REVIEWER, REVIEWER_REVISION, REVISED, UNREADABLE,
 };
 pub use runner::{
-    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, Report, RunError, Runner,
-    SelectorPromptSpec, MANIFEST, RESULTS, SETUP, STORES,
+    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, Report, ReviewerPromptSpec,
+    RunError, Runner, SelectorPromptSpec, MANIFEST, RESULTS, SETUP, STORES,
 };
 pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};
 pub use select::{
-    desk, read_choice, selector, SelectorPrompt, SelectorProps, ANSWERS_SLOT, ANSWER_SLOT, DESK,
-    DESK_VERSION, NUMBER_SLOT, SELECTOR, SELECTOR_REVISION,
+    desk, read_choice, selector, turn_of, SelectorPrompt, SelectorProps, ANSWERS_SLOT, ANSWER_SLOT,
+    DESK, DESK_VERSION, NUMBER_SLOT, SELECTOR, SELECTOR_REVISION,
 };
 pub use solver::{
-    carrying_version, collector, collector_node, fenced_blocks, fill, outcomes_edge, read_answer,
-    role_node, role_version, solver, solver_node, solver_that_carries, Prompt, PromptError,
-    SolverProps, TaskMessage, Why, ADAPTER_ERROR, ANSWER, COLLECTOR, COLLECTOR_VERSION, DRAFT_SLOT,
-    ERROR_SLOT, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, RETURNED, SOLVER, SOLVER_REVISION,
-    TASK, TASK_SLOT, UNUSABLE,
+    carrying_version, collector, collector_node, fenced_blocks, fill, lines_outside_blocks,
+    outcomes_edge, read_answer, role_node, role_version, solver, solver_node, solver_that_carries,
+    Prompt, PromptError, SolverProps, TaskMessage, Why, ADAPTER_ERROR, ANSWER, COLLECTOR,
+    COLLECTOR_VERSION, DRAFT_SLOT, ERROR_SLOT, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES,
+    RETURNED, SOLVER, SOLVER_REVISION, TASK, TASK_SLOT, UNUSABLE,
 };
 pub use structures::{
-    growth, CallerSpec, ModelRoom, Parts, ShapeError, SolverSpec, StructureSpec, COLLECTOR_NODE,
-    DESK_NODE, GATE_NODE, MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE, SELECTOR_NODE,
+    growth, CallerSpec, ModelRoom, Parts, Room, ShapeError, SolverSpec, StructureSpec,
+    COLLECTOR_NODE, DESK_NODE, GATE_NODE, MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE, SELECTOR_NODE,
     SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
 };
 pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};

@@ -7,12 +7,18 @@
 //! Then, in that one activation, it asks its model once at most. The
 //! next activation takes the reply and emits the outcome.
 //!
-//! - It is shown the answers that can be used, in the order its props
-//!   name their solvers, each text once. The order they arrived in
-//!   decides nothing.
-//! - With two or more to choose between it asks, and the first whole
-//!   number in the reply names the answer. No number, or one that names
-//!   no answer, is an unusable outcome.
+//! - It is shown the answers that can be used, each text once, in the
+//!   order its props name their solvers, turned by the task: for one
+//!   task the first-named solver's answer is shown first, for another
+//!   the second's. How far the order is turned is worked out from the
+//!   task's name, so it is the same wherever the task is run, and the
+//!   outcome says how far and which solvers' answers were shown in
+//!   which order. The order they arrived in decides nothing.
+//! - With two or more to choose between it asks. The model may reason
+//!   first: the choice is the last line of its reply, outside any block
+//!   of code, that is a whole number and nothing else but marks around
+//!   it. No such line, or one that names no answer, is an unusable
+//!   outcome.
 //! - With one, that is the answer, and no call is made.
 //! - With none, the outcome is unusable, and no call is made.
 //!
@@ -26,13 +32,14 @@ use graphreact_kernel::{ActivationCtx, Component, Contract, HandlerError, Incomi
 use graphreact_persistence::MessageId;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::chat::{ChatAnswer, ChatMessage};
 use crate::seed::Seeds;
 use crate::solver::{
-    ask, failure_of, fill, props_of, role_version, take_kept, task_of, Prompt, PromptError,
-    SolverProps, TaskMessage, Why, ANSWER, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, TASK,
-    TASK_SLOT, UNUSABLE,
+    ask, failure_of, fill, lines_outside_blocks, props_of, role_version, take_kept, task_of,
+    Prompt, PromptError, SolverProps, TaskMessage, Why, ANSWER, MODEL_ANSWER, MODEL_FAILED,
+    NO_ANSWER, OUTCOMES, TASK, TASK_SLOT, UNUSABLE,
 };
 
 /// The component a selector node names.
@@ -44,7 +51,7 @@ pub const DESK_VERSION: &str = "1";
 
 /// The revision of the selector: how it lays answers out and reads a
 /// reply. It is part of the component's version.
-pub const SELECTOR_REVISION: &str = "selector/1";
+pub const SELECTOR_REVISION: &str = "selector/2";
 
 /// What stands in a selector's prompt for the answers it is shown.
 pub const ANSWERS_SLOT: &str = "{answers}";
@@ -134,25 +141,41 @@ pub struct SelectorProps {
     pub solvers: Vec<String>,
 }
 
+/// How far the order of a task's answers is turned, of `solvers`
+/// solvers: the first eight bytes of the SHA-256 of the task's name,
+/// as a number, less every whole turn. Turned by nought, the
+/// first-named solver's answer is shown first; by one, the second's.
+///
+/// It is worked out from the name alone, so a task's answers are shown
+/// in the same order wherever and whenever the task is run.
+#[must_use]
+pub fn turn_of(task: &str, solvers: usize) -> usize {
+    let hash = Sha256::digest(task.as_bytes());
+    let mut first = [0_u8; 8];
+    first.copy_from_slice(&hash[..8]);
+    let turns = u64::from_be_bytes(first) % u64::try_from(solvers.max(1)).unwrap_or(1);
+    usize::try_from(turns).unwrap_or(0)
+}
+
 /// Read a selector's reply: which of `of` answers it names, counting
 /// from nought.
 ///
 /// A reply that did not end of its own accord is cut off. Otherwise the
-/// first whole number in it names the answer, counting from one. A
-/// reply with no number, or with a first number that names no answer,
+/// choice is the last line, outside any block of code, that is a whole
+/// number and nothing else but marks around it, counting from one. A
+/// reply with no such line, or whose last such line names no answer,
 /// makes no choice.
 pub fn read_choice(answer: &ChatAnswer, of: usize) -> Result<usize, Why> {
     if answer.finish_reason != "stop" {
         return Err(Why::CutOff);
     }
-    let number: String = answer
-        .content
-        .chars()
-        .skip_while(|c| !c.is_ascii_digit())
-        .take_while(char::is_ascii_digit)
-        .collect();
-    match number.parse::<usize>() {
-        Ok(named) if (1..=of).contains(&named) => Ok(named - 1),
+    let number = lines_outside_blocks(&answer.content)
+        .into_iter()
+        .rev()
+        .map(|line| line.trim_matches(|c: char| !c.is_alphanumeric()))
+        .find(|line| !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()));
+    match number.map(str::parse::<usize>) {
+        Some(Ok(named)) if (1..=of).contains(&named) => Ok(named - 1),
         _ => Err(Why::NoChoice),
     }
 }
@@ -171,10 +194,39 @@ struct Kept {
     /// The outcomes that are in, by the solver that sent each.
     #[serde(default)]
     got: BTreeMap<String, Got>,
-    /// Once its model has been asked: the task, and the answers it was
-    /// shown, in the order they were shown.
+    /// Once its model has been asked: what it was shown.
     #[serde(default)]
-    asked: Option<(TaskMessage, Vec<String>)>,
+    asked: Option<Shown>,
+}
+
+/// What a selector's model was shown of a task.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Shown {
+    task: TaskMessage,
+    /// How far the order of the answers was turned.
+    turn: usize,
+    /// The answers in the order they were shown, each with the solver
+    /// whose answer it is: the first to give that text, in that order.
+    answers: Vec<(String, String)>,
+}
+
+impl Shown {
+    /// What an outcome says of how the answers were shown.
+    fn said(&self, outcome: &mut Value, chosen: usize, asked: bool) {
+        let solvers: Vec<&str> = self
+            .answers
+            .iter()
+            .map(|(solver, _)| solver.as_str())
+            .collect();
+        outcome["text"] = json!(self.answers[chosen].1);
+        outcome["task"] = serde_json::to_value(&self.task).expect("valid JSON");
+        outcome["chosen"] = json!(chosen + 1);
+        outcome["chosen_from"] = json!(solvers[chosen]);
+        outcome["of"] = json!(solvers.len());
+        outcome["asked"] = json!(asked);
+        outcome["turn"] = json!(self.turn);
+        outcome["shown"] = json!(solvers);
+    }
 }
 
 struct Selector {
@@ -197,11 +249,19 @@ impl Selector {
             .and_then(|solver| got.get(solver))
             .ok_or("a selector with no solver to wait for")?;
         let task = task_of(&first.payload)?;
-        // The answers that can be used, in the order the props name
-        // their solvers, each text once. An outcome that holds a text
-        // is an answer: the other two kinds hold none.
-        let mut answers: Vec<String> = Vec::new();
-        for solver in &props.solvers {
+        // The answers that can be used, each text once, in the order
+        // the props name their solvers, turned by the task. An outcome
+        // that holds a text is an answer: the other two kinds hold
+        // none.
+        let turn = turn_of(&task.task, props.solvers.len());
+        let mut answers: Vec<(String, String)> = Vec::new();
+        for solver in props
+            .solvers
+            .iter()
+            .cycle()
+            .skip(turn)
+            .take(props.solvers.len())
+        {
             let Some(text) = got
                 .get(solver)
                 .and_then(|got| got.payload.get("text"))
@@ -209,11 +269,16 @@ impl Selector {
             else {
                 continue;
             };
-            if !answers.iter().any(|answer| answer == text) {
-                answers.push(text.to_owned());
+            if !answers.iter().any(|(_, answer)| answer == text) {
+                answers.push((solver.clone(), text.to_owned()));
             }
         }
-        match answers.len() {
+        let shown = Shown {
+            task,
+            turn,
+            answers,
+        };
+        match shown.answers.len() {
             0 => {
                 ctx.set_state(key, Value::Null);
                 ctx.emit(
@@ -222,27 +287,23 @@ impl Selector {
                         "why": Why::NoneUsable.as_str(),
                         "reply": "",
                         "finish_reason": "",
-                        "task": task,
+                        "task": shown.task,
                     }),
                 )?;
             }
             1 => {
                 ctx.set_state(key, Value::Null);
-                ctx.emit(
-                    ANSWER,
-                    json!({
-                        "text": answers[0],
-                        "task": task,
-                        "chosen": 1,
-                        "of": 1,
-                        "asked": false,
-                    }),
-                )?;
+                let mut outcome = json!({});
+                shown.said(&mut outcome, 0, false);
+                ctx.emit(ANSWER, outcome)?;
             }
             _ => {
-                let messages = self.prompt.messages(&task.prompt, &answers);
+                let texts: Vec<String> =
+                    shown.answers.iter().map(|(_, text)| text.clone()).collect();
+                let messages = self.prompt.messages(&shown.task.prompt, &texts);
                 // The seed is that of the first-named solver's outcome,
-                // whichever message is in hand.
+                // whichever message is in hand and however the answers
+                // are turned.
                 let message = MessageId::parse(first.message.clone())
                     .map_err(|error| format!("a kept message id is not one: {error}"))?;
                 let seed = self.seeds.seed_of(&message);
@@ -250,7 +311,7 @@ impl Selector {
                     key,
                     serde_json::to_value(Kept {
                         got: BTreeMap::new(),
-                        asked: Some((task, answers)),
+                        asked: Some(shown),
                     })
                     .expect("valid JSON"),
                 );
@@ -267,39 +328,35 @@ impl NodeBehavior for Selector {
         match message.message_type.as_str() {
             MODEL_ANSWER => {
                 let kept: Kept = take_kept(ctx, &key)?;
-                let (task, answers) = kept
+                let shown = kept
                     .asked
                     .ok_or("a selector was answered and had not asked")?;
                 let answer = ChatAnswer::from_result(&message.payload)?;
-                match read_choice(&answer, answers.len()) {
-                    Ok(chosen) => ctx.emit(
-                        ANSWER,
-                        json!({
-                            "text": answers[chosen],
-                            "task": task,
-                            "chosen": chosen + 1,
-                            "of": answers.len(),
-                            "asked": true,
-                        }),
-                    )?,
+                match read_choice(&answer, shown.answers.len()) {
+                    Ok(chosen) => {
+                        let mut outcome = json!({});
+                        shown.said(&mut outcome, chosen, true);
+                        ctx.emit(ANSWER, outcome)?
+                    }
                     Err(why) => ctx.emit(
                         UNUSABLE,
                         json!({
                             "why": why.as_str(),
                             "reply": answer.content,
                             "finish_reason": answer.finish_reason,
-                            "task": task,
+                            "task": shown.task,
+                            "turn": shown.turn,
                         }),
                     )?,
                 };
             }
             MODEL_FAILED => {
                 let kept: Kept = take_kept(ctx, &key)?;
-                let (task, _) = kept
+                let shown = kept
                     .asked
                     .ok_or("a selector's call failed and it had not asked")?;
                 let mut outcome = failure_of(message);
-                outcome["task"] = serde_json::to_value(task).expect("valid JSON");
+                outcome["task"] = serde_json::to_value(shown.task).expect("valid JSON");
                 ctx.emit(NO_ANSWER, outcome)?;
             }
             outcome if OUTCOMES.contains(&outcome) => {
@@ -401,13 +458,19 @@ mod tests {
     }
 
     #[test]
-    fn the_first_whole_number_in_a_reply_names_the_answer() {
+    fn the_last_line_that_is_a_number_alone_names_the_answer() {
         for (content, chosen) in [
             ("2", 1),
-            ("Answer 3", 2),
-            ("  1.", 0),
-            ("I would take number 2, since 1 fails on the empty list.", 1),
-            ("**3**", 2),
+            (
+                "Answer 1 fails on the empty list. Answer 3 is the same as 1.\n\n2",
+                1,
+            ),
+            ("The first is right.\n\n**1**", 0),
+            ("3.", 2),
+            // It changed its mind: the last such line is the choice.
+            ("1\nNo, that one loops for ever.\n3\n", 2),
+            // A number inside a block of code is no choice.
+            ("2\n```python\n3\n```", 1),
         ] {
             assert_eq!(
                 read_choice(&reply(content, "stop"), 3),
@@ -418,15 +481,17 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_with_no_number_or_one_that_names_no_answer_makes_no_choice() {
+    fn a_reply_with_no_number_on_a_line_of_its_own_or_one_that_names_no_answer_makes_no_choice() {
         for content in [
             "",
             "the second one",
+            "Answer 2",
+            "I would take number 2, since 1 fails on the empty list.",
             "0",
             "4",
-            "12",
-            "-",
+            "2.5",
             "99999999999999999999999",
+            "```\n2\n```",
         ] {
             assert_eq!(
                 read_choice(&reply(content, "stop"), 3),
@@ -434,13 +499,42 @@ mod tests {
                 "{content:?}"
             );
         }
-        // The first number is the one read, and no later one.
+        // The last such line is the one read, and no earlier one.
         assert_eq!(
-            read_choice(&reply("Of the 5 I was promised, 2", "stop"), 3),
+            read_choice(&reply("2\nOr rather:\n5", "stop"), 3),
             Err(Why::NoChoice)
         );
         assert_eq!(read_choice(&reply("2", "length"), 3), Err(Why::CutOff));
         assert_eq!(read_choice(&reply("2", ""), 3), Err(Why::CutOff));
+    }
+
+    #[test]
+    fn how_far_a_tasks_answers_are_turned_is_worked_out_from_its_name_alone() {
+        // The same name, the same turn, every time.
+        assert_eq!(turn_of("set/one", 3), turn_of("set/one", 3));
+        // Always less than a whole turn, and over many tasks every turn
+        // comes up, about as often as any other.
+        let mut counts = [0_usize; 3];
+        for at in 0..300 {
+            let turn = turn_of(&format!("set/{at:03}"), 3);
+            assert!(turn < 3);
+            counts[turn] += 1;
+        }
+        assert!(
+            counts.iter().all(|count| (70..=130).contains(count)),
+            "{counts:?}"
+        );
+        // One solver cannot be turned, and none is no reason to fail.
+        assert_eq!(turn_of("set/one", 1), 0);
+        assert_eq!(turn_of("set/one", 0), 0);
+        // It is these bytes of this hash.
+        let hash = Sha256::digest(b"set/one");
+        let mut first = [0_u8; 8];
+        first.copy_from_slice(&hash[..8]);
+        assert_eq!(
+            u64::try_from(turn_of("set/one", 3)).unwrap(),
+            u64::from_be_bytes(first) % 3
+        );
     }
 
     #[test]

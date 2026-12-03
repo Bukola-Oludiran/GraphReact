@@ -387,6 +387,48 @@ impl Why {
     }
 }
 
+/// How many backticks open the line, if it is a fence, and what follows
+/// them on it.
+fn fence(line: &str) -> Option<(usize, &str)> {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    if indent > 3 {
+        return None;
+    }
+    let rest = &line[indent..];
+    let ticks = rest.len() - rest.trim_start_matches('`').len();
+    (ticks >= 3).then(|| (ticks, &rest[ticks..]))
+}
+
+/// The lines of a reply that are in no block of code and are no fence
+/// of one, in order. A fence that is never closed opens no block, so
+/// the lines after it are among them.
+#[must_use]
+pub fn lines_outside_blocks(reply: &str) -> Vec<&str> {
+    let lines: Vec<&str> = reply.lines().collect();
+    let mut inside = vec![false; lines.len()];
+    let mut open: Option<(usize, usize)> = None;
+    for (at, line) in lines.iter().enumerate() {
+        match (open, fence(line)) {
+            (None, Some((ticks, after))) if !after.contains('`') => open = Some((ticks, at)),
+            (Some((ticks, opened)), Some((closing, after)))
+                if closing >= ticks && after.trim().is_empty() =>
+            {
+                for mark in &mut inside[opened..=at] {
+                    *mark = true;
+                }
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    lines
+        .into_iter()
+        .zip(inside)
+        .filter(|(_, inside)| !inside)
+        .map(|(line, _)| line)
+        .collect()
+}
+
 /// The blocks of code in a reply: what stands between a line of three or
 /// more backticks and the next line of at least as many.
 ///
@@ -394,16 +436,6 @@ impl Why {
 /// may name a language. A fence that is never closed opens no block.
 #[must_use]
 pub fn fenced_blocks(reply: &str) -> Vec<String> {
-    /// How many backticks open the line, if it is a fence.
-    fn fence(line: &str) -> Option<(usize, &str)> {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        if indent > 3 {
-            return None;
-        }
-        let rest = &line[indent..];
-        let ticks = rest.len() - rest.trim_start_matches('`').len();
-        (ticks >= 3).then(|| (ticks, &rest[ticks..]))
-    }
     let mut blocks = Vec::new();
     let mut open: Option<(usize, Vec<&str>)> = None;
     for line in reply.lines() {
@@ -1133,5 +1165,27 @@ mod tests {
             .contract
             .accepts
             .contains(RETURNED));
+    }
+
+    #[test]
+    fn the_lines_outside_a_replys_blocks_are_those_in_no_block_and_no_fence() {
+        let reply =
+            "I checked the loop.\n\nREVISED\n```python\n# APPROVED\nx = 1\n```\nThat is all.";
+        assert_eq!(
+            lines_outside_blocks(reply),
+            ["I checked the loop.", "", "REVISED", "That is all."]
+        );
+        // What fenced_blocks takes for a block, this leaves out, and no
+        // more: a fence that is never closed opens no block.
+        let open = "First.\n```python\nx = 1\nLast.";
+        assert_eq!(fenced_blocks(open), Vec::<String>::new());
+        assert_eq!(
+            lines_outside_blocks(open),
+            ["First.", "```python", "x = 1", "Last."]
+        );
+        // A longer fence is closed only by one as long.
+        let nested = "a\n````\n```\nb\n```\n````\nc";
+        assert_eq!(lines_outside_blocks(nested), ["a", "c"]);
+        assert_eq!(lines_outside_blocks(""), Vec::<&str>::new());
     }
 }
