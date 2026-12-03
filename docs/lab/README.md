@@ -1639,7 +1639,7 @@ Solo, as recorded, passed 158 of the 331: the same 158.
 ### Task by task agreement
 
 - **323 tasks agree in everything**: the kind of outcome, the solver's draft, the answer, the review, the judge's verdict, the calls, the tokens written, and every step between the nodes.
-- **Eight differ, and each differs first in the solver's draft.** The answer and the trail differ after it, and for six the tokens written. On none of the eight does the review differ, or the verdict: five fail on both sides and three pass on both.
+- **Eight differ, and each differs first in the solver's draft.** The answer and the trail differ after it, and for six the tokens written. On none of the eight does the review differ, or the verdict: six fail on both sides and two pass on both.
 - **The replay's part held.** Every one of its 331 drafts is the recorded one, by its digest, and no solver call was made. Where the from-scratch run wrote the same draft, on 313 reviewed tasks and the ten that were cut off, the two makings agree in everything else too.
 - **So the eight are eight drafts that Qwen3.5 2B wrote otherwise on 3 December than on 2 December**, to the same prompt.
 
@@ -1665,7 +1665,7 @@ Each pair is one text up to a point, and two from there on: a name is `reversed_
 - **Three things differ between a recorded draft and a new one, and the run does not tell them apart.** Ollama is 0.40.19 where it was 0.40.16. The reply is asked for as a stream where it was asked for whole. And the server had just answered a reviewer's call where in stage 2 it had just answered a solver's, so what it holds over from one call to the next is another thing.
 - **A fourth is the seed**, which differs between any two makings from scratch. At temperature nought it should decide nothing. In stage 1 again, six models' ten answers made twice afresh under 0.40.16 were the same all sixty times.
 - **That says little against chance.** If eight in 331 is the rate, sixty answers would show none about one time in four.
-- **What would tell them apart needs the model**, and so Bukola's word. Solo from scratch, twice, under today's Ollama: 662 calls, about 46 minutes. If both give the recorded 331 drafts, the cause is what the server held over from the reviewer's calls. If both give the same eight other drafts as this run, it is Ollama's version or the stream. If the two differ from each other, the model does not repeat itself here at temperature nought, and no making from scratch can be promised to match another.
+- **What would tell them apart needs the model**, and so Bukola's word. Solo from scratch, twice, under today's Ollama: 662 calls, about 50 minutes with the judging. If both give the recorded 331 drafts, the cause is what the server held over from the reviewer's calls. If both give the same eight other drafts as this run, it is Ollama's version or the stream. If the two differ from each other, the model does not repeat itself here at temperature nought, and no making from scratch can be promised to match another.
 
 ### What reviewer A did
 
@@ -1680,7 +1680,7 @@ Each pair is one text up to a point, and two from there on: a name is `reversed_
 
 - **The one revision** was of `mbpp-plus/0305`. Its draft failed, and the revised answer fails.
 - **So the arm with reviewer A passes what solo passes**: 158, the same tasks. No draft was fixed and none broken.
-- **A review was 3.4 tokens long on average.** Every one ended of itself: none was cut off.
+- **A review was about three and a half tokens long on average.** Every one ended of itself: none was cut off.
 - **By set**: 28 of the 29 approvals are of HumanEval's tasks. On MBPP's the reviewer said the bare word 161 times of 163.
 - **The words are read from the store**: REVISED alone 291 times, APPROVED alone 29 times, and one REVISED with a block. It is the model's reply, and not the lab's reading of it.
 
