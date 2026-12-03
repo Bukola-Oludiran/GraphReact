@@ -1105,6 +1105,41 @@ fn slice_2_test_3_a_reviewer_added_to_a_recorded_solo_store_calls_the_stub_only_
         results["stores"][0]["by_set"]["shown"]["by_role"],
         scratch["stores"][0]["by_set"]["shown"]["by_role"]
     );
+    // And a comparison of the two says it of every task: the draft, the
+    // answer, the review, the verdict, the trail, and what the task
+    // cost in calls and tokens, where one of the two reused the
+    // solver's call and the other made it.
+    let plan_file = dir.path().join("agreement.json");
+    std::fs::write(
+        &plan_file,
+        json!({
+            "name": "by replay against from scratch",
+            "seed": 1,
+            "resamples": 100,
+            "arms": [
+                {"name": "by replay", "results": report.results,
+                 "stores": ["model-0-stub-narrow"]},
+                {"name": "from scratch", "results": dir.path().join("out/scratch/results.json"),
+                 "stores": ["first"]},
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let compared = graphreact_lab::compare(
+        &graphreact_lab::ComparePlan::load(&plan_file).unwrap(),
+        &dir.path().join("compared"),
+    )
+    .unwrap();
+    assert_eq!(
+        json_of(&compared.comparison)["pairs"][0]["agreement"],
+        json!({
+            "tasks_that_agree": 2,
+            "tasks_that_differ": 0,
+            "differ_in": {},
+            "tasks": [],
+        })
+    );
 
     // Carried out again, nothing is asked of anyone and the same files
     // are written.
