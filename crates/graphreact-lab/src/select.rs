@@ -198,12 +198,12 @@ impl Selector {
             .ok_or("a selector with no solver to wait for")?;
         let task = task_of(&first.payload)?;
         // The answers that can be used, in the order the props name
-        // their solvers, each text once.
+        // their solvers, each text once. An outcome that holds a text
+        // is an answer: the other two kinds hold none.
         let mut answers: Vec<String> = Vec::new();
         for solver in &props.solvers {
             let Some(text) = got
                 .get(solver)
-                .filter(|got| got.message_type == ANSWER)
                 .and_then(|got| got.payload.get("text"))
                 .and_then(Value::as_str)
             else {
