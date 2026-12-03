@@ -423,7 +423,7 @@ fn what_a_model_thought_is_kept_in_the_log_and_its_tokens_are_a_counter_of_their
 }
 
 #[test]
-fn tokens_that_come_in_no_piece_are_counted_with_the_answer_and_given_beside_the_count() {
+fn tokens_that_come_in_no_piece_make_the_count_of_thinking_an_estimate_and_are_given_beside_it() {
     // An endpoint whose model writes three marks that are no text: two
     // around its thinking and one at its end. It counts them, and
     // sends no piece for them.
@@ -434,13 +434,18 @@ fn tokens_that_come_in_no_piece_are_counted_with_the_answer_and_given_beside_the
     });
     let (_dir, kernel, _run) = asked_under(&stub, sampling());
     let usage = answers_in(&kernel.log().unwrap())[0].usage.unwrap();
-    assert_eq!(usage.thinking_counted, Counted::ByPieces);
-    assert_eq!(usage.thinking_tokens, 5);
+    // Fewer pieces than tokens: a piece is not a token, so the count
+    // is shared out by the pieces of each and is no longer exact.
+    assert_eq!(usage.thinking_counted, Counted::ByShareOfPieces);
+    assert!(!usage.thinking_counted.is_exact());
+    assert_eq!(usage.thinking_pieces, Some(5));
     assert_eq!(usage.tokens_in_no_piece(), Some(3));
-    assert_eq!(
-        usage.thinking_pieces.unwrap() + usage.answer_pieces.unwrap() + 3,
-        usage.completion_tokens
-    );
+    let pieces = usage.thinking_pieces.unwrap() + usage.answer_pieces.unwrap();
+    assert_eq!(pieces + 3, usage.completion_tokens);
+    // The five pieces of thinking, and their share of the three.
+    let shared = (usage.completion_tokens * 5 + pieces / 2) / pieces;
+    assert_eq!(usage.thinking_tokens, shared);
+    assert!((5..=8).contains(&usage.thinking_tokens));
     let counters = kernel.meter(SOLVER_NODE).unwrap().counters;
     assert_eq!(
         counters[THINKING_TOKENS] + counters[ANSWER_TOKENS],
@@ -449,10 +454,10 @@ fn tokens_that_come_in_no_piece_are_counted_with_the_answer_and_given_beside_the
 }
 
 #[test]
-fn an_endpoint_that_packs_its_pieces_shows_in_what_came_in_no_piece() {
+fn an_endpoint_that_packs_its_pieces_is_seen_and_its_count_of_thinking_is_an_estimate() {
     // Two tokens to a piece: the five words of thought come as three
-    // pieces. The count by pieces is then low, and the result holds
-    // what shows it: far more tokens than pieces.
+    // pieces. The result holds what shows it, far more tokens than
+    // pieces, and says the count is shared out.
     let stub = Stub::start(|request| {
         StubAnswer::text(code_for(request))
             .thinking("first one then the other")
@@ -460,14 +465,17 @@ fn an_endpoint_that_packs_its_pieces_shows_in_what_came_in_no_piece() {
     });
     let (_dir, kernel, _run) = asked_under(&stub, sampling());
     let usage = answers_in(&kernel.log().unwrap())[0].usage.unwrap();
-    assert_eq!(usage.thinking_counted, Counted::ByPieces);
-    assert_eq!((usage.thinking_tokens, usage.thinking_pieces), (3, Some(3)));
+    assert_eq!(usage.thinking_counted, Counted::ByShareOfPieces);
+    assert_eq!(usage.thinking_pieces, Some(3));
     let pieces = usage.thinking_pieces.unwrap() + usage.answer_pieces.unwrap();
     assert_eq!(
         usage.tokens_in_no_piece(),
         Some(usage.completion_tokens - pieces)
     );
     assert!(usage.tokens_in_no_piece().unwrap() >= 2);
+    // Shared by pieces, the thinking comes near its true five, where
+    // its pieces alone would have said three.
+    assert!((4..=6).contains(&usage.thinking_tokens), "{usage:?}");
 }
 
 #[test]

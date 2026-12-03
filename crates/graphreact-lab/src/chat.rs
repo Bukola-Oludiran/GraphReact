@@ -287,16 +287,22 @@ pub enum Counted {
     /// The endpoint counted the two together, and one of them was
     /// empty: the count is all the other's.
     Exactly,
-    /// The endpoint counted the two together, both were there, and the
-    /// reply came as a stream: the thinking is the pieces of thinking
-    /// the stream brought. That is exact where the endpoint sends a
-    /// piece for each token.
+    /// The endpoint counted the two together, both were there, the
+    /// reply came as a stream, and the stream brought exactly as many
+    /// pieces as the endpoint counted tokens: a piece for each token.
+    /// The thinking is its pieces.
     ByPieces,
+    /// The same, but the stream brought fewer pieces than the endpoint
+    /// counted tokens: some tokens came in no piece of their own. Then
+    /// a piece is not a token, and the count is shared out by how many
+    /// pieces there were of each, which is an estimate. It is what an
+    /// Ollama server gives: one reply, read on 2 December 2026, came as
+    /// 760 pieces for 1,024 tokens.
+    ByShareOfPieces,
     /// The endpoint counted the two together and both were there, and
     /// either the reply came whole or its pieces came to more than the
-    /// endpoint's count, so that a piece cannot be a token. The count
-    /// is shared out by the length of each in characters, which is an
-    /// estimate.
+    /// endpoint's count. The count is shared out by the length of each
+    /// in characters, which is an estimate.
     ByShareOfCharacters,
 }
 
@@ -304,7 +310,7 @@ impl Counted {
     /// Whether the count is one that was made, and not an estimate.
     #[must_use]
     pub fn is_exact(self) -> bool {
-        !matches!(self, Self::ByShareOfCharacters)
+        !matches!(self, Self::ByShareOfCharacters | Self::ByShareOfPieces)
     }
 }
 
@@ -324,12 +330,22 @@ fn share_out(completion_tokens: u64, thinking: &str, answer: &str) -> (u64, Coun
     if answered == 0 {
         return (completion_tokens, Counted::Exactly);
     }
+    (
+        shared(completion_tokens, thought, answered),
+        Counted::ByShareOfCharacters,
+    )
+}
+
+/// The thinking's part of a count of tokens, shared by a weight for the
+/// thinking and one for the answer, neither of them nought: to the
+/// nearest token, each given at least one if there are two to give.
+fn shared(completion_tokens: u64, thought: u128, answered: u128) -> u64 {
     let all = thought + answered;
     let share = (u128::from(completion_tokens) * thought + all / 2) / all;
     let share = u64::try_from(share).unwrap_or(completion_tokens);
     let least = completion_tokens.min(1);
     let most = completion_tokens.saturating_sub(1).max(least);
-    (share.clamp(least, most), Counted::ByShareOfCharacters)
+    share.clamp(least, most)
 }
 
 impl ChatAnswer {
@@ -510,12 +526,22 @@ fn usage_of(
         .and_then(Value::as_u64);
     let (thinking_tokens, thinking_counted) = match (stated, pieces) {
         (Some(stated), _) => (stated.min(completion_tokens), Counted::ByEndpoint),
-        // Both were there, and no more pieces came than the endpoint
-        // counted tokens: the thinking is its pieces.
+        // Both were there, and a piece came for each token the endpoint
+        // counted: the thinking is its pieces.
         (None, Some((thought, said)))
-            if thought > 0 && said > 0 && thought.saturating_add(said) <= completion_tokens =>
+            if thought > 0 && said > 0 && thought.saturating_add(said) == completion_tokens =>
         {
             (thought, Counted::ByPieces)
+        }
+        // Fewer pieces than tokens: a piece is not a token, and the
+        // count is shared out by the pieces of each.
+        (None, Some((thought, said)))
+            if thought > 0 && said > 0 && thought.saturating_add(said) < completion_tokens =>
+        {
+            (
+                shared(completion_tokens, thought.into(), said.into()),
+                Counted::ByShareOfPieces,
+            )
         }
         (None, _) => share_out(completion_tokens, thinking, content),
     };
@@ -865,18 +891,29 @@ mod tests {
         .unwrap();
         assert_eq!(thinking_of(&exact), (3, 4, Counted::ByPieces));
         assert_eq!(exact.usage.unwrap().tokens_in_no_piece(), Some(0));
-        // The endpoint counted three more than it sent pieces for: the
-        // thinking is still its three pieces, and what came in no piece
-        // is given beside it.
+        assert!(Counted::ByPieces.is_exact());
+        // The endpoint counted three more tokens than it sent pieces
+        // for. A piece is then not a token, and whose the three were
+        // cannot be told: the ten are shared out by the pieces of each,
+        // three parts in seven, and that is an estimate. What came in
+        // no piece is given beside it.
         let marks = ChatAnswer::from_reply(&stream_of(
             &["a ", "b ", "c"],
             &["w ", "x ", "y ", "z"],
             Some(counted(10)),
         ))
         .unwrap();
-        assert_eq!(thinking_of(&marks), (3, 7, Counted::ByPieces));
+        assert_eq!(thinking_of(&marks), (4, 6, Counted::ByShareOfPieces));
         assert_eq!(marks.usage.unwrap().tokens_in_no_piece(), Some(3));
-        assert!(Counted::ByPieces.is_exact());
+        assert!(!Counted::ByShareOfPieces.is_exact());
+        // As an Ollama server sent one reply: 704 pieces of thinking
+        // and 56 of answer for 1,024 tokens. By its pieces alone the
+        // thinking would be 704. Shared out, it is 949.
+        let (thinking, said): (Vec<&str>, Vec<&str>) = (vec!["t "; 704], vec!["a "; 56]);
+        let ollama =
+            ChatAnswer::from_reply(&stream_of(&thinking, &said, Some(counted(1_024)))).unwrap();
+        assert_eq!(thinking_of(&ollama), (949, 75, Counted::ByShareOfPieces));
+        assert_eq!(ollama.usage.unwrap().tokens_in_no_piece(), Some(264));
         // No thinking, or nothing else: the one count is that part's,
         // whatever the pieces.
         let plain =
