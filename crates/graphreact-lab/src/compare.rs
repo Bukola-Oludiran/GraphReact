@@ -743,7 +743,9 @@ mod tests {
     fn an_arm_of_several_stores_scores_a_task_by_the_share_that_passed_it() {
         // Three offsets: the first task passed in all, the second in
         // one, the third in none. The third store did not finish the
-        // fourth task, so it is no task of the arm.
+        // fourth task, so it is no task of the arm. Nor is the fifth:
+        // the second store judged it by another checker than the
+        // first, so the arm has no one verdict on one task to give.
         let several = arm(
             "several",
             &[
@@ -752,17 +754,20 @@ mod tests {
                     ("s/2", line("d2", true, 10, 0)),
                     ("s/3", line("d3", false, 10, 0)),
                     ("s/4", line("d4", true, 10, 0)),
+                    ("s/5", line("d5", true, 10, 0)),
                 ],
                 &[
                     ("s/1", line("d1", true, 20, 0)),
                     ("s/2", line("d2", false, 20, 0)),
                     ("s/3", line("d3", false, 20, 0)),
                     ("s/4", line("d4", true, 20, 0)),
+                    ("s/5", line("d5-changed", true, 20, 0)),
                 ],
                 &[
                     ("s/1", line("d1", true, 30, 0)),
                     ("s/2", line("d2", false, 30, 0)),
                     ("s/3", line("d3", false, 30, 0)),
+                    ("s/5", line("d5", true, 30, 0)),
                 ],
             ],
         );
@@ -773,11 +778,12 @@ mod tests {
                 ("s/2", line("d2", false, 5, 0)),
                 ("s/3", line("d3", true, 5, 0)),
                 ("s/4", line("d4", true, 5, 0)),
+                ("s/5", line("d5", true, 5, 0)),
             ]],
         );
         let said = pair(&several, &single, 100, 1);
         assert_eq!(said["tasks_compared"], 3);
-        assert_eq!(said["tasks_left_out"]["finished_in_b_alone"], 1);
+        assert_eq!(said["tasks_left_out"]["finished_in_b_alone"], 2);
         // (1 + 1/3 + 0) / 3, against 2 of 3.
         assert!(close(said["pass_rate"]["a"].as_f64().unwrap(), 4.0 / 9.0));
         assert!(close(said["pass_rate"]["b"].as_f64().unwrap(), 2.0 / 3.0));

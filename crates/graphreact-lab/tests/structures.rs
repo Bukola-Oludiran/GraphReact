@@ -968,7 +968,12 @@ fn nodes_are_added_under_the_names_a_recorded_store_knows_its_tasks_by_and_judge
         to: "recorded".to_owned(),
         stores: vec!["model-0-stub-good".to_owned()],
     };
-    grown.task_sets = vec![tasks().join("sums-strict"), tasks().join("sums-reworded")];
+    // And under a third, whose one task the store was never sent.
+    grown.task_sets = vec![
+        tasks().join("sums-strict"),
+        tasks().join("sums-reworded"),
+        tasks().join("words"),
+    ];
     grown.recorded_as = [("sums-strict", "sums"), ("sums-reworded", "sums")]
         .into_iter()
         .map(|(set, known_as)| (set.to_owned(), known_as.to_owned()))
@@ -990,10 +995,14 @@ fn nodes_are_added_under_the_names_a_recorded_store_knows_its_tasks_by_and_judge
     assert_eq!(tasks_listed[0]["measures"]["cases"], 5.0);
     assert_eq!(
         store["tasks_left_out"],
-        json!({"another_prompt": ["sums-reworded/add"]})
+        json!({
+            "another_prompt": ["sums-reworded/add"],
+            "not_in_the_recorded_store": ["words/reverse"],
+        })
     );
     assert_eq!(store["by_set"]["sums-strict"]["tasks"], 1);
     assert_eq!(store["by_set"]["sums-reworded"]["tasks"], 0);
+    assert_eq!(store["by_set"]["words"]["tasks"], 0);
     // The one call that was made is the review of the one task: the
     // store's other task, which no set of the plan has, was not
     // replayed.
