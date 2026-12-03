@@ -29,6 +29,10 @@
 //!
 //! - **On how many tasks the two hold the same answer**, character for
 //!   character, and on which they do not.
+//! - **On how many tasks the two agree** in everything a task's line
+//!   says of its run but its times, and in what the rest differ: the
+//!   solver's draft, the answer, the review, the judge's verdict, or
+//!   what passed between the nodes.
 //! - **What a reviewer made of its drafts**, for an arm that has one:
 //!   how many it approved, how many it revised, and how many reviews
 //!   could not be read. And, set against the other arm as the drafts
@@ -133,6 +137,19 @@ pub struct Judged {
     /// What a reviewer made of the draft, where the outcome is a
     /// reviewer's: `approved`, `revised` or `unreadable`.
     pub review: Option<String>,
+    /// The kind of outcome: `answer`, `unusable` or `no_answer`.
+    pub outcome: Option<String>,
+    /// The solver's own answer, by its digest, before any other node
+    /// had it: the text of the first step of the task's trail. Where
+    /// the results give no trail, as a judging again's do not, it is
+    /// the answer that was judged, which is then the solver's.
+    pub draft_digest: Option<String>,
+    /// What passed between the nodes, step by step: each step of the
+    /// task's trail whole, as the results give it. A step says who sent
+    /// what to whom, the digest of the text it carried, and what it
+    /// said of a review, a check or a choice; it holds no time. Empty
+    /// where the results give no trail.
+    pub trail: Vec<String>,
 }
 
 /// An arm, read: for each of its stores, its finished tasks by the name
@@ -179,6 +196,7 @@ fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, 
     };
     let passed =
         passed.ok_or_else(|| format!("the line of `{task}` does not say whether it passed"))?;
+    let steps: &[Value] = line["trail"].as_array().map_or(&[], Vec::as_slice);
     let thinking_exact = line["thinking_exact"].as_bool().ok_or_else(|| {
         format!(
             "the line of `{task}` does not say how its thinking was counted; the results were written before that was kept, and are to be written again"
@@ -196,6 +214,12 @@ fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, 
             thinking_exact,
             answer_digest: line["answer_sha256"].as_str().map(str::to_owned),
             review: line["review"].as_str().map(str::to_owned),
+            outcome: line["outcome"].as_str().map(str::to_owned),
+            draft_digest: match steps.first() {
+                Some(first) => first["text_sha256"].as_str().map(str::to_owned),
+                None => line["answer_sha256"].as_str().map(str::to_owned),
+            },
+            trail: steps.iter().map(Value::to_string).collect(),
         },
     )))
 }
@@ -517,6 +541,7 @@ pub fn pair(one: &Arm, other: &Arm, resamples: u32, seed: u64) -> Value {
         said["tasks_b_passed_and_a_failed"] = json!(b_alone);
         let (ours, theirs) = (&one.stores[0], &other.stores[0]);
         said["answers"] = same_answers(&compared, ours, theirs);
+        said["agreement"] = agreement(&compared, ours, theirs);
         said["reviews"] = json!({
             "a": reviews(&compared, ours, theirs),
             "b": reviews(&compared, theirs, ours),
@@ -548,6 +573,59 @@ fn same_answers(
         "different": different.len(),
         "one_or_both_gave_none": no_answer,
         "tasks_with_different_answers": different,
+    })
+}
+
+/// On how many of the tasks compared two stores agree, and in what the
+/// rest differ. Two stores agree on a task where they hold the same
+/// kind of outcome, the same draft of the solver's, the same answer,
+/// the same review, the same verdict of the judge, and the same things
+/// said between their nodes, step for step and in the same order.
+///
+/// It is for two makings of one structure, as a store grown by replay
+/// and the same structure run from scratch. Two arms of two structures
+/// differ in their trails on every task, and that is all it says of
+/// them. Where nodes of a structure work side by side, two makings may
+/// hold the same steps in another order, and that too is a trail that
+/// differs.
+fn agreement(
+    compared: &[&str],
+    ours: &BTreeMap<String, Judged>,
+    theirs: &BTreeMap<String, Judged>,
+) -> Value {
+    let mut agree = 0_u64;
+    let mut by_what: BTreeMap<&str, u64> = BTreeMap::new();
+    let mut differing = Vec::new();
+    for task in compared {
+        let (a, b) = (&ours[*task], &theirs[*task]);
+        let differs: Vec<&str> = [
+            ("outcome", a.outcome != b.outcome),
+            ("draft", a.draft_digest != b.draft_digest),
+            ("answer", a.answer_digest != b.answer_digest),
+            ("review", a.review != b.review),
+            ("verdict", a.passed != b.passed),
+            ("trail", a.trail != b.trail),
+        ]
+        .into_iter()
+        .filter(|(_, differs)| *differs)
+        .map(|(what, _)| what)
+        .collect();
+        if differs.is_empty() {
+            agree += 1;
+            continue;
+        }
+        for what in &differs {
+            *by_what.entry(what).or_default() += 1;
+        }
+        differing.push(json!({ "task": task, "in": differs }));
+    }
+    json!({
+        "tasks_that_agree": agree,
+        "tasks_that_differ": differing.len(),
+        // On how many tasks the two differ in each thing. A task that
+        // differs in its draft differs in all that follows from it.
+        "differ_in": by_what,
+        "tasks": differing,
     })
 }
 
@@ -757,6 +835,9 @@ mod tests {
             thinking_exact: true,
             answer_digest: Some(format!("answer-{digest}-{written}")),
             review: None,
+            outcome: Some("answer".to_owned()),
+            draft_digest: Some(format!("answer-{digest}-{written}")),
+            trail: Vec::new(),
         }
     }
 
@@ -1009,5 +1090,116 @@ mod tests {
             turned["reviews"]["b"]["revisions"]["tasks_broken"],
             json!(["s/3"])
         );
+    }
+
+    /// A task's line as a run writes it, with a solver's draft and a
+    /// reviewer's outcome in its trail.
+    fn written(draft: &str, answer: Option<&str>, review: &str, passed: bool) -> Value {
+        json!({
+            "task": "s/1",
+            "digest": "d1",
+            "finished": true,
+            "outcome": if answer.is_some() { "answer" } else { "no_answer" },
+            "measures": { "passed": passed },
+            "thinking_exact": true,
+            "completion_tokens": 9,
+            "answer_sha256": answer,
+            "review": review,
+            "trail": [
+                { "from": "solver", "to": "reviewer", "what": "answer", "text_sha256": draft,
+                  "try": 1 },
+                { "from": "reviewer", "to": "answers", "what": "answer", "text_sha256": answer,
+                  "review": review },
+            ],
+        })
+    }
+
+    #[test]
+    fn two_makings_of_one_structure_agree_on_a_task_or_differ_in_what_the_pair_says() {
+        let read = |line: &Value| judged(line, false).unwrap().unwrap().1;
+        let one = read(&written("draft", Some("fixed"), "revised", true));
+        // What is read of a line: its outcome, the solver's draft as
+        // the first step of its trail carried it, and every step.
+        assert_eq!(one.outcome.as_deref(), Some("answer"));
+        assert_eq!(one.draft_digest.as_deref(), Some("draft"));
+        assert_eq!(
+            one.trail,
+            [
+                json!({ "from": "solver", "to": "reviewer", "what": "answer",
+                        "text_sha256": "draft", "try": 1 })
+                .to_string(),
+                json!({ "from": "reviewer", "to": "answers", "what": "answer",
+                        "text_sha256": "fixed", "review": "revised" })
+                .to_string(),
+            ]
+        );
+        // A line with no trail, as a judging again's has none: the
+        // solver's answer is the one that was judged.
+        let mut bare = written("draft", Some("draft"), "approved", true);
+        bare.as_object_mut().unwrap().remove("trail");
+        assert_eq!(read(&bare).draft_digest.as_deref(), Some("draft"));
+        assert!(read(&bare).trail.is_empty());
+
+        let arm_of = |name: &str, lines: &[(&str, &Value)]| Arm {
+            name: name.to_owned(),
+            stores: vec![lines
+                .iter()
+                .map(|(task, line)| ((*task).to_owned(), read(line)))
+                .collect()],
+            judged_again: false,
+        };
+        let same = written("draft", Some("fixed"), "revised", true);
+        let another_draft = written("other", Some("fixed"), "revised", true);
+        let another_review = written("draft", Some("draft"), "approved", false);
+        let no_answer = written("draft", None, "revised", false);
+        // The same in all but one thing its second step says.
+        let mut another_step = same.clone();
+        another_step["trail"][1]["why"] = json!("no verdict");
+        let by_replay = arm_of(
+            "by replay",
+            &[
+                ("s/1", &same),
+                ("s/2", &same),
+                ("s/3", &same),
+                ("s/4", &same),
+                ("s/5", &same),
+            ],
+        );
+        let from_scratch = arm_of(
+            "from scratch",
+            &[
+                ("s/1", &same),
+                ("s/2", &another_draft),
+                ("s/3", &another_review),
+                ("s/4", &no_answer),
+                ("s/5", &another_step),
+            ],
+        );
+        let said = pair(&by_replay, &from_scratch, 10, 1);
+        assert_eq!(
+            said["agreement"],
+            json!({
+                "tasks_that_agree": 1,
+                "tasks_that_differ": 4,
+                "differ_in": {
+                    "answer": 2, "draft": 1, "outcome": 1, "review": 1, "trail": 4, "verdict": 2,
+                },
+                "tasks": [
+                    // The solver wrote another draft, and the reviewer
+                    // made the same answer of it.
+                    { "task": "s/2", "in": ["draft", "trail"] },
+                    // The same draft, and another review of it.
+                    { "task": "s/3", "in": ["answer", "review", "verdict", "trail"] },
+                    // The same draft, and no answer came of it.
+                    { "task": "s/4", "in": ["outcome", "answer", "verdict", "trail"] },
+                    // The same in everything but what one step says.
+                    { "task": "s/5", "in": ["trail"] },
+                ],
+            })
+        );
+        // An arm set against itself agrees on every task.
+        let itself = pair(&from_scratch, &from_scratch, 10, 1);
+        assert_eq!(itself["agreement"]["tasks_that_agree"], 5);
+        assert_eq!(itself["agreement"]["tasks"], json!([]));
     }
 }
