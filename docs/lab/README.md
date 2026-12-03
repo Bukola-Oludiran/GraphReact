@@ -947,9 +947,9 @@ Both rates are over the same 331 tasks. And by set:
 - **A second run, with the code as it stood afterwards at 5dc7b4b, checked nothing and wrote the same bytes** to all four files.
 - **The machine was not quiet**: the load stood at 32 when the judging began and 17 when it ended. How long each check took is not kept, so it cannot be said how far past sixty seconds the eleven would have run on a quiet machine.
 
-### Settled while building these: not ruled on
+### Settled while building these: the 17 points, and the ruling on them
 
-None of this is decided.
+Bukola accepted all 17 on 2 December: "The 17 points: all accepted. Hold EvoEval; fetch nothing of it." So set 2 is held, and nothing of it is fetched.
 
 1. **Where the new verdicts are kept**: in the judging's own directory, a line a check, and in no store. The stores are only read. The other course is a score of the host's in each store under a label of the other set, which the kernel has a word for. It would write to an experiment's stores after the experiment, and needs a kernel opened on them with the experiment's own nodes.
 2. **Which task an answer is put to**: the task of the same name in the other set, and only if its prompt is the prompt the store says was sent.
@@ -967,7 +967,206 @@ None of this is decided.
 14. **The command is `rejudge`**, and its plan's words are `of`, `recorded_judge`, `sets`, `recorded` and `under`.
 15. **A set may be judged under itself.** Nothing stops it, and it gives the store's own verdicts again. A test does it.
 16. **The words of the one request to SmolLM3.** See "The one request to SmolLM3".
-17. **Set 2 is larger than was said**: `difficult` is 124 MB as it is offered, and `combine` 16 MB. Nothing of it is fetched. It is agreed as the next set, and whether it is still wanted at that size is Bukola's to say.
+17. **Set 2 is larger than was said**: `difficult` is 124 MB as it is offered, and `combine` 16 MB. Nothing of it is fetched. It was agreed as the next set, and has since been held.
+
+## Slice 2: roles, a gate, structures, replay and analysis
+
+Bukola's word of 2 December 2026, after stage 2 under the stricter tests:
+
+- "The 17 points: all accepted. Hold EvoEval; fetch nothing of it."
+- "Re-check the 8 answers that ran past 60 seconds, on a quiet machine, and say how many still do."
+- "Next build, on lab/slice-2 off lab/slice-1. Record the design, tell me where it contradicts the lab or kernel, then build."
+- "Before any real run, show me every role's prompt. Real runs wait for my word."
+
+The branch is `lab/slice-2`, off `lab/slice-1` at 266daf5. Nothing of EvoEval is fetched, and nothing else was fetched for this slice. No request was made to a real model.
+
+### The eight, checked again
+
+**All eight still run past sixty seconds.** Each was put to its checker again, alone, with nothing else of the lab's at work: the load stood between 4.0 and 5.8, which is this machine at rest with the editor and Bukola's other containers up. Each was killed at its limit. So the figures of "Stage 2 under the stricter tests" stand as they are.
+
+| Model | Task |
+| --- | --- |
+| Qwen3.5 2B | `mbpp/0127` |
+| Qwen3.5 4B | `mbpp/0765`, `mbpp/0781` |
+| SmolLM3-3B | `mbpp/0781` |
+| Phi-4-mini | `humaneval/025`, `humaneval/076`, `humaneval/163`, `mbpp/0084` |
+
+- **How it was done.** On a copy of the judging's directory, outside the repository. One check's line was taken out of the copy's `checks.jsonl` and `grx-lab rejudge` run, which then makes that one check and no other; and so for each of the eight. The stores were only read, and the files in `experiments/stage-2-under-plus` were not touched.
+- **How far past sixty seconds each would run is still not known.** A check is killed at its limit, and none was given longer.
+- The other three checks killed for time, and the one killed for memory, were of answers that had failed in stage 2 for the same. They were not asked about and were not checked again.
+
+### The design, as given
+
+**Roles**, one model call per activation, each prompt a component version.
+
+- **Reviewer**: given the task and a draft, replies approved, or revised with a whole new answer, or unusable.
+- **Selector**: given the task and several answers, names one.
+- **Solver** gains a second mode, "more room": allowed to think where the model can, or told to plan before coding where it cannot, under a cap on all the tokens it writes.
+
+**Gate**, no model. A node that checks a draft by code in the judge's container: it parses, it defines the function the task names, and it passes any example the task itself shows. Never the hidden tests. On failure it returns the draft to the solver with the error; the solver gets one more try.
+
+**Structures**: solo; solo with more room; solver and reviewer; solver and gate; solver and a reviewer of another model; three models and a selector. Models per node are set in the plan.
+
+**Runner**
+
+- The stricter sets as the judge for new runs.
+- An experiment that adds nodes to a recorded store by replay, with reuse on.
+- An experiment that runs one plan under several offsets at a temperature above 0.
+
+**Analysis**
+
+- For two arms over the same tasks: how many tasks each passed that the other failed, an exact test on those counts, and an interval on the difference found by resampling tasks.
+- Tokens written per task for each arm, thinking counted exactly. If that needs the adapter to read a streamed reply, do it.
+
+**Acceptance tests**, against the stub.
+
+1. Each structure runs a task end to end and is judged.
+2. The gate never sees a hidden test, and a draft with the wrong function name comes back to the solver once and no more.
+3. A reviewer added to a recorded solo store by replay calls the stub only for the reviewer, and matches the same structure run from scratch, task by task.
+4. "More room" never writes more tokens than its cap.
+5. The analysis gives the right counts, test and interval on a made-up case whose answer is known.
+
+### How it sits on the kernel
+
+| The design's word | The kernel's, or the lab's |
+| --- | --- |
+| A role | A component. Its prompt is its version, as the solver's is |
+| A reviewer or a selector's reply | The result of an effect, which comes back as a message in a later activation |
+| The gate | A component whose handler asks for one effect: a check, run by an adapter in a container made as the judge makes its own. It is no judge: it scores nothing |
+| "Returns the draft to the solver" | A message from the gate to the solver, along an edge that carries it |
+| A structure | A structure: nodes and edges. Every one ends in a collector |
+| Models per node | Each node's props, which are in the structure and its digest |
+| "Adds nodes to a recorded store by replay, with reuse on" | A branch of the recorded store whose changeset adds the nodes |
+| Several offsets | A store and branches of it, each under an offset of its own, as experiment 1 has it |
+| An arm | One store's verdicts, task by task, or several stores' where a plan was run under several offsets |
+
+### Where it contradicts the kernel
+
+None of these needs a change to the kernel. Each is settled inside the lab, and each is listed for a ruling.
+
+**1. A task from outside reaches one node.** `Kernel::send` gives a message to one node. Three solvers have to be given the same task.
+
+*Settled.* A structure with more than one solver begins with a desk: a node that takes the task and hands it to each solver. It is one more step for each task, as the collector was. Each solver's task is then a message of its own, with an id of its own, so the three have three seeds.
+
+**2. A reply comes back with nothing of what was asked.** The answer to a call arrives in a later activation, as a message that holds the reply and nothing else. But a reviewer that approves must hand on the draft it was shown, a selector must hand on the answer it named, and a node after the solver needs the task as well as the draft.
+
+*Settled.* A role keeps what it will need in its node's state, under the id of the item it is working on, and clears it when it has emitted. That is what the kernel gives a handler: its state and its message. And every outcome carries its task with it, name and text, so that the next node has both.
+
+**3. A way back makes two nodes that can wait on each other.** The gate returns a draft to the solver, so there is an edge each way. A send into a full queue waits, and the item being worked on keeps its seat until it goes. The runner sends tasks as fast as the solver takes them, so the solver's queue is kept full. The gate can then be waiting on the solver's queue while the solver waits on the gate's. The kernel's own notes say what happens: the send deadline parts them after ten minutes.
+
+*Settled.* In a structure with a way back, the solver and the gate are given room in their queues for 100,000 messages, and a plan with more than 50,000 tasks is refused for it. Each task is in each queue twice at most, so no send into either ever waits. Tasks are sent as before.
+
+*The other way* is no way back: a second solver node for the second try, and a second gate after it. It was not taken, because the design says the draft returns to the solver.
+
+**4. "Adds nodes to a recorded store" is a new store.** A store's past runs cannot be given a node. What the kernel has is a branch: a new store that replays the recorded runs under a changeset. The recorded store is only read.
+
+*Settled.* The experiment makes a branch of each recorded store, in its own directory, with the nodes added by the branch's changeset and reuse on. Nothing is written to the recorded store.
+
+**5. A recorded call is reused only for the same request from the same node.** Reuse goes by run, node, adapter, operation and input. So the solver on the branch must ask what the recorded solver asked: the same model, prompt, settings, limit, seed and offset. A plan that states any of them otherwise would have every call made again, at the cost of the first run, and nothing would say so.
+
+*Settled.* On such a branch the solver's props are taken from the recorded structure, and not from the plan. The branch runs under the recorded store's offset. A plan whose solver prompt is not the one the recorded solver ran under is refused before anything is made. And the results say, for each node, how many calls were reused and how many made.
+
+**6. A recorded solver's outcome does not carry the task.** Stage 2's solver emits the code alone. A reviewer put after it by a changeset would be shown a draft and no task. On a branch the solver's handler runs again, and only its calls are reused, so a later version of the solver can emit more than the recorded one did.
+
+*Settled.* The solver has a second revision, which carries the task in its outcome and can be given a draft back. It is another version of the component, so it cannot pass for the first. The branch's changeset moves the recorded solver to it with the kernel's `ChangeVersion`. The request is the same, so the call is still reused. The first revision stays, so that a store made before this slice can be opened.
+
+**7. A handler cannot run a container.** A handler asks for effects and returns. So the gate's check is an effect, made by an adapter of the lab's, and its verdict comes back as a message.
+
+*Settled.* The gate's adapter is safe to repeat and safe on a branch, since nothing a check does leaves its container. On a branch a check of the same draft of the same task, in the same image under the same limits by the same script, is settled from the recording.
+
+**8. Which answer reaches the selector last is not fixed.** Three solvers answer in whatever order their calls end. The selector asks its model in the activation of the last answer to arrive. A seed made from that message would turn on the order.
+
+*Settled.* The selector's seed is made from the outcome of the first solver the structure names, whichever arrived last. The answers are shown in the order the structure names their solvers. So the request is the same whatever the order. The selector's records can still fall in another order in two makings of the same store.
+
+### Where it contradicts the lab as built
+
+**9. An outcome was whatever outcome a node had taken.** The lab read a run's outcome as the first message of an outcome's type that any node took. With a reviewer after the solver, that is the solver's draft.
+
+*Settled.* A run's outcome is the one a collector took, and the last of them if it took several. For a solver and a collector it is what it was.
+
+**10. The adapter asked for the answer whole.** Point 7 of the 18 shared thinking and answer out by their length in characters, and said that counting the pieces of a streamed reply would come closer.
+
+*Settled.* The adapter asks for every reply as a stream, with the endpoint's count of tokens at its end. Thinking tokens are the pieces of thinking that came. The request the log holds is as it was, so a recorded call is still reused. See "Unstated", point 36, for what "exactly" rests on.
+
+**11. A plan had one prompt, one set of settings and a list of models.** Now each role has a prompt, each node a model, and a solver with more room has settings of its own.
+
+*Settled.* A plan states a structure, which names the model of each node, and a prompt for each role the structure has. A plan without a structure is the solo one it always was, and the plans of stages 1 and 2 read as before.
+
+**12. Thinking was off for every call, by ruling.** "More room" allows it.
+
+*Settled.* How much to think and the cap on tokens are per node. A plain node has the plan's settings. A node with more room has the same with two of them changed: the cap, and the word for thinking where its model can think.
+
+**13. Stage 2's verdicts under the stricter tests are lines in a file, and a new run's are scores in its store.** That was point 1 of the 17, and it stands. But an arm of the one kind is then to be set against an arm of the other.
+
+*Settled.* The results of a judging again and the results of a run give the same facts for each task: the task it was judged as, that task's digest, whether it passed, and the tokens. The analysis reads results, of either kind.
+
+**14. "Each model alone" and "repeats" were of a solver and a collector, and repeats of one model.**
+
+*Settled.* A third experiment, `structure`: the plan's structure in one store, and under further offsets if asked, each a branch of the first. And a fourth, `add_nodes`. The first two are as they were.
+
+**15. A recorded store's tasks have the first sets' names, and new runs are to be judged by the stricter sets.** A run of stage 2 is for `humaneval/007`, and its judge is now to be `humaneval-plus/007`.
+
+*Settled.* The tasks of an experiment are always those of the sets its plan names. Where it adds nodes to a recorded store, the plan says under which set's names that store knows them. A task is taken up only if the store has a run under that name whose prompt is this task's, byte for byte, which is the rule judging again goes by. The rest are left out and listed.
+
+**16. The one limit on calls in flight counts model calls and Pi runs.** A gate's check is neither.
+
+*Settled.* A check holds no place. A gate node has one seat, so one of its checks runs at a time.
+
+### Where it contradicts itself
+
+**17. "Matches the same structure run from scratch."** A store made from scratch has other message ids than the recorded one, so other seeds, so other requests. The two can match only where an answer does not turn on the seed: against the stub, and for these six models at temperature nought, where stage 2 saw the seed decide nothing.
+
+*Settled.* "Matches" is read as the same outcome and the same verdict for each task, and not the same records. Test 3 shows it against the stub. At a temperature above nought the two would not match, and are not expected to.
+
+**18. "At a temperature above 0", and each model's own top-k.** A request has no word for top-k. At a temperature above nought Qwen3.5 would sample from its 20 likeliest tokens, Gemma 4 from 64, and the other two from the runtime's default.
+
+*Settled.* Nothing is done about it: it is said here and in the limits. The manifest holds each model's own.
+
+**19. "One model call per activation", and a selector with nothing to choose between.** If fewer than two of the solvers gave a usable answer there is no choice to make.
+
+*Settled.* The selector then makes no call. With one usable answer, that is the answer. With none, the outcome is unusable.
+
+**20. "Never the hidden tests", and "the function the task names".** If the gate may not see the tests, it has the task's text and nothing else to learn the function's name and the examples from. The text shows them in more than one way, and in some tasks in no way a program can read.
+
+*Settled.* The gate is given the task's text as the model was given it, and the draft, and no file of the task's. It reads two things in that text. See point 28.
+
+**21. "A cap on all the tokens it writes", and a context of 4,096.** The server holds a prompt and everything written after it to 4,096 tokens. A cap near that leaves no room for the prompt, and the server would cut the reply short of the cap.
+
+*Settled.* The cap is the plan's to state. Nothing in the lab checks it against the context. It is for whoever writes a plan to leave room, and it is said when the prompts are shown.
+
+### Unstated, and settled the narrowest way
+
+None of this is ruled on.
+
+**22. How a reviewer's reply is read.** By its first word, with any marks around it taken off and capitals set aside. `APPROVED`: the draft stands, whatever follows. `REVISED`: the reply must hold exactly one block of code that is not empty, and that is the answer. Anything else is unusable, and the outcome says why: cut off, no verdict, no block, several blocks.
+
+**23. What an unusable review makes of the task.** The task's outcome is unusable. The draft is not passed on in its place. The other course, to fall back on the draft, would make a reviewer that cannot be read as good as no reviewer.
+
+**24. What a reviewer is shown.** A draft that is usable. A reply of the solver's that could not be read, or a call that failed, goes to the collector as it is, and the reviewer is not called.
+
+**25. How a selector's reply is read, and what it is shown.** The first whole number in the reply names the answer, counting from one. No number, or one that names no answer, is unusable. Answers that are the same text are shown once. If only one text is left, it is the answer and no call is made.
+
+**26. After the second try.** The second draft is checked by the gate like the first, and goes on to the collector whatever the gate says of it. The gate is no judge: a draft it has failed twice is still the task's answer, and the hidden tests decide. A second reply that cannot be read is an unusable outcome.
+
+**27. The gate's limits.** The judge's own: ten seconds, 256 MB, one processor, 64 processes, no network. The image is the task sets' image, and a plan whose sets name more than one is refused for a structure with a gate. The error handed back to the solver is the last 2,000 characters of what the check said.
+
+**28. What the gate reads in a task's text.** The blocks of code in it that are Python. A function there with a docstring and no body is one the task names. An `assert` there is an example, and the function it calls is one the task names. A `>>>` line in a docstring there, with what follows it, is an example, read as Python's own `doctest` reads it. The task's own code is run before the draft, as the checkers run it. Examples the text shows in any other way are not run: `f(x) == y` in prose, or with an arrow. In HumanEval 76 of the 164 tasks show examples the gate reads, 182 of them. In MBPP every task shows one.
+
+**29. "Where the model can."** A plan says, for each model, the word that lets it think. A model with no such word cannot, and is told to plan. Where the runtime is Ollama, the word is checked against what the server says the model can do, and a plan that disagrees with it is refused.
+
+**30. Told to plan.** A solver with more room whose model cannot think is given another prompt, which asks for a plan and then exactly one block of code. Its reply is read as any solver's is.
+
+**31. The second try's prompt is part of the solver's version.** A solver that can be handed a draft back has two prompts, and its version is made from both.
+
+**32. The words of a plan.** `structure`, with `solo`, `solver_reviewer`, `solver_gate` and `selector`; `prompts`; `more_room`; `recorded_as`. The six structures of the design are those four: "with more room" is a word on a solver, and "a reviewer of another model" is the reviewer's model.
+
+**33. The exact test.** Of the tasks one arm passed and the other failed, the chance of a split at least as uneven as the one seen if each such task were as likely to fall either way: twice the lower tail of a fair coin, and one at most. Both sides.
+
+**34. The interval.** On the difference between the two arms' pass rates, over the tasks both finished under the same checker. The tasks are drawn again with replacement 10,000 times, and the interval is from the 2.5th to the 97.5th hundredth of the differences that gives. The draws come from a seed the plan states, so the same results give the same interval.
+
+**35. An arm of several stores.** Where a plan was run under several offsets, a task's score in the arm is the share of its stores that passed it. The interval is of the difference between those. The counts and the exact test are given only for two arms of one store each: which offset of one arm to set against which of the other is not a thing the design says.
+
+**36. What "counted exactly" rests on.** Where the endpoint counts thinking itself, that is the count. Where a reply was all thinking or all answer, the endpoint's one count is that part's. Where it held both, the thinking is the number of pieces of thinking the stream brought. That is exact if the endpoint sends a piece for each token. Whether Ollama does has not been seen: no request was made to find out. So each reply's result keeps the number of pieces of each kind beside the endpoint's count, and the results give the difference. A reply where the pieces come to more than the endpoint's count is shared out as before and marked as an estimate.
 
 ## Found while building
 
