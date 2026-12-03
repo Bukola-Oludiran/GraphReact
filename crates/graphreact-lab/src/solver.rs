@@ -17,6 +17,18 @@
 //! Each prompt is a version of the component. The lab makes the version
 //! from the author's label and a hash of the prompt's text, so a prompt
 //! that is edited cannot keep its version.
+//!
+//! The solver has two revisions, and each is a version of its own.
+//!
+//! - The first emits its outcome and nothing with it. It is what ran
+//!   before the lab had more than one node that calls a model, and it
+//!   stays so that a store made then can be opened.
+//! - The second carries the task in every outcome, so that a node after
+//!   it has the task as well as the draft. And it can be handed a draft
+//!   back with what was wrong with it, [`RETURNED`], and tries once
+//!   more under a second prompt. What it will need when the model's
+//!   reply comes is kept in the node's state meanwhile, under the id of
+//!   the item it is working on.
 
 use std::time::Duration;
 
@@ -61,8 +73,43 @@ pub const ADAPTER_ERROR: &str = "adapter_error";
 /// The three outcomes.
 pub const OUTCOMES: [&str; 3] = [ANSWER, UNUSABLE, NO_ANSWER];
 
+/// A draft handed back to the solver that wrote it:
+/// `{"task": the task, "draft": the code, "error": what was wrong}`.
+pub const RETURNED: &str = "returned";
+
 /// What stands in a prompt for the task's own text.
 pub const TASK_SLOT: &str = "{task}";
+/// What stands in a prompt for a draft of an answer.
+pub const DRAFT_SLOT: &str = "{draft}";
+/// What stands in a prompt for what was found wrong with a draft.
+pub const ERROR_SLOT: &str = "{error}";
+
+/// The revision of the solver that carries the task and can try again.
+/// It is part of that solver's version.
+pub const SOLVER_REVISION: &str = "solver/2";
+
+/// Put `with` into `template`: each slot's text where the slot stands.
+///
+/// The template is read once, from its start. What is put in is not
+/// read again, so a task whose own text holds `{draft}` keeps it.
+#[must_use]
+pub fn fill(template: &str, with: &[(&str, &str)]) -> String {
+    let mut filled = String::with_capacity(template.len());
+    let mut rest = template;
+    loop {
+        let next = with
+            .iter()
+            .filter_map(|(slot, text)| rest.find(slot).map(|at| (at, *slot, *text)))
+            .min_by_key(|(at, _, _)| *at);
+        let Some((at, slot, text)) = next else {
+            filled.push_str(rest);
+            return filled;
+        };
+        filled.push_str(&rest[..at]);
+        filled.push_str(text);
+        rest = &rest[at + slot.len()..];
+    }
+}
 
 /// A prompt: what the model is told before the task, and how the task is
 /// put to it.
@@ -79,6 +126,8 @@ pub enum PromptError {
     NoLabel,
     #[error("the prompt has no `{{task}}` in it, so the task would not be put to the model")]
     NoSlot,
+    #[error("prompt `{label}` has no `{slot}` in it, so the model would not be shown that")]
+    Missing { label: String, slot: String },
 }
 
 impl Prompt {
@@ -97,6 +146,36 @@ impl Prompt {
             system: None,
             user,
         })
+    }
+
+    /// A prompt that puts more than the task to the model: `user` must
+    /// hold every one of `slots`.
+    pub fn with_slots(
+        label: impl Into<String>,
+        user: impl Into<String>,
+        slots: &[&str],
+    ) -> Result<Self, PromptError> {
+        let (label, user) = (label.into(), user.into());
+        if label.trim().is_empty() {
+            return Err(PromptError::NoLabel);
+        }
+        if let Some(slot) = slots.iter().find(|slot| !user.contains(**slot)) {
+            return Err(PromptError::Missing {
+                label,
+                slot: (*slot).to_owned(),
+            });
+        }
+        Ok(Self {
+            label,
+            system: None,
+            user,
+        })
+    }
+
+    /// The author's label.
+    #[must_use]
+    pub fn label(&self) -> &str {
+        &self.label
     }
 
     /// What the model is told before anything else.
@@ -154,13 +233,78 @@ impl Prompt {
     /// The messages that put `task` to a model.
     #[must_use]
     pub fn messages(&self, task: &str) -> Vec<ChatMessage> {
+        self.filled(&[(TASK_SLOT, task)])
+    }
+
+    /// The messages that put `with` to a model: each slot's text where
+    /// the slot stands in the user message.
+    #[must_use]
+    pub fn filled(&self, with: &[(&str, &str)]) -> Vec<ChatMessage> {
         let mut messages = Vec::with_capacity(2);
         if let Some(system) = &self.system {
             messages.push(ChatMessage::system(system.clone()));
         }
-        messages.push(ChatMessage::user(self.user.replace(TASK_SLOT, task)));
+        messages.push(ChatMessage::user(fill(&self.user, with)));
         messages
     }
+
+    /// Take this prompt's texts into a hash, each with its length, so
+    /// that where one ends and the next begins is part of what is
+    /// hashed.
+    fn absorb(&self, hash: &mut Sha256) {
+        let mut part = |name: &[u8], text: &str| {
+            hash.update(name);
+            hash.update(u64::try_from(text.len()).unwrap_or(u64::MAX).to_be_bytes());
+            hash.update(text.as_bytes());
+        };
+        part(b"label:", &self.label);
+        match &self.system {
+            Some(system) => part(b"system:", system),
+            None => part(b"no-system:", ""),
+        }
+        part(b"user:", &self.user);
+    }
+}
+
+/// The version of a component that is `revision` of a role, under
+/// `prompts`, with whatever other `texts` it puts to a model: the first
+/// prompt's label, and the first twelve hex digits of a SHA-256 over
+/// the revision and every text.
+///
+/// So the code that reads a reply and the words that ask for it are
+/// both in the version, and neither can change under it.
+///
+/// # Panics
+/// If there is no prompt.
+#[must_use]
+pub fn role_version(revision: &str, prompts: &[&Prompt], texts: &[&str]) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"revision:");
+    hash.update(
+        u64::try_from(revision.len())
+            .unwrap_or(u64::MAX)
+            .to_be_bytes(),
+    );
+    hash.update(revision.as_bytes());
+    for prompt in prompts {
+        prompt.absorb(&mut hash);
+    }
+    for text in texts {
+        hash.update(b"text:");
+        hash.update(u64::try_from(text.len()).unwrap_or(u64::MAX).to_be_bytes());
+        hash.update(text.as_bytes());
+    }
+    let hex = hash
+        .finalize()
+        .iter()
+        .take(6)
+        .fold(String::new(), |mut hex, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+    let label = &prompts.first().expect("a role has a prompt").label;
+    format!("{label}-{hex}")
 }
 
 /// What a solver node is told by its props: which model, how it is
@@ -220,6 +364,13 @@ pub enum Why {
     NoBlock,
     /// The reply holds more than one block of code.
     SeveralBlocks,
+    /// A reviewer's reply begins with neither of the two words that
+    /// say what it made of the draft.
+    NoVerdict,
+    /// A selector's reply names none of the answers it was shown.
+    NoChoice,
+    /// A selector was handed no answer that could be used.
+    NoneUsable,
 }
 
 impl Why {
@@ -229,6 +380,9 @@ impl Why {
             Self::CutOff => "cut_off",
             Self::NoBlock => "no_block",
             Self::SeveralBlocks => "several_blocks",
+            Self::NoVerdict => "no_verdict",
+            Self::NoChoice => "no_choice",
+            Self::NoneUsable => "none_usable",
         }
     }
 }
@@ -311,44 +465,150 @@ pub struct TaskMessage {
     pub workspace: Option<crate::pi::WorkspaceRef>,
 }
 
+/// What a role keeps of a task while its model is asked: the task, and
+/// which try at it this is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct InHand {
+    task: TaskMessage,
+    #[serde(rename = "try")]
+    attempt: u32,
+}
+
+/// The props of the node a handler is running as.
+pub(crate) fn props_of<T: serde::de::DeserializeOwned>(
+    ctx: &ActivationCtx<'_>,
+    role: &str,
+) -> Result<T, HandlerError> {
+    serde_json::from_value(ctx.props().clone()).map_err(|error| {
+        format!(
+            "node `{}` has props that are not a {role}'s: {error}",
+            ctx.node_id()
+        )
+        .into()
+    })
+}
+
+/// Ask for one call to the model the node's props name.
+pub(crate) fn ask(
+    ctx: &mut ActivationCtx<'_>,
+    props: SolverProps,
+    messages: Vec<ChatMessage>,
+    seed: crate::seed::Seed,
+) -> Result<(), HandlerError> {
+    let request = ChatRequest::new(
+        props.model,
+        props.settings,
+        messages,
+        seed,
+        Duration::from_millis(props.call_limit_ms),
+    );
+    ctx.effect_with(
+        EffectRequest {
+            key: CHAT.to_owned(),
+            adapter: MODEL.to_owned(),
+            operation: CHAT.to_owned(),
+            input: request.to_input(),
+            result_type: MODEL_ANSWER.to_owned(),
+            error_type: MODEL_FAILED.to_owned(),
+        },
+        EffectTerms::default().retrying(props.attempts, Duration::from_millis(props.retry_wait_ms)),
+    )?;
+    Ok(())
+}
+
+/// What a failed call comes to as an outcome: the kind and what was
+/// said.
+///
+/// The kernel names the kind of a failure it has a name for: one that
+/// was final, a time-out of its own, a call not made. Any other failure
+/// of the adapter comes with none, and is given the kernel's code for
+/// it.
+pub(crate) fn failure_of(message: &Incoming) -> serde_json::Value {
+    let text = |name: &str| message.payload.get(name).and_then(|value| value.as_str());
+    json!({
+        "kind": text("kind").unwrap_or(ADAPTER_ERROR),
+        "error": text("error").unwrap_or_default(),
+    })
+}
+
+/// The key a role keeps a task under in its node's state while a call
+/// is out: the id of the item the activation is part of, which is the
+/// message that brought the task and the message its reply answers.
+pub(crate) fn item_key(ctx: &ActivationCtx<'_>) -> Result<String, HandlerError> {
+    ctx.item()
+        .map(|item| format!("item/{item}"))
+        .ok_or_else(|| {
+            format!(
+                "node `{}` has no item in hand to keep a task under",
+                ctx.node_id()
+            )
+            .into()
+        })
+}
+
+/// Take back what was kept under `key`, and keep it no longer.
+pub(crate) fn take_kept<T: serde::de::DeserializeOwned>(
+    ctx: &mut ActivationCtx<'_>,
+    key: &str,
+) -> Result<T, HandlerError> {
+    let kept = ctx
+        .state(key)
+        .filter(|kept| !kept.is_null())
+        .cloned()
+        .ok_or_else(|| {
+            format!(
+                "node `{}` was answered and holds nothing to say what it had asked",
+                ctx.node_id()
+            )
+        })?;
+    ctx.set_state(key, serde_json::Value::Null);
+    serde_json::from_value(kept).map_err(|error| {
+        format!(
+            "node `{}` holds something that is not what it kept: {error}",
+            ctx.node_id()
+        )
+        .into()
+    })
+}
+
+/// The task an outcome carries with it.
+pub(crate) fn task_of(payload: &serde_json::Value) -> Result<TaskMessage, HandlerError> {
+    let task = payload
+        .get("task")
+        .ok_or("the outcome does not say which task it is of")?;
+    serde_json::from_value(task.clone())
+        .map_err(|error| format!("the outcome's task is not a task: {error}").into())
+}
+
 struct Solver {
     prompt: Prompt,
+    /// How a draft that was handed back is put to the model, for a
+    /// solver that can be handed one.
+    second: Option<Prompt>,
+    /// Whether this is the revision that carries the task.
+    carries: bool,
     seeds: Seeds,
 }
 
-impl NodeBehavior for Solver {
-    fn handle(&self, ctx: &mut ActivationCtx<'_>, message: &Incoming) -> Result<(), HandlerError> {
+impl Solver {
+    /// The first revision: the outcome and nothing with it.
+    fn handle_bare(
+        &self,
+        ctx: &mut ActivationCtx<'_>,
+        message: &Incoming,
+    ) -> Result<(), HandlerError> {
         match message.message_type.as_str() {
             TASK => {
-                let props: SolverProps =
-                    serde_json::from_value(ctx.props().clone()).map_err(|error| {
-                        format!(
-                            "node `{}` has props that are not a solver's: {error}",
-                            ctx.node_id()
-                        )
-                    })?;
+                let props: SolverProps = props_of(ctx, "solver")?;
                 let task: TaskMessage = serde_json::from_value(message.payload.clone())
                     .map_err(|error| format!("the message is not a task: {error}"))?;
                 // The seed is the lab's, from the message in hand. There
                 // is no other way to make the request.
-                let request = ChatRequest::new(
-                    props.model,
-                    props.settings,
+                ask(
+                    ctx,
+                    props,
                     self.prompt.messages(&task.prompt),
                     self.seeds.seed_for(message),
-                    Duration::from_millis(props.call_limit_ms),
-                );
-                ctx.effect_with(
-                    EffectRequest {
-                        key: CHAT.to_owned(),
-                        adapter: MODEL.to_owned(),
-                        operation: CHAT.to_owned(),
-                        input: request.to_input(),
-                        result_type: MODEL_ANSWER.to_owned(),
-                        error_type: MODEL_FAILED.to_owned(),
-                    },
-                    EffectTerms::default()
-                        .retrying(props.attempts, Duration::from_millis(props.retry_wait_ms)),
                 )?;
             }
             MODEL_ANSWER => {
@@ -366,18 +626,90 @@ impl NodeBehavior for Solver {
                 };
             }
             MODEL_FAILED => {
-                // The kernel names the kind of a failure it has a name
-                // for: one that was final, a time-out of its own, a call
-                // not made. Any other failure of the adapter comes with
-                // none, and is given the kernel's code for it.
-                let text = |name: &str| message.payload.get(name).and_then(|value| value.as_str());
-                ctx.emit(
-                    NO_ANSWER,
-                    json!({
-                        "kind": text("kind").unwrap_or(ADAPTER_ERROR),
-                        "error": text("error").unwrap_or_default(),
-                    }),
-                )?;
+                ctx.emit(NO_ANSWER, failure_of(message))?;
+            }
+            other => return Err(format!("a solver has nothing to do with `{other}`").into()),
+        }
+        Ok(())
+    }
+
+    /// The second revision: the task goes with every outcome, and a
+    /// draft that is handed back is tried once more.
+    fn handle_carrying(
+        &self,
+        ctx: &mut ActivationCtx<'_>,
+        message: &Incoming,
+    ) -> Result<(), HandlerError> {
+        match message.message_type.as_str() {
+            TASK => {
+                let props: SolverProps = props_of(ctx, "solver")?;
+                let task: TaskMessage = serde_json::from_value(message.payload.clone())
+                    .map_err(|error| format!("the message is not a task: {error}"))?;
+                let messages = self.prompt.messages(&task.prompt);
+                let key = item_key(ctx)?;
+                ctx.set_state(
+                    key,
+                    serde_json::to_value(InHand { task, attempt: 1 }).expect("valid JSON"),
+                );
+                ask(ctx, props, messages, self.seeds.seed_for(message))?;
+            }
+            RETURNED => {
+                let second = self
+                    .second
+                    .as_ref()
+                    .ok_or("this solver has no prompt for a draft that is handed back")?;
+                let props: SolverProps = props_of(ctx, "solver")?;
+                let task = task_of(&message.payload)?;
+                let text = |name: &str| {
+                    message
+                        .payload
+                        .get(name)
+                        .and_then(|value| value.as_str())
+                        .ok_or_else(|| format!("a draft was handed back with no `{name}`"))
+                };
+                let messages = second.filled(&[
+                    (TASK_SLOT, task.prompt.as_str()),
+                    (DRAFT_SLOT, text("draft")?),
+                    (ERROR_SLOT, text("error")?),
+                ]);
+                let key = item_key(ctx)?;
+                ctx.set_state(
+                    key,
+                    serde_json::to_value(InHand { task, attempt: 2 }).expect("valid JSON"),
+                );
+                // One model call in this activation, as in every other,
+                // under the seed of the message that handed the draft
+                // back.
+                ask(ctx, props, messages, self.seeds.seed_for(message))?;
+            }
+            MODEL_ANSWER => {
+                let key = item_key(ctx)?;
+                let InHand { task, attempt } = take_kept(ctx, &key)?;
+                let answer = ChatAnswer::from_result(&message.payload)?;
+                match read_answer(&answer) {
+                    Ok(text) => ctx.emit(
+                        ANSWER,
+                        json!({ "text": text, "task": task, "try": attempt }),
+                    )?,
+                    Err(why) => ctx.emit(
+                        UNUSABLE,
+                        json!({
+                            "why": why.as_str(),
+                            "reply": answer.content,
+                            "finish_reason": answer.finish_reason,
+                            "task": task,
+                            "try": attempt,
+                        }),
+                    )?,
+                };
+            }
+            MODEL_FAILED => {
+                let key = item_key(ctx)?;
+                let InHand { task, attempt } = take_kept(ctx, &key)?;
+                let mut outcome = failure_of(message);
+                outcome["task"] = serde_json::to_value(task).expect("valid JSON");
+                outcome["try"] = json!(attempt);
+                ctx.emit(NO_ANSWER, outcome)?;
             }
             other => return Err(format!("a solver has nothing to do with `{other}`").into()),
         }
@@ -385,7 +717,18 @@ impl NodeBehavior for Solver {
     }
 }
 
-/// The solver under one prompt, with the store's seeds.
+impl NodeBehavior for Solver {
+    fn handle(&self, ctx: &mut ActivationCtx<'_>, message: &Incoming) -> Result<(), HandlerError> {
+        if self.carries {
+            self.handle_carrying(ctx, message)
+        } else {
+            self.handle_bare(ctx, message)
+        }
+    }
+}
+
+/// The solver under one prompt, with the store's seeds: the first
+/// revision, whose outcome is the answer and nothing with it.
 ///
 /// Register it under [`SOLVER`]. Its version is [`Prompt::version`], and
 /// several prompts may be registered at once.
@@ -397,7 +740,49 @@ pub fn solver(prompt: Prompt, seeds: Seeds) -> Component {
             .accepts_external([TASK])
             .accepts([TASK, MODEL_ANSWER, MODEL_FAILED])
             .emits(OUTCOMES),
-        Solver { prompt, seeds },
+        Solver {
+            prompt,
+            second: None,
+            carries: false,
+            seeds,
+        },
+    )
+    .version(version)
+}
+
+/// The version of the solver that carries the task: made from its
+/// revision, its prompt, and the prompt for a second try if it has one.
+#[must_use]
+pub fn carrying_version(prompt: &Prompt, second: Option<&Prompt>) -> String {
+    let mut prompts = vec![prompt];
+    prompts.extend(second);
+    role_version(SOLVER_REVISION, &prompts, &[])
+}
+
+/// The solver that carries the task in every outcome. With `second`, a
+/// prompt that holds [`TASK_SLOT`], [`DRAFT_SLOT`] and [`ERROR_SLOT`],
+/// it can be handed a draft back, and tries once more under that.
+///
+/// Register it under [`SOLVER`], beside whatever else is there. Its
+/// version is [`carrying_version`].
+#[must_use]
+pub fn solver_that_carries(prompt: Prompt, second: Option<Prompt>, seeds: Seeds) -> Component {
+    let version = carrying_version(&prompt, second.as_ref());
+    let mut accepts = vec![TASK, MODEL_ANSWER, MODEL_FAILED];
+    if second.is_some() {
+        accepts.push(RETURNED);
+    }
+    Component::new(
+        Contract::new()
+            .accepts_external([TASK])
+            .accepts(accepts)
+            .emits(OUTCOMES),
+        Solver {
+            prompt,
+            second,
+            carries: true,
+            seeds,
+        },
     )
     .version(version)
 }
@@ -416,6 +801,21 @@ pub fn collector() -> Component {
     .version(COLLECTOR_VERSION)
 }
 
+/// A node of `component` at `version`, as `components` has it
+/// registered, with `props`.
+#[must_use]
+pub fn role_node(
+    components: &Components,
+    id: impl Into<String>,
+    component: &str,
+    version: &str,
+    props: &impl Serialize,
+) -> Option<NodeSpec> {
+    let mut node = components.node_at(id, component, version)?;
+    node.props = serde_json::to_value(props).expect("a node's props are valid JSON");
+    Some(node)
+}
+
 /// A solver node under `prompt`, as `components` has it registered.
 #[must_use]
 pub fn solver_node(
@@ -424,9 +824,7 @@ pub fn solver_node(
     prompt: &Prompt,
     props: &SolverProps,
 ) -> Option<NodeSpec> {
-    let mut node = components.node_at(id, SOLVER, &prompt.version())?;
-    node.props = serde_json::to_value(props).expect("a solver's props are valid JSON");
-    Some(node)
+    role_node(components, id, SOLVER, &prompt.version(), props)
 }
 
 /// A collector node.
@@ -605,5 +1003,133 @@ mod tests {
             assert!(component.contract.emits.contains(outcome));
             assert!(collector().contract.accepts.contains(outcome));
         }
+    }
+
+    #[test]
+    fn a_template_is_filled_once_and_what_is_put_in_is_not_read_again() {
+        assert_eq!(
+            fill("{task} then {draft}", &[("{task}", "A"), ("{draft}", "B")]),
+            "A then B"
+        );
+        // A slot that stands twice is filled twice, and one that is not
+        // given is left.
+        assert_eq!(
+            fill("{task}{task} {other}", &[("{task}", "ab")]),
+            "abab {other}"
+        );
+        // A task whose own text names a slot keeps it: the draft is not
+        // put into the task.
+        assert_eq!(
+            fill(
+                "Task: {task}\nDraft: {draft}",
+                &[("{task}", "say {draft} twice"), ("{draft}", "x = 1")]
+            ),
+            "Task: say {draft} twice\nDraft: x = 1"
+        );
+        // And in the other order of slots too.
+        assert_eq!(
+            fill(
+                "{draft} | {task}",
+                &[("{task}", "T"), ("{draft}", "has {task} in it")]
+            ),
+            "has {task} in it | T"
+        );
+        assert_eq!(
+            fill("nothing to fill", &[("{task}", "T")]),
+            "nothing to fill"
+        );
+    }
+
+    #[test]
+    fn a_prompt_that_puts_more_than_the_task_must_hold_every_slot() {
+        let prompt = Prompt::with_slots(
+            "again",
+            "{task}\n{draft}\n{error}",
+            &[TASK_SLOT, DRAFT_SLOT, ERROR_SLOT],
+        )
+        .unwrap();
+        assert_eq!(prompt.label(), "again");
+        let messages = prompt.filled(&[
+            (TASK_SLOT, "add"),
+            (DRAFT_SLOT, "def ad(): pass"),
+            (ERROR_SLOT, "no `add`"),
+        ]);
+        assert_eq!(messages[0].content, "add\ndef ad(): pass\nno `add`");
+        assert_eq!(
+            Prompt::with_slots(
+                "again",
+                "{task}\n{draft}",
+                &[TASK_SLOT, DRAFT_SLOT, ERROR_SLOT]
+            ),
+            Err(PromptError::Missing {
+                label: "again".into(),
+                slot: ERROR_SLOT.into()
+            })
+        );
+        assert_eq!(
+            Prompt::with_slots(" ", "{task}", &[TASK_SLOT]),
+            Err(PromptError::NoLabel)
+        );
+    }
+
+    #[test]
+    fn the_solver_that_carries_is_another_version_than_the_one_that_does_not() {
+        let prompt = Prompt::new("plain", "Solve:\n{task}").unwrap();
+        let second = Prompt::with_slots(
+            "again",
+            "{task}\n{draft}\n{error}",
+            &[TASK_SLOT, DRAFT_SLOT, ERROR_SLOT],
+        )
+        .unwrap();
+        let bare = prompt.version();
+        let carrying = carrying_version(&prompt, None);
+        let trying = carrying_version(&prompt, Some(&second));
+        // Three versions, all under the first prompt's label.
+        assert_ne!(bare, carrying);
+        assert_ne!(carrying, trying);
+        assert_ne!(bare, trying);
+        for version in [&bare, &carrying, &trying] {
+            assert!(version.starts_with("plain-"), "{version}");
+            assert_eq!(version.len(), "plain-".len() + 12);
+        }
+        // Either prompt edited is another version.
+        let edited = Prompt::new("plain", "Solve this:\n{task}").unwrap();
+        assert_ne!(carrying_version(&edited, Some(&second)), trying);
+        let second_edited = Prompt::with_slots(
+            "again",
+            "{task}\n\n{draft}\n{error}",
+            &[TASK_SLOT, DRAFT_SLOT, ERROR_SLOT],
+        )
+        .unwrap();
+        assert_ne!(carrying_version(&prompt, Some(&second_edited)), trying);
+        // Where one text ends and the next begins is part of it: the
+        // same letters parted otherwise are another version.
+        let one = Prompt::new("p", "ab{task}").unwrap().with_system("c");
+        let other = Prompt::new("p", "b{task}").unwrap().with_system("ca");
+        assert_ne!(carrying_version(&one, None), carrying_version(&other, None));
+        // And the components say so.
+        let seeds = Seeds::with_offset(0);
+        assert_eq!(solver(prompt.clone(), seeds).version, bare);
+        assert_eq!(
+            solver_that_carries(prompt.clone(), None, seeds).version,
+            carrying
+        );
+        let tries = solver_that_carries(prompt, Some(second), seeds);
+        assert_eq!(tries.version, trying);
+        assert!(tries.contract.accepts.contains(RETURNED));
+    }
+
+    #[test]
+    fn a_solver_takes_a_draft_back_only_if_it_has_a_prompt_for_one() {
+        let prompt = Prompt::new("plain", "Solve:\n{task}").unwrap();
+        let seeds = Seeds::with_offset(0);
+        assert!(!solver(prompt.clone(), seeds)
+            .contract
+            .accepts
+            .contains(RETURNED));
+        assert!(!solver_that_carries(prompt, None, seeds)
+            .contract
+            .accepts
+            .contains(RETURNED));
     }
 }

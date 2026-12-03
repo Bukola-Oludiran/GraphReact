@@ -14,6 +14,11 @@
 //!   the model is defined as, for the manifest.
 //! - [`limit`]: the one limit on calls in flight.
 //! - [`solver`]: the solver, the collector, and prompts as versions.
+//! - [`review`]: the reviewer, which is shown a task and a draft and
+//!   says whether the draft stands.
+//! - [`select`]: the selector, which is shown a task and several
+//!   answers and names one, and the desk, which hands a task to each of
+//!   several solvers.
 //! - [`outcome`]: reading what came of a task out of a log.
 //! - [`task`]: tasks, loaded from files: a prompt plus a checker.
 //! - [`judge`]: the code judge, which runs a checker in a container and
@@ -36,9 +41,11 @@ pub mod ollama;
 pub mod outcome;
 pub mod pi;
 pub mod rejudge;
+pub mod review;
 pub mod runner;
 pub mod same;
 pub mod seed;
+pub mod select;
 pub mod solver;
 #[cfg(feature = "stub")]
 pub mod stub;
@@ -63,16 +70,25 @@ pub use pi::{
     PI_ANSWER, PI_COMMIT, PI_CONTAINER_LABEL, PI_FAILED, PI_IMAGE, PI_NODE, RUN,
 };
 pub use rejudge::{answer_digest, Checked, RejudgePlan, RejudgeReport, Rejudger, Under, CHECKS};
+pub use review::{
+    read_review, review_prompt, reviewer, reviewer_version, Review, APPROVED, REVIEWER,
+    REVIEWER_REVISION, REVISED,
+};
 pub use runner::{
     Experiment, ModelSpec, Plan, PromptSpec, Report, RunError, Runner, MANIFEST, RESULTS, SETUP,
     STORES,
 };
 pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};
+pub use select::{
+    desk, read_choice, selector, SelectorPrompt, SelectorProps, ANSWERS_SLOT, ANSWER_SLOT, DESK,
+    DESK_VERSION, NUMBER_SLOT, SELECTOR, SELECTOR_REVISION,
+};
 pub use solver::{
-    collector, collector_node, fenced_blocks, outcomes_edge, read_answer, solver, solver_node,
-    Prompt, PromptError, SolverProps, TaskMessage, Why, ADAPTER_ERROR, ANSWER, COLLECTOR,
-    COLLECTOR_VERSION, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, SOLVER, TASK, TASK_SLOT,
-    UNUSABLE,
+    carrying_version, collector, collector_node, fenced_blocks, fill, outcomes_edge, read_answer,
+    role_node, role_version, solver, solver_node, solver_that_carries, Prompt, PromptError,
+    SolverProps, TaskMessage, Why, ADAPTER_ERROR, ANSWER, COLLECTOR, COLLECTOR_VERSION, DRAFT_SLOT,
+    ERROR_SLOT, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, RETURNED, SOLVER, SOLVER_REVISION,
+    TASK, TASK_SLOT, UNUSABLE,
 };
 pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};
