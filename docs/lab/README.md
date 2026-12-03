@@ -1730,6 +1730,8 @@ Every plan of slice 2 not yet run names `0.40.19`, the version the server gave o
 
 ### The plans, as they stand after the rulings on run A
 
+The three plans that add nodes for SmolLM3-3B and Phi-4-mini, and those two models' comparisons, were changed by the ruling that followed: see "The plans, as they stand for run B". The table is as it stood before it.
+
 | Plan | What it does | Calls it will make |
 | --- | --- | --- |
 | `solo-1`, `solo-2` | Qwen3.5 2B alone, from scratch, twice: as stage 2 ran it, on the stricter sets themselves | 331 each |
@@ -1753,7 +1755,7 @@ Every plan of slice 2 not yet run names `0.40.19`, the version the server gave o
 84. **The two have other seeds than each other**, as any two makings from scratch have: a seed is made from a message's id, and a new run has new ids. So where the two agree, the seed has decided nothing either. Where they differ, these two runs do not tell the seed from a model that does not repeat itself.
 85. **"Agree with each other"** is read as: the comparison's agreement on all 331 tasks, and the whole text of every reply the same, read from the two stores.
 86. **Where the two agree, the first is what nodes are added to**, and its results are the solo arm of Qwen3.5 2B's comparison. The second is the check on it.
-87. **SmolLM3-3B's and Phi-4-mini's solo baseline is stage 2's record.** The two solo runs told are of Qwen3.5 2B, as proposed. No solo run of the other two was told, and none was made.
+87. **SmolLM3-3B's and Phi-4-mini's solo baseline is stage 2's record.** The two solo runs told are of Qwen3.5 2B, as proposed. No solo run of the other two was told, and none was made. **Ruled on later that day, and changed**: their solo runs were made again and their replay arms rest on those. See "After the solo runs".
 88. **The paragraph that begins "Points 56 to 78: all accepted"** came pasted into Bukola's message, and is taken as Bukola's own word.
 
 ## Solo from scratch, twice: where run A's eight came from
@@ -1814,7 +1816,7 @@ No two of the four were asked under the same seed on any task. All four were ask
 - **An arm made by replay holds the baseline's own drafts, and an arm made from scratch may not**, on a few tasks in a hundred, where its solver's calls stand between other calls. So replay is not only the cheaper way: it is the one way an arm and solo are sure to be judged on the same drafts.
 - **"Matches the same structure run from scratch" cannot hold to the last task with this runtime**, and the fault is not in the lab's replay: the replay reused all 331 recorded calls. Run A's 323 of 331 is what this server gives.
 - **Plan-then-code is made from scratch and alone**, each call after the solver's last, as a solo run is.
-- **SmolLM3-3B's and Phi-4-mini's baseline is stage 2's record**: see point 87. It was made under 0.40.16 and asked for whole. For Qwen3.5 2B three such drafts in 331 are not what today's server writes. What today's server would write for the other two is not known.
+- **SmolLM3-3B's and Phi-4-mini's baseline is stage 2's record**: see point 87. It was made under 0.40.16 and asked for whole. For Qwen3.5 2B three such drafts in 331 are not what today's server writes. What today's server would write for the other two is not known. **This was so when it was written, and is so no longer**: Bukola ruled that the two be run solo again, and they were. See "After the solo runs".
 
 ### What the real runtime did that the stub did not
 
@@ -1823,6 +1825,85 @@ No two of the four were asked under the same seed on any task. All four were ask
 3. **Nothing failed**: no call, no check, no container left behind.
 
 None needs a change to the kernel.
+
+## After the solo runs: the other two models' baseline, and run B
+
+Bukola's word of 3 December 2026 on the report of the two solo runs. It came as a pasted paragraph with no other word, and is taken as Bukola's own (point 89):
+
+- "Yes. Make the solo runs again for SmolLM3-3B and Phi-4-mini under today's Ollama, and rest their replay arms on those, as for Qwen3.5 2B. Report how many drafts differ from stage 2's record for each, and whether any verdict changed."
+
+**That rules on point 87, and changes it.** Stage 2's record is no model's baseline in run B. Each of the three models' replay arms rests on a solo run of 3 December, made under Ollama 0.40.19 and asked for as a stream, as every new call is.
+
+### What was built for it
+
+- **One new plan, `solo-smol-phi`**: SmolLM3-3B and then Phi-4-mini, each alone and from scratch, on the 331 tasks. It is `solo-1` with its name and its models changed, and no more. Its experiment is `slice-2-solo-smol-phi`, and it keeps the two in the stores `model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M` and `model-1-phi4-mini-3.8b-q4-K-M`.
+- **`b-reviewer-a`, `b-reviewer-b` and `b-gate` add their nodes to it**, to those two stores, where they added them to stage 2's. They name no other names for its tasks, since it was made on the stricter sets themselves. Nothing else in them changed: the structure, the prompts and the settings are as they were.
+- **`b-compared-smol` and `b-compared-phi` take solo from it.**
+- **Two new comparisons, `solo-compared-smol` and `solo-compared-phi`**, each set the new solo run against stage 2's record under the stricter tests. No model is called for them.
+- **`tests/plans.rs` holds the new plan to the first model's**, and each store a plan adds nodes to, to the place its model has in the solo plan it names, with the model as that plan names it, digest and all. The test is `the_other_two_models_are_run_solo_from_scratch_as_the_first_was`, and the one of the plans that add nodes was widened.
+- **Sixteen checks broken, and a test failed for each**: in the solo plan, another temperature, another cap, another count of attempts, another name, a seed kept from one making to the next, another server version for one model, a third model in place of one, and the two models turned about. In the plans that add nodes: stage 2's record as the baseline again, the first model's baseline, the second solo run, stage 2's name for a store, a third store, stage 2's names for the tasks, and a model of another digest than the solo run's.
+- **All 265 of the lab's tests pass**, the judge's twelve among them: 152 in the library, one in the command and 112 in `tests/`. Clippy and the formatter have nothing to say. Nothing in `graphreact-kernel` or `graphreact-persistence` was changed.
+
+### The plans, as they stand for run B
+
+| Plan | What it does | Calls it makes |
+| --- | --- | --- |
+| `solo-1` | Qwen3.5 2B alone, from scratch. Its baseline | 331 |
+| `solo-smol-phi` | SmolLM3-3B and Phi-4-mini, each alone, from scratch. Their baseline | 331 for each |
+| `b-reviewer-a-qwen`, `b-reviewer-b-qwen`, `b-gate-qwen` | Reviewer A, reviewer B and the gate, each added to `solo-1`'s store by replay | a review for each usable draft, or a second try for each draft handed back |
+| `b-reviewer-a`, `b-reviewer-b`, `b-gate` | The same three, each added to `solo-smol-phi`'s two stores | the same, for each model |
+| `b-plan-qwen`, `b-plan-smol`, `b-plan-phi` | Plan-then-code from scratch, under 1,536 tokens | 331 each |
+| `solo-compared-smol`, `solo-compared-phi` | The new solo run against stage 2's record | none |
+| `b-compared-qwen`, `b-compared-smol`, `b-compared-phi` | Run B's comparison for each model: its solo run, plan-then-code, and the three arms added to its solo run | none |
+
+`solo-2` and `solo-compared` are the check on Qwen3.5 2B's baseline, and stand as run. `think-qwen` and `think-smol` are in neither run.
+
+### Read into this ruling, and settled the narrowest way: not ruled on
+
+89. **The paragraph that begins "Yes. Make the solo runs again"** was the whole of a message and came pasted. It is taken as Bukola's own word, as point 88 was.
+90. **One solo run for each of the two, and not two.** "As for Qwen3.5 2B" is read as saying what the replay arms rest on. What was offered and answered with "Yes" was 331 calls for each. So whether SmolLM3-3B and Phi-4-mini repeat themselves alone, as Qwen3.5 2B was shown to, is not shown. A second run of each would be 331 calls more for each.
+91. **The two are one experiment**, each model alone in its own store, SmolLM3-3B first: the order stage 2 ran them in. The server holds one of them at a time, as it did in stage 2.
+92. **The replay arms are made on the new runs whatever the new runs show.** For Qwen3.5 2B the ruling waited on the two runs agreeing. This one waits on nothing.
+93. **Plan-then-code for the two is as it was planned**: from scratch, and resting on no baseline.
+94. **"Whether any verdict changed"** is the judge's verdict under the stricter tests, task by task: stage 2's record as it was judged again under them, against the new run. And a draft "differs" where the solver's whole reply is not the same text, read from the two stores.
+
+### The other two, solo from scratch: against stage 2's record
+
+Made on 3 December 2026, from 14:40 to 15:52, with the code at 2c5755b, under Ollama 0.40.19 and Docker 29.1.3. The server gave that version before the run and after it. SmolLM3-3B and then Phi-4-mini, each alone, on the 331 tasks under the stricter tests, as stage 2 asked: temperature nought, thinking off, 1,024 tokens, one call in flight. The plan, results and manifest are in `experiments/slice-2/solo-smol-phi`, and the two comparisons in `solo-compared-smol` and `solo-compared-phi`. The stores are in `~/graphreact-lab/stores/slice-2-solo-smol-phi`.
+
+**No verdict changed, for either model.** SmolLM3-3B wrote another draft than stage 2's record holds on two tasks of 331, and Phi-4-mini on none.
+
+| | SmolLM3-3B | Phi-4-mini |
+| --- | --- | --- |
+| Calls made | 331 | 331 |
+| Calls that failed, or wrote past the cap | none | none |
+| Minutes of calls | 23.8 | 31.3 |
+| **Drafts that differ from stage 2's record, of 331** | **2** | **0** |
+| Of them, with another answer taken from the draft | 2 | 0 |
+| **Verdicts that changed** | **0** | **0** |
+| Passed, of 331: the record, and the new run | 191 and 191, the same tasks | 206 and 206, the same tasks |
+| Answers cut off at the cap: the record, and the new run | 6 and 6 | 2 and 2 |
+| Replies with no usable answer, in the new run | 9: six cut off, three of several blocks | 2, both cut off |
+| Tokens of prompt: the record, and the new run | 61,606 and 61,606 | 46,107 and 46,107 |
+| Tokens written: the record, and the new run | 45,175 and 45,168 | 46,076 and 46,076 |
+
+The count of drafts is made twice and agrees: by the lab's comparison, and by reading each reply whole from the two stores. No task was asked under the same seed in the two makings.
+
+SmolLM3-3B's two:
+
+| Task | The record | The new run | Verdict |
+| --- | --- | --- | --- |
+| `humaneval-plus/153` | 271 tokens, 1,358 characters | 270 tokens, 1,356 characters. The same for the first 675 | passed, and passes |
+| `mbpp-plus/0100` | 228 tokens, 931 characters | 222 tokens, 904 characters. The same for the first 508 | failed, and fails |
+
+What it says:
+
+- **Of 993 drafts over the three models, five are not what stage 2's record holds**: three of Qwen3.5 2B's, two of SmolLM3-3B's and none of Phi-4-mini's. No verdict moved on any of the five.
+- **Phi-4-mini wrote the record again to the last character**, under another version of the server, asked for as a stream where the record was asked for whole, under other seeds, and in a run that left out the 33 tasks stage 2 ran beside the 331. So for this model neither the version nor the stream changed a draft, and on this showing it repeats itself.
+- **SmolLM3-3B's two cannot be laid to a cause.** For Qwen3.5 2B two runs of today agreed with each other, so its three were the version's or the stream's. SmolLM3-3B was run once (point 90). Its two may be the version's or the stream's, or the model may not repeat itself alone. A second run would tell.
+- **Each model's replay arms rest on the new run**, by the ruling: for SmolLM3-3B on 329 drafts that are the record's and two that are not, and for Phi-4-mini on the record's own text made again.
+
+What the real runtime did that the stub did not: its answer turned on its version, or on whether the reply was asked for as a stream, or on nothing the lab holds still, on two of SmolLM3-3B's 331 tasks. Nothing failed: no call, no check, no container left behind. Nothing needs a change to the kernel.
 
 ## Found while building
 
@@ -1855,6 +1936,8 @@ None needs a change to the kernel.
 - **Three checks of the gate's reading of prose that a test could not tell from their neighbours.** Broken, each failed nothing. A line of another function was turned away for speaking of a name nothing binds, before it was asked whose function it was. A line with another sign than `==` was turned away for holding no `==` at all. And no line had the call on the right. The test now has `abs(-2) == 2`, a line whose only `==` is in a remark after it, and `8 == double(4)`, and one more for a claim of two things at once.
 - **Two replies that were not usable would have agreed whatever each said.** The results hold no text of such a reply, so agreement had only its kind to go by. Seen when agreement was first read from the recorded results. It now also asks for the same number of calls and of tokens written.
 - **The kernel tells a node the kind of some failures only.** A failure of the adapter's that is not final comes with no kind. See point 8.
+- **A test of the adapter that rests on three runs being sent in the same moment.** `a_call_does_not_time_out_while_it_waits_for_a_place` sends three calls of 350 milliseconds each, one in flight, and holds that the last waited half a second or more for its place. On 3 December, with the machine's load over fifty from other programs and the system's file syncing, the third was sent a quarter of a second late and waited 460 milliseconds, and the test failed once. It passed alone three times, and in the whole suite run again. The adapter did what it should; the test's premise is the machine's. It was not changed.
+- **The comparison's count of calls for a task counts the gate's own checks.** A task that passed the gate at its first try is two calls there: the solver's and the gate's. Run B's tables give a model's calls apart, from each results file's nodes.
 
 ## Downloads
 

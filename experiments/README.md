@@ -37,15 +37,17 @@ A run with a real model is started only on Bukola's word. See `docs/lab/README.m
 | `a-compared` | Run A's comparison, with no model called: solo as recorded, `a-replay` and `a-scratch`. The pair of the last two says on how many of the 331 tasks they agree, and names each that differs |
 | `solo-1`, `solo-2` | Qwen3.5 2B alone, from scratch, twice, as `stage-2-screening` ran it. Told on 3 December, to find why run A's from-scratch half wrote eight other drafts. Where the two agree, `solo-1` is Qwen3.5 2B's solo baseline from then on |
 | `solo-compared` | Their comparison, with no model called: solo as stage 2 recorded it, `solo-1`, `solo-2` and `a-scratch` |
+| `solo-smol-phi` | SmolLM3-3B and then Phi-4-mini, each alone, from scratch, once: `solo-1` with its name and its models changed. Told on 3 December, after the two solo runs. It is those two models' solo baseline |
+| `solo-compared-smol`, `solo-compared-phi` | Its comparison with stage 2's record under the stricter tests, one for each of the two, with no model called |
 | `b-reviewer-a-qwen`, `b-reviewer-b-qwen`, `b-gate-qwen` | Run B, for Qwen3.5 2B. Reviewer A, reviewer B and the gate, each added to `solo-1`'s store by replay |
-| `b-reviewer-a`, `b-reviewer-b`, `b-gate` | Run B, for SmolLM3-3B and Phi-4-mini. The same three, each added to `stage-2-screening`'s stores of the two |
+| `b-reviewer-a`, `b-reviewer-b`, `b-gate` | Run B, for SmolLM3-3B and Phi-4-mini. The same three, each added to `solo-smol-phi`'s two stores by replay |
 | `b-plan-qwen`, `b-plan-smol`, `b-plan-phi` | Run B. Plan-then-code from scratch, under 1,536 tokens |
 | `b-compared-qwen`, `b-compared-smol`, `b-compared-phi` | Run B's comparisons, one for each model: solo, plan-then-code, reviewer A, reviewer B and the gate, each two set against each other |
 | `think-qwen`, `think-smol` | The thinking arm, at 3,072 tokens and `medium`, on the hundred tasks of `subset-100.json`. In neither run |
 
 **Every plan here that had not been run by 3 December names the version of Ollama it is to be run under, 0.40.19, as each model's `runtime_version`.** The runner asks the server before a store's work, and makes no call under another version, or for a plan that names none. Run A's two plans name none and stand as run.
 
-For SmolLM3-3B and Phi-4-mini solo is not run again: it is `stage-2-under-plus`. Its `results.json` was written once more on 3 December, so that each task's line holds the digest of its answer. No answer was put to a checker for it, and `checks.jsonl` is byte for byte as it was.
+For SmolLM3-3B and Phi-4-mini solo was at first not to be run again, and was to be `stage-2-under-plus`. By the ruling of 3 December that followed the two solo runs it is `solo-smol-phi`, and `stage-2-under-plus` is what that run is set against. Its `results.json` was written once more on 3 December, so that each task's line holds the digest of its answer. No answer was put to a checker for it, and `checks.jsonl` is byte for byte as it was.
 
 A plan that adds nodes is run from its own directory, and finds the recorded stores beside its own:
 
