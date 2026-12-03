@@ -328,7 +328,9 @@ fn every_shipped_tasks_own_solution_is_put_to_the_gate() {
     for line in &failed {
         println!("FAILED {line}");
     }
-    assert_eq!(read, [("humaneval", 75, 176), ("mbpp", 200, 200)]);
+    // Of HumanEval's, 75 tasks show 176 examples under `>>>`, and 21
+    // more show theirs in prose alone: 58 claims are read in all.
+    assert_eq!(read, [("humaneval", 96, 234), ("mbpp", 200, 200)]);
     // Every task names a function in a way the gate reads.
     assert_eq!(unnamed, Vec::<String>::new());
     // Two tasks' own solutions do not do what their text shows, and
@@ -369,6 +371,40 @@ fn an_example_is_held_to_what_the_task_means_and_not_to_how_it_wrote_it() {
         wrong.error.contains("greet('Bo') == 'Hello, Bo'"),
         "{}",
         wrong.error
+    );
+}
+
+#[test]
+fn a_claim_made_in_a_docstrings_prose_is_an_example_and_no_other_line_of_prose_is() {
+    // As HumanEval writes some of its examples: `f(x) == y` on a line of
+    // its own, with no `>>>` before it. Two lines here are such claims.
+    // The others are not read: one speaks of a name nothing binds, one
+    // is not Python, one claims something other than what the call
+    // gives, one is of another function, and the last is what a `>>>`
+    // example prints, which is that example's and no claim.
+    let prompt = "Complete this.\n\n```python\ndef double(n):\n    \"\"\" Double a number.\n    Examples:\n    double(2) == 4\n    double(-1) == -2\n    double(n) == n + n\n    double(3) => 6\n    double(3) > 5\n    half(4) == 2\n    >>> print(\"double(5) == 11\")\n    double(5) == 11\n    \"\"\"\n```\n";
+    let right = checked(prompt, "def double(n):\n    return n * 2\n");
+    assert!(right.passed, "{}", right.error);
+    assert_eq!(right.examples, 3);
+    // A draft for which one claim is false is told which, in the words
+    // the task wrote it in, and what the call gave.
+    let wrong = checked(prompt, "def double(n):\n    return n + 2\n");
+    assert_eq!((wrong.passed, wrong.stage.as_str()), (false, "examples"));
+    assert!(
+        wrong
+            .error
+            .contains("This example of the task's does not hold:\n    double(-1) == -2"),
+        "{}",
+        wrong.error
+    );
+    assert!(wrong.error.contains("It gave: 1"), "{}", wrong.error);
+    // The claim that holds is not held against it.
+    assert!(!wrong.error.contains("double(2) == 4"), "{}", wrong.error);
+    // A claim under `>>>` is still doctest's, and is read once.
+    let both = "Complete this.\n\n```python\ndef double(n):\n    \"\"\"\n    >>> double(2) == 4\n    \"\"\"\n```\n";
+    assert_eq!(
+        checked(both, "def double(n):\n    return n * 2\n").examples,
+        1
     );
 }
 

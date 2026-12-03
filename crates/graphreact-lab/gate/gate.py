@@ -27,6 +27,12 @@ Python:
   `>>> f(2) == 4`, is a claim: it fails only if it is false.
   A docstring that doctest cannot read shows no example the gate
   reads: that is the task's doing, and no draft is failed for it.
+- A line of such a docstring's prose, one that doctest reads as no part
+  of an example, is an example too if the whole line is Python of the
+  form `f(...) == value`, where `f` is the function the docstring
+  belongs to and the line speaks of no name but that function's, the
+  task's own and Python's. Other ways of writing it, as `=>` or
+  `returns`, are not read.
 
 The task's own code, its asserts aside, is run before the draft, as a
 checker runs it. The draft, that code and the examples are one program,
@@ -149,9 +155,44 @@ def bound_in(tree):
     return names
 
 
+def claims_in(docstring, name, known):
+    """The claims a docstring makes in its prose. A claim is a line that
+    doctest reads as no part of an example and that is, alone, Python of
+    the form `name(...) == value`, speaking of no name but the
+    function's, those the task's own code binds and Python's own."""
+    claims = []
+    for piece in doctest.DocTestParser().parse(docstring):
+        if not isinstance(piece, str):
+            continue
+        for line in piece.splitlines():
+            text = line.strip()
+            if "==" not in text:
+                continue
+            try:
+                claim = ast.parse(text, mode="eval").body
+            except (SyntaxError, ValueError, RecursionError):
+                continue
+            if not isinstance(claim, ast.Compare) or len(claim.ops) != 1:
+                continue
+            if not isinstance(claim.ops[0], ast.Eq):
+                continue
+            call = claim.left
+            if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+                continue
+            if call.func.id != name:
+                continue
+            spoken = {node.id for node in ast.walk(claim) if isinstance(node, ast.Name)}
+            if all(word in known or hasattr(builtins, word) for word in spoken):
+                claims.append(text)
+    return claims
+
+
 def shown_by(prompt):
     """What a task's text shows: its own code to run first, the functions
-    it names, the docstrings that hold examples, and the asserts."""
+    it names, the docstrings that hold examples, and the asserts. An
+    assert is a pair: the example as the task wrote it, and the Python
+    that holds a draft to it. For a claim made in prose the second is
+    the first with `assert` before it."""
     own, named, docstrings, asserts = [], set(), [], []
     for block in blocks_of(prompt):
         try:
@@ -162,7 +203,8 @@ def shown_by(prompt):
         defined = bound_in(ast.Module(body=kept, type_ignores=[]))
         for node in tree.body:
             if isinstance(node, ast.Assert):
-                asserts.append(ast.get_source_segment(block, node))
+                source = ast.get_source_segment(block, node)
+                asserts.append((source, source))
                 for call in ast.walk(node):
                     if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
                         continue
@@ -180,6 +222,8 @@ def shown_by(prompt):
                         # no example the gate reads.
                         continue
                     docstrings.append((node.name, docstring))
+                    for claim in claims_in(docstring, node.name, defined | {node.name}):
+                        asserts.append((claim, "assert " + claim))
         if kept:
             own.append(ast.unparse(ast.Module(body=kept, type_ignores=[])))
     return own, named, docstrings, asserts
@@ -256,7 +300,7 @@ def __gate_examples():
         runner.run(test, out=said.write, clear_globs=False)
         if runner.failures:
             failed.append(said.getvalue().strip())
-    for source in {ASSERTS!r}:
+    for shown, source in {ASSERTS!r}:
         count += 1
         tree = ast.parse(source)
         # A module of the standard library that the example speaks of
@@ -277,11 +321,11 @@ def __gate_examples():
                     gave = " It gave: " + repr(value)[:400]
                 except Exception as error:
                     gave = " It raised: " + repr(error)[:400]
-            failed.append("This example of the task's does not hold:\\n    " + source + "\\n" + gave.strip())
+            failed.append("This example of the task's does not hold:\\n    " + shown + "\\n" + gave.strip())
         except Exception as error:
             failed.append(
                 "This example of the task's raised " + type(error).__name__ + ": " + str(error)[:400]
-                + "\\n    " + source
+                + "\\n    " + shown
             )
     print()
     print({END!r} + json.dumps({{"examples": count, "failed": failed}}))
