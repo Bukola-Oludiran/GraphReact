@@ -34,11 +34,16 @@
 //!   its results and its manifest.
 //! - [`rejudge`]: judging a store's recorded answers again under another
 //!   set's checkers, with the stores only read and no model called.
+//! - [`compare`]: setting two arms against each other over the same
+//!   tasks, from their results: which tasks each passed that the other
+//!   failed, an exact test on those counts, an interval on the
+//!   difference, and the tokens each wrote.
 //! - [`same`]: whether two stores wrote the same records, times apart.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
 pub mod chat;
+pub mod compare;
 pub mod gate;
 pub mod http;
 pub mod judge;
@@ -60,6 +65,10 @@ pub mod stub;
 pub mod task;
 
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
+pub use compare::{
+    compare, exact_two_sided, interval, read_arm, Arm, ArmSpec, ComparePlan, CompareReport, Judged,
+    COMPARISON, DEFAULT_RESAMPLES,
+};
 pub use gate::{
     end_of, gate, gate_version, script_digest, GateAdapter, GateError, GateProps, GateRequest,
     GateVerdict, CHECK, DEFAULT_ERROR_CHARS, GATE, GATE_ADAPTER, GATE_CHECKED, GATE_FAILED,

@@ -1,0 +1,798 @@
+//! Setting two arms against each other over the same tasks.
+//!
+//! An arm is what one way of answering came to, task by task: a store's
+//! verdicts, or several stores' where one plan was run under several
+//! offsets. It is read from a results file, of a run or of a judging
+//! again: both give, for each task, the task it was judged as with that
+//! task's digest, whether it passed, and the tokens that were written.
+//! Nothing here opens a store, calls a model or runs a checker.
+//!
+//! Two arms are compared over the tasks that both finished and that
+//! were judged, in both, by the same checker of the same task: the same
+//! name and the same digest. What is left out is counted, by why.
+//!
+//! For each two arms:
+//!
+//! - **How many tasks each passed that the other failed**, and which,
+//!   where each arm is one store.
+//! - **An exact test on those two counts**: were a task that only one
+//!   arm passed as likely to fall to either, how often the split would
+//!   be at least as uneven as the one seen. Both sides.
+//! - **An interval on the difference between the pass rates**, found by
+//!   drawing the tasks again with replacement, many times, from a seed
+//!   the plan states. So the same results give the same interval.
+//! - **Tokens written for a task**, for each arm: all of them, and the
+//!   thinking and the answer apart, with on how many tasks the thinking
+//!   was an estimate and not a count.
+//!
+//! Where an arm is several stores, a task's score in it is the share of
+//! its stores that passed the task, and the interval is of the
+//! difference between those. The two counts and the exact test are
+//! given only for two arms of one store each.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::runner::{io, shown, write_whole, RunError};
+
+/// The file a comparison is written to, in its directory.
+pub const COMPARISON: &str = "comparison.json";
+
+/// How many times the tasks are drawn again unless the plan says.
+pub const DEFAULT_RESAMPLES: u32 = 10_000;
+
+/// The interval's two ends, as shares of the way along the differences
+/// the draws gave, put in order: the 2.5th hundredth and the 97.5th.
+pub const LOWER: f64 = 0.025;
+pub const UPPER: f64 = 0.975;
+
+fn default_resamples() -> u32 {
+    DEFAULT_RESAMPLES
+}
+
+/// An arm, as a plan states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArmSpec {
+    /// What the arm is called in the comparison.
+    pub name: String,
+    /// The results file it is read from: a run's, or a judging again's.
+    pub results: PathBuf,
+    /// The stores of that file that are the arm: one, or several where
+    /// a plan was run under several offsets.
+    pub stores: Vec<String>,
+}
+
+/// A comparison, as the host states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComparePlan {
+    pub name: String,
+    /// Two arms or more. Each two of them are compared.
+    pub arms: Vec<ArmSpec>,
+    /// How many times the tasks are drawn again for an interval.
+    #[serde(default = "default_resamples")]
+    pub resamples: u32,
+    /// What the draws are made from.
+    pub seed: u64,
+}
+
+impl ComparePlan {
+    /// Read a plan from a JSON file. A results file named by a path
+    /// that does not start at the root is looked for beside the file.
+    pub fn load(path: &Path) -> Result<Self, RunError> {
+        let bytes = std::fs::read(path).map_err(io(path))?;
+        let mut plan: Self = serde_json::from_slice(&bytes).map_err(|error| {
+            RunError::Plan(format!(
+                "`{}` is not a plan for a comparison: {error}",
+                path.display()
+            ))
+        })?;
+        let beside = path.parent().unwrap_or(Path::new("."));
+        for arm in &mut plan.arms {
+            if arm.results.is_relative() {
+                arm.results = beside.join(&arm.results);
+            }
+        }
+        Ok(plan)
+    }
+}
+
+/// One task of one store of an arm.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Judged {
+    /// The digest of the task it was judged as.
+    pub digest: String,
+    pub passed: bool,
+    /// Everything written for the task, on every node: thinking and
+    /// answer together.
+    pub written: u64,
+    pub thinking: u64,
+    pub answer: u64,
+    /// How many calls the task took.
+    pub calls: u64,
+    /// Whether the thinking is a count and not an estimate.
+    pub thinking_exact: bool,
+}
+
+/// An arm, read: for each of its stores, its finished tasks by the name
+/// of the task each was judged as.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Arm {
+    pub name: String,
+    pub stores: Vec<BTreeMap<String, Judged>>,
+    /// Whether it was read from a judging again, and not from a run.
+    pub judged_again: bool,
+}
+
+fn plan_error<T>(why: String) -> Result<T, RunError> {
+    Err(RunError::Plan(why))
+}
+
+/// Read one task's line of a results file. `None` for a task that is
+/// not finished, which is no part of an arm.
+fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, String> {
+    let text = |name: &str| {
+        line[name]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("a task's line has no `{name}`"))
+    };
+    let count = |name: &str| line[name].as_u64().unwrap_or(0);
+    let (task, digest, passed) = if judged_again {
+        // Every task a judging again lists is one it compared: its run
+        // had ended and been scored.
+        (
+            text("under")?,
+            text("under_digest")?,
+            line["passed_under"].as_bool(),
+        )
+    } else {
+        if line["finished"] != json!(true) {
+            return Ok(None);
+        }
+        (
+            text("task")?,
+            text("digest")?,
+            line["measures"]["passed"].as_bool(),
+        )
+    };
+    let passed =
+        passed.ok_or_else(|| format!("the line of `{task}` does not say whether it passed"))?;
+    let thinking_exact = line["thinking_exact"].as_bool().ok_or_else(|| {
+        format!(
+            "the line of `{task}` does not say how its thinking was counted; the results were written before that was kept, and are to be written again"
+        )
+    })?;
+    Ok(Some((
+        task,
+        Judged {
+            digest,
+            passed,
+            written: count("completion_tokens"),
+            thinking: count("thinking_tokens"),
+            answer: count("answer_tokens"),
+            calls: count("calls"),
+            thinking_exact,
+        },
+    )))
+}
+
+/// Read an arm from its results file.
+pub fn read_arm(spec: &ArmSpec) -> Result<Arm, RunError> {
+    let bytes = std::fs::read(&spec.results).map_err(io(&spec.results))?;
+    let results: Value = serde_json::from_slice(&bytes).map_err(|error| {
+        RunError::Plan(format!(
+            "`{}` is not a results file: {error}",
+            spec.results.display()
+        ))
+    })?;
+    let judged_again = results.get("judging_again").is_some();
+    if spec.stores.is_empty() {
+        return plan_error(format!("arm `{}` names no store", spec.name));
+    }
+    let mut stores = Vec::new();
+    for name in &spec.stores {
+        let Some(store) = results["stores"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|store| store["store"] == name.as_str())
+        else {
+            return plan_error(format!(
+                "`{}` has no store `{name}`, which arm `{}` names",
+                spec.results.display(),
+                spec.name
+            ));
+        };
+        let mut tasks = BTreeMap::new();
+        for line in store["tasks"].as_array().into_iter().flatten() {
+            let read = judged(line, judged_again).map_err(|why| {
+                RunError::Plan(format!(
+                    "store `{name}` of `{}`: {why}",
+                    spec.results.display()
+                ))
+            })?;
+            if let Some((task, judged)) = read {
+                tasks.insert(task, judged);
+            }
+        }
+        stores.push(tasks);
+    }
+    Ok(Arm {
+        name: spec.name.clone(),
+        stores,
+        judged_again,
+    })
+}
+
+/// The chance, were a task that only one arm passed as likely to fall
+/// to either, of a split at least as uneven as `one` to `other`: twice
+/// the lower tail of a fair coin thrown `one + other` times, and one at
+/// most. With no such task there is nothing to tell the arms apart by,
+/// and it is one.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn exact_two_sided(one: u64, other: u64) -> f64 {
+    let (throws, fewer) = (one + other, one.min(other));
+    if throws == 0 {
+        return 1.0;
+    }
+    // The natural logarithm of (throws choose k), built up from k = 0,
+    // and each term of the tail as e to that, less throws times ln 2.
+    let half = (throws as f64) * std::f64::consts::LN_2;
+    let (mut ln_choose, mut tail) = (0.0_f64, 0.0_f64);
+    for k in 0..=fewer {
+        if k > 0 {
+            ln_choose += (((throws - k + 1) as f64) / (k as f64)).ln();
+        }
+        tail += (ln_choose - half).exp();
+    }
+    (2.0 * tail).min(1.0)
+}
+
+/// Numbers drawn from a seed: the same seed, the same numbers.
+#[derive(Debug, Clone)]
+struct Draws {
+    state: u64,
+}
+
+impl Draws {
+    /// Draws for one pair of arms: from the plan's seed and the two
+    /// names, so that an interval does not turn on which other arms a
+    /// plan holds or in what order.
+    fn for_pair(seed: u64, one: &str, other: &str) -> Self {
+        let mut hash = Sha256::new();
+        hash.update(seed.to_be_bytes());
+        for name in [one, other] {
+            hash.update(u64::try_from(name.len()).unwrap_or(u64::MAX).to_be_bytes());
+            hash.update(name.as_bytes());
+        }
+        let mut first = [0_u8; 8];
+        first.copy_from_slice(&hash.finalize()[..8]);
+        Self {
+            state: u64::from_be_bytes(first),
+        }
+    }
+
+    /// The next sixty-four bits: SplitMix64.
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut mixed = self.state;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^ (mixed >> 31)
+    }
+
+    /// A number below `bound`, each as likely as any other.
+    fn below(&mut self, bound: u64) -> u64 {
+        let halves = |wide: u128| {
+            (
+                u64::try_from(wide >> 64).expect("the high half of a product of two such numbers"),
+                u64::try_from(wide & u128::from(u64::MAX)).expect("the low half"),
+            )
+        };
+        // Multiply and take the high half, throwing again where the
+        // low half says the draw fell in the uneven part.
+        let uneven = bound.wrapping_neg() % bound;
+        loop {
+            let (high, low) = halves(u128::from(self.next()) * u128::from(bound));
+            if low >= uneven {
+                return high;
+            }
+        }
+    }
+}
+
+/// The interval on the mean of `differences`, one for each task: the
+/// tasks are drawn again with replacement `resamples` times, as many as
+/// there are each time, and the means that gives are put in order. The
+/// ends are the mean [`LOWER`] of the way along and the one [`UPPER`]
+/// of the way along: of `r` means in order, counting from nought, the
+/// one at the whole part of `LOWER * r`, and the one before the first
+/// whole number at or above `UPPER * r`.
+///
+/// `pair` is the two arms' names, which the draws are made from with
+/// the seed. `None` with no task or no draw.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub fn interval(
+    differences: &[f64],
+    resamples: u32,
+    seed: u64,
+    pair: (&str, &str),
+) -> Option<(f64, f64)> {
+    if differences.is_empty() || resamples == 0 {
+        return None;
+    }
+    let mut draws = Draws::for_pair(seed, pair.0, pair.1);
+    let tasks = differences.len() as u64;
+    let mut means: Vec<f64> = (0..resamples)
+        .map(|_| {
+            let sum: f64 = (0..tasks)
+                .map(|_| differences[draws.below(tasks) as usize])
+                .sum();
+            sum / tasks as f64
+        })
+        .collect();
+    means.sort_by(f64::total_cmp);
+    let count = means.len();
+    let lower = ((LOWER * count as f64).floor() as usize).min(count - 1);
+    let upper = ((UPPER * count as f64).ceil() as usize)
+        .saturating_sub(1)
+        .min(count - 1);
+    Some((means[lower], means[upper]))
+}
+
+/// A task's score in an arm, and what was written for it there: each
+/// the mean over the arm's stores.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct InArm {
+    passed: f64,
+    written: f64,
+    thinking: f64,
+    answer: f64,
+    calls: f64,
+    exact: bool,
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn in_arm(arm: &Arm, task: &str) -> InArm {
+    let lines: Vec<&Judged> = arm
+        .stores
+        .iter()
+        .filter_map(|store| store.get(task))
+        .collect();
+    let stores = lines.len().max(1) as f64;
+    let mean =
+        |of: fn(&Judged) -> u64| lines.iter().map(|line| of(line) as f64).sum::<f64>() / stores;
+    InArm {
+        passed: lines.iter().filter(|line| line.passed).count() as f64 / stores,
+        written: mean(|line| line.written),
+        thinking: mean(|line| line.thinking),
+        answer: mean(|line| line.answer),
+        calls: mean(|line| line.calls),
+        exact: lines.iter().all(|line| line.thinking_exact),
+    }
+}
+
+/// The tasks an arm finished in every one of its stores, each under one
+/// digest, with that digest.
+fn finished_in(arm: &Arm) -> BTreeMap<&str, &str> {
+    let Some(first) = arm.stores.first() else {
+        return BTreeMap::new();
+    };
+    first
+        .iter()
+        .filter(|(task, judged)| {
+            arm.stores.iter().all(|store| {
+                store
+                    .get(*task)
+                    .is_some_and(|other| other.digest == judged.digest)
+            })
+        })
+        .map(|(task, judged)| (task.as_str(), judged.digest.as_str()))
+        .collect()
+}
+
+/// What an arm wrote for a task, over the tasks compared.
+#[allow(clippy::cast_precision_loss)]
+fn tokens(lines: &[InArm]) -> Value {
+    let tasks = lines.len().max(1) as f64;
+    let mean = |of: fn(&InArm) -> f64| lines.iter().map(of).sum::<f64>() / tasks;
+    let estimated = lines.iter().filter(|line| !line.exact).count();
+    json!({
+        "all": mean(|line| line.written),
+        "thinking": mean(|line| line.thinking),
+        "answer": mean(|line| line.answer),
+        "calls": mean(|line| line.calls),
+        // Whether the thinking is a count on every task, and on how
+        // many it is an estimate.
+        "thinking_counted_exactly": estimated == 0,
+        "tasks_with_thinking_estimated": estimated,
+    })
+}
+
+/// Set two arms against each other.
+#[must_use]
+#[allow(clippy::cast_precision_loss, clippy::float_cmp)]
+pub fn pair(one: &Arm, other: &Arm, resamples: u32, seed: u64) -> Value {
+    let (ours, theirs) = (finished_in(one), finished_in(other));
+    let names: BTreeSet<&str> = ours.keys().chain(theirs.keys()).copied().collect();
+    let (mut only_ours, mut only_theirs, mut another_checker) = (0_u64, 0_u64, 0_u64);
+    let mut compared: Vec<&str> = Vec::new();
+    for task in names {
+        match (ours.get(task), theirs.get(task)) {
+            (Some(_), None) => only_ours += 1,
+            (None, Some(_)) => only_theirs += 1,
+            (Some(ours), Some(theirs)) if ours != theirs => another_checker += 1,
+            _ => compared.push(task),
+        }
+    }
+    let lines: Vec<(InArm, InArm)> = compared
+        .iter()
+        .map(|task| (in_arm(one, task), in_arm(other, task)))
+        .collect();
+    let tasks = lines.len();
+    let rate = |of: fn(&(InArm, InArm)) -> f64| {
+        (tasks > 0).then(|| lines.iter().map(of).sum::<f64>() / tasks as f64)
+    };
+    let differences: Vec<f64> = lines
+        .iter()
+        .map(|(ours, theirs)| ours.passed - theirs.passed)
+        .collect();
+    let between = interval(&differences, resamples, seed, (&one.name, &other.name));
+    let mut said = json!({
+        "a": one.name,
+        "b": other.name,
+        "tasks_compared": tasks,
+        "tasks_left_out": {
+            "finished_in_a_alone": only_ours,
+            "finished_in_b_alone": only_theirs,
+            "judged_by_another_checker": another_checker,
+        },
+        "pass_rate": {
+            "a": rate(|(ours, _)| ours.passed),
+            "b": rate(|(_, theirs)| theirs.passed),
+        },
+        // The first arm's rate less the second's, and the interval on
+        // that.
+        "difference": rate(|(ours, theirs)| ours.passed - theirs.passed),
+        "interval": between.map(|(lower, upper)| json!([lower, upper])),
+        "tokens_written_for_a_task": {
+            "a": tokens(&lines.iter().map(|(ours, _)| *ours).collect::<Vec<_>>()),
+            "b": tokens(&lines.iter().map(|(_, theirs)| *theirs).collect::<Vec<_>>()),
+        },
+    });
+    // The counts, and the test on them, where each arm is one store: a
+    // task then passed or failed in each, and nothing between.
+    if one.stores.len() == 1 && other.stores.len() == 1 {
+        let which = |ours: f64, theirs: f64| -> Vec<&str> {
+            compared
+                .iter()
+                .zip(&lines)
+                .filter(|(_, (a, b))| a.passed == ours && b.passed == theirs)
+                .map(|(task, _)| *task)
+                .collect()
+        };
+        let (a_alone, b_alone) = (which(1.0, 0.0), which(0.0, 1.0));
+        let both = which(1.0, 1.0).len();
+        said["passed"] = json!({
+            "a": both + a_alone.len(),
+            "b": both + b_alone.len(),
+        });
+        said["passed_by_both"] = json!(both);
+        said["passed_by_neither"] = json!(which(0.0, 0.0).len());
+        said["a_passed_and_b_failed"] = json!(a_alone.len());
+        said["b_passed_and_a_failed"] = json!(b_alone.len());
+        said["exact_test_two_sided"] =
+            json!(exact_two_sided(a_alone.len() as u64, b_alone.len() as u64));
+        said["tasks_a_passed_and_b_failed"] = json!(a_alone);
+        said["tasks_b_passed_and_a_failed"] = json!(b_alone);
+    }
+    said
+}
+
+/// What a comparison did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareReport {
+    pub comparison: PathBuf,
+    /// How many pairs of arms were compared.
+    pub pairs: usize,
+}
+
+/// Carry out a comparison and write it to `out`.
+pub fn compare(plan: &ComparePlan, out: &Path) -> Result<CompareReport, RunError> {
+    if plan.arms.len() < 2 {
+        return plan_error("a comparison is of two arms or more".into());
+    }
+    let mut names = BTreeSet::new();
+    for arm in &plan.arms {
+        if !names.insert(&arm.name) {
+            return plan_error(format!("it names arm `{}` twice", arm.name));
+        }
+    }
+    if plan.resamples == 0 {
+        return plan_error("it asks for the tasks to be drawn again no times at all".into());
+    }
+    let arms: Vec<Arm> = plan.arms.iter().map(read_arm).collect::<Result<_, _>>()?;
+    let mut pairs = Vec::new();
+    for (at, one) in arms.iter().enumerate() {
+        for other in &arms[at + 1..] {
+            pairs.push(pair(one, other, plan.resamples, plan.seed));
+        }
+    }
+    std::fs::create_dir_all(out).map_err(io(out))?;
+    let comparison = out.join(COMPARISON);
+    write_whole(
+        &comparison,
+        &json!({
+            "comparison": plan.name,
+            "arms": plan.arms.iter().zip(&arms).map(|(spec, arm)| json!({
+                "name": spec.name,
+                "results": shown(&spec.results),
+                "stores": spec.stores,
+                "read_from": if arm.judged_again { "a judging again" } else { "a run" },
+                "tasks_finished_in_every_store": finished_in(arm).len(),
+            })).collect::<Vec<_>>(),
+            "tasks_drawn_again": {
+                "times": plan.resamples,
+                "seed": plan.seed,
+                "interval": format!(
+                    "of the differences the draws gave, put in order, from the one {LOWER} of the way along to the one {UPPER} of the way along"
+                ),
+            },
+            // Nothing is allowed for how many pairs were looked at.
+            "pairs_compared": pairs.len(),
+            "pairs": pairs,
+        }),
+    )?;
+    Ok(CompareReport {
+        comparison,
+        pairs: pairs.len(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(one: f64, other: f64) -> bool {
+        (one - other).abs() < 1e-12
+    }
+
+    #[test]
+    fn the_exact_test_is_twice_the_lower_tail_of_a_fair_coin() {
+        // Ten tasks that only one arm passed, split eight to two:
+        // (1 + 10 + 45) of 1,024 ways are that uneven or more on one
+        // side, and as many on the other.
+        assert!(close(exact_two_sided(8, 2), 2.0 * 56.0 / 1024.0));
+        assert!(close(exact_two_sided(2, 8), exact_two_sided(8, 2)));
+        // One to nought: either way round is as uneven, so it is one.
+        assert!(close(exact_two_sided(1, 0), 1.0));
+        // Five to nought: one way in 32 each side.
+        assert!(close(exact_two_sided(5, 0), 2.0 / 32.0));
+        // An even split is as even as can be.
+        assert!(close(exact_two_sided(3, 3), 1.0));
+        assert!(close(exact_two_sided(0, 0), 1.0));
+        // Four to three: the tail is (1 + 7 + 21 + 35) of 128, which
+        // doubled is one.
+        assert!(close(exact_two_sided(4, 3), 1.0));
+        // Stage 2's own: 45 to 17 was given as 0.0005, and 65 to 47 as
+        // 0.11.
+        assert!((exact_two_sided(45, 17) - 0.000_5).abs() < 0.000_05);
+        assert!((exact_two_sided(65, 47) - 0.11).abs() < 0.005);
+        // Counts far beyond what can be written out as a number of ways
+        // are still a chance.
+        let many = exact_two_sided(900, 1_100);
+        assert!(many > 0.0 && many < 0.001, "{many}");
+    }
+
+    #[test]
+    fn draws_from_a_seed_are_the_same_each_time_and_stay_below_their_bound() {
+        let mut one = Draws::for_pair(7, "a", "b");
+        let mut again = Draws::for_pair(7, "a", "b");
+        let first: Vec<u64> = (0..50).map(|_| one.below(10)).collect();
+        assert_eq!(first, (0..50).map(|_| again.below(10)).collect::<Vec<_>>());
+        assert!(first.iter().all(|drawn| *drawn < 10));
+        // Every number below the bound comes up.
+        assert_eq!(first.iter().collect::<BTreeSet<_>>().len(), 10);
+        // Another seed, or another pair, is other draws.
+        for mut other in [Draws::for_pair(8, "a", "b"), Draws::for_pair(7, "a", "c")] {
+            assert_ne!(first, (0..50).map(|_| other.below(10)).collect::<Vec<_>>());
+        }
+        // Where one name ends and the next begins is part of the seed.
+        assert_ne!(
+            Draws::for_pair(7, "ab", "c").next(),
+            Draws::for_pair(7, "a", "bc").next()
+        );
+        // A bound of one has one number below it.
+        assert_eq!(one.below(1), 0);
+    }
+
+    #[test]
+    fn draws_fall_evenly() {
+        let mut draws = Draws::for_pair(1, "a", "b");
+        let mut counts = [0_u32; 6];
+        for _ in 0..60_000 {
+            counts[usize::try_from(draws.below(6)).unwrap()] += 1;
+        }
+        // Ten thousand each, give or take a few hundred.
+        assert!(
+            counts.iter().all(|count| (9_600..=10_400).contains(count)),
+            "{counts:?}"
+        );
+    }
+
+    #[test]
+    fn an_interval_with_no_task_or_no_draw_is_none() {
+        assert_eq!(interval(&[], 100, 1, ("a", "b")), None);
+        assert_eq!(interval(&[1.0], 0, 1, ("a", "b")), None);
+        // Where every task tells the same, so does every draw.
+        assert_eq!(interval(&[1.0; 7], 500, 1, ("a", "b")), Some((1.0, 1.0)));
+        assert_eq!(interval(&[0.0; 7], 500, 1, ("a", "b")), Some((0.0, 0.0)));
+    }
+
+    fn line(digest: &str, passed: bool, written: u64, thinking: u64) -> Judged {
+        Judged {
+            digest: digest.to_owned(),
+            passed,
+            written,
+            thinking,
+            answer: written - thinking,
+            calls: 1,
+            thinking_exact: true,
+        }
+    }
+
+    fn arm(name: &str, stores: &[&[(&str, Judged)]]) -> Arm {
+        Arm {
+            name: name.to_owned(),
+            stores: stores
+                .iter()
+                .map(|tasks| {
+                    tasks
+                        .iter()
+                        .map(|(task, judged)| ((*task).to_owned(), judged.clone()))
+                        .collect()
+                })
+                .collect(),
+            judged_again: false,
+        }
+    }
+
+    #[test]
+    fn two_arms_are_compared_over_the_tasks_both_finished_under_the_same_checker() {
+        let one = arm(
+            "one",
+            &[&[
+                ("s/1", line("d1", true, 10, 0)),
+                ("s/2", line("d2", true, 20, 0)),
+                ("s/3", line("d3", false, 30, 0)),
+                ("s/4", line("d4", true, 40, 0)),
+            ]],
+        );
+        let other = arm(
+            "other",
+            &[&[
+                ("s/1", line("d1", false, 100, 60)),
+                ("s/2", line("d2", true, 200, 120)),
+                // Judged by another checker: the same name under
+                // another digest.
+                ("s/3", line("d3-changed", true, 300, 0)),
+                ("s/5", line("d5", true, 500, 0)),
+            ]],
+        );
+        let said = pair(&one, &other, 200, 1);
+        assert_eq!(said["tasks_compared"], 2);
+        assert_eq!(
+            said["tasks_left_out"],
+            json!({
+                "finished_in_a_alone": 1,
+                "finished_in_b_alone": 1,
+                "judged_by_another_checker": 1,
+            })
+        );
+        assert_eq!(said["passed"], json!({"a": 2, "b": 1}));
+        assert_eq!(said["pass_rate"], json!({"a": 1.0, "b": 0.5}));
+        assert_eq!(said["difference"], 0.5);
+        assert_eq!(said["a_passed_and_b_failed"], 1);
+        assert_eq!(said["b_passed_and_a_failed"], 0);
+        assert_eq!(said["tasks_a_passed_and_b_failed"], json!(["s/1"]));
+        assert_eq!(said["passed_by_both"], 1);
+        assert_eq!(said["passed_by_neither"], 0);
+        // Tokens are over the tasks compared, and those alone.
+        let tokens = &said["tokens_written_for_a_task"];
+        assert_eq!(tokens["a"]["all"], 15.0);
+        assert_eq!(tokens["b"]["all"], 150.0);
+        assert_eq!(tokens["b"]["thinking"], 90.0);
+        assert_eq!(tokens["b"]["answer"], 60.0);
+        assert_eq!(tokens["a"]["thinking_counted_exactly"], true);
+    }
+
+    #[test]
+    fn an_estimate_of_thinking_on_any_task_is_said() {
+        let mut estimated = line("d1", true, 10, 4);
+        estimated.thinking_exact = false;
+        let one = arm(
+            "one",
+            &[&[("s/1", estimated), ("s/2", line("d2", true, 10, 0))]],
+        );
+        let other = arm(
+            "other",
+            &[&[
+                ("s/1", line("d1", true, 10, 0)),
+                ("s/2", line("d2", true, 10, 0)),
+            ]],
+        );
+        let tokens = &pair(&one, &other, 10, 1)["tokens_written_for_a_task"];
+        assert_eq!(tokens["a"]["thinking_counted_exactly"], false);
+        assert_eq!(tokens["a"]["tasks_with_thinking_estimated"], 1);
+        assert_eq!(tokens["b"]["thinking_counted_exactly"], true);
+    }
+
+    #[test]
+    fn an_arm_of_several_stores_scores_a_task_by_the_share_that_passed_it() {
+        // Three offsets: the first task passed in all, the second in
+        // one, the third in none. The third store did not finish the
+        // fourth task, so it is no task of the arm.
+        let several = arm(
+            "several",
+            &[
+                &[
+                    ("s/1", line("d1", true, 10, 0)),
+                    ("s/2", line("d2", true, 10, 0)),
+                    ("s/3", line("d3", false, 10, 0)),
+                    ("s/4", line("d4", true, 10, 0)),
+                ],
+                &[
+                    ("s/1", line("d1", true, 20, 0)),
+                    ("s/2", line("d2", false, 20, 0)),
+                    ("s/3", line("d3", false, 20, 0)),
+                    ("s/4", line("d4", true, 20, 0)),
+                ],
+                &[
+                    ("s/1", line("d1", true, 30, 0)),
+                    ("s/2", line("d2", false, 30, 0)),
+                    ("s/3", line("d3", false, 30, 0)),
+                ],
+            ],
+        );
+        let single = arm(
+            "single",
+            &[&[
+                ("s/1", line("d1", true, 5, 0)),
+                ("s/2", line("d2", false, 5, 0)),
+                ("s/3", line("d3", true, 5, 0)),
+                ("s/4", line("d4", true, 5, 0)),
+            ]],
+        );
+        let said = pair(&several, &single, 100, 1);
+        assert_eq!(said["tasks_compared"], 3);
+        assert_eq!(said["tasks_left_out"]["finished_in_b_alone"], 1);
+        // (1 + 1/3 + 0) / 3, against 2 of 3.
+        assert!(close(said["pass_rate"]["a"].as_f64().unwrap(), 4.0 / 9.0));
+        assert!(close(said["pass_rate"]["b"].as_f64().unwrap(), 2.0 / 3.0));
+        assert!(close(said["difference"].as_f64().unwrap(), -2.0 / 9.0));
+        assert_eq!(said["tokens_written_for_a_task"]["a"]["all"], 20.0);
+        // Which offset of the one to set against the other is not a
+        // thing anyone has said: no counts, and no test on them.
+        for name in [
+            "a_passed_and_b_failed",
+            "b_passed_and_a_failed",
+            "exact_test_two_sided",
+            "passed",
+        ] {
+            assert!(said.get(name).is_none(), "{name}");
+        }
+        assert!(said["interval"].is_array());
+    }
+}
