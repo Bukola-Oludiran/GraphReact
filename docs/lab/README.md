@@ -1,6 +1,6 @@
 # Lab design notes
 
-A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
+A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
 
 Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for `graphreact-persistence`, which holds the kernel's store, its records and the adapter trait. If the kernel lacks something the lab needs, it is listed here and the build stops: a change to the kernel is a separate decision.
 
@@ -8,13 +8,13 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 
 | Question | Answer | Source |
 | --- | --- | --- |
-| Branch | `lab/slice-1`, off `kernel/slice-7` at 6218af7. Not pushed | Bukola, 1 Dec |
+| Branch | `lab/slice-2`, off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. Neither is pushed | Bukola, 1 and 2 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again" and "After stage 2" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again" and "After stage 2" | Bukola, 1 and 2 Dec |
-| What is waited for | Bukola's word on the 17 points under "After stage 2", which are settled and not ruled on; on set 2, which is agreed, is not fetched, and is larger than was said; and on what follows | |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2" and "Slice 2" | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2" and "Slice 2" | Bukola, 1 and 2 Dec |
+| What is waited for | Bukola's word on the 55 points under "Slice 2", none of which is ruled on; on every role's prompt, the cap and the word to think by, which are proposed there; and on any real run, of which none is to be started without it. Set 2 is held | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" | Bukola, 1 and 2 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" Slice 2 asked no real model anything: all of it is built and tested against the stub. The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded" | Bukola, 1 and 2 Dec |
 
 ## This machine
 
@@ -276,7 +276,9 @@ After the rulings of 2 December, 34 more were broken: for the marker on standard
 
 After the rulings that followed stage 2, 44 more were broken: for which answer is put to which task, when a check that was made stands, the file of checks, what is counted, the plan and the command, and the stricter sets, six of them in the sets' own files. A test failed at once for 40. Of the four that failed no test, two were checks that could not fire, and were taken out, and two were counts a test could not tell apart, which it now does. See "Found while building". That is 222 in all.
 
-The whole of it, as it stands: 164 tests, 95 in the crate's own files and 69 in `tests/`, all passing, with clippy and fmt clean. Two more are run only when asked for: every task's own solution and two things that are no solution, 1,092 answers for the first two sets and 993 for the stricter two, through real containers. Both passed.
+For slice 2, 125 more were broken: for the stub's stream and its limit, a streamed reply and the count of thinking by its pieces, prompts and versions, the solver that carries its task, the reviewer, the selector and the desk, the gate's script with its adapter and its node, the four structures and how a recorded one is grown, the runner's two new experiments, what a judging again now gives, the analysis, and the command. Twenty of them were in the gate's script. A test failed at once for 120. Of the five that failed none, two were breaks that did not compile, and failed a test once they did. One was a check that could not fire, and was taken out. And two had no test, were given one, and then failed it. See "Found while building". That is 347 in all.
+
+The whole of it, as it stands on `lab/slice-2`: 247 tests, 145 in the crate's own files and 102 in `tests/`, with clippy and fmt clean. **240 pass. Seven of the judge's twelve fail, all at one line**: each ends by seeing that the judge left no container behind, and Docker lists one from a run that the machine's restart cut short, which it can neither show nor remove. Before the restart all twelve passed, and the judge was not changed in this slice. See "Found while building". Three more tests are run only when asked for. Two put every task's own solution, and two things that are no solution, to its checker: 1,092 answers for the first two sets and 993 for the stricter two. Both passed when they were last run, on `lab/slice-1`, and nothing they try was changed since. The third puts every task's own solution to the gate: 364 checks, which passed on 2 December once the gate was put right.
 
 ## How the lab behaves
 
@@ -292,7 +294,7 @@ Everything in this section is built and tested.
 ### The request and the model adapter
 
 - The request is the effect's input: the model's name and digest, the messages, the seed, the offset, eight settings, and the limit on the call. The eight are the six sampling settings, how much the model is to think (`reasoning_effort`), and the context it is to be run with (`context_length`). All eight are stated by whoever builds the structure. There is no default for them.
-- The body sent to the endpoint has the model's name, the messages, the seed, the six sampling settings and `reasoning_effort`, each every time, and asks for the answer whole. The digest, the offset, the limit and the context are not sent.
+- The body sent to the endpoint has the model's name, the messages, the seed, the six sampling settings and `reasoning_effort`, each every time. The digest, the offset, the limit and the context are not sent. Until slice 2 it asked for the answer whole. It now asks for a stream, with the endpoint's count at its end: see "How slice 2 behaves".
 - **How much to think is the endpoint's word, passed on as the plan states it.** `none` is no thinking. The lab does not know the words: one the endpoint refuses is a 4xx, and so a final failure.
 - **The context is stated and cannot be sent.** An OpenAI-compatible request has no word for it, and Ollama's endpoint passes over every spelling that was tried. So it is in the request the log holds, where it decides what is reused, and the adapter keeps to it by asking. After each call that was answered, an Ollama server is asked at `/api/ps` what context it has the model loaded with. Another context than the request states is a final failure. A server that does not say, or does not have the model loaded, is a failure that may be tried again. The call keeps its place while it asks, and the asking is no part of `wall_ms`. A server that is not Ollama cannot be asked, and the manifest says which was.
 - **What a model thought is kept.** Where the endpoint gives thinking apart from the answer, as `reasoning` or as `reasoning_content`, it is in the call's result beside the answer. The solver reads the answer alone.
@@ -300,7 +302,7 @@ Everything in this section is built and tested.
 - The adapter is safe to repeat and safe on a branch.
 - A 4xx is final, but for 408, 425 and 429. Any other status that is not 200, a connection that could not be made or was dropped, and a 200 that is not a chat completion are failures that may be tried again.
 - Counters: `prompt_tokens`, `completion_tokens`, `thinking_tokens`, `answer_tokens`, `wall_ms` and `queued_ms`. An endpoint that counts no tokens gives no token counters.
-- **Thinking tokens and answer tokens are counters of their own**, and together they come to `completion_tokens`, which is everything the model wrote and what `max_tokens` bounds. Where the endpoint counts thinking apart, that is the count. Ollama does not. Then, if there was no thinking the count is all the answer's, if there was nothing but thinking it is all the thinking's, and both of those are exact. If there were both, the count is shared out by the length of each in characters, each getting at least one token, and that is an estimate. The result says which of the three it was, as `thinking_counted`.
+- **Thinking tokens and answer tokens are counters of their own**, and together they come to `completion_tokens`, which is everything the model wrote and what `max_tokens` bounds. Where the endpoint counts thinking apart, that is the count. Ollama does not. Then, if there was no thinking the count is all the answer's, if there was nothing but thinking it is all the thinking's, and both of those are exact. If there were both, the count was shared out by the length of each in characters, each getting at least one token, which is an estimate. Since slice 2 the reply is read as a stream and the thinking is its pieces of thinking: see "How slice 2 behaves". The result says which it was, as `thinking_counted`.
 - **Two deadlines.** The adapter declares a day to the kernel, which covers a call's wait for a place. It keeps the limit on each call itself, counted from the moment the request is sent. A call past its limit is given up, its connection closed and its place given back, and it is a failure that may be tried again.
 - **The limit on a call is in the request.** It is one of the node's props, five minutes unless the structure says otherwise, and the handler puts it in the request beside the settings. The adapter has no limit of its own and keeps to the request's. So a call under another limit is another request, and is made afresh on a branch. It is not sent to the model.
 - **One limit on calls in flight**, held by an `InFlight` that the host gives to every adapter it should count over. A call that finds no place waits, and `queued_ms` says how long.
@@ -335,7 +337,7 @@ Everything in this section is built and tested.
 
 - `grx-lab run <plan.json> <out-dir> [--stores <dir>]` carries out a plan, or carries on with one. `setup.json`, `results.json` and `manifest.json` are written to the directory.
 - **The stores are kept apart from those files, and never where iCloud syncs.** They go in the directory `--stores` names, or, with none named, in `~/graphreact-lab/stores/<the plan's name>`. A place under the home directory's `Desktop`, `Documents` or `Library/Mobile Documents` is refused before anything is made or sent. The manifest says where the stores are, with the home directory written `~`.
-- A plan is JSON: a name, which experiment, the models with their addresses and runtimes, the task sets, the prompt, the eight settings, how often a call is tried, the limit on calls in flight, the limit on a call, and the first offset. It may ask for only the first so many tasks of each set.
+- A plan is JSON: a name, which experiment, the models with their addresses and runtimes, the task sets, the prompt, the eight settings, how often a call is tried, the limit on calls in flight, the limit on a call, and the first offset. It may ask for only the first so many tasks of each set. Since slice 2 it may also state a structure with the model of each node, a prompt for each further role, the cap for more room, and under which names a recorded store knows its tasks: see "How slice 2 behaves".
 - **Each model alone** is one store for each model, holding every task set. The structure is a solver and a collector. If the plan asks, each model's store is followed at once by a branch of it under the same offset with reuse off, so that every call is made again. A model's two stores stand together, so each model is loaded once.
 - **Repeats** is one store under the plan's offset, a branch of it under each later offset, and, if asked, one more branch under the first offset with reuse off, so that every call is made again. It takes exactly one model.
 - A task is sent as `{"task": name, "prompt": text}`. Which task a run is for is read from that message, and the first message for a task is the task's.
@@ -1150,7 +1152,7 @@ None of this is ruled on.
 
 **27. The gate's limits.** The judge's own: ten seconds, 256 MB, one processor, 64 processes, no network. The image is the task sets' image, and a plan whose sets name more than one is refused for a structure with a gate. The error handed back to the solver is the last 2,000 characters of what the check said.
 
-**28. What the gate reads in a task's text.** The blocks of code in it that are Python. A function there with a docstring and no body is one the task names. An `assert` there is an example, and the function it calls is one the task names. A `>>>` line in a docstring there, with what follows it, is an example, read as Python's own `doctest` reads it. The task's own code is run before the draft, as the checkers run it. Examples the text shows in any other way are not run: `f(x) == y` in prose, or with an arrow. In HumanEval 76 of the 164 tasks show examples the gate reads, 182 of them. In MBPP every task shows one.
+**28. What the gate reads in a task's text.** The blocks of code in it that are Python. A function there that is left to be written, with a docstring and no body, is one the task names. An `assert` there is an example, and the function it calls is one the task names. A `>>>` line in such a function's docstring, with what follows it, is an example, read as Python's own `doctest` reads it but for two things that came up in the build: points 53 and 54. The task's own code is run before the draft, as the checkers run it. Examples the text shows in any other way are not run: `f(x) == y` in prose, or with an arrow. In HumanEval 75 of the 164 tasks show examples the gate reads, 176 of them. In MBPP every task shows one. When this point was first put it said 76 and 182, from a count of lines in the text. The gate's own count is the one given now.
 
 **29. "Where the model can."** A plan says, for each model, the word that lets it think. A model with no such word cannot, and is told to plan. Where the runtime is Ollama, the word is checked against what the server says the model can do, and a plan that disagrees with it is refused.
 
@@ -1168,6 +1170,278 @@ None of this is ruled on.
 
 **36. What "counted exactly" rests on.** Where the endpoint counts thinking itself, that is the count. Where a reply was all thinking or all answer, the endpoint's one count is that part's. Where it held both, the thinking is the number of pieces of thinking the stream brought. That is exact if the endpoint sends a piece for each token. Whether Ollama does has not been seen: no request was made to find out. So each reply's result keeps the number of pieces of each kind beside the endpoint's count, and the results give the difference. A reply where the pieces come to more than the endpoint's count is shared out as before and marked as an estimate.
 
+### Settled while building slice 2: not ruled on
+
+Points 1 to 36 above were put before the build. These came up in it. None is decided.
+
+37. **A reviewer's first word** is the first run of letters in its reply, so `**Approved.**` and `REVISED:` are read. Point 22 said "its first word, with any marks around it taken off", and this is how that is done.
+38. **A check that was stopped for time or memory is a verdict.** The draft goes back with that said. A check whose script did not finish for any other cause is a failure of the check, and the task's outcome is that no answer was got.
+39. **What the gate takes for a name the task asks for.** A function a shown `assert` calls is one only if the task's own code does not define it and it is no built-in. And a draft has a name if it binds it at its top, by `def`, `class`, `=` or `import`, also under an `if`, a `try`, a `with` or a loop.
+40. **A module of the standard library that a shown `assert` speaks of and nothing imported is imported for it.** Three tasks of the MBPP sample show a test that calls `math.isclose`, and their imports are in the checker, which the gate does not see.
+41. **A docstring Python's doctest cannot read shows no example.** HumanEval's problem 51 is one: no draft is failed for it.
+42. **A store that nodes are added to** has the recorded store's name and offset. Runs the plan has no task for are not replayed. Two tasks of a plan that are one task of the recorded store are refused.
+43. **The words for it**: `add_nodes` with `to` and `stores`; `recorded_as`; and on the command, `--recorded <dir>`. Without it the recorded stores are looked for beside this experiment's own.
+44. **The words of a comparison**: `arms`, each with `name`, `results` and `stores`; `resamples`; `seed`. Every two arms are compared. The draws for a pair are made from the seed and the two names.
+45. **What a task's line is now called**: `digest`, `thinking_exact`, `tokens_in_no_piece`, `calls_over_their_cap`, `from`, `trail`, and for a set `by_role`.
+46. **Whether a model can think is checked against Ollama only where a solver with more room asks it.** A plan of the first two experiments gives no model a word, and is not refused for that.
+47. **A token that came in no piece is counted with the answer**, so that thinking and answer still come to what the endpoint counted.
+48. **The stores of a structure under several offsets** are `first`, `repeat-1` and on, and `same-offset`, as experiment 1's are.
+49. **Every role's prompt, the cap of 3,072 and the word `medium`** are proposals. See "Every role's prompt, as proposed".
+50. **`experiments/stage-2-under-plus/out/results.json` was written again**, with more in each line and nothing changed. It was not asked for. A comparison cannot read the file as it was.
+51. **The six models were set against each other**, from what is recorded. It was not asked for. See "The analysis on what is recorded".
+52. **Docker Desktop was started by hand** after the machine restarted during the build. See "Found while building".
+53. **What an example gives is held to its value, and not to how the task wrote it.** Where what was got is not the text the task wrote, both are read as Python writes a value, and they agree if they are equal. So `'21'` is right where the task wrote `"21"`, and 4.0 where it wrote 4, as the task's own tests would have it.
+54. **An example with nothing after it is a claim.** `>>> f(2) == 4` fails only if it is false. One that gives some other value with nothing after it is not held against the draft.
+55. **A function left to be written** is one with a docstring and nothing else but an import, a `pass` or `...`. HumanEval's problem 115 has an import before its docstring.
+
+### What is built for slice 2
+
+On `lab/slice-2`. Nothing in `graphreact-kernel` or `graphreact-persistence` was changed, and nothing was fetched.
+
+| Part | Where | Tests |
+| --- | --- | --- |
+| The stub streams a piece for each token, thinking first; says what it counted only when asked; keeps to `max_tokens`; and can be made to pack its pieces, to count tokens that come in none, to pay the limit no heed, or to answer whole where a stream was asked for | `src/stub.rs` | unit tests in the file |
+| The adapter reads a streamed reply, and thinking tokens are its pieces of thinking | `src/chat.rs`, `src/model.rs` | `tests/adapter.rs`, unit tests in `src/chat.rs` |
+| Prompts with more than one slot, a role's version, and the solver that carries its task and can try again | `src/solver.rs` | unit tests in the file, `tests/structures.rs` |
+| The reviewer | `src/review.rs` | unit tests in the file, `tests/structures.rs` |
+| The selector, and the desk | `src/select.rs` | unit tests in the file, `tests/structures.rs` |
+| The gate: its script, its adapter and its node | `gate/gate.py`, `src/gate.rs` | `tests/gate.rs`, unit tests in the file, `tests/structures.rs` |
+| The four shapes, a plan's words for them, and the changes that grow a recorded solver and collector into one | `src/structures.rs` | unit tests in the file |
+| The runner: a structure under one offset or several, nodes added to a recorded store, tasks judged under the plan's sets whatever the store calls them, and what each task's line now says | `src/runner.rs`, `src/bin/grx-lab.rs` | `tests/structures.rs`, `tests/runner.rs` |
+| The analysis | `src/compare.rs`, `src/bin/grx-lab.rs` | `tests/compare.rs`, unit tests in the file |
+| A task set for these tests, whose text shows examples the gate reads and whose checkers hold tests the text does not show | `tests/tasks/shown` | |
+| Every role's prompt, as proposed for a real run | `experiments/slice-2/prompts.json` | `tests/structures.rs` |
+
+The five acceptance tests, each a test of that number:
+
+| | Test | Where |
+| --- | --- | --- |
+| 1 | Each structure runs a task end to end and is judged: solo, solo with more room both ways, solver and reviewer, solver and gate, solver and a reviewer of another model, three models and a selector | `tests/structures.rs` |
+| 2 | The gate never sees a hidden test, and a draft with the wrong function name comes back to the solver once and no more | `tests/structures.rs` |
+| 3 | A reviewer added to a recorded solo store by replay calls the stub only for the reviewer, and matches the same structure run from scratch, task by task | `tests/structures.rs` |
+| 4 | "More room" never writes more tokens than its cap | `tests/structures.rs` |
+| 5 | The analysis gives the right counts, test and interval on a made-up case whose answer is known | `tests/compare.rs` |
+
+### How slice 2 behaves
+
+Everything in this section is built and tested.
+
+**The adapter, and thinking tokens**
+
+- Every reply is asked for as a stream, with the endpoint's own count at its end. What the model said is the pieces of `content` put end to end, and what it thought the pieces of `reasoning`, or of `reasoning_content`.
+- A stream that does not reach its end mark, an event that is not JSON, and an error given part-way are a failure that may be tried again. An endpoint that answers whole to a request for a stream is taken at its word.
+- **How thinking is counted**, in the order tried. The endpoint's own count of thinking, where it gives one. Where a reply was all thinking or all answer, the endpoint's one count. Where it held both, the number of pieces of thinking the stream brought, `by_pieces`. And where the pieces come to more than the endpoint counted tokens, a share by length in characters, which is the one estimate left.
+- Answer tokens are still what the endpoint counted less the thinking. So a token that came in no piece, as the marks around thinking and the mark of the end do, is counted with the answer.
+- **Each reply's result keeps the pieces of each kind beside the endpoint's count**, and a task's line gives `tokens_in_no_piece`. Where an endpoint sends a piece for each token that is nought, or the few marks a model writes. Where it packs several tokens into a piece it is large, and the count by pieces is too low by that much.
+- The request the log holds is as it was. How a reply is asked for is no part of it, so a call recorded before this slice is still reused.
+
+**The roles**
+
+- **A role's version** is its first prompt's label and twelve hex digits of a SHA-256 over its revision and every text it puts to a model. The revision stands for the code that reads a reply. So neither the words that ask nor the rule a reply is read by can change under a version.
+- **The solver has two revisions.** The first is the one that ran stages 1 and 2: its version and its behaviour are as they were. The second carries the task in every outcome and says which try the outcome is. With a second prompt it can be handed a draft back, and that prompt is part of its version.
+- **A reviewer** is handed a usable draft, asks its model once, and reads the reply by its first run of letters, capitals set aside. `APPROVED`: the outcome is the draft, whatever follows the word. `REVISED`: the reply must hold exactly one block that is not empty, and that is the outcome. Anything else is an unusable outcome: `cut_off`, `no_verdict`, `no_block` or `several_blocks`.
+- **A selector** waits for an outcome from each solver its props name. It shows its model the usable answers in the order the props name their solvers, each text once, and the first whole number in the reply names the answer. With one text there is no call, and that text is the outcome. With none the outcome is unusable, `none_usable`. A reply with no number, or one that names no answer, is `no_choice`.
+- **A selector's seed** is made from the outcome of the first solver its props name.
+- **A desk** takes a task and hands it to every solver it has an edge to.
+- **What a role needs when its reply comes** is in its node's state meanwhile, under the id of the item in hand, or under the run for a selector, and is cleared when the outcome is emitted.
+
+**The gate**
+
+- A gate is handed a usable draft and asks its adapter for one check. A draft that passes goes on to the collector. A draft that fails at its first try goes back to the solver with what was wrong, the last 2,000 characters of it. A draft that fails at its second try goes on to the collector all the same.
+- **The check is run by `gate/gate.py`** in a container made by the judge's own code: the same image, no network, nothing to write to, the judge's limits, and a marker for the one check.
+- **The container is given three files**: the script, the task's text as the model was given it, and the draft. A test has a draft list what it can see, and those three are all.
+- **What the script asks, in order.** That the draft parses. That it binds, at its top, every function the task names. That it passes every example the task shows, run as one program with the task's own code before the draft.
+- **What it reads in the task's text**: the blocks of code that are Python. A function there that is left to be written is one the task names: one with a docstring and nothing else but an import, a `pass` or `...`. An `assert` there is an example, and a function it calls that the task's own code does not define, and that is no built-in, is one the task names. A `>>>` line in such a function's docstring is an example, read by Python's own `doctest`. A module of the standard library that an `assert` speaks of and nothing imported is imported for it.
+- **An example is held to what the task means.** What it gives is right if it is the value the task wrote, however the task wrote it. An example with nothing after it, as `>>> f(2) == 4`, is a claim, and fails only if it is false. A docstring that `doctest` cannot read shows no example, and no draft is failed for it.
+- **What a failed draft is told**: for a draft that is not Python, the line and what is wrong with it. For a name, the names the task asks for and the names the draft binds. For an example, the example, what was wanted and what was got. For a draft that ran past its limit, that it did.
+- A draft that ends the program with status nought before the examples have run has not passed.
+- **A check that was stopped for time or memory is a verdict**, and the draft goes back. A script that did not finish for any other cause is a failure of the check, and the task's outcome is that no answer was got.
+- The gate's adapter is safe to repeat and safe on a branch. The script's SHA-256 is in every request, so a recorded check is not reused once the script has changed.
+- With no container runtime the gate refuses, for good, as the judge does.
+
+**The structures**
+
+| Kind | Nodes | Where a draft goes |
+| --- | --- | --- |
+| `solo` | `solver`, `answers` | to the collector |
+| `solver_reviewer` | `solver`, `reviewer`, `answers` | a usable draft to the reviewer, and anything else to the collector |
+| `solver_gate` | `solver`, `gate`, `answers` | a usable draft to the gate, which sends it on or back, and anything else to the collector |
+| `selector` | `desk`, `solver-1`, `solver-2`, `solver-3`, `selector`, `answers` | every outcome of the three to the selector |
+
+- A plan names the model of each node, by the name the plan gives the model. A reviewer or a selector with no model named has its solver's, or the first solver's.
+- **More room is a word on a solver.** Its cap on tokens is the plan's `more_room.max_tokens` in place of the plan's own. Where the plan gives its model a word to think by, that word is its `reasoning_effort` and its prompt is the solver's. Where the plan gives none, its prompt is the plan's `plan_first` and the rest is as the plan has it. Every other node keeps the plan's own settings.
+- Where the runtime is Ollama, a plan that gives a word to a model the server does not list as able to think, or none to one it does, is refused before anything is sent.
+- In `solver_gate` the solver and the gate each have room in their queues for 100,000 messages.
+
+**The runner**
+
+- **`structure`** runs the plan's structure in a store, `first`. With `offsets` above one, each later offset is a branch of it, `repeat-1` and on, as experiment 1 has them. With `same_offset_again`, one more branch under the first offset makes every call again.
+- **`add_nodes`** makes, for each recorded store of the experiment the plan names, a branch of it in this experiment's own directory, under that store's name and its offset, with reuse on. The branch's changeset is what turns the recorded structure into the plan's: the nodes it lacks are added, its solver is moved to the revision that carries its task, its queues are given room where there is a way back, and its edges are taken away and put in.
+- **The solver of such a branch has the recorded solver's props**, whatever the plan now says, so its request is the recorded one.
+- **Refused before anything is made**: a plan whose solver prompt is of another prompt than the recorded solver's, a recorded solver whose model is none of the plan's, a structure with three solvers, and a structure the recorded one cannot be grown into.
+- **The recorded stores are looked for** beside this experiment's own, in a directory of the recorded experiment's name, or under whatever `--recorded <dir>` says. They are only read: a test sets every file of one against itself.
+- **The tasks of an experiment are those of its plan's sets**, and each is judged by its own checker. That is how the stricter sets judge a new run: the plan names them.
+- **Where nodes are added**, the plan's `recorded_as` says, for a set of the plan, the name of the set the recorded store knows the tasks under. A task is taken up only if the store was sent a task of that name in the same words. The rest are left out and listed, by why: `not_in_the_recorded_store` or `another_prompt`. Runs the plan has no task for are not replayed.
+- A plan with a structure in which a draft can be handed back is refused for a store of more than 50,000 tasks.
+- **A gate's check holds no place** among the calls in flight.
+
+**What the results now say**
+
+- For every task: the digest of the task it was judged as; whether every reply's thinking was counted and not estimated; the tokens that came in no piece; and how many calls wrote past the cap their request stated.
+- For a store of more than a first-revision solver and a collector: its structure, and each node's model, calls, calls reused, calls made and counters. And for each task, the node its outcome came from and the trail: each outcome and each draft handed back, in order, with who sent it to whom and what it says of itself.
+- For each set, what the roles did: how many drafts a reviewer approved or revised, how many a gate handed back and at which check, how many it passed at the first try or the second, and what a selector chose.
+- For a structure under several offsets, the offsets set against each other as the models are in experiment 0.
+- A judging again gives each task's tokens and the digest of the task it was judged as, so that its lines can be set beside a run's.
+
+**The analysis**
+
+`grx-lab compare <plan.json> <out-dir>` writes `comparison.json`.
+
+- A plan names its arms. An arm is a results file and the stores of it that are the arm. The file may be a run's or a judging again's.
+- Each two arms are compared over the tasks both finished under the same task's checker: the same name and the same digest. What is left out is counted, by why.
+- **The counts**: how many tasks each passed that the other failed, and which; how many both passed, and neither.
+- **The exact test**: of the tasks only one arm passed, twice the lower tail of a fair coin, and one at most.
+- **The interval**: the tasks are drawn again with replacement 10,000 times unless the plan says otherwise, and the ends are the differences 0.025 and 0.975 of the way along. The draws come from the plan's seed and the two arms' names, so they do not turn on what other arms a plan holds.
+- **Tokens written for a task**: all of them, thinking, and answer, for each arm, with on how many tasks the thinking was an estimate.
+- Results written before this slice do not say how thinking was counted, and are refused until they are written again.
+- No store is opened, no model is called and no checker is run. The same results and plan give the same bytes.
+
+### The gate, put to the sets' own solutions
+
+Every task's own solution was put to the gate: 364 checks in containers, in a test that is run when asked for. It says what the gate makes of a right answer.
+
+- **MBPP: all 200 pass.** Each task shows one test, the gate runs it, and the task's own solution meets it.
+- **HumanEval: 162 of 164 pass.** 75 tasks show examples the gate reads, 176 of them. The other 89 show none it reads, and their solutions pass because they are Python and have the name.
+- **Two tasks' own solutions fail, and the gate would hand a right draft back for each.** Problem 47's text gives 15.0 as the median of a list whose median is 8.0. Problem 116's gives lists sorted by size, where the task sorts by another rule, and one of its examples is not Python. Both are the set's own errors. A solver that answers such a task rightly is told it is wrong, once, and whatever it writes next goes to the judge.
+- **Every one of the 364 names a function in a way the gate reads.**
+- **The first pass failed ten, and eight of those were the gate's doing.** See "Found while building". The figures above are from the pass made after it was put right.
+
+### Every role's prompt, as proposed
+
+None of these has been put to a real model. They are in `experiments/slice-2/prompts.json`, and a test pins each by the version it would give its component, so that an edit has to be meant. **No real run is to be started on them without Bukola's word.**
+
+`{task}` is the task's own text. `{draft}` is a draft's code. `{error}` is what the gate found. `{answers}` is the answers a selector is shown, each as the selector's own words for one have it, with `{n}` its number and `{answer}` its code.
+
+**Solver.** Stage 2's, word for word, so that what a solver of stage 2 was answered can be reused. Version `one-block-e7958dd40064` as stages 1 and 2 ran it, and `one-block-ff84caf3f49c` as it carries its task.
+
+- System: `You are a careful Python programmer.`
+- User:
+
+      {task}
+      Reply with exactly one fenced code block that holds your whole answer. Write no other code block.
+
+**Solver with more room, for a model that can think.** The same prompt. What changes is in the request: the word that lets it think, and the cap.
+
+**Solver with more room, for a model that cannot think.** Version `plan-then-block-830bdad413c4`.
+
+- System: `You are a careful Python programmer.`
+- User:
+
+      {task}
+      First write a short plan in plain sentences: what the function must do, the cases to watch for, and how you will handle each. Write no code in the plan. Then reply with exactly one fenced code block that holds your whole answer. Write no other code block.
+
+**Solver's second try**, after a gate has handed its draft back. With it the solver's version is `one-block-f6cacbee5958`.
+
+- System: `You are a careful Python programmer.`
+- User:
+
+      {task}
+
+      You answered with this:
+
+      ```python
+      {draft}```
+
+      It was checked against what the task itself shows, and this is what was found:
+
+      {error}
+
+      Reply with exactly one fenced code block that holds your whole corrected answer. Write no other code block.
+
+**Reviewer.** Version `review-35a3d722e027`.
+
+- System: `You are a careful reviewer of Python code.`
+- User:
+
+      Here is a task, and a draft of an answer to it.
+
+      The task:
+
+      {task}
+
+      The draft:
+
+      ```python
+      {draft}```
+
+      Check the draft against the task: every example it gives, every case its words imply, and the name and the arguments it asks for.
+
+      If the draft is right as it stands, reply with the one word APPROVED and nothing else.
+
+      If it is not, reply with the word REVISED on a line of its own, and then exactly one fenced code block that holds the whole corrected answer, not only the part you changed.
+
+**Selector.** Version `select-3afe5cd93f15`.
+
+- System: `You are a careful reviewer of Python code.`
+- User:
+
+      Here is a task, and several answers to it.
+
+      The task:
+
+      {task}
+
+      {answers}Choose the answer most likely to be right for every input the task allows. Reply with its number and nothing else.
+
+- Each answer is shown as:
+
+      Answer {n}:
+
+      ```python
+      {answer}```
+
+**The gate has no prompt.** What it hands back to the solver is what `gate/gate.py` says, which is the `{error}` above. For a name: "The task names \`halve\`, and the draft does not define it. The draft defines: \`half\`." For an example read from a docstring, Python's own account of it: the example, what was expected and what was got. For an `assert`: the line, and what the call gave.
+
+**What a plan for a real run has still to state**, and what is proposed for each:
+
+- **The cap for more room**: 3,072 tokens, thinking and answer together. Stage 2's cap was 1,024, and the server holds a prompt and its reply to 4,096 together: the longest prompt of the two sets is about 520 tokens, so 3,072 leaves room.
+- **The word that lets a model think**: `medium`, for the five that Ollama lists as able: the three of Qwen3.5, SmolLM3 and Gemma 4. None for Phi-4-mini, which is then told to plan. Whether each of the five takes the word is not known: a word an endpoint refuses is a final failure at the first call.
+- **Which arms, for which models, over which sets.** Nothing is proposed. Of the six structures, the reviewer and the gate can be added to stage 2's stores, so that stage 2's 2,184 answers are not asked for again. The two with more room and the one with a selector ask every solver afresh.
+
+### The analysis on what is recorded: the six models under the stricter tests
+
+No model was called for this, and no check made. It is the analysis put to the one thing it can be put to without a run: stage 2's answers as judged under the stricter tests.
+
+- **`experiments/stage-2-under-plus/out/results.json` was written again**, by the code at 4d9570a, so that each task's line holds the digest of the task it was judged as and what its answer cost to write. Every value it held before is as it was, and seven are added to each line. `checks.jsonl`, the manifest and `setup.json` are the same bytes: nothing was checked again.
+- **`experiments/stage-2-under-plus-compared`** sets the six models against each other over the 331 tasks: 15 pairs, 10,000 draws for each, from the seed 20261202. Run twice, it wrote the same bytes.
+
+The six by what they passed, and what each wrote for a task. Every count of tokens is exact: stage 2 ran with thinking off.
+
+| Model | Passed, of 331 | Tokens written for a task |
+| --- | --- | --- |
+| Qwen3.5 0.8B | 29.0% | 216 |
+| Qwen3.5 2B | 47.7% | 208 |
+| SmolLM3-3B | 57.7% | 137 |
+| Phi-4-mini | 62.2% | 139 |
+| Qwen3.5 4B | 70.1% | 186 |
+| Gemma 4 E4B | 80.1% | 308 |
+
+Each step up that order, and one pair that is not a step:
+
+| The first against the second | Passed by the first alone | By the second alone | Exact test | Interval on the difference, in points |
+| --- | --- | --- | --- | --- |
+| Qwen3.5 2B, Qwen3.5 0.8B | 80 | 18 | below 0.0001 | 13.3 to 24.2 |
+| SmolLM3-3B, Qwen3.5 2B | 57 | 24 | 0.0003 | 4.8 to 15.1 |
+| Phi-4-mini, SmolLM3-3B | 56 | 41 | 0.15 | -1.2 to 10.3 |
+| Qwen3.5 4B, Phi-4-mini | 53 | 27 | 0.005 | 2.7 to 13.3 |
+| Gemma 4 E4B, Qwen3.5 4B | 44 | 11 | below 0.0001 | 5.7 to 14.2 |
+| Qwen3.5 4B, SmolLM3-3B | 61 | 20 | below 0.0001 | 7.3 to 17.5 |
+
+- **Phi-4-mini and SmolLM3 are still not told apart.** Four and a half points lie between them, and the interval on that takes in nought. Under the first tests the same pair stood at 65 to 47, which was no more than chance either. Every other step is beyond chance, by the test and by the interval alike.
+- **The three that are between a third and two thirds do differ from each other**, but for that pair: Qwen3.5 2B is below both of the others.
+- **Gemma 4 writes the most by far**, 308 tokens a task where the rest write from 137 to 216, and is cut off the most. See "Stage 2, the screening".
+- Fifteen pairs were looked at, and nothing is allowed for that. All fifteen are in `comparison.json`.
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
@@ -1183,6 +1457,15 @@ None of this is ruled on.
 - **A load that made solutions look wrong.** The first run of that test came just after the stricter sets were written into the repository, with the system's file syncing at work and the load over a hundred. Five tasks' own solutions failed. Each was tried by hand. Two passed in seven or eight seconds, which the load had pushed past the ten there then were. One took twenty seconds. One is killed for memory however much it is given, and one is out in a number's last digit on this processor. The first three are why a stricter task has sixty seconds, and the last two are no tasks.
 - **Two checks in judging again that could not fire.** Breaking them failed no test, because nothing can reach them: the results looked again at whether a check was of the answer in hand, which by then it always is, and a whole line after a broken one cleared the note that the file of checks needed putting right. The first was taken out. The second now holds for a broken line anywhere in the file.
 - **A test that could not tell time from memory.** It killed one check for each, so swapping the two counts failed nothing. It kills two for time now.
+- **Two tests looked for a port with nothing on it by taking one and letting it go.** A stub of another test could be given that port before the call was made, and one run in seven failed. They use a port only the system may take. Found when the stub's new tests made more stubs.
+- **The order in which two nodes' records fall is not fixed.** A reviewer's call for one task and the solver's call for the next are asked at once, and either may be written first. Tests that named an order were made to look at who asked what, and not when.
+- **A docstring that Python's own doctest cannot read.** HumanEval's problem 51 shows an example whose text runs on to a line set further left than the example. The gate's script handed such a docstring to doctest inside the program it runs, which stopped the program, and the draft was told it could not be run. Every draft to that task would have been handed back for the task's own flaw. Found by putting each set's own solution to the gate. Such a docstring now shows no example, and a test holds that.
+- **The first made-up case for the interval had no room.** One end of it stood two thousandths from where the draws could fall either side. The case the test now has stands a hundredth from it at each end.
+- **The machine restarted part-way through the build**, at about 19:05 on 2 December. Nothing of the lab's was lost but a file not yet written and a run of the gate over the sets' own solutions, which was made again. Docker Desktop did not come back by itself and was started by hand. In its first minutes, with nine tests making containers at once, it stopped answering, and answered again when they were stopped. Tests that make containers have been run three at a time since.
+- **Docker lists a container that is not there.** A judge's container from the run the restart cut short is in Docker's list, and Docker can neither show nor remove it. Seven of the judge's tests end by seeing that the judge left nothing behind, and fail on it: six of them at that last line, after everything else they hold had passed. The judge was not changed in this slice. It will clear when Docker is next restarted, which was not done, since that restarts every other container on this machine.
+- **The gate read examples more strictly than tasks write them.** Put to the sets' own solutions, it failed ten of HumanEval's 164. Two are the tasks' own errors. Of the other eight, one was the docstring `doctest` cannot read. Two wrote what an example gives with other quote marks than Python writes it with, and `doctest` sets text against text. Five gave an example as `>>> f(x) == y` with nothing after it, which `doctest` takes for output that was expected and not written. And problem 115 has an import before its docstring, so it was not seen to name its function. The script now sets value against value, reads such an example as a claim, and takes a function with nothing but imports and its text for one left to be written.
+- **A check in the selector that could not fire.** It looked at an outcome's kind before it took its text. An outcome that is no answer holds no text, so the look decided nothing, and breaking it failed no test. It was taken out.
+- **Two things in slice 2 that had no test.** A task of a plan that the recorded store was never sent is left out and listed: breaking that failed nothing, since no test had such a task. And an arm of several stores takes a task only if every store judged it by the same checker, which no test had tried. Each has a test now, and the first fails where it would have hung.
 - **The kernel tells a node the kind of some failures only.** A failure of the adapter's that is not final comes with no kind. See point 8.
 
 ## Downloads
@@ -1265,9 +1548,9 @@ What is built does not do these things, or does them only so far.
 
 **Not built**
 
-- **No experiment runs a Pi node.** The runner sets up a solver and a collector and nothing else. The Pi node is built and tested by itself. So the digest of Pi's image is in no manifest, which ruling 22 asked for.
+- **No experiment runs a Pi node.** The runner sets up a solver and a collector, or one of the four structures of slice 2, and no Pi node. The Pi node is built and tested by itself. So the digest of Pi's image is in no manifest, which ruling 22 asked for.
 - **Pi's files are not judged.** The judge puts an answer's text to a checker. What Pi changed is in its result and its outcome, and no checker is given it.
-- **Only the solver** of the agent components.
+- **No role works on files.** The solver, the reviewer and the selector each put text to a model and read text back. The gate runs a draft and no more.
 - **The lab cannot set a model's context.** It states one, and where the server is Ollama it refuses a call that was answered under another. To run under another context the server's own setting has to be changed, by hand.
 - **A model's own settings that a request has no word for are written down and not stated.** Where the runtime is Ollama they are in the manifest, as the server gives them. No request carries them. See "The model adapter" below.
 - **Each model has answered each task once.** Stage 2 is one answer a task at temperature nought, under one prompt and one cap. It says nothing of what a model does over several tries, at another temperature, under another prompt, or with thinking on. The order of the six is beyond chance at every step but one. See "The models set against each other".
@@ -1285,7 +1568,7 @@ What is built does not do these things, or does them only so far.
 - A call can time out while waiting for a place, after a day.
 - **What a model's own definition sets, and an OpenAI-compatible request has no word for, is outside the request.** In Ollama that is top-k, 20 for Qwen3.5 and 64 for Gemma 4; a repeat penalty where a model has one; Gemma 4's `draft_num_predict`; and a model's own stop strings, of which SmolLM3 has three. The model's digest covers them, so they cannot change under a request unseen, and the manifest holds them as Ollama gives them. At temperature nought top-k decides nothing. For a runtime that is not Ollama nothing of the kind is read.
 - **The context is vouched for by Ollama alone.** For any other runtime it is stated and nothing checks it. And the check is of what the server says it has loaded, after the call, not of what the call ran under.
-- **Thinking tokens are an estimate** where a reply held both thinking and an answer and the endpoint counted the two together, as Ollama does. They are exact where there was only one of the two.
+- **Thinking tokens are counted by the pieces of a stream** where a reply held both thinking and an answer and the endpoint counted the two together, as Ollama does. That is exact only if the endpoint sends a piece for each token: see the limits of slice 2. They are an estimate where an endpoint sent no stream.
 - **Thinking that a model writes into its answer** is not taken out of it or counted apart. The results say when a reply had a `<think>` tag.
 - An endpoint that does not say how a reply ended has every reply read as cut off.
 - A second kernel in the same process that makes a call again, while the first kernel's call for the same effect is still out, has the next cancel for that effect passed over. The call still ends at its own limit.
@@ -1339,3 +1622,33 @@ What is built does not do these things, or does them only so far.
 - Tests 7 to 10 need Docker and their images, and fail without.
 - Each of the checks that were broken has a test that fails. One thing done to the judge is no check and was not broken: staging the checker's files changes nothing a test can see. A runtime that is slow to start a checker is shown not to have it killed before its time. Nothing shows a quick checker being kept from a false time-out by a runtime that is slow to say how it ended.
 - Two things about the shipped checkers are held by their text alone, through the digest that pins each set and a test that reads them: that the token is not the judge's marker, and that the program is given no standard input. No answer can be made to pass or fail by either while the token is in the program. Of the scripts inside Pi's container two were broken: the extension that adds the seed, and the workspace being a copy. Not broken, and so not shown: what the scripts do when the pipe to the lab is not there, the 256 KiB bound on a changed file's content, and links and removed files among the changes. No test has Pi remove a file, change one it was given, or write one that is not text.
+
+**Slice 2: roles, the gate, structures, nodes added, and the analysis**
+
+- **No real model has been asked anything in this slice.** Every role's prompt, what a gate hands back, "more room" and the count of thinking by pieces have been tried against the stub alone. What a real model makes of any of them is not known.
+- **Whether thinking is counted exactly on Ollama is not known.** The count is the pieces of thinking a stream brought, which is exact if the endpoint sends a piece for each token. No request was made to see whether Ollama does. Each task's line gives the tokens that came in no piece, so the first real replies will show it.
+- **A token that came in no piece is counted with the answer.** The marks a model writes around its thinking and at its end are tokens the endpoint counts and sends no text for. So answer tokens can be a few more than the answer's own.
+- **The cap is kept by the endpoint.** The lab states it in the request and counts, afterwards, every call that wrote past it. It does not stop a reply itself.
+- **Nothing checks a prompt's length against the context.** A selector shown three long answers, or a solver handed back a long draft with a long account of what was wrong, could pass the 4,096 tokens the server gives a prompt and its reply together, and the server would cut it without saying. A task's line gives the prompt's tokens, summed over its calls.
+- **The gate reads two ways of showing an example, and no others.** In HumanEval 75 of the 164 tasks show examples it reads, and 89 show theirs in ways it does not, or show none: for those it asks only that a draft is Python and has the function's name. A task that names no function in a way the gate reads, and shows no example it reads, lets any Python through.
+- **The gate holds a draft to what the task shows, flaws with it.** See "The gate, put to the sets' own solutions".
+- **The gate finds what a draft defines by reading it**, and not by running it: what is bound at its top, also under an `if`, a `try`, a `with` or a loop there. A function made some other way is said not to be there.
+- **A draft that the gate has failed twice is still judged.** And a draft that was handed back is not judged at all: only the second is. Whether the first would have passed the task's own tests is not known from the store's score. It is in the log.
+- **An unusable review loses the draft.** The task's outcome is unusable though the draft may have been right. The draft is in the log, and nothing built judges it.
+- **A selector shows its answers in a fixed order**, the first-named solver's first, and a model may lean toward a place in the order. Answers that are the same text are shown once, so how many a selector is shown varies from task to task.
+- **Which of three answers reaches a selector last is not fixed**, so two makings of the same store can hold the selector's records in another order. What is asked and answered is the same.
+- **At a temperature above nought each model samples under its own top-k**, which no request can state: 20 for Qwen3.5, 64 for Gemma 4, and the runtime's own for the other two.
+- **Nodes are added after the one solver of a recorded store, and nowhere else.** A selector's structure cannot be grown from a recorded store: three solvers are asked afresh.
+- **A store that nodes were added to holds other records than the recorded one for the same runs**: its solver is of another revision and carries the task. Its calls are the recorded ones.
+- **"Matches the same structure run from scratch" is shown against the stub**, whose answer does not turn on the seed. For a real model it would hold only where the seed decides nothing.
+- **An arm of several stores has an interval and no exact test.**
+- **The interval is over tasks.** It says how far the difference would move were other tasks of the same kind drawn. It says nothing of how far a model's answers move from one seed to the next, unless an arm is several stores. And nothing is allowed for how many pairs a comparison holds.
+- **A comparison reads results files, and takes them at their word.** A file that was not written again after its store changed is not known to be stale. Results written before this slice are refused, since they do not say how thinking was counted.
+- **The results of stages 1 and 2 as they are in the repository were written before this slice.** Carried out again, they would be written with more in each line. `stage-2-under-plus` has been.
+- **A gate's check holds no place among the calls in flight.** It runs beside whatever model call is out, and each slows the other on this machine.
+- **Two models in one structure are asked turn about**, and a server that cannot hold both in memory loads one and then the other. What that costs in time has not been seen.
+- **A role leaves an empty entry in its node's state for each item it handled.** The kernel has no way to take one out.
+- **A structure with a way back holds 50,000 tasks to a store at most.** No test sends that many: the refusal is held by its text.
+- **What the gate hands back is cut to its last 2,000 characters**, so a long account of what was wrong loses its start.
+- **The command's `compare` and its `--recorded` are held by a test of how its flags are read, and by hand.** No test starts the command for either. `compare` was run by hand on stage 2's results, twice, and wrote the same bytes.
+- **Seven of the judge's tests cannot pass on this machine as it stands**, until Docker is restarted. See "Found while building".
