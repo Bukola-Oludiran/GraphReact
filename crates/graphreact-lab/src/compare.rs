@@ -25,6 +25,16 @@
 //!   thinking and the answer apart, with on how many tasks the thinking
 //!   was an estimate and not a count.
 //!
+//! And where each arm is one store:
+//!
+//! - **On how many tasks the two hold the same answer**, character for
+//!   character, and on which they do not.
+//! - **What a reviewer made of its drafts**, for an arm that has one:
+//!   how many it approved, how many it revised, and how many reviews
+//!   could not be read. And, set against the other arm as the drafts
+//!   alone, how many revisions fixed a draft that had failed and how
+//!   many broke one that had passed.
+//!
 //! Where an arm is several stores, a task's score in it is the share of
 //! its stores that passed the task, and the interval is of the
 //! difference between those. The two counts and the exact test are
@@ -117,6 +127,12 @@ pub struct Judged {
     pub calls: u64,
     /// Whether the thinking is a count and not an estimate.
     pub thinking_exact: bool,
+    /// The answer that was judged, by its digest, where there was one
+    /// and the results give it.
+    pub answer_digest: Option<String>,
+    /// What a reviewer made of the draft, where the outcome is a
+    /// reviewer's: `approved`, `revised` or `unreadable`.
+    pub review: Option<String>,
 }
 
 /// An arm, read: for each of its stores, its finished tasks by the name
@@ -178,6 +194,8 @@ fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, 
             answer: count("answer_tokens"),
             calls: count("calls"),
             thinking_exact,
+            answer_digest: line["answer_sha256"].as_str().map(str::to_owned),
+            review: line["review"].as_str().map(str::to_owned),
         },
     )))
 }
@@ -497,8 +515,95 @@ pub fn pair(one: &Arm, other: &Arm, resamples: u32, seed: u64) -> Value {
             json!(exact_two_sided(a_alone.len() as u64, b_alone.len() as u64));
         said["tasks_a_passed_and_b_failed"] = json!(a_alone);
         said["tasks_b_passed_and_a_failed"] = json!(b_alone);
+        let (ours, theirs) = (&one.stores[0], &other.stores[0]);
+        said["answers"] = same_answers(&compared, ours, theirs);
+        said["reviews"] = json!({
+            "a": reviews(&compared, ours, theirs),
+            "b": reviews(&compared, theirs, ours),
+        });
     }
     said
+}
+
+/// On how many of the tasks compared two stores hold the same answer,
+/// character for character, and on which they hold two. A task for
+/// which either holds no answer, or gives no digest of it, is counted
+/// apart.
+fn same_answers(
+    compared: &[&str],
+    ours: &BTreeMap<String, Judged>,
+    theirs: &BTreeMap<String, Judged>,
+) -> Value {
+    let (mut same, mut no_answer) = (0_u64, 0_u64);
+    let mut different = Vec::new();
+    for task in compared {
+        match (&ours[*task].answer_digest, &theirs[*task].answer_digest) {
+            (Some(one), Some(other)) if one == other => same += 1,
+            (Some(_), Some(_)) => different.push(*task),
+            _ => no_answer += 1,
+        }
+    }
+    json!({
+        "the_same": same,
+        "different": different.len(),
+        "one_or_both_gave_none": no_answer,
+        "tasks_with_different_answers": different,
+    })
+}
+
+/// What the reviewer of one store made of its drafts, over the tasks
+/// compared, and what its revisions came to against the other store's
+/// verdicts. `Null` for a store whose outcomes are no reviewer's.
+///
+/// Where the other store is the drafts alone, a revision of a draft
+/// that had failed, which then passes, has fixed it, and a revision of
+/// one that had passed, which then fails, has broken it.
+fn reviews(
+    compared: &[&str],
+    reviewed: &BTreeMap<String, Judged>,
+    drafts: &BTreeMap<String, Judged>,
+) -> Value {
+    if compared.iter().all(|task| reviewed[*task].review.is_none()) {
+        return Value::Null;
+    }
+    let mut by_kind: BTreeMap<&str, u64> = BTreeMap::new();
+    let (mut fixed, mut broke, mut still_right, mut still_wrong) = (0_u64, 0_u64, 0_u64, 0_u64);
+    let (mut tasks_fixed, mut tasks_broken) = (Vec::new(), Vec::new());
+    for task in compared {
+        let (after, before) = (&reviewed[*task], &drafts[*task]);
+        let kind = after.review.as_deref().unwrap_or("not_reviewed");
+        *by_kind.entry(kind).or_default() += 1;
+        if kind == "revised" {
+            match (before.passed, after.passed) {
+                (false, true) => {
+                    fixed += 1;
+                    tasks_fixed.push(*task);
+                }
+                (true, false) => {
+                    broke += 1;
+                    tasks_broken.push(*task);
+                }
+                (true, true) => still_right += 1,
+                (false, false) => still_wrong += 1,
+            }
+        }
+    }
+    json!({
+        // How many drafts it approved, how many it revised, how many
+        // reviews could not be read, and on how many tasks there was no
+        // draft for it to be shown.
+        "of_the_tasks_compared": by_kind,
+        // What its revisions came to, set against the other arm's
+        // verdict on the same task.
+        "revisions": {
+            "fixed": fixed,
+            "broke": broke,
+            "passed_before_and_after": still_right,
+            "failed_before_and_after": still_wrong,
+            "tasks_fixed": tasks_fixed,
+            "tasks_broken": tasks_broken,
+        },
+    })
 }
 
 /// What a comparison did.
@@ -650,6 +755,8 @@ mod tests {
             answer: written - thinking,
             calls: 1,
             thinking_exact: true,
+            answer_digest: Some(format!("answer-{digest}-{written}")),
+            review: None,
         }
     }
 
@@ -800,5 +907,107 @@ mod tests {
             assert!(said.get(name).is_none(), "{name}");
         }
         assert!(said["interval"].is_array());
+    }
+
+    fn reviewed(digest: &str, passed: bool, review: &str, answer: &str) -> Judged {
+        Judged {
+            review: Some(review.to_owned()),
+            answer_digest: Some(answer.to_owned()),
+            ..line(digest, passed, 30, 0)
+        }
+    }
+
+    fn draft(digest: &str, passed: bool, answer: &str) -> Judged {
+        Judged {
+            answer_digest: Some(answer.to_owned()),
+            ..line(digest, passed, 10, 0)
+        }
+    }
+
+    #[test]
+    fn a_reviewers_arm_says_what_it_made_of_its_drafts_and_what_its_revisions_came_to() {
+        // Seven tasks, with the drafts alone as the other arm.
+        let drafts = arm(
+            "drafts",
+            &[&[
+                ("s/1", draft("d1", true, "a1")),
+                ("s/2", draft("d2", false, "a2")),
+                ("s/3", draft("d3", true, "a3")),
+                ("s/4", draft("d4", false, "a4")),
+                ("s/5", draft("d5", true, "a5")),
+                ("s/6", draft("d6", false, "a6")),
+                (
+                    "s/7",
+                    Judged {
+                        answer_digest: None,
+                        ..line("d7", false, 10, 0)
+                    },
+                ),
+            ]],
+        );
+        let with_reviewer = arm(
+            "reviewed",
+            &[&[
+                // Approved: the draft stands, and so does its verdict.
+                ("s/1", reviewed("d1", true, "approved", "a1")),
+                // Revised, and what had failed now passes.
+                ("s/2", reviewed("d2", true, "revised", "b2")),
+                // Revised, and what had passed now fails.
+                ("s/3", reviewed("d3", false, "revised", "b3")),
+                // Revised, and still wrong.
+                ("s/4", reviewed("d4", false, "revised", "b4")),
+                // Revised, and still right.
+                ("s/5", reviewed("d5", true, "revised", "b5")),
+                // A review that could not be read: the draft stood.
+                ("s/6", reviewed("d6", false, "unreadable", "a6")),
+                // No draft to review.
+                (
+                    "s/7",
+                    Judged {
+                        answer_digest: None,
+                        ..line("d7", false, 10, 0)
+                    },
+                ),
+            ]],
+        );
+        let said = pair(&with_reviewer, &drafts, 50, 1);
+        let reviews = &said["reviews"]["a"];
+        assert_eq!(
+            reviews["of_the_tasks_compared"],
+            json!({"approved": 1, "revised": 4, "unreadable": 1, "not_reviewed": 1})
+        );
+        assert_eq!(
+            reviews["revisions"],
+            json!({
+                "fixed": 1,
+                "broke": 1,
+                "passed_before_and_after": 1,
+                "failed_before_and_after": 1,
+                "tasks_fixed": ["s/2"],
+                "tasks_broken": ["s/3"],
+            })
+        );
+        // The drafts alone are no reviewer's arm.
+        assert_eq!(said["reviews"]["b"], Value::Null);
+        // And the answers: the same where the draft stood, another
+        // where it was revised, and none to set beside none.
+        assert_eq!(
+            said["answers"],
+            json!({
+                "the_same": 2,
+                "different": 4,
+                "one_or_both_gave_none": 1,
+                "tasks_with_different_answers": ["s/2", "s/3", "s/4", "s/5"],
+            })
+        );
+        // Set the other way round, it is the second arm that has the
+        // reviewer, and its revisions are counted the same.
+        let turned = pair(&drafts, &with_reviewer, 50, 1);
+        assert_eq!(turned["reviews"]["a"], Value::Null);
+        assert_eq!(turned["reviews"]["b"]["revisions"]["fixed"], 1);
+        assert_eq!(
+            turned["reviews"]["b"]["revisions"]["tasks_broken"],
+            json!(["s/3"])
+        );
     }
 }
