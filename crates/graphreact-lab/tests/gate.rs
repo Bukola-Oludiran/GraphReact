@@ -378,11 +378,14 @@ fn an_example_is_held_to_what_the_task_means_and_not_to_how_it_wrote_it() {
 fn a_claim_made_in_a_docstrings_prose_is_an_example_and_no_other_line_of_prose_is() {
     // As HumanEval writes some of its examples: `f(x) == y` on a line of
     // its own, with no `>>>` before it. Two lines here are such claims.
-    // The others are not read: one speaks of a name nothing binds, one
-    // is not Python, one claims something other than what the call
-    // gives, one is of another function, and the last is what a `>>>`
-    // example prints, which is that example's and no claim.
-    let prompt = "Complete this.\n\n```python\ndef double(n):\n    \"\"\" Double a number.\n    Examples:\n    double(2) == 4\n    double(-1) == -2\n    double(n) == n + n\n    double(3) => 6\n    double(3) > 5\n    half(4) == 2\n    >>> print(\"double(5) == 11\")\n    double(5) == 11\n    \"\"\"\n```\n";
+    // The others are not read: one speaks of a name nothing binds; one
+    // is not Python; two claim something other than what the call
+    // gives, and the second of them has `==` in a remark after it; one
+    // claims two things at once; one has the call on the right; one is
+    // of a function nothing binds and one of a function Python has,
+    // neither of them the function the docstring is of; and the last is
+    // what a `>>>` example prints, which is that example's and no claim.
+    let prompt = "Complete this.\n\n```python\ndef double(n):\n    \"\"\" Double a number.\n    Examples:\n    double(2) == 4\n    double(-1) == -2\n    double(n) == n + n\n    double(3) => 6\n    double(3) > 5\n    double(3) > 5  # as double(3) == 6\n    double(4) == 8 == 8\n    8 == double(4)\n    half(4) == 2\n    abs(-2) == 2\n    >>> print(\"double(5) == 11\")\n    double(5) == 11\n    \"\"\"\n```\n";
     let right = checked(prompt, "def double(n):\n    return n * 2\n");
     assert!(right.passed, "{}", right.error);
     assert_eq!(right.examples, 3);
