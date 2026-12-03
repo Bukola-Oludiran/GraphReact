@@ -1,0 +1,42 @@
+{
+  "name": "slice-2-b-compared-smol",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "SmolLM3-3B: solo",
+      "results": "../../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B: plan-then-code",
+      "results": "../b-plan-smol/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B: reviewer A",
+      "results": "../b-reviewer-a/out/results.json",
+      "stores": [
+        "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B: reviewer B",
+      "results": "../b-reviewer-b/out/results.json",
+      "stores": [
+        "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B: gate",
+      "results": "../b-gate/out/results.json",
+      "stores": [
+        "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    }
+  ]
+}

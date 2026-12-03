@@ -1,0 +1,28 @@
+{
+  "name": "slice-2-a-compared",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Qwen3.5 2B: solo, as recorded",
+      "results": "../../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-1-qwen3.5-2b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Qwen3.5 2B: reviewer A added by replay",
+      "results": "../a-replay/out/results.json",
+      "stores": [
+        "model-1-qwen3.5-2b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Qwen3.5 2B: solver and reviewer A from scratch",
+      "results": "../a-scratch/out/results.json",
+      "stores": [
+        "first"
+      ]
+    }
+  ]
+}
