@@ -57,6 +57,14 @@ const MODELS: [(&str, &str); 3] = [
 const SOLO_STORE: &str = "model-0-qwen3.5-2b-q4-K-M";
 const SOLO_BASELINE: &str = "slice-2-solo-1";
 
+/// The solo run of 3 December of the other two models, each alone, and
+/// the store it keeps each in: what nodes are added to for them.
+const SOLO_OF_THE_OTHER_TWO: &str = "slice-2-solo-smol-phi";
+const SOLO_STORES_OF_THE_OTHER_TWO: [&str; 2] = [
+    "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+    "model-1-phi4-mini-3.8b-q4-K-M",
+];
+
 /// The version of Ollama every run from the ruling of 3 December on is
 /// made under, and no other.
 const SERVER: &str = "0.40.19";
@@ -65,11 +73,12 @@ const SERVER: &str = "0.40.19";
 /// server's version, and stand as they were run.
 const RUN_BEFORE_THE_VERSION_WAS_NAMED: [&str; 2] = ["a-replay", "a-scratch"];
 
-const EVERY_PLAN: [&str; 15] = [
+const EVERY_PLAN: [&str; 16] = [
     "a-replay",
     "a-scratch",
     "solo-1",
     "solo-2",
+    "solo-smol-phi",
     "b-reviewer-a-qwen",
     "b-reviewer-b-qwen",
     "b-gate-qwen",
@@ -214,6 +223,41 @@ fn solo_is_run_from_scratch_twice_and_the_two_plans_differ_in_their_names_alone(
 }
 
 #[test]
+fn the_other_two_models_are_run_solo_from_scratch_as_the_first_was() {
+    let (first, others) = (plan("solo-1"), plan("solo-smol-phi"));
+    assert_eq!(others.name, SOLO_OF_THE_OTHER_TWO);
+    // The two of them, in stage 2's order, and no third.
+    let models: Vec<&str> = others
+        .models
+        .iter()
+        .map(|model| model.name.as_str())
+        .collect();
+    assert_eq!(models, [MODELS[1].0, MODELS[2].0]);
+    // All that differs from the first model's solo run is the name and
+    // the models: each model alone, every call made once, nothing
+    // recorded reused, no structure and no role beside the solver.
+    assert_eq!(tasks_of(&others), tasks_of(&first));
+    let mut as_the_first = others.clone();
+    as_the_first.name.clone_from(&first.name);
+    as_the_first.models.clone_from(&first.models);
+    as_the_first.task_sets.clone_from(&first.task_sets);
+    assert_eq!(as_the_first, first);
+    // The store such a plan keeps a model in is named by the model's
+    // place in the plan, and then as stage 2's store of it was.
+    for (at, ((_, recorded), store)) in MODELS[1..]
+        .iter()
+        .zip(SOLO_STORES_OF_THE_OTHER_TWO)
+        .enumerate()
+    {
+        let (_, named) = recorded
+            .trim_start_matches("model-")
+            .split_once('-')
+            .unwrap();
+        assert_eq!(store, format!("model-{at}-{named}"));
+    }
+}
+
+#[test]
 fn the_plans_that_add_nodes_add_them_to_the_solo_baseline_under_the_names_it_knows_its_tasks_by() {
     let proposed = proposed();
     let recorded = json_of(&experiments().join("stage-2-screening/out/manifest.json"));
@@ -224,19 +268,23 @@ fn the_plans_that_add_nodes_add_them_to_the_solo_baseline_under_the_names_it_kno
         .map(|store| store["store"].as_str().unwrap())
         .collect();
     let store_of = |model: &str| MODELS.iter().find(|(name, _)| *name == model).unwrap().1;
-    // The first model's baseline is the first of the two solo runs of
-    // 3 December, which knows its tasks by the stricter sets' own
-    // names. The other two models' is stage 2's record.
+    // The first model's baseline is the first of its two solo runs of
+    // 3 December, and the other two models' is their one solo run of
+    // that day. Both know their tasks by the stricter sets' own names.
     let remade = [(MODELS[0].0, SOLO_STORE)];
+    let others = [
+        (MODELS[1].0, SOLO_STORES_OF_THE_OTHER_TWO[0]),
+        (MODELS[2].0, SOLO_STORES_OF_THE_OTHER_TWO[1]),
+    ];
     for (name, baseline, stores) in [
         // Run A, which was made on stage 2's record.
         ("a-replay", "stage-2-screening", &MODELS[..1]),
         ("b-reviewer-a-qwen", SOLO_BASELINE, &remade[..]),
         ("b-reviewer-b-qwen", SOLO_BASELINE, &remade[..]),
         ("b-gate-qwen", SOLO_BASELINE, &remade[..]),
-        ("b-reviewer-a", "stage-2-screening", &MODELS[1..]),
-        ("b-reviewer-b", "stage-2-screening", &MODELS[1..]),
-        ("b-gate", "stage-2-screening", &MODELS[1..]),
+        ("b-reviewer-a", SOLO_OF_THE_OTHER_TWO, &others[..]),
+        ("b-reviewer-b", SOLO_OF_THE_OTHER_TWO, &others[..]),
+        ("b-gate", SOLO_OF_THE_OTHER_TWO, &others[..]),
     ] {
         let plan = plan(name);
         let Experiment::AddNodes { to, stores: named } = &plan.experiment else {
@@ -246,12 +294,35 @@ fn the_plans_that_add_nodes_add_them_to_the_solo_baseline_under_the_names_it_kno
         let wanted: Vec<&str> = stores.iter().map(|(_, store)| *store).collect();
         assert_eq!(named, &wanted, "{name}");
         let on_stage_2 = baseline == "stage-2-screening";
+        // The solo run a baseline of 3 December is, by its own plan.
+        let solo = match baseline {
+            SOLO_BASELINE => Some(self::plan("solo-1")),
+            SOLO_OF_THE_OTHER_TWO => Some(self::plan("solo-smol-phi")),
+            _ => None,
+        };
+        assert_eq!(solo.is_none(), on_stage_2, "{name}");
         // Each store is one the baseline made, and its model is in the
         // plan.
         for (model, store) in stores {
             if on_stage_2 {
                 assert!(recorded.contains(store), "{name}: {store}");
                 assert_eq!(store_of(model), *store);
+            }
+            if let Some(solo) = &solo {
+                // The store that solo run keeps this very model in:
+                // named by the model's place in its plan.
+                assert_eq!(solo.name, baseline, "{name}");
+                let at = solo
+                    .models
+                    .iter()
+                    .position(|known| known.name == *model)
+                    .unwrap_or_else(|| panic!("{name}: {model} is not in {baseline}"));
+                assert!(
+                    store.starts_with(&format!("model-{at}-")),
+                    "{name}: {store}"
+                );
+                // And the model as that run names it, digest and all.
+                assert!(plan.models.contains(&solo.models[at]), "{name}: {model}");
             }
             assert!(plan.models.iter().any(|known| known.name == *model));
         }
@@ -334,16 +405,16 @@ fn the_plans_that_add_nodes_add_them_to_the_solo_baseline_under_the_names_it_kno
     // The three arms added to the first model's baseline are, each, the
     // arm added to the other two's: the same structure and the same
     // prompts.
-    for (remade, on_stage_2) in [
+    for (of_the_first, of_the_others) in [
         ("b-reviewer-a-qwen", "b-reviewer-a"),
         ("b-reviewer-b-qwen", "b-reviewer-b"),
         ("b-gate-qwen", "b-gate"),
     ] {
-        let (remade, on_stage_2) = (plan(remade), plan(on_stage_2));
-        assert_eq!(remade.prompts, on_stage_2.prompts);
+        let (of_the_first, of_the_others) = (plan(of_the_first), plan(of_the_others));
+        assert_eq!(of_the_first.prompts, of_the_others.prompts);
         assert_eq!(
-            std::mem::discriminant(remade.structure.as_ref().unwrap()),
-            std::mem::discriminant(on_stage_2.structure.as_ref().unwrap())
+            std::mem::discriminant(of_the_first.structure.as_ref().unwrap()),
+            std::mem::discriminant(of_the_others.structure.as_ref().unwrap())
         );
     }
 }

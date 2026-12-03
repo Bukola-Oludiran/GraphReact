@@ -5,9 +5,9 @@
   "arms": [
     {
       "name": "Phi-4-mini: solo",
-      "results": "../../stage-2-under-plus/out/results.json",
+      "results": "../solo-smol-phi/out/results.json",
       "stores": [
-        "model-4-phi4-mini-3.8b-q4-K-M"
+        "model-1-phi4-mini-3.8b-q4-K-M"
       ]
     },
     {
@@ -21,21 +21,21 @@
       "name": "Phi-4-mini: reviewer A",
       "results": "../b-reviewer-a/out/results.json",
       "stores": [
-        "model-4-phi4-mini-3.8b-q4-K-M"
+        "model-1-phi4-mini-3.8b-q4-K-M"
       ]
     },
     {
       "name": "Phi-4-mini: reviewer B",
       "results": "../b-reviewer-b/out/results.json",
       "stores": [
-        "model-4-phi4-mini-3.8b-q4-K-M"
+        "model-1-phi4-mini-3.8b-q4-K-M"
       ]
     },
     {
       "name": "Phi-4-mini: gate",
       "results": "../b-gate/out/results.json",
       "stores": [
-        "model-4-phi4-mini-3.8b-q4-K-M"
+        "model-1-phi4-mini-3.8b-q4-K-M"
       ]
     }
   ]

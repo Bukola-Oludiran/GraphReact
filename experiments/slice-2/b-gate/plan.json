@@ -2,10 +2,10 @@
   "name": "slice-2-b-gate",
   "experiment": {
     "kind": "add_nodes",
-    "to": "stage-2-screening",
+    "to": "slice-2-solo-smol-phi",
     "stores": [
-      "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
-      "model-4-phi4-mini-3.8b-q4-K-M"
+      "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "model-1-phi4-mini-3.8b-q4-K-M"
     ]
   },
   "models": [
@@ -59,9 +59,5 @@
       "system": "You are a careful Python programmer.",
       "user": "{task}\n\nYou answered with this:\n\n```python\n{draft}```\n\nIt was checked against what the task itself shows, and this is what was found:\n\n{error}\n\nReply with exactly one fenced code block that holds your whole corrected answer. Write no other code block."
     }
-  },
-  "recorded_as": {
-    "humaneval-plus": "humaneval",
-    "mbpp-plus": "mbpp"
   }
 }

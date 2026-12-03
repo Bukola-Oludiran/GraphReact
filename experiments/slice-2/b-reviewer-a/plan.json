@@ -2,10 +2,10 @@
   "name": "slice-2-b-reviewer-a",
   "experiment": {
     "kind": "add_nodes",
-    "to": "stage-2-screening",
+    "to": "slice-2-solo-smol-phi",
     "stores": [
-      "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
-      "model-4-phi4-mini-3.8b-q4-K-M"
+      "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+      "model-1-phi4-mini-3.8b-q4-K-M"
     ]
   },
   "models": [
@@ -61,9 +61,5 @@
       "user": "Here is a task, and a draft of an answer to it.\n\nThe task:\n\n{task}\n\nThe draft:\n\n```python\n{draft}```\n\nCheck the draft against the task: every example it gives, every case its words imply, and the name and the arguments it asks for.\n\nIf the draft is right as it stands, reply with the one word APPROVED and nothing else.\n\nIf it is not, reply with the word REVISED on a line of its own, and then exactly one fenced code block that holds the whole corrected answer, not only the part you changed.",
       "verdict": "first_word"
     }
-  },
-  "recorded_as": {
-    "humaneval-plus": "humaneval",
-    "mbpp-plus": "mbpp"
   }
 }
