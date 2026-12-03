@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 use graphreact_kernel::read_model;
 use graphreact_lab::stub::{Stub, StubAnswer};
 use graphreact_lab::{
-    Experiment, ModelSpec, Plan, PromptSpec, RunError, Runner, Sampling, JUDGE_LABEL, MANIFEST,
-    RESULTS, STORES,
+    Experiment, ModelSpec, Plan, PromptSpec, Prompts, RunError, Runner, Sampling, JUDGE_LABEL,
+    MANIFEST, RESULTS, STORES,
 };
 use graphreact_persistence::{Judge, RunStatus, RuntimeRecordV1, StoreReader};
 use serde_json::{json, Value};
@@ -74,6 +74,7 @@ fn model(stub: &Stub, name: &str) -> ModelSpec {
         base_url: stub.base_url(),
         runtime: "stub".to_owned(),
         runtime_version: Some("1".to_owned()),
+        thinking: None,
     }
 }
 
@@ -104,6 +105,10 @@ fn plan(stub: &Stub, experiment: Experiment, models: &[&str]) -> Plan {
         call_limit_ms: 20_000,
         offset: 4,
         first_tasks: None,
+        structure: None,
+        prompts: Prompts::default(),
+        more_room: None,
+        recorded_as: BTreeMap::new(),
     }
 }
 

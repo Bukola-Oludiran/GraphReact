@@ -39,10 +39,9 @@ use crate::judge::{CodeJudge, Verdict, JUDGE_LABEL, PASSED};
 use crate::model::MODEL;
 use crate::outcome::Outcome;
 use crate::runner::{
-    code_version, hex, io, outcome_of, read_json, shown, write_whole, Read, RunError, MANIFEST,
-    RESULTS, SETUP,
+    code_version, hex, io, outcome_of, prompt_of, read_json, set_and_own, shown, tokens_of,
+    write_whole, Read, RunError, MANIFEST, RESULTS, SETUP,
 };
-use crate::solver::TASK;
 use crate::task::{Task, TaskSet};
 
 /// The file of checks made, one to a line, in the judging's directory.
@@ -185,19 +184,6 @@ fn checks_in(text: &str) -> (BTreeMap<(String, String), Checked>, bool) {
     (checks, not_whole)
 }
 
-/// The prompt a run's task was put as: what the message that began the
-/// run says.
-fn prompt_of<'a>(log: &'a [RuntimeRecordV1], run: &RunId) -> Option<&'a str> {
-    log.iter().find_map(|record| match record {
-        RuntimeRecordV1::RunStarted { message, .. }
-            if message.run_id == *run && message.message_type == TASK =>
-        {
-            message.payload.get("prompt").and_then(Value::as_str)
-        }
-        _ => None,
-    })
-}
-
 /// The model a store's tasks were put to: the one its first call names.
 fn model_of(log: &[RuntimeRecordV1]) -> Option<ModelIdentity> {
     log.iter()
@@ -217,11 +203,6 @@ fn score_under<'a>(scores: &'a [Score], run: &RunId, label: &str) -> Option<&'a 
         score.subject == ScoreSubject::Run(run.clone())
             && matches!(&score.judge, Judge::Host { label: under } if under == label)
     })
-}
-
-/// The set a task is of, and its own name within it.
-fn parts(task: &str) -> (&str, &str) {
-    task.split_once('/').unwrap_or(("", task))
 }
 
 /// What was read of this machine and of the code when checks were first
@@ -394,7 +375,9 @@ impl Others {
 
 /// The task of a set with this name of its own.
 fn task_named<'a>(set: &'a TaskSet, own: &str) -> Option<&'a Task> {
-    set.tasks.iter().find(|task| parts(&task.name).1 == own)
+    set.tasks
+        .iter()
+        .find(|task| set_and_own(&task.name).1 == own)
 }
 
 /// How a task of a store stands against the other set.
@@ -417,7 +400,7 @@ fn standing<'a>(
     Standing::Compared {
         task,
         image: &other.image,
-        outcome: outcome_of(&read.log, run, read.model.run_status(run)),
+        outcome: outcome_of(read, run),
         passed_recorded: score.measures.get(PASSED) == Some(&Measure::YesNo(true)),
     }
 }
@@ -536,7 +519,7 @@ impl Rejudger {
         let path = self.out.join(CHECKS);
         for (name, read) in &stores {
             for (task, run) in read.runs() {
-                let (set, own) = parts(&task);
+                let (set, own) = set_and_own(&task);
                 let Some(other) = others.beside(set) else {
                     continue;
                 };
@@ -612,7 +595,7 @@ impl Rejudger {
             let mut by_set: BTreeMap<String, Tally> = BTreeMap::new();
             let mut tasks = Vec::new();
             for (task, run) in read.runs() {
-                let (set, own) = parts(&task);
+                let (set, own) = set_and_own(&task);
                 let Some(other) = others.beside(set) else {
                     continue;
                 };
@@ -654,16 +637,27 @@ impl Rejudger {
                     Outcome::Unusable { .. } | Outcome::NoAnswer { .. } => None,
                 };
                 tally.count(&task, outcome.is_usable(), passed_recorded, check);
-                tasks.push(json!({
+                let mut line = json!({
                     "task": task,
                     "under": under.name,
+                    // The task the answer was judged as, exactly: its
+                    // digest. A line of another store or another
+                    // experiment can be set beside this one only if
+                    // the two were judged by the same checker.
+                    "under_digest": under.digest,
                     "outcome": outcome.message_type(),
                     "passed_recorded": passed_recorded,
                     "passed_under": check.is_some_and(|check| check.passed),
                     "timed_out_under": check.is_some_and(|check| check.timed_out),
                     "out_of_memory_under": check.is_some_and(|check| check.out_of_memory),
                     "said_under": check.map(|check| check.said.clone()),
-                }));
+                });
+                // What the answer cost to write, as the store counted
+                // it: the same whichever tests judge it.
+                for (name, counted) in tokens_of(read, &run) {
+                    line[name] = counted;
+                }
+                tasks.push(line);
             }
             let mut all = Tally::default();
             for tally in by_set.values() {
@@ -735,7 +729,7 @@ mod tests {
         Checked {
             store: store.into(),
             task: task.into(),
-            under: format!("strict/{}", parts(task).1),
+            under: format!("strict/{}", set_and_own(task).1),
             under_digest: "sha256:1".into(),
             answer: answer_digest("def add(a, b):\n    return a + b\n"),
             passed,
@@ -912,8 +906,8 @@ mod tests {
 
     #[test]
     fn a_task_is_of_a_set_and_has_a_name_of_its_own() {
-        assert_eq!(parts("humaneval/007"), ("humaneval", "007"));
-        assert_eq!(parts("alone"), ("", "alone"));
+        assert_eq!(set_and_own("humaneval/007"), ("humaneval", "007"));
+        assert_eq!(set_and_own("alone"), ("", "alone"));
     }
 
     #[test]

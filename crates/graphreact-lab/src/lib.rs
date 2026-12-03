@@ -97,8 +97,8 @@ pub use review::{
     REVIEWER_REVISION, REVISED,
 };
 pub use runner::{
-    Experiment, ModelSpec, Plan, PromptSpec, Report, RunError, Runner, MANIFEST, RESULTS, SETUP,
-    STORES,
+    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, Report, RunError, Runner,
+    SelectorPromptSpec, MANIFEST, RESULTS, SETUP, STORES,
 };
 pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};

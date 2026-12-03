@@ -28,7 +28,11 @@ use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
 /// What the stub answers to one request.
+///
+/// Each true/false here is a way an endpoint can be, and any of them
+/// can hold with any other.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct StubAnswer {
     content: String,
     /// What the model thought, given apart from the answer.
@@ -45,6 +49,10 @@ pub struct StubAnswer {
     /// Tokens the endpoint counts that come in no piece of a stream, as
     /// the marks around thinking and the mark of the end do.
     unspoken: u64,
+    /// Whether the endpoint pays a request's `max_tokens` no heed.
+    heedless: bool,
+    /// Whether the endpoint answers whole whatever it was asked for.
+    whole: bool,
 }
 
 impl StubAnswer {
@@ -60,6 +68,8 @@ impl StubAnswer {
             tool_call: None,
             packed: 1,
             unspoken: 0,
+            heedless: false,
+            whole: false,
         }
     }
 
@@ -92,6 +102,8 @@ impl StubAnswer {
             tool_call: Some((name.into(), arguments.to_string())),
             packed: 1,
             unspoken: 0,
+            heedless: false,
+            whole: false,
         }
     }
 
@@ -109,6 +121,22 @@ impl StubAnswer {
     #[must_use]
     pub fn unspoken(mut self, tokens: u64) -> Self {
         self.unspoken = tokens;
+        self
+    }
+
+    /// The same answer, from an endpoint that writes on past the limit
+    /// a request states, which no endpoint should.
+    #[must_use]
+    pub fn heedless(mut self) -> Self {
+        self.heedless = true;
+        self
+    }
+
+    /// The same answer, from an endpoint that sends no stream: it
+    /// answers whole even where a stream was asked for.
+    #[must_use]
+    pub fn whole(mut self) -> Self {
+        self.whole = true;
         self
     }
 
@@ -482,7 +510,7 @@ fn bounded(request: &Value, answer: &StubAnswer) -> StubAnswer {
     let Some(most) = request.get("max_tokens").and_then(Value::as_u64) else {
         return answer.clone();
     };
-    if answer.tool_call.is_some() {
+    if answer.tool_call.is_some() || answer.heedless {
         return answer.clone();
     }
     let (thought, said) = (pieces(&answer.thinking), pieces(&answer.content));
@@ -748,7 +776,7 @@ async fn handle(
                 tokio::time::sleep(delay).await;
             }
             let answer = bounded(&body, &(shared.answer)(&body));
-            if body.get("stream") == Some(&Value::Bool(true)) {
+            if body.get("stream") == Some(&Value::Bool(true)) && !answer.whole {
                 reply(StatusCode::OK, "text/event-stream", stream(&body, &answer))
             } else {
                 reply(
@@ -1033,6 +1061,19 @@ mod tests {
         assert_eq!(thought["choices"][0]["message"]["reasoning"], "a b c d ");
         assert_eq!(thought["choices"][0]["message"]["content"], "");
         assert_eq!(thought["usage"]["completion_tokens"], 4);
+        // An endpoint that sends no stream answers whole to a request
+        // for one.
+        let whole = Stub::start(|_| StubAnswer::text("one two").whole());
+        let asked = streamed("small", json!({}));
+        let answered: Value = serde_json::from_slice(&ask(&whole, &asked).unwrap().1).unwrap();
+        assert_eq!(answered["choices"][0]["message"]["content"], "one two");
+        // An endpoint that pays the limit no heed writes on past it.
+        let heedless = Stub::start(|_| StubAnswer::text("one two three four").heedless());
+        let mut body = hello("small");
+        body["max_tokens"] = json!(2);
+        let past: Value = serde_json::from_slice(&ask(&heedless, &body).unwrap().1).unwrap();
+        assert_eq!(past["usage"]["completion_tokens"], 4);
+        assert_eq!(past["choices"][0]["finish_reason"], "stop");
         // And a stream is cut the same.
         let mut body = streamed("small", json!({"stream_options": {"include_usage": true}}));
         body["max_tokens"] = json!(8);

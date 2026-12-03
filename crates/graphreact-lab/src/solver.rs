@@ -1102,10 +1102,12 @@ mod tests {
         )
         .unwrap();
         assert_ne!(carrying_version(&prompt, Some(&second_edited)), trying);
-        // Where one text ends and the next begins is part of it: the
-        // same letters parted otherwise are another version.
-        let one = Prompt::new("p", "ab{task}").unwrap().with_system("c");
-        let other = Prompt::new("p", "b{task}").unwrap().with_system("ca");
+        // Where one text ends and the next begins is part of it. These
+        // two are the same letters in the same order, marks between the
+        // texts and all, parted otherwise: `a` then `buser:{task}`, and
+        // `auser:b` then `{task}`. They are two versions.
+        let one = Prompt::new("p", "buser:{task}").unwrap().with_system("a");
+        let other = Prompt::new("p", "{task}").unwrap().with_system("auser:b");
         assert_ne!(carrying_version(&one, None), carrying_version(&other, None));
         // And the components say so.
         let seeds = Seeds::with_offset(0);

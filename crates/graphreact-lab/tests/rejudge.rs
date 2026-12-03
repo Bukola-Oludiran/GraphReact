@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use graphreact_lab::stub::{Stub, StubAnswer};
 use graphreact_lab::{
-    CodeJudge, Experiment, ModelSpec, Plan, PromptSpec, RejudgePlan, Rejudger, RunError, Runner,
-    Sampling, Under, CHECKS, JUDGE_LABEL, STORES,
+    CodeJudge, Experiment, ModelSpec, Plan, PromptSpec, Prompts, RejudgePlan, Rejudger, RunError,
+    Runner, Sampling, TaskSet, Under, CHECKS, JUDGE_LABEL, STORES,
 };
 use serde_json::{json, Value};
 
@@ -71,6 +71,7 @@ fn plan(stub: &Stub) -> Plan {
                 base_url: stub.base_url(),
                 runtime: "stub".to_owned(),
                 runtime_version: Some("1".to_owned()),
+                thinking: None,
             })
             .collect(),
         task_sets: vec![tasks().join("words"), tasks().join("sums")],
@@ -95,6 +96,10 @@ fn plan(stub: &Stub) -> Plan {
         call_limit_ms: 20_000,
         offset: 0,
         first_tasks: None,
+        structure: None,
+        prompts: Prompts::default(),
+        more_room: None,
+        recorded_as: BTreeMap::new(),
     }
 }
 
@@ -268,17 +273,27 @@ fn recorded_answers_are_put_to_another_sets_checkers_with_the_stores_only_read_a
         );
     }
     // Each task compared has a line, and the model is the store's own.
+    // The line says which task the answer was judged as, exactly, and
+    // what the answer cost to write: the stub counts a token a word.
+    let strict_add = TaskSet::load(&tasks().join("sums-strict")).unwrap();
     assert_eq!(
         results["stores"][1]["tasks"],
         json!([{
             "task": "sums/add",
             "under": "sums-strict/add",
+            "under_digest": strict_add.tasks[0].digest,
             "outcome": "answer",
             "passed_recorded": true,
             "passed_under": false,
             "timed_out_under": false,
             "out_of_memory_under": false,
             "said_under": "{\"cases\": 5, \"cases_right\": 3}",
+            "prompt_tokens": 21,
+            "completion_tokens": 24,
+            "thinking_tokens": 0,
+            "answer_tokens": 24,
+            "calls": 1,
+            "thinking_exact": true,
         }])
     );
     assert_eq!(results["stores"][2]["tasks"][0]["outcome"], "unusable");

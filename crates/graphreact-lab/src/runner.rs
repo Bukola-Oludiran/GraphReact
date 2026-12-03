@@ -13,18 +13,31 @@
 //! nothing read off the clock as it is written: a rerun of a finished
 //! experiment calls nothing and writes the same bytes.
 //!
-//! Two experiments:
+//! Four experiments:
 //!
 //! - **Each model alone.** One store for each model, holding every task
 //!   set: the rate of usable answers with why the rest were not, the
 //!   success rate, tokens and time. If asked, each model's store is
 //!   followed by a branch of it under the same offset with every call
 //!   made again.
-//! - **Repeats.** One structure, run first under the plan's offset and
+//! - **Repeats.** One solver, run first under the plan's offset and
 //!   then again under other offsets, each repeat a branch of the first
 //!   store with an offset of its own. And once more under the first
 //!   offset with every call made again, to see whether the same request
 //!   gets the same answer.
+//! - **A structure.** The structure the plan states, with the model of
+//!   each node: in one store, and under further offsets if asked, each
+//!   a branch of the first as a repeat is.
+//! - **Nodes added.** The plan's structure grown from each recorded
+//!   store of another experiment: a branch of that store whose
+//!   changeset adds the nodes, with reuse on, so that what the recorded
+//!   solver was answered is not asked again.
+//!
+//! The tasks of an experiment are those of the sets its plan names, and
+//! an answer is judged by its task's own checker. Where nodes are added
+//! to a recorded store, the plan says under which set's names that
+//! store knows the tasks, and a task is taken up only if the store was
+//! sent it in the same words.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -32,8 +45,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use graphreact_kernel::{
-    read_model, Branch, BranchError, BranchPlan, Components, Kernel, KernelConfig, KernelError,
-    Model, Recording, ReplayError, SendError, Structure,
+    read_model, Branch, BranchError, BranchPlan, Kernel, KernelConfig, KernelError, Model,
+    NodeSpec, Recording, ReplayError, SendError, Structure,
 };
 use graphreact_persistence::{
     EffectAdapterRegistry, Judge, Measure, RunId, RunStatus, RuntimeRecordV1, Score, ScoreSubject,
@@ -42,7 +55,8 @@ use graphreact_persistence::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::chat::{ChatAnswer, ModelIdentity, Sampling};
+use crate::chat::{ChatAnswer, ChatRequest, ModelIdentity, Sampling};
+use crate::gate::{GateAdapter, GATE_ADAPTER};
 use crate::http::{get_at_root, Endpoint, EndpointError};
 use crate::judge::{CodeJudge, JudgeError, JUDGE_LABEL, PASSED, USABLE};
 use crate::limit::InFlight;
@@ -52,11 +66,15 @@ use crate::model::{
 };
 use crate::ollama::definition;
 use crate::outcome::{outcomes_of, Outcome};
+use crate::review::review_prompt;
 use crate::same::first_difference;
-use crate::seed::Seeds;
+use crate::select::SelectorPrompt;
 use crate::solver::{
-    collector, collector_node, outcomes_edge, solver, solver_node, Prompt, PromptError,
-    SolverProps, COLLECTOR, MODEL_ANSWER, SOLVER, TASK,
+    Prompt, PromptError, SolverProps, COLLECTOR, DRAFT_SLOT, ERROR_SLOT, MODEL_ANSWER, OUTCOMES,
+    RETURNED, TASK, TASK_SLOT,
+};
+use crate::structures::{
+    growth, ModelRoom, Parts, ShapeError, SolverSpec, StructureSpec, MOST_TASKS_ON_A_WAY_BACK,
 };
 use crate::task::{Task, TaskError, TaskSet};
 
@@ -77,10 +95,7 @@ pub const OLLAMA: &str = "ollama";
 /// experiment's stores are not kept under any of them.
 pub const SYNCED: [&str; 3] = ["Desktop", "Documents", "Library/Mobile Documents"];
 
-/// The solver node of every structure the runner sets up, and the
-/// collector its outcomes go to.
-pub const SOLVER_NODE: &str = "solver";
-pub const COLLECTOR_NODE: &str = "answers";
+pub use crate::structures::{COLLECTOR_NODE, SOLVER_NODE};
 
 /// The rule by which a seed is made, as the manifest states it.
 pub const SEED_RULE: &str =
@@ -103,6 +118,11 @@ pub struct ModelSpec {
     /// Ollama server is asked, and this is then not needed.
     #[serde(default)]
     pub runtime_version: Option<String>,
+    /// The word that lets this model think, as its endpoint takes it
+    /// for `reasoning_effort`. Left out for a model that cannot think.
+    /// It is what a solver with more room is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<String>,
 }
 
 impl ModelSpec {
@@ -116,7 +136,7 @@ impl ModelSpec {
 }
 
 /// Which experiment.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Experiment {
     /// Each model alone on each task set. If asked, each model's store
@@ -132,6 +152,25 @@ pub enum Experiment {
     Repeats {
         repeats: u32,
         same_offset_again: bool,
+    },
+    /// The structure the plan states, under `offsets` offsets in all:
+    /// the plan's own in one store, and each later one in a branch of
+    /// it. And, if asked, once more under the plan's own with every
+    /// call made again.
+    Structure {
+        #[serde(default = "one")]
+        offsets: u32,
+        #[serde(default)]
+        same_offset_again: bool,
+    },
+    /// The plan's structure grown from the recorded stores of the
+    /// experiment `to`: each a branch of one of them, with the nodes
+    /// added and reuse on. `stores` names which, and left empty is all
+    /// of them.
+    AddNodes {
+        to: String,
+        #[serde(default)]
+        stores: Vec<String>,
     },
 }
 
@@ -154,6 +193,55 @@ impl PromptSpec {
             None => prompt,
         })
     }
+}
+
+/// A selector's prompt, as a plan states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SelectorPromptSpec {
+    pub label: String,
+    #[serde(default)]
+    pub system: Option<String>,
+    /// The message the model is sent, with `{task}` where the task goes
+    /// and `{answers}` where the answers go.
+    pub user: String,
+    /// How one answer is shown, with `{n}` for its number and
+    /// `{answer}` for its text.
+    pub each: String,
+}
+
+/// The prompts of the roles beside the solver's own, as a plan states
+/// them. A plan states those its structure has a use for.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Prompts {
+    /// The solver's prompt where it has more room and its model cannot
+    /// think: it asks for a plan and then the code. `{task}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_first: Option<PromptSpec>,
+    /// How a draft a gate handed back is put to the solver again:
+    /// `{task}`, `{draft}` and `{error}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_try: Option<PromptSpec>,
+    /// The reviewer's: `{task}` and `{draft}`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reviewer: Option<PromptSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selector: Option<SelectorPromptSpec>,
+}
+
+impl Prompts {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// What "more room" is for a solver: the cap on all the tokens it may
+/// write in one reply, thinking and answer together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoreRoom {
+    pub max_tokens: u32,
 }
 
 fn one() -> u32 {
@@ -198,6 +286,20 @@ pub struct Plan {
     /// the order of their names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_tasks: Option<usize>,
+    /// The structure, with the model of each node, for the two
+    /// experiments that take one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure: Option<StructureSpec>,
+    /// The prompts of the roles beside the solver's own.
+    #[serde(default, skip_serializing_if = "Prompts::is_empty")]
+    pub prompts: Prompts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub more_room: Option<MoreRoom>,
+    /// Where nodes are added to a recorded store: for a task set of
+    /// this plan, by its name, the name of the set under which that
+    /// store knows the tasks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub recorded_as: BTreeMap<String, String>,
 }
 
 impl Plan {
@@ -243,6 +345,8 @@ pub enum RunError {
     Replay(#[from] ReplayError),
     #[error(transparent)]
     Judge(#[from] JudgeError),
+    #[error("the plan cannot be carried out: {0}")]
+    Shape(#[from] ShapeError),
     #[error(
         "store `{store}` was made under offset {made_under}, and this plan gives it offset {asked}; a store keeps the offset it was made under"
     )]
@@ -296,17 +400,63 @@ pub(crate) fn io(path: &Path) -> impl FnOnce(std::io::Error) -> RunError + '_ {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct StorePlan {
     name: String,
-    /// Which of the plan's models its solver puts tasks to.
-    model: usize,
+    /// The structure it runs, with the model of each node.
+    spec: StructureSpec,
+    /// Whether its solver is of the first revision, as the first two
+    /// experiments have it.
+    bare: bool,
     offset: u64,
     branch: Option<BranchOf>,
+}
+
+impl StorePlan {
+    /// The model of its solver, or of the first of them.
+    fn model(&self) -> &str {
+        self.spec
+            .solvers()
+            .first()
+            .map_or("", |(_, solver)| solver.model.as_str())
+    }
+
+    /// The models its nodes ask, each once.
+    fn models(&self) -> BTreeSet<String> {
+        self.spec.models().into_values().collect()
+    }
+
+    /// Whether it is grown from a recorded store of another experiment.
+    fn is_grown(&self) -> bool {
+        self.branch
+            .as_ref()
+            .is_some_and(|branch| branch.recorded.is_some())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BranchOf {
     parent: String,
+    /// Where the parent is, if it is a recorded store of another
+    /// experiment: the branch then adds nodes to it. `None` for a store
+    /// of this experiment.
+    recorded: Option<PathBuf>,
     label: String,
     reuse: bool,
+}
+
+/// A task of a store: the task, its set, and the name the store knows
+/// it by, which is the task's own unless the store was recorded under
+/// another set's names.
+struct Asked<'a> {
+    set: &'a TaskSet,
+    task: &'a Task,
+    sent: String,
+}
+
+/// The tasks of one store, and the tasks of the plan it does not take
+/// up, by why.
+#[derive(Default)]
+struct StoreTasks<'a> {
+    asked: Vec<Asked<'a>>,
+    left_out: BTreeMap<&'static str, Vec<String>>,
 }
 
 /// What is kept in a file beside each store.
@@ -350,6 +500,9 @@ pub struct Runner {
     out: PathBuf,
     /// Where the stores are kept, if not under `out`.
     stores: Option<PathBuf>,
+    /// Where the recorded stores of other experiments are, each
+    /// experiment a directory by its name.
+    recorded: Option<PathBuf>,
     judge: CodeJudge,
     patience: Duration,
 }
@@ -475,13 +628,43 @@ impl Read {
 
     /// Whether every one of `tasks` has been sent, has ended, and has
     /// been scored.
-    fn finished(&self, tasks: &[&Task]) -> bool {
+    fn finished(&self, tasks: &StoreTasks<'_>) -> bool {
         let runs = self.runs();
-        tasks.iter().all(|task| {
-            runs.get(&task.name)
+        tasks.asked.iter().all(|asked| {
+            runs.get(&asked.sent)
                 .is_some_and(|run| self.ended(run) && self.score(run).is_some())
         })
     }
+
+    /// The nodes that are collectors, as the store's structure has
+    /// them.
+    fn collectors(&self) -> BTreeSet<&str> {
+        self.model
+            .structure()
+            .nodes
+            .values()
+            .filter(|node| node.component == COLLECTOR)
+            .map(|node| node.id.as_str())
+            .collect()
+    }
+}
+
+/// The prompt a run's task was put as: what the message that began the
+/// run says.
+pub(crate) fn prompt_of<'a>(log: &'a [RuntimeRecordV1], run: &RunId) -> Option<&'a str> {
+    log.iter().find_map(|record| match record {
+        RuntimeRecordV1::RunStarted { message, .. }
+            if message.run_id == *run && message.message_type == TASK =>
+        {
+            message.payload.get("prompt").and_then(Value::as_str)
+        }
+        _ => None,
+    })
+}
+
+/// The set a task is of, and its own name within it.
+pub(crate) fn set_and_own(task: &str) -> (&str, &str) {
+    task.split_once('/').unwrap_or(("", task))
 }
 
 fn score_of<'a>(scores: &'a [Score], run: &RunId) -> Option<&'a Score> {
@@ -491,20 +674,46 @@ fn score_of<'a>(scores: &'a [Score], run: &RunId) -> Option<&'a Score> {
     })
 }
 
-/// The outcome of a run that has ended. A run that ended with none, as
-/// one whose handler failed does, is a call that gave no answer.
-pub(crate) fn outcome_of(
-    log: &[RuntimeRecordV1],
-    run: &RunId,
-    status: Option<RunStatus>,
-) -> Outcome {
-    outcomes_of(log, run).into_iter().next().map_or_else(
+/// The outcome of a run that has ended: the one a collector took, and
+/// the last of them if it took several. An outcome that a node passed
+/// on to another, as a solver's draft is passed to a reviewer, is not
+/// the run's.
+///
+/// A run that ended with none, as one whose handler failed does, is a
+/// call that gave no answer.
+pub(crate) fn outcome_of(read: &Read, run: &RunId) -> Outcome {
+    final_outcome(read, run).map_or_else(
         || Outcome::NoAnswer {
             kind: "no_outcome".to_owned(),
-            error: format!("the run ended {status:?} with no outcome"),
+            error: format!(
+                "the run ended {:?} with no outcome",
+                read.model.run_status(run)
+            ),
         },
         |recorded| recorded.outcome,
     )
+}
+
+/// The outcome a collector took last in a run, with where it is in the
+/// log.
+fn final_outcome(read: &Read, run: &RunId) -> Option<crate::outcome::Recorded> {
+    let collectors = read.collectors();
+    outcomes_of(&read.log, run)
+        .into_iter()
+        .rfind(|recorded| collectors.contains(recorded.to.as_str()))
+}
+
+/// The solver of a recorded store that nodes are to be added after.
+fn recorded_solver<'a>(read: &'a Read, store: &str) -> Result<&'a NodeSpec, RunError> {
+    read.model
+        .structure()
+        .nodes
+        .get(SOLVER_NODE)
+        .ok_or_else(|| {
+            RunError::Plan(format!(
+                "recorded store `{store}` has no node `{SOLVER_NODE}` to add nodes after"
+            ))
+        })
 }
 
 impl Runner {
@@ -516,6 +725,7 @@ impl Runner {
             plan,
             out: out.into(),
             stores: None,
+            recorded: None,
             judge: CodeJudge::new(),
             patience: Duration::from_secs(24 * 60 * 60),
         }
@@ -533,6 +743,26 @@ impl Runner {
     #[must_use]
     pub fn stores_dir(&self) -> PathBuf {
         self.stores.clone().unwrap_or_else(|| self.out.join(STORES))
+    }
+
+    /// Look for the recorded stores of other experiments under `dir`:
+    /// those of experiment `e` in `dir/e`. Unless this is said, they
+    /// are looked for beside this experiment's own stores.
+    #[must_use]
+    pub fn with_recorded(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.recorded = Some(dir.into());
+        self
+    }
+
+    /// Where the recorded stores of experiment `name` are.
+    fn recorded_dir(&self, name: &str) -> PathBuf {
+        match &self.recorded {
+            Some(dir) => dir.join(safe(name)),
+            None => self.stores_dir().parent().map_or_else(
+                || PathBuf::from(safe(name)),
+                |beside| beside.join(safe(name)),
+            ),
+        }
     }
 
     #[must_use]
@@ -564,14 +794,36 @@ impl Runner {
         }
         let mut names = BTreeSet::new();
         for model in &plan.models {
-            if !names.insert((&model.name, &model.digest)) {
+            if !names.insert(&model.name) {
                 return Err(RunError::Plan(format!(
                     "it names model `{}` twice",
                     model.name
                 )));
             }
         }
-        match plan.experiment {
+        let takes_a_structure = matches!(
+            plan.experiment,
+            Experiment::Structure { .. } | Experiment::AddNodes { .. }
+        );
+        if plan.structure.is_some() && !takes_a_structure {
+            return Err(RunError::Plan(
+                "it states a structure, and its experiment is of a solver alone".into(),
+            ));
+        }
+        if !plan.recorded_as.is_empty() && !matches!(plan.experiment, Experiment::AddNodes { .. }) {
+            return Err(RunError::Plan(
+                "it says how a recorded store knows its tasks, and adds nodes to none".into(),
+            ));
+        }
+        let solo = |model: &ModelSpec| StructureSpec::Solo {
+            solver: SolverSpec::plain(model.name.clone()),
+        };
+        let stated = || {
+            plan.structure.clone().ok_or_else(|| {
+                RunError::Plan("its experiment takes a structure, and it states none".into())
+            })
+        };
+        match &plan.experiment {
             Experiment::EachModelAlone { same_offset_again } => Ok(plan
                 .models
                 .iter()
@@ -580,17 +832,20 @@ impl Runner {
                     let name = format!("model-{at}-{}", safe(&model.name));
                     let again = same_offset_again.then(|| StorePlan {
                         name: format!("{name}-same-offset"),
-                        model: at,
+                        spec: solo(model),
+                        bare: true,
                         offset: plan.offset,
                         branch: Some(BranchOf {
                             parent: name.clone(),
+                            recorded: None,
                             label: "same offset".to_owned(),
                             reuse: false,
                         }),
                     });
                     let first = StorePlan {
                         name,
-                        model: at,
+                        spec: solo(model),
+                        bare: true,
                         offset: plan.offset,
                         branch: None,
                     };
@@ -606,101 +861,384 @@ impl Runner {
                         "repeats are of one structure, and so of one model".into(),
                     ));
                 }
-                if repeats == 0 {
+                if *repeats == 0 {
                     return Err(RunError::Plan("it asks for no repeat at all".into()));
                 }
-                let first = "first".to_owned();
-                let mut stores = vec![StorePlan {
-                    name: first.clone(),
-                    model: 0,
-                    offset: plan.offset,
-                    branch: None,
-                }];
-                stores.extend((1..repeats).map(|at| StorePlan {
-                    name: format!("repeat-{at}"),
-                    model: 0,
-                    offset: plan.offset + u64::from(at),
-                    branch: Some(BranchOf {
-                        parent: first.clone(),
-                        label: "repeat".to_owned(),
-                        reuse: true,
-                    }),
-                }));
-                if same_offset_again {
-                    stores.push(StorePlan {
-                        name: "same-offset".to_owned(),
-                        model: 0,
-                        offset: plan.offset,
-                        branch: Some(BranchOf {
-                            parent: first,
-                            label: "same offset".to_owned(),
-                            reuse: false,
-                        }),
-                    });
-                }
-                Ok(stores)
+                Ok(self.under_offsets(&solo(&plan.models[0]), true, *repeats, *same_offset_again))
             }
+            Experiment::Structure {
+                offsets,
+                same_offset_again,
+            } => {
+                if *offsets == 0 {
+                    return Err(RunError::Plan("it asks for no offset at all".into()));
+                }
+                Ok(self.under_offsets(&stated()?, false, *offsets, *same_offset_again))
+            }
+            Experiment::AddNodes { to, stores } => self.grown(&stated()?, to, stores),
         }
     }
 
-    fn components(&self, prompt: &Prompt, offset: u64) -> Components {
-        Components::new()
-            .register(SOLVER, solver(prompt.clone(), Seeds::with_offset(offset)))
-            .register(COLLECTOR, collector())
+    /// One structure under `count` offsets in all: the plan's own in a
+    /// store, each later one in a branch of it, and, if asked, the
+    /// plan's own once more with every call made again.
+    fn under_offsets(
+        &self,
+        spec: &StructureSpec,
+        bare: bool,
+        count: u32,
+        same_offset_again: bool,
+    ) -> Vec<StorePlan> {
+        let offset = self.plan.offset;
+        let first = "first".to_owned();
+        let branch = |label: &str, reuse: bool| {
+            Some(BranchOf {
+                parent: first.clone(),
+                recorded: None,
+                label: label.to_owned(),
+                reuse,
+            })
+        };
+        let mut stores = vec![StorePlan {
+            name: first.clone(),
+            spec: spec.clone(),
+            bare,
+            offset,
+            branch: None,
+        }];
+        stores.extend((1..count).map(|at| StorePlan {
+            name: format!("repeat-{at}"),
+            spec: spec.clone(),
+            bare,
+            offset: offset + u64::from(at),
+            branch: branch("repeat", true),
+        }));
+        if same_offset_again {
+            stores.push(StorePlan {
+                name: "same-offset".to_owned(),
+                spec: spec.clone(),
+                bare,
+                offset,
+                branch: branch("same offset", false),
+            });
+        }
+        stores
     }
 
-    fn props(&self, model: usize) -> SolverProps {
-        SolverProps::new(
-            self.plan.models[model].identity(),
-            self.plan.settings.clone(),
-        )
-        .retrying(
-            self.plan.attempts,
-            Duration::from_millis(self.plan.retry_wait_ms),
-        )
-        .with_call_limit(self.call_limit())
+    /// The plan's structure grown from recorded stores of experiment
+    /// `to`: a store for each, of the recorded one's name, with the
+    /// recorded solver's model for its solver, under the recorded
+    /// store's offset.
+    fn grown(
+        &self,
+        spec: &StructureSpec,
+        to: &str,
+        named: &[String],
+    ) -> Result<Vec<StorePlan>, RunError> {
+        let dir = self.recorded_dir(to);
+        let none_there = || {
+            RunError::Plan(format!(
+                "the recorded stores of `{to}` are looked for in `{}`, and none is there",
+                dir.display()
+            ))
+        };
+        let mut found: Vec<String> = std::fs::read_dir(&dir)
+            .map_err(|_| none_there())?
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().is_dir())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        found.sort();
+        let chosen: Vec<String> = if named.is_empty() {
+            found
+        } else {
+            named.to_vec()
+        };
+        let mut stores = Vec::new();
+        for name in chosen {
+            let no_store = || RunError::Plan(format!("`{to}` has no recorded store `{name}`"));
+            let Some(read) = Read::of(&dir.join(&name))? else {
+                if named.is_empty() {
+                    continue;
+                }
+                return Err(no_store());
+            };
+            let asked = recorded_solver(&read, &name)?;
+            let props: SolverProps =
+                serde_json::from_value(asked.props.clone()).map_err(|error| {
+                    RunError::Plan(format!(
+                        "recorded store `{name}` has a solver whose props cannot be read: {error}"
+                    ))
+                })?;
+            let model = self
+                .plan
+                .models
+                .iter()
+                .find(|model| model.identity() == props.model)
+                .ok_or_else(|| {
+                    RunError::Plan(format!(
+                        "recorded store `{name}` put its tasks to `{}`, which is none of this plan's models",
+                        props.model
+                    ))
+                })?;
+            let spec = spec.with_solver_model(&model.name).ok_or_else(|| {
+                RunError::Plan(
+                    "nodes are added after the one solver of a recorded store, and the structure has several".into(),
+                )
+            })?;
+            let beside: Beside =
+                read_json(&dir.join(format!("{name}.lab.json")))?.ok_or_else(|| {
+                    RunError::Plan(format!(
+                        "recorded store `{name}` has no offset written beside it"
+                    ))
+                })?;
+            stores.push(StorePlan {
+                name: name.clone(),
+                spec,
+                bare: false,
+                offset: beside.offset,
+                branch: Some(BranchOf {
+                    parent: name,
+                    recorded: Some(dir.clone()),
+                    label: "nodes added".to_owned(),
+                    reuse: true,
+                }),
+            });
+        }
+        if stores.is_empty() {
+            return Err(none_there());
+        }
+        Ok(stores)
     }
 
-    /// The structure of a store: one solver and the collector.
-    fn structure(&self, prompt: &Prompt, model: usize) -> Structure {
-        let components = self.components(prompt, 0);
-        Structure::new()
-            .with_node(
-                solver_node(&components, SOLVER_NODE, prompt, &self.props(model))
-                    .expect("the solver is registered under its prompt"),
-            )
-            .with_node(
-                collector_node(&components, COLLECTOR_NODE).expect("the collector is registered"),
-            )
-            .with_edge(outcomes_edge(SOLVER_NODE, COLLECTOR_NODE))
+    /// Everything of the plan that a structure is built from.
+    fn parts(&self, sets: &[TaskSet]) -> Result<Parts, RunError> {
+        let plan = &self.plan;
+        let role =
+            |spec: &Option<PromptSpec>, slots: &[&str]| -> Result<Option<Prompt>, RunError> {
+                let Some(spec) = spec else {
+                    return Ok(None);
+                };
+                let prompt = Prompt::with_slots(spec.label.clone(), spec.user.clone(), slots)?;
+                Ok(Some(match &spec.system {
+                    Some(system) => prompt.with_system(system.clone()),
+                    None => prompt,
+                }))
+            };
+        let images: BTreeSet<&str> = sets.iter().map(|set| set.image.as_str()).collect();
+        Ok(Parts {
+            models: plan
+                .models
+                .iter()
+                .map(|model| {
+                    (
+                        model.name.clone(),
+                        ModelRoom {
+                            identity: model.identity(),
+                            thinking: model.thinking.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            prompt: plan.prompt.prompt()?,
+            plan_first: role(&plan.prompts.plan_first, &[TASK_SLOT])?,
+            second_try: role(
+                &plan.prompts.second_try,
+                &[TASK_SLOT, DRAFT_SLOT, ERROR_SLOT],
+            )?,
+            reviewer: plan
+                .prompts
+                .reviewer
+                .as_ref()
+                .map(|spec| {
+                    review_prompt(
+                        spec.label.clone(),
+                        spec.system.as_deref(),
+                        spec.user.clone(),
+                    )
+                })
+                .transpose()?,
+            selector: plan
+                .prompts
+                .selector
+                .as_ref()
+                .map(|spec| {
+                    SelectorPrompt::new(
+                        spec.label.clone(),
+                        spec.system.as_deref(),
+                        spec.user.clone(),
+                        spec.each.clone(),
+                    )
+                })
+                .transpose()?,
+            settings: plan.settings.clone(),
+            more_room: plan.more_room.map(|room| room.max_tokens),
+            attempts: plan.attempts,
+            retry_wait_ms: plan.retry_wait_ms,
+            call_limit_ms: plan.call_limit_ms,
+            // A gate checks in one image: the task sets' own, where
+            // they all name the same.
+            gate_image: match images.len() {
+                1 => images.first().map(|image| (*image).to_owned()),
+                _ => None,
+            },
+        })
+    }
+
+    /// The structure of a store. `recorded` is the solver of the
+    /// recorded store it is grown from, if it is grown from one.
+    fn shape(
+        &self,
+        store: &StorePlan,
+        parts: &Parts,
+        sets: &[TaskSet],
+        recorded: Option<&NodeSpec>,
+    ) -> Result<Structure, RunError> {
+        if store.bare {
+            return Ok(parts.bare(store.model())?);
+        }
+        if store.spec.has_a_way_back() && parts.gate_image.is_none() {
+            let images: BTreeSet<&str> = sets.iter().map(|set| set.image.as_str()).collect();
+            return Err(ShapeError::NotOneImage(images.len()).into());
+        }
+        Ok(parts.build(&store.spec, recorded)?)
     }
 
     fn call_limit(&self) -> Duration {
         Duration::from_millis(self.plan.call_limit_ms)
     }
 
-    fn adapters(&self, model: usize) -> Result<EffectAdapterRegistry, RunError> {
-        let spec = &self.plan.models[model];
-        // An Ollama server is asked, after each call, what context it
-        // ran the model with. No other runtime can be.
-        let adapter = ModelAdapter::new(InFlight::new(self.plan.in_flight));
-        let adapter = if spec.runtime == OLLAMA {
-            adapter.with_ollama_model(spec.identity(), &spec.base_url)?
-        } else {
-            adapter.with_model(spec.identity(), &spec.base_url)?
-        };
+    fn model_spec(&self, name: &str) -> Result<&ModelSpec, RunError> {
+        self.plan
+            .models
+            .iter()
+            .find(|model| model.name == name)
+            .ok_or_else(|| ShapeError::NoSuchModel(name.to_owned()).into())
+    }
+
+    /// The adapters of a store: one for every model its nodes ask, with
+    /// the one limit on calls in flight, and the gate's.
+    fn adapters(&self, store: &StorePlan) -> Result<EffectAdapterRegistry, RunError> {
+        let mut adapter = ModelAdapter::new(InFlight::new(self.plan.in_flight));
+        for name in store.models() {
+            let spec = self.model_spec(&name)?;
+            // An Ollama server is asked, after each call, what context
+            // it ran the model with. No other runtime can be.
+            adapter = if spec.runtime == OLLAMA {
+                adapter.with_ollama_model(spec.identity(), &spec.base_url)?
+            } else {
+                adapter.with_model(spec.identity(), &spec.base_url)?
+            };
+        }
         let mut registry = EffectAdapterRegistry::default();
         registry.register(MODEL, Arc::new(adapter));
+        // A gate's check holds no place among the calls in flight: it
+        // is no call to a model.
+        registry.register(
+            GATE_ADAPTER,
+            Arc::new(GateAdapter::with_judge(self.judge.clone())),
+        );
         Ok(registry)
+    }
+
+    /// The tasks of a store. For one grown from a recorded store, a
+    /// task is taken up only if that store was sent it, under the name
+    /// the plan says it knows it by, in the same words.
+    fn tasks_of<'a>(
+        &self,
+        store: &StorePlan,
+        sets: &'a [TaskSet],
+    ) -> Result<StoreTasks<'a>, RunError> {
+        let recorded = match &store.branch {
+            Some(BranchOf {
+                recorded: Some(dir),
+                parent,
+                ..
+            }) => Some(Read::of(&dir.join(parent))?.ok_or_else(|| {
+                RunError::Plan(format!(
+                    "recorded store `{parent}` is not there to add nodes to"
+                ))
+            })?),
+            _ => None,
+        };
+        let recorded = recorded.as_ref().map(|read| (read, read.runs()));
+        let mut tasks = StoreTasks::default();
+        for set in sets {
+            for task in &set.tasks {
+                let Some((read, runs)) = &recorded else {
+                    tasks.asked.push(Asked {
+                        set,
+                        task,
+                        sent: task.name.clone(),
+                    });
+                    continue;
+                };
+                let sent = match self.plan.recorded_as.get(&set.name) {
+                    Some(known_as) => format!("{known_as}/{}", set_and_own(&task.name).1),
+                    None => task.name.clone(),
+                };
+                let why_not = match runs.get(&sent) {
+                    None => Some("not_in_the_recorded_store"),
+                    Some(run) if prompt_of(&read.log, run) != Some(task.prompt.as_str()) => {
+                        Some("another_prompt")
+                    }
+                    Some(_) => None,
+                };
+                match why_not {
+                    Some(why) => tasks
+                        .left_out
+                        .entry(why)
+                        .or_default()
+                        .push(task.name.clone()),
+                    None => {
+                        // A run of the recorded store is one task's.
+                        if let Some(other) = tasks.asked.iter().find(|asked| asked.sent == sent) {
+                            return Err(RunError::Plan(format!(
+                                "tasks `{}` and `{}` are both the recorded store's `{sent}`; a recorded run is judged as one task",
+                                other.task.name, task.name
+                            )));
+                        }
+                        tasks.asked.push(Asked { set, task, sent });
+                    }
+                }
+            }
+        }
+        Ok(tasks)
     }
 
     /// Carry the experiment out, or carry on with it, and write its
     /// results and its manifest.
     pub fn run(&self) -> Result<Report, RunError> {
-        let prompt = self.plan.prompt.prompt()?;
         let sets = self.task_sets()?;
-        let tasks: Vec<&Task> = sets.iter().flat_map(|set| &set.tasks).collect();
+        let parts = self.parts(&sets)?;
         let stores = self.stores()?;
+        // Whatever of the plan cannot be built is found before anything
+        // is made or sent. A store grown from a recorded one is built
+        // around that store's own solver, and has to be one that the
+        // recorded structure can be grown into under the prompt its
+        // solver was asked under.
+        for store in &stores {
+            match &store.branch {
+                Some(BranchOf {
+                    recorded: Some(dir),
+                    parent,
+                    ..
+                }) => {
+                    let read = Read::of(&dir.join(parent))?.ok_or_else(|| {
+                        RunError::Plan(format!(
+                            "recorded store `{parent}` is not there to add nodes to"
+                        ))
+                    })?;
+                    let solver = recorded_solver(&read, parent)?;
+                    let wanted = self.shape(store, &parts, &sets, Some(solver))?;
+                    Self::same_prompt(solver, &wanted, &parts, parent)?;
+                    growth(read.model.structure(), &wanted)?;
+                }
+                _ => {
+                    self.shape(store, &parts, &sets, None)?;
+                }
+            }
+        }
         let stores_dir = self.stores_dir();
         if let Some(home) = std::env::var_os("HOME") {
             if let Some(folder) = synced_folder(&stores_dir, Path::new(&home)) {
@@ -718,6 +1256,14 @@ impl Runner {
         let mut looked = false;
         let (mut sent, mut judged) = (0, 0);
         for store in &stores {
+            let tasks = self.tasks_of(store, &sets)?;
+            if store.spec.has_a_way_back() && tasks.asked.len() > MOST_TASKS_ON_A_WAY_BACK {
+                return Err(RunError::Plan(format!(
+                    "a structure in which a draft can be handed back has room for {MOST_TASKS_ON_A_WAY_BACK} tasks in a store, and store `{}` would hold {}",
+                    store.name,
+                    tasks.asked.len()
+                )));
+            }
             self.keep_offset(store)?;
             let root = self.store_root(&store.name);
             if Read::of(&root)?.is_some_and(|read| read.finished(&tasks)) {
@@ -733,20 +1279,22 @@ impl Runner {
                 )?;
                 looked = true;
             }
-            self.ask_runtime(&mut setup, store.model)?;
+            for model in store.models() {
+                self.ask_runtime(&mut setup, store, &model)?;
+            }
             write_whole(
                 &setup_path,
                 &serde_json::to_value(&setup).expect("valid JSON"),
             )?;
-            let did = self.work(store, &prompt, &sets, &tasks)?;
+            let did = self.work(store, &parts, &sets, &tasks)?;
             sent += did.0;
             judged += did.1;
         }
 
         let results = self.out.join(RESULTS);
         let manifest = self.out.join(MANIFEST);
-        write_whole(&results, &self.results(&stores, &prompt, &sets)?)?;
-        write_whole(&manifest, &self.manifest(&stores, &prompt, &sets, &setup)?)?;
+        write_whole(&results, &self.results(&stores, &sets)?)?;
+        write_whole(&manifest, &self.manifest(&stores, &parts, &sets, &setup)?)?;
         Ok(Report {
             results,
             manifest,
@@ -827,8 +1375,18 @@ impl Runner {
     /// asked for its version and for the model's digest, and a digest
     /// other than the one the plan names stops the run. It is asked
     /// too what the model is defined as, and that is recorded.
-    fn ask_runtime(&self, setup: &mut Setup, model: usize) -> Result<(), RunError> {
-        let spec = &self.plan.models[model];
+    ///
+    /// Where a solver of the store has more room and asks this model,
+    /// what an Ollama server says the model can do is set against what
+    /// the plan says: whether it can think. A plan that says otherwise
+    /// than the server stops the run.
+    fn ask_runtime(
+        &self,
+        setup: &mut Setup,
+        store: &StorePlan,
+        model: &str,
+    ) -> Result<(), RunError> {
+        let spec = self.model_spec(model)?;
         let mut said = json!({
             "runtime": spec.runtime,
             "version": spec.runtime_version,
@@ -890,6 +1448,31 @@ impl Runner {
             said["definition"] = runtime
                 .block_on(definition(&endpoint, &spec.name))
                 .map_err(failed)?;
+            let has_more_room = store
+                .spec
+                .solvers()
+                .iter()
+                .any(|(_, solver)| solver.more_room && solver.model == spec.name);
+            if has_more_room {
+                let can_think = said["definition"]["capabilities"]
+                    .as_array()
+                    .is_some_and(|can| can.iter().any(|one| one == "thinking"));
+                match (&spec.thinking, can_think) {
+                    (Some(word), false) => {
+                        return Err(RunError::Plan(format!(
+                            "it gives model `{}` the word `{word}` to think by, and the runtime at {endpoint} does not list the model as able to think",
+                            spec.name
+                        )));
+                    }
+                    (None, true) => {
+                        return Err(RunError::Plan(format!(
+                            "it gives model `{}` no word to think by, and the runtime at {endpoint} lists the model as able to think; a solver with more room is allowed to think where its model can",
+                            spec.name
+                        )));
+                    }
+                    _ => {}
+                }
+            }
         }
         setup.runtimes.insert(spec.name.clone(), said);
         Ok(())
@@ -900,14 +1483,15 @@ impl Runner {
     fn work(
         &self,
         store: &StorePlan,
-        prompt: &Prompt,
+        parts: &Parts,
         sets: &[TaskSet],
-        tasks: &[&Task],
+        tasks: &StoreTasks<'_>,
     ) -> Result<(usize, usize), RunError> {
         let root = self.store_root(&store.name);
         let config = KernelConfig::new(&root);
-        let components = self.components(prompt, store.offset);
-        let adapters = self.adapters(store.model)?;
+        let components = parts.components(store.offset);
+        let adapters = self.adapters(store)?;
+        let entry = store.spec.entry();
         let began = Instant::now();
         let still_at_work = || RunError::StillAtWork {
             store: store.name.clone(),
@@ -924,23 +1508,24 @@ impl Runner {
                         &config,
                         components,
                         adapters,
-                        self.structure(prompt, store.model),
+                        self.shape(store, parts, sets, None)?,
                     )?
                 };
                 // Send in what has not been sent. The kernel refuses the
                 // host at a full node, and the runner asks again.
                 let already = Read::of(&root)?.map(|read| read.runs()).unwrap_or_default();
-                for task in tasks
+                for asked in tasks
+                    .asked
                     .iter()
-                    .filter(|task| !already.contains_key(&task.name))
+                    .filter(|asked| !already.contains_key(&asked.sent))
                 {
-                    let message = json!({ "task": task.name, "prompt": task.prompt });
+                    let message = json!({ "task": asked.sent, "prompt": asked.task.prompt });
                     loop {
-                        match kernel.send(SOLVER_NODE, TASK, message.clone()) {
+                        match kernel.send(entry, TASK, message.clone()) {
                             Ok(_) => break,
                             Err(SendError::Full(_)) if began.elapsed() < self.patience => {
                                 kernel.wait_until(Duration::from_secs(1), |model| {
-                                    model.no_room(SOLVER_NODE).is_none()
+                                    model.no_room(entry).is_none()
                                 });
                             }
                             Err(SendError::Full(_)) => return Err(still_at_work()),
@@ -952,7 +1537,10 @@ impl Runner {
                 kernel
             }
             Some(branch) => {
-                let parent = self.store_root(&branch.parent);
+                let parent = match &branch.recorded {
+                    Some(dir) => dir.join(&branch.parent),
+                    None => self.store_root(&branch.parent),
+                };
                 if Read::of(&root)?.is_none() {
                     // The parent's runs for the tasks, in the order they
                     // were sent.
@@ -964,8 +1552,9 @@ impl Runner {
                     })?;
                     let by_task = parent_read.runs();
                     let chosen: BTreeSet<&RunId> = tasks
+                        .asked
                         .iter()
-                        .filter_map(|task| by_task.get(&task.name))
+                        .filter_map(|asked| by_task.get(&asked.sent))
                         .collect();
                     let runs: Vec<RunId> = parent_read
                         .model
@@ -977,13 +1566,21 @@ impl Runner {
                     // A replay gives up when nothing has been written
                     // for its wait. A call may write nothing for as long
                     // as its limit, so the wait is longer than that.
-                    let plan = BranchPlan::new(branch.label.clone(), runs)
+                    let mut plan = BranchPlan::new(branch.label.clone(), runs)
                         .with_wait(self.call_limit() + Duration::from_secs(60));
-                    let plan = if branch.reuse {
-                        plan
-                    } else {
-                        plan.without_reuse()
-                    };
+                    if branch.recorded.is_some() {
+                        // The nodes are added by the branch's changeset:
+                        // what turns the recorded structure into the
+                        // plan's, around the recorded solver.
+                        let recorded = parent_read.model.structure();
+                        let solver = recorded_solver(&parent_read, &branch.parent)?;
+                        let wanted = self.shape(store, parts, sets, Some(solver))?;
+                        Self::same_prompt(solver, &wanted, parts, &branch.parent)?;
+                        plan = plan.with_changeset(growth(recorded, &wanted)?);
+                    }
+                    if !branch.reuse {
+                        plan = plan.without_reuse();
+                    }
                     Branch::create(&parent, &root, &plan)?;
                 }
                 let kernel = Branch::open(
@@ -1000,9 +1597,9 @@ impl Runner {
 
         // Wait for every task's run to end.
         let all_ended = |model: &Model, log_runs: &BTreeMap<String, RunId>| {
-            tasks.iter().all(|task| {
+            tasks.asked.iter().all(|asked| {
                 log_runs
-                    .get(&task.name)
+                    .get(&asked.sent)
                     .is_some_and(|run| model.run_status(run).is_some_and(RunStatus::is_terminal))
             })
         };
@@ -1034,40 +1631,74 @@ impl Runner {
         };
         let runs = read.runs();
         let mut judged = 0;
-        for set in sets {
-            for task in &set.tasks {
-                let Some(run) = runs.get(&task.name) else {
-                    continue;
-                };
-                if score_of(&kernel.scores(), run).is_some() {
-                    continue;
-                }
-                let outcome = outcome_of(&read.log, run, kernel.run_status(run));
-                self.judge.score(&kernel, run, &set.image, task, &outcome)?;
-                judged += 1;
+        for asked in &tasks.asked {
+            let Some(run) = runs.get(&asked.sent) else {
+                continue;
+            };
+            if score_of(&kernel.scores(), run).is_some() {
+                continue;
             }
+            let outcome = outcome_of(&read, run);
+            self.judge
+                .score(&kernel, run, &asked.set.image, asked.task, &outcome)?;
+            judged += 1;
         }
         kernel.shutdown();
         Ok((sent, judged))
     }
 
+    /// A recorded solver's answers are reused only if the solver on the
+    /// branch asks under the prompt it asked under. So the solver the
+    /// structure wants must be one of the same prompt as the recorded
+    /// one, whichever revision each is, or nodes cannot be added.
+    fn same_prompt(
+        recorded: &NodeSpec,
+        wanted: &Structure,
+        parts: &Parts,
+        store: &str,
+    ) -> Result<(), RunError> {
+        let of = |prompt: &Prompt| {
+            [
+                prompt.version(),
+                crate::solver::carrying_version(prompt, None),
+                crate::solver::carrying_version(prompt, parts.second_try.as_ref()),
+            ]
+        };
+        let wanted = wanted
+            .nodes
+            .get(SOLVER_NODE)
+            .map(|node| node.version.clone())
+            .unwrap_or_default();
+        let same = std::iter::once(&parts.prompt)
+            .chain(&parts.plan_first)
+            .map(of)
+            .any(|versions| versions.contains(&recorded.version) && versions.contains(&wanted));
+        if same {
+            Ok(())
+        } else {
+            Err(RunError::Plan(format!(
+                "recorded store `{store}` has a solver under prompt version `{}`, and the solver this plan's structure wants is under `{wanted}`, which is of another prompt; a recorded answer is reused only under the prompt it was asked for",
+                recorded.version
+            )))
+        }
+    }
+
     /// The results, worked out from the stores.
-    fn results(
-        &self,
-        stores: &[StorePlan],
-        prompt: &Prompt,
-        sets: &[TaskSet],
-    ) -> Result<Value, RunError> {
+    fn results(&self, stores: &[StorePlan], sets: &[TaskSet]) -> Result<Value, RunError> {
         let mut listed = Vec::new();
         // Each model's own store, and which of its finished tasks
         // passed: what the models are set against each other by.
         let mut alone: Vec<Passes> = Vec::new();
+        // The stores that are one structure under one offset each: what
+        // the offsets are set against each other by.
+        let mut under_offsets: Vec<Passes> = Vec::new();
         for store in stores {
             let root = self.store_root(&store.name);
             let Some(read) = Read::of(&root)? else {
                 listed.push(json!({ "store": store.name, "made": false }));
                 continue;
             };
+            let asked = self.tasks_of(store, sets)?;
             let runs = read.runs();
             let mut by_set = BTreeMap::new();
             let mut tasks = Vec::new();
@@ -1077,31 +1708,57 @@ impl Runner {
             };
             for set in sets {
                 let mut sum = Sum::default();
-                for task in &set.tasks {
-                    let line = task_line(&read, runs.get(&task.name), task, &set.name);
+                for asked in asked
+                    .asked
+                    .iter()
+                    .filter(|asked| asked.set.name == set.name)
+                {
+                    let line = task_line(&read, runs.get(&asked.sent), asked, !store.bare);
                     sum.add(&line);
-                    passes.add(&task.name, &line);
+                    passes.add(&asked.task.name, &line);
                     tasks.push(line.value);
                 }
-                by_set.insert(set.name.clone(), sum.value());
+                by_set.insert(set.name.clone(), sum.value(!store.bare));
             }
+            let made_again = store
+                .branch
+                .as_ref()
+                .is_some_and(|branch| !branch.reuse && branch.recorded.is_none());
             if store.branch.is_none() {
-                alone.push(passes);
+                alone.push(Passes {
+                    store: passes.store.clone(),
+                    by_task: passes.by_task.clone(),
+                });
+            }
+            if !made_again && !store.is_grown() {
+                under_offsets.push(passes);
             }
             let mut entry = json!({
                 "store": store.name,
                 "made": true,
-                "model": self.plan.models[store.model].identity(),
+                "model": self.model_spec(store.model())?.identity(),
                 "offset": store.offset,
                 "by_set": by_set,
                 "tasks": tasks,
             });
+            if !store.bare {
+                entry["structure"] = serde_json::to_value(&store.spec).expect("valid JSON");
+                entry["nodes"] = self.nodes(store, &read)?;
+            }
             if let Some(branch) = &store.branch {
                 entry["branch_of"] = json!(branch.parent);
                 entry["label"] = json!(branch.label);
                 entry["calls_reused_where_identical"] = json!(branch.reuse);
-                entry["against_the_first"] =
-                    self.against(&read, &branch.parent, prompt, store.model, &runs)?;
+                if branch.recorded.is_some() {
+                    // A store that nodes were added to is set against
+                    // no other: its records are meant to differ from
+                    // the recorded one's. What it took up of the plan's
+                    // tasks, and what it left, is said instead.
+                    entry["nodes_added_to"] = json!(branch.parent);
+                    entry["tasks_left_out"] = json!(asked.left_out);
+                } else {
+                    entry["against_the_first"] = self.against(&read, &branch.parent, &runs)?;
+                }
             }
             listed.push(entry);
         }
@@ -1115,10 +1772,10 @@ impl Runner {
         // where each model has a store of its own, how their passes
         // fall across each other: set by set, and over every set
         // together.
+        let names = |set: &TaskSet| -> Vec<String> {
+            set.tasks.iter().map(|task| task.name.clone()).collect()
+        };
         if alone.len() > 1 {
-            let names = |set: &TaskSet| -> Vec<String> {
-                set.tasks.iter().map(|task| task.name.clone()).collect()
-            };
             let by_set: BTreeMap<&str, Value> = sets
                 .iter()
                 .map(|set| (set.name.as_str(), across(&names(set), &alone)))
@@ -1129,7 +1786,60 @@ impl Runner {
                 "all_sets": across(&every, &alone),
             });
         }
+        // Where one structure was run under several offsets, how its
+        // passes fall across them: the same figures, with an offset's
+        // store in a model's place.
+        let several_offsets = matches!(
+            self.plan.experiment,
+            Experiment::Structure { .. } | Experiment::Repeats { .. }
+        ) && under_offsets.len() > 1;
+        if several_offsets {
+            let by_set: BTreeMap<&str, Value> = sets
+                .iter()
+                .map(|set| (set.name.as_str(), across(&names(set), &under_offsets)))
+                .collect();
+            let every: Vec<String> = sets.iter().flat_map(names).collect();
+            results["across_offsets"] = json!({
+                "by_set": by_set,
+                "all_sets": across(&every, &under_offsets),
+            });
+        }
         Ok(results)
+    }
+
+    /// Each node of a store that asks for anything: which model it
+    /// asks, and how many calls it had made for it, how many of those
+    /// were settled from a recording, and what they counted.
+    fn nodes(&self, store: &StorePlan, read: &Read) -> Result<Value, RunError> {
+        let models = store.spec.models();
+        let mut nodes = BTreeMap::new();
+        for (id, node) in &read.model.structure().nodes {
+            let Some(meter) = read.model.meter(id) else {
+                continue;
+            };
+            if meter.effect_dispatches == 0 && !models.contains_key(id) {
+                continue;
+            }
+            let model = match models.get(id) {
+                Some(name) => Some(self.model_spec(name)?.identity()),
+                None => None,
+            };
+            nodes.insert(
+                id.clone(),
+                json!({
+                    "component": node.component,
+                    "version": node.version,
+                    "model": model,
+                    "calls": meter.effect_dispatches,
+                    "calls_reused": meter.reused_calls,
+                    "calls_made": meter.effect_dispatches.saturating_sub(meter.reused_calls),
+                    "failed_attempts": meter.failed_attempts,
+                    "counters": meter.counters,
+                    "counters_reused": meter.reused_counters,
+                }),
+            );
+        }
+        Ok(json!(nodes))
     }
 
     /// How a branch's records for its runs stand against its parent's.
@@ -1143,16 +1853,17 @@ impl Runner {
         &self,
         branch: &Read,
         parent: &str,
-        prompt: &Prompt,
-        model: usize,
         runs: &BTreeMap<String, RunId>,
     ) -> Result<Value, RunError> {
         let Some(parent) = Read::of(&self.store_root(parent))? else {
             return Ok(Value::Null);
         };
-        let genesis = self.structure(prompt, model);
+        // The structure both began with: a store of this experiment
+        // keeps the one it was made with, and a branch begins with its
+        // parent's.
+        let genesis = parent.model.structure();
         let of_run = |read: &Read, run: &RunId| {
-            Recording::of(&genesis, &read.log, std::slice::from_ref(run))
+            Recording::of(genesis, &read.log, std::slice::from_ref(run))
                 .map(|recording| recording.records().to_vec())
                 .map_err(|error| error.to_string())
         };
@@ -1195,7 +1906,7 @@ impl Runner {
     fn manifest(
         &self,
         stores: &[StorePlan],
-        prompt: &Prompt,
+        parts: &Parts,
         sets: &[TaskSet],
         setup: &Setup,
     ) -> Result<Value, RunError> {
@@ -1203,19 +1914,77 @@ impl Runner {
         let mut listed = Vec::new();
         for store in stores {
             let made = Read::of(&self.store_root(&store.name))?;
-            listed.push(json!({
+            // The structure a store runs. One that nodes were added to
+            // is read from the store, since it was built around the
+            // recorded store's solver.
+            let structure = match (&made, store.is_grown()) {
+                (Some(read), true) => Some(hex(&read.model.structure().digest().0)),
+                (None, true) => None,
+                (_, false) => Some(hex(&self.shape(store, parts, sets, None)?.digest().0)),
+            };
+            let mut entry = json!({
                 "store": store.name,
                 "path": store.name,
-                "model": plan.models[store.model].identity(),
+                "model": self.model_spec(store.model())?.identity(),
                 "offset": store.offset,
-                "structure": hex(&self.structure(prompt, store.model).digest().0),
+                "structure": structure,
                 "branch_of": store.branch.as_ref().map(|branch| &branch.parent),
                 "label": store.branch.as_ref().map(|branch| &branch.label),
                 "calls_reused_where_identical": store.branch.as_ref().map(|branch| branch.reuse),
-                "seeds": made.map(|read| seeds_in(&read.log, None)),
-            }));
+                "seeds": made.as_ref().map(|read| seeds_in(&read.log, None)),
+            });
+            if !store.bare {
+                entry["shape"] = serde_json::to_value(&store.spec).expect("valid JSON");
+                entry["nodes"] = json!(made.as_ref().map(|read| {
+                    read.model
+                        .structure()
+                        .nodes
+                        .iter()
+                        .map(|(id, node)| {
+                            (
+                                id.clone(),
+                                json!({
+                                    "component": node.component,
+                                    "version": node.version,
+                                    "props": node.props,
+                                    "queue_limit": node.queue_limit,
+                                }),
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>()
+                }));
+            }
+            if let Some(BranchOf {
+                recorded: Some(dir),
+                parent,
+                ..
+            }) = &store.branch
+            {
+                let tasks = self.tasks_of(store, sets)?;
+                entry["nodes_added_to"] = json!({
+                    "store": parent,
+                    "kept_at": shown(&dir.join(parent)),
+                    "tasks_taken_up": tasks.asked.len(),
+                    "tasks_left_out": tasks.left_out,
+                    "known_there_as": tasks
+                        .asked
+                        .iter()
+                        .filter(|asked| asked.sent != asked.task.name)
+                        .map(|asked| (asked.task.name.clone(), asked.sent.clone()))
+                        .collect::<BTreeMap<_, _>>(),
+                });
+            }
+            listed.push(entry);
         }
-        Ok(json!({
+        let stated = |spec: &PromptSpec, version: String| {
+            json!({
+                "label": spec.label,
+                "version": version,
+                "system": spec.system,
+                "user": spec.user,
+            })
+        };
+        let mut manifest = json!({
             "experiment": plan.name,
             "kind": plan.experiment,
             "code": setup.code,
@@ -1232,12 +2001,7 @@ impl Runner {
                     "runtime_asked_after_each_call": model.runtime == OLLAMA,
                 },
             })).collect::<Vec<_>>(),
-            "prompt": {
-                "label": plan.prompt.label,
-                "version": prompt.version(),
-                "system": plan.prompt.system,
-                "user": plan.prompt.user,
-            },
+            "prompt": stated(&plan.prompt, parts.prompt.version()),
             "settings": {
                 "sampling": plan.settings,
                 "attempts": plan.attempts,
@@ -1261,7 +2025,58 @@ impl Runner {
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
             "stores": listed,
-        }))
+        });
+        // What a plan with a structure states beyond a solver and its
+        // prompt. A plan of the first two experiments states none of
+        // it, and its manifest is as it always was.
+        if stores.iter().any(|store| !store.bare) {
+            let version_of =
+                |spec: &Option<PromptSpec>, prompt: &Option<Prompt>, of: fn(&Prompt) -> String| {
+                    spec.as_ref()
+                        .zip(prompt.as_ref())
+                        .map(|(spec, prompt)| stated(spec, of(prompt)))
+                };
+            manifest["structure"] = json!(plan.structure);
+            manifest["prompts"] = json!({
+                // The solver's versions: as it carries its task, and as
+                // it can be handed a draft back.
+                "solver_that_carries": crate::solver::carrying_version(&parts.prompt, None),
+                "solver_that_tries_again": parts.second_try.as_ref().map(|second| {
+                    crate::solver::carrying_version(&parts.prompt, Some(second))
+                }),
+                "plan_first": version_of(&plan.prompts.plan_first, &parts.plan_first, |prompt| {
+                    crate::solver::carrying_version(prompt, None)
+                }),
+                "second_try": plan.prompts.second_try.as_ref().map(|spec| json!({
+                    "label": spec.label,
+                    "system": spec.system,
+                    "user": spec.user,
+                })),
+                "reviewer": version_of(&plan.prompts.reviewer, &parts.reviewer, crate::review::reviewer_version),
+                "selector": plan.prompts.selector.as_ref().zip(parts.selector.as_ref()).map(
+                    |(spec, prompt)| json!({
+                        "label": spec.label,
+                        "version": prompt.version(),
+                        "system": spec.system,
+                        "user": spec.user,
+                        "each": spec.each,
+                    }),
+                ),
+            });
+            manifest["more_room"] = json!(plan.more_room);
+            manifest["models_that_think"] = json!(plan
+                .models
+                .iter()
+                .map(|model| (model.name.clone(), model.thinking.clone()))
+                .collect::<BTreeMap<_, _>>());
+            manifest["gate"] = json!({
+                "version": crate::gate::gate_version(),
+                "script_sha256": crate::gate::script_digest(),
+                "image": parts.gate_image,
+            });
+            manifest["recorded_as"] = json!(plan.recorded_as);
+        }
+        Ok(manifest)
     }
 }
 
@@ -1389,7 +2204,159 @@ fn seeds_in(log: &[RuntimeRecordV1], run: Option<&RunId>) -> Vec<Value> {
         .collect()
 }
 
+/// How many calls of a run wrote more tokens than their request
+/// allowed: more than its `max_tokens`, by the endpoint's own count.
+fn over_their_cap(log: &[RuntimeRecordV1], run: &RunId) -> u64 {
+    let caps: BTreeMap<&str, u64> = log
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) if commit.run_id == *run => Some(commit),
+            _ => None,
+        })
+        .flat_map(|commit| &commit.effect_intents)
+        .filter(|intent| intent.adapter == MODEL)
+        .filter_map(|intent| {
+            let request = ChatRequest::from_input(&intent.input).ok()?;
+            Some((intent.id.as_str(), u64::from(request.settings().max_tokens)))
+        })
+        .collect();
+    let mut over = 0;
+    for record in log {
+        let RuntimeRecordV1::EffectCompleted {
+            effect_id,
+            result_message: Some(message),
+            ..
+        } = record
+        else {
+            continue;
+        };
+        let (Some(cap), Ok(answer)) = (
+            caps.get(effect_id.as_str()),
+            ChatAnswer::from_result(&message.payload),
+        ) else {
+            continue;
+        };
+        over += u64::from(
+            answer
+                .usage
+                .is_some_and(|usage| usage.completion_tokens > *cap),
+        );
+    }
+    over
+}
+
+/// What a run wrote, in tokens, as a judging of it by other tests says
+/// it beside its verdict: everything the store counted for the run, on
+/// every node, with whether the thinking was counted or estimated.
+pub(crate) fn tokens_of(read: &Read, run: &RunId) -> BTreeMap<&'static str, Value> {
+    let meter = read.model.run_meter(run);
+    let mut tokens: BTreeMap<&'static str, Value> = [
+        PROMPT_TOKENS,
+        COMPLETION_TOKENS,
+        THINKING_TOKENS,
+        ANSWER_TOKENS,
+    ]
+    .into_iter()
+    .map(|name| {
+        let counted = meter
+            .and_then(|meter| meter.counters.get(name))
+            .copied()
+            .unwrap_or(0);
+        (name, json!(counted))
+    })
+    .collect();
+    tokens.insert("calls", json!(meter.map_or(0, |meter| meter.calls)));
+    tokens.insert(
+        "thinking_exact",
+        json!(replies_of(&read.log, run)
+            .iter()
+            .filter_map(|reply| reply.usage)
+            .all(|usage| usage.thinking_counted.is_exact())),
+    );
+    tokens
+}
+
+/// What passed between the nodes of a run, in order: each outcome a
+/// node emitted and each draft that was handed back, with who sent it
+/// to whom and what it says of itself. The last step to a collector is
+/// the run's outcome.
+fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
+    /// What a step says of itself beside its type: why a reply could
+    /// not be read, what a reviewer made of a draft, which try it was,
+    /// what a gate found, and what a selector chose.
+    const SAID: [&str; 8] = [
+        "why", "review", "try", "gate", "chosen", "of", "asked", "stage",
+    ];
+    read.log
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) if commit.run_id == *run => Some(commit),
+            _ => None,
+        })
+        .flat_map(|commit| &commit.emitted_messages)
+        .filter(|message| {
+            OUTCOMES.contains(&message.message_type.as_str()) || message.message_type == RETURNED
+        })
+        .map(|message| {
+            let mut step = json!({
+                "from": message.from,
+                "to": message.to,
+                "what": message.message_type,
+            });
+            for name in SAID {
+                if let Some(value) = message.payload.get(name) {
+                    step[name] = value.clone();
+                }
+            }
+            step
+        })
+        .collect()
+}
+
+/// What each step of a trail counts as, for a set's tally of what its
+/// roles did.
+fn counted_as(step: &Value, collectors: &BTreeSet<&str>) -> Vec<String> {
+    let text = |name: &str| step[name].as_str().unwrap_or_default();
+    let from = text("from");
+    let mut counted = Vec::new();
+    if text("what") == RETURNED {
+        counted.push(format!("{from}.handed_back.{}", text("stage")));
+    }
+    if let Some(review) = step["review"].as_str() {
+        counted.push(format!("{from}.{review}"));
+    }
+    if let Some(passed) = step["gate"]["passed"].as_bool() {
+        let which = if step["try"].as_u64().unwrap_or(1) >= 2 {
+            "second"
+        } else {
+            "first"
+        };
+        let how = if passed { "passed" } else { "failed" };
+        counted.push(format!("{from}.{how}_at_the_{which}_try"));
+    }
+    if let Some(asked) = step["asked"].as_bool() {
+        counted.push(format!(
+            "{from}.{}",
+            if asked { "asked" } else { "not_asked" }
+        ));
+        if let (true, Some(chosen)) = (asked, step["chosen"].as_u64()) {
+            counted.push(format!("{from}.chose_{chosen}"));
+        }
+    }
+    if collectors.contains(text("to")) && text("what") != crate::solver::ANSWER {
+        match step["why"].as_str() {
+            Some(why) => counted.push(format!("{from}.unusable.{why}")),
+            None => counted.push(format!("{from}.no_answer")),
+        }
+    }
+    counted
+}
+
 /// One task's line in the results, and what of it is summed.
+///
+/// Four facts of a task, each of which can hold without the others, and
+/// so four true/falses.
+#[allow(clippy::struct_excessive_bools)]
 struct Line {
     value: Value,
     finished: bool,
@@ -1405,6 +2372,13 @@ struct Line {
     /// How many replies of this run had a `<think>` tag in the answer
     /// itself.
     think_tags: usize,
+    /// Whether every reply's thinking tokens were counted and none was
+    /// an estimate.
+    thinking_exact: bool,
+    /// How many calls wrote more tokens than their request allowed.
+    over_cap: u64,
+    /// What the roles of the run did, as [`counted_as`] has it.
+    roles: Vec<String>,
     counted: BTreeMap<&'static str, u64>,
 }
 
@@ -1423,24 +2397,37 @@ const COUNTED: [&str; 6] = [
 /// runtime did not take it out.
 const THINK_TAG: &str = "<think>";
 
-fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
+/// One task's line. `roles` is whether the store has more nodes than a
+/// solver of the first revision and a collector: the line then says
+/// what passed between them.
+fn task_line(read: &Read, run: Option<&RunId>, asked: &Asked<'_>, roles: bool) -> Line {
+    let task = asked.task;
     let mut counted = BTreeMap::new();
     let Some(run) = run else {
         return Line {
-            value: json!({ "task": task.name, "set": set, "sent": false, "finished": false }),
+            value: json!({
+                "task": task.name,
+                "set": asked.set.name,
+                "digest": task.digest,
+                "sent": false,
+                "finished": false,
+            }),
             finished: false,
             usable: false,
             passed: false,
             why_not: None,
             thinking_chars: 0,
             think_tags: 0,
+            thinking_exact: true,
+            over_cap: 0,
+            roles: Vec::new(),
             counted,
         };
     };
     let status = read.model.run_status(run);
     let score = read.score(run);
     let finished = read.ended(run) && score.is_some();
-    let outcome = read.ended(run).then(|| outcome_of(&read.log, run, status));
+    let outcome = read.ended(run).then(|| outcome_of(read, run));
     let yes = |name: &str| {
         score.is_some_and(|score| score.measures.get(name) == Some(&Measure::YesNo(true)))
     };
@@ -1454,6 +2441,17 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
         .iter()
         .filter(|reply| reply.content.contains(THINK_TAG))
         .count();
+    let thinking_exact = replies
+        .iter()
+        .filter_map(|reply| reply.usage)
+        .all(|usage| usage.thinking_counted.is_exact());
+    // The tokens the endpoint counted that came in no piece of a
+    // stream, over every reply of the run that came as one.
+    let in_no_piece: Option<u64> = replies
+        .iter()
+        .filter_map(|reply| reply.usage?.tokens_in_no_piece())
+        .fold(None, |sum, more| Some(sum.unwrap_or(0) + more));
+    let over_cap = over_their_cap(&read.log, run);
     let why_not = match &outcome {
         Some(Outcome::Unusable { why, .. }) => Some(("unusable", why.as_str().to_owned())),
         Some(Outcome::NoAnswer { kind, .. }) => Some(("no_answer", kind.clone())),
@@ -1461,7 +2459,11 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
     };
     let mut value = json!({
         "task": task.name,
-        "set": set,
+        "set": asked.set.name,
+        // The task as it was judged: a line of another store can be set
+        // beside this one only if the two were judged by the same
+        // checker of the same task.
+        "digest": task.digest,
         "sent": true,
         "finished": finished,
         "run": run.as_str(),
@@ -1476,6 +2478,9 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
             .last()
             .and_then(|reply| reply.usage)
             .map(|usage| usage.thinking_counted),
+        "thinking_exact": thinking_exact,
+        "tokens_in_no_piece": in_no_piece,
+        "calls_over_their_cap": over_cap,
         "thinking_chars": thinking_chars,
         "think_tag_in_reply": think_tags > 0,
         "measures": score.map(|score| {
@@ -1488,6 +2493,20 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
         "calls_reused": meter.map(|meter| meter.reused_calls),
         "failed_attempts": meter.map(|meter| meter.failed_attempts),
     });
+    if asked.sent != task.name {
+        value["known_in_the_store_as"] = json!(asked.sent);
+    }
+    let mut said = Vec::new();
+    if roles {
+        let trail = trail_of(read, run);
+        let collectors = read.collectors();
+        said = trail
+            .iter()
+            .flat_map(|step| counted_as(step, &collectors))
+            .collect();
+        value["from"] = json!(final_outcome(read, run).map(|recorded| recorded.from));
+        value["trail"] = json!(trail);
+    }
     for name in COUNTED {
         let all = meter
             .and_then(|meter| meter.counters.get(name))
@@ -1509,6 +2528,9 @@ fn task_line(read: &Read, run: Option<&RunId>, task: &Task, set: &str) -> Line {
         why_not,
         thinking_chars,
         think_tags,
+        thinking_exact,
+        over_cap,
+        roles: said,
         counted,
     }
 }
@@ -1526,6 +2548,12 @@ struct Sum {
     no_answer: BTreeMap<String, u64>,
     thought: u64,
     think_tag: u64,
+    /// On how many tasks a reply's thinking tokens were an estimate.
+    thinking_estimated: u64,
+    /// How many calls wrote more tokens than their request allowed.
+    over_cap: u64,
+    /// What the roles did, over the set.
+    roles: BTreeMap<String, u64>,
     counted: BTreeMap<&'static str, u64>,
 }
 
@@ -1545,6 +2573,11 @@ impl Sum {
         let thinking_tokens = line.counted.get(THINKING_TOKENS).copied().unwrap_or(0);
         self.thought += u64::from(line.thinking_chars > 0 || thinking_tokens > 0);
         self.think_tag += u64::from(line.think_tags > 0);
+        self.thinking_estimated += u64::from(!line.thinking_exact);
+        self.over_cap += line.over_cap;
+        for role in &line.roles {
+            *self.roles.entry(role.clone()).or_default() += 1;
+        }
         for (name, count) in &line.counted {
             *self.counted.entry(name).or_default() += count;
         }
@@ -1560,7 +2593,7 @@ impl Sum {
         }
     }
 
-    fn value(&self) -> Value {
+    fn value(&self, roles: bool) -> Value {
         let mut value = json!({
             "tasks": self.tasks,
             "finished": self.finished,
@@ -1574,7 +2607,15 @@ impl Sum {
             // answer, and how many had a `<think>` tag in the answer.
             "tasks_thought_on": self.thought,
             "tasks_with_think_tag_in_reply": self.think_tag,
+            // On how many tasks a count of thinking tokens was an
+            // estimate, and how many calls ran past the cap their
+            // request stated. Both are nought where all is well.
+            "tasks_with_thinking_estimated": self.thinking_estimated,
+            "calls_over_their_cap": self.over_cap,
         });
+        if roles {
+            value["by_role"] = json!(self.roles);
+        }
         for name in COUNTED {
             value[name] = json!(self.counted.get(name).copied().unwrap_or(0));
         }
@@ -1641,6 +2682,7 @@ mod tests {
                     base_url: "http://127.0.0.1:1/v1".into(),
                     runtime: "stub".into(),
                     runtime_version: Some("0".into()),
+                    thinking: None,
                 })
                 .collect(),
             task_sets: vec![],
@@ -1665,6 +2707,10 @@ mod tests {
             call_limit_ms: 1_000,
             offset: 10,
             first_tasks: None,
+            structure: None,
+            prompts: Prompts::default(),
+            more_room: None,
+            recorded_as: BTreeMap::new(),
         }
     }
 
@@ -1683,7 +2729,13 @@ mod tests {
         assert!(stores
             .iter()
             .all(|store| store.offset == 10 && store.branch.is_none()));
-        assert_eq!((stores[0].model, stores[1].model), (0, 1));
+        assert_eq!(
+            (stores[0].model(), stores[1].model()),
+            ("small", "org/big:4b")
+        );
+        // The solver of the first two experiments is the one they
+        // always had.
+        assert!(stores.iter().all(|store| store.bare));
     }
 
     #[test]
@@ -1692,12 +2744,12 @@ mod tests {
             same_offset_again: true,
         };
         let stores = stores(plan(again, &["small", "big"])).unwrap();
-        let facts: Vec<(&str, usize, u64, Option<(&str, bool)>)> = stores
+        let facts: Vec<(&str, &str, u64, Option<(&str, bool)>)> = stores
             .iter()
             .map(|store| {
                 (
                     store.name.as_str(),
-                    store.model,
+                    store.model(),
                     store.offset,
                     store
                         .branch
@@ -1712,17 +2764,17 @@ mod tests {
         assert_eq!(
             facts,
             [
-                ("model-0-small", 0, 10, None),
+                ("model-0-small", "small", 10, None),
                 (
                     "model-0-small-same-offset",
-                    0,
+                    "small",
                     10,
                     Some(("model-0-small", false))
                 ),
-                ("model-1-big", 1, 10, None),
+                ("model-1-big", "big", 10, None),
                 (
                     "model-1-big-same-offset",
-                    1,
+                    "big",
                     10,
                     Some(("model-1-big", false))
                 ),
@@ -1816,7 +2868,7 @@ mod tests {
             same_offset_again: false,
         };
         for (bad, said) in [
-            (plan(alone, &[]), "no model"),
+            (plan(alone.clone(), &[]), "no model"),
             (plan(alone, &["a", "a"]), "twice"),
             (plan(repeats, &["a", "b"]), "one model"),
             (
@@ -1973,6 +3025,9 @@ mod tests {
             why_not: None,
             thinking_chars: 0,
             think_tags: 0,
+            thinking_exact: true,
+            over_cap: 0,
+            roles: Vec::new(),
             counted: BTreeMap::new(),
         };
         let mut taken = passes("d", &[]);
