@@ -19,6 +19,9 @@
 //! - [`select`]: the selector, which is shown a task and several
 //!   answers and names one, and the desk, which hands a task to each of
 //!   several solvers.
+//! - [`structures`]: the structures the lab sets up, how a plan states
+//!   one with the model of each node, and the changes that grow a
+//!   recorded solver and collector into another.
 //! - [`outcome`]: reading what came of a task out of a log.
 //! - [`task`]: tasks, loaded from files: a prompt plus a checker.
 //! - [`judge`]: the code judge, which runs a checker in a container and
@@ -51,6 +54,7 @@ pub mod same;
 pub mod seed;
 pub mod select;
 pub mod solver;
+pub mod structures;
 #[cfg(feature = "stub")]
 pub mod stub;
 pub mod task;
@@ -99,5 +103,10 @@ pub use solver::{
     SolverProps, TaskMessage, Why, ADAPTER_ERROR, ANSWER, COLLECTOR, COLLECTOR_VERSION, DRAFT_SLOT,
     ERROR_SLOT, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, OUTCOMES, RETURNED, SOLVER, SOLVER_REVISION,
     TASK, TASK_SLOT, UNUSABLE,
+};
+pub use structures::{
+    growth, CallerSpec, ModelRoom, Parts, ShapeError, SolverSpec, StructureSpec, COLLECTOR_NODE,
+    DESK_NODE, GATE_NODE, MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE, SELECTOR_NODE,
+    SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
 };
 pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};
