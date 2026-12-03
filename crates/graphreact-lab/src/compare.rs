@@ -31,8 +31,9 @@
 //!   character, and on which they do not.
 //! - **On how many tasks the two agree** in everything a task's line
 //!   says of its run but its times, and in what the rest differ: the
-//!   solver's draft, the answer, the review, the judge's verdict, or
-//!   what passed between the nodes.
+//!   solver's draft, the answer, the review, the judge's verdict, how
+//!   many calls it took and tokens it wrote, or what passed between
+//!   the nodes.
 //! - **What a reviewer made of its drafts**, for an arm that has one:
 //!   how many it approved, how many it revised, and how many reviews
 //!   could not be read. And, set against the other arm as the drafts
@@ -579,8 +580,13 @@ fn same_answers(
 /// On how many of the tasks compared two stores agree, and in what the
 /// rest differ. Two stores agree on a task where they hold the same
 /// kind of outcome, the same draft of the solver's, the same answer,
-/// the same review, the same verdict of the judge, and the same things
-/// said between their nodes, step for step and in the same order.
+/// the same review, the same verdict of the judge, the same number of
+/// calls and of tokens written, and the same things said between their
+/// nodes, step for step and in the same order.
+///
+/// A reply that was not usable has no text in the results, so no digest
+/// tells two of them apart: what does is why each was not usable, and
+/// how many tokens each wrote.
 ///
 /// It is for two makings of one structure, as a store grown by replay
 /// and the same structure run from scratch. Two arms of two structures
@@ -604,6 +610,8 @@ fn agreement(
             ("answer", a.answer_digest != b.answer_digest),
             ("review", a.review != b.review),
             ("verdict", a.passed != b.passed),
+            ("calls", a.calls != b.calls),
+            ("tokens", a.written != b.written),
             ("trail", a.trail != b.trail),
         ]
         .into_iter()
@@ -1155,6 +1163,13 @@ mod tests {
         // The same in all but one thing its second step says.
         let mut another_step = same.clone();
         another_step["trail"][1]["why"] = json!("no verdict");
+        // The same in all but how much was written, and in how many
+        // calls: as two replies that were not usable may be, which have
+        // no text for a digest to tell apart.
+        let mut another_count = same.clone();
+        another_count["completion_tokens"] = json!(10);
+        let mut another_call = same.clone();
+        another_call["calls"] = json!(3);
         let by_replay = arm_of(
             "by replay",
             &[
@@ -1163,6 +1178,8 @@ mod tests {
                 ("s/3", &same),
                 ("s/4", &same),
                 ("s/5", &same),
+                ("s/6", &same),
+                ("s/7", &same),
             ],
         );
         let from_scratch = arm_of(
@@ -1173,6 +1190,8 @@ mod tests {
                 ("s/3", &another_review),
                 ("s/4", &no_answer),
                 ("s/5", &another_step),
+                ("s/6", &another_count),
+                ("s/7", &another_call),
             ],
         );
         let said = pair(&by_replay, &from_scratch, 10, 1);
@@ -1180,9 +1199,10 @@ mod tests {
             said["agreement"],
             json!({
                 "tasks_that_agree": 1,
-                "tasks_that_differ": 4,
+                "tasks_that_differ": 6,
                 "differ_in": {
-                    "answer": 2, "draft": 1, "outcome": 1, "review": 1, "trail": 4, "verdict": 2,
+                    "answer": 2, "calls": 1, "draft": 1, "outcome": 1, "review": 1, "tokens": 1,
+                    "trail": 4, "verdict": 2,
                 },
                 "tasks": [
                     // The solver wrote another draft, and the reviewer
@@ -1194,12 +1214,15 @@ mod tests {
                     { "task": "s/4", "in": ["outcome", "answer", "verdict", "trail"] },
                     // The same in everything but what one step says.
                     { "task": "s/5", "in": ["trail"] },
+                    // And in nothing but a count.
+                    { "task": "s/6", "in": ["tokens"] },
+                    { "task": "s/7", "in": ["calls"] },
                 ],
             })
         );
         // An arm set against itself agrees on every task.
         let itself = pair(&from_scratch, &from_scratch, 10, 1);
-        assert_eq!(itself["agreement"]["tasks_that_agree"], 5);
+        assert_eq!(itself["agreement"]["tasks_that_agree"], 7);
         assert_eq!(itself["agreement"]["tasks"], json!([]));
     }
 }
