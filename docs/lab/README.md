@@ -1334,7 +1334,7 @@ Every task's own solution was put to the gate: 364 checks in containers, in a te
 
 They are in `experiments/slice-2/prompts.json`, and a test pins each by the version it would give its component, so that an edit has to be meant. None has been put to a real model but the solver's, which is stage 2's.
 
-**Where each stands, after Bukola's word of 2 December on them.** The solver's, the second try's and the gate's wording are accepted. Reviewer A is the reviewer as it was proposed, accepted. **Reviewer B's words and the selector's new words are mine, written to the shape Bukola gave, and have not been seen:** they are shown here before any run that would use them. Run A uses the solver's and reviewer A's alone.
+**Where each stands, after Bukola's word of 2 December on them.** The solver's, the second try's and the gate's wording are accepted. Reviewer A is the reviewer as it was proposed, accepted. **Reviewer B's words were shown on 3 December and accepted with one change, to its first instruction, which is Bukola's own sentence: see "After run A".** The selector's new words are mine, written to the shape Bukola gave, and are used by no run. Run A used the solver's and reviewer A's alone.
 
 `{task}` is the task's own text. `{draft}` is a draft's code. `{error}` is what the gate found. `{answers}` is the answers a selector is shown, each as the selector's own words for one have it, with `{n}` its number and `{answer}` its code.
 
@@ -1396,7 +1396,7 @@ They are in `experiments/slice-2/prompts.json`, and a test pins each by the vers
 
       If it is not, reply with the word REVISED on a line of its own, and then exactly one fenced code block that holds the whole corrected answer, not only the part you changed.
 
-**Reviewer B**, which says what it checked first and is read by the last line that is a verdict. Version `review-and-say-2c36a4afe6f7`. Not yet seen by Bukola.
+**Reviewer B**, which says what it checked first and is read by the last line that is a verdict. Version `review-and-say-eba00d23ead9`. Accepted on 3 December with its first instruction as Bukola gave it. As first proposed that instruction was "First write a few sentences on what you checked and anything you found wrong. Write no code in them.", under version `review-and-say-2c36a4afe6f7`, which was put to no model.
 
 - System: `You are a careful reviewer of Python code.`
 - User:
@@ -1414,7 +1414,7 @@ They are in `experiments/slice-2/prompts.json`, and a test pins each by the vers
 
       Check the draft against the task: every example it gives, every case its words imply, and the name and the arguments it asks for.
 
-      First write a few sentences on what you checked and anything you found wrong. Write no code in them.
+      First write a few sentences on what you checked. If you found something wrong, say what. If you found nothing wrong, say so. Write no code in them.
 
       Then, on a line of its own, write the one word APPROVED if the draft is right as it stands, or the one word REVISED if it is not.
 
@@ -1551,6 +1551,8 @@ Nothing in `graphreact-kernel` or `graphreact-persistence` was changed, and noth
 
 ### The plans of the runs
 
+**As they stood for run A. The rulings of 3 December on run A changed them: see "The plans, as they stand after the rulings on run A".**
+
 In `experiments/slice-2`, each in a directory of its own. All ask as stage 2 did: the same solver prompt, temperature nought, 1,024 tokens, thinking off, one call in flight. All are over the two stricter sets, 163 tasks of HumanEval's and 168 of MBPP's.
 
 | Plan | What it does | Calls it will make |
@@ -1571,7 +1573,9 @@ In `experiments/slice-2`, each in a directory of its own. All ask as stage 2 did
 - **A reviewer in these plans is of its solver's own model.**
 - **Plan-then-code reuses nothing**: its prompt is another, so no recorded answer is an answer to it.
 
-### Read into these rulings, and settled the narrowest way: not ruled on
+### Read into these rulings, and settled the narrowest way: the 23 points, and the ruling on them
+
+**Bukola's ruling, 3 December: "Points 56 to 78: all accepted."** Point 67 is changed by another ruling of the same day: every arm of run B is built on the solo baseline, so reviewer A for Qwen3.5 2B is made again, and run A's replay is in no comparison of run B.
 
 56. **Reviewer B's verdict is a line, and not a word in a line.** The last line outside any block of code that is APPROVED or REVISED and nothing else, with marks around it taken off and capitals set aside. "It is APPROVED." is no verdict, and nor is "Verdict: APPROVED". "Read the last verdict word" could be read to take those. It was not, because a reviewer that writes "this cannot be approved" in its sentences would then be read as approving.
 57. **A reviewer's call that failed is not a review that cannot be read.** Its outcome is still that no answer came, and the draft is not put in its place. The ruling spoke of a review that cannot be read.
@@ -1698,6 +1702,59 @@ Each pair is one text up to a point, and two from there on: a name is `reversed_
 4. **Nothing failed**: no call, no check, no container left behind.
 
 Neither needs a change to the kernel.
+
+## After run A: the rulings, and what was built for them
+
+Bukola's word of 3 December 2026 on run A's report:
+
+- "The eight: run solo from scratch twice under today's Ollama, as you propose, and report which of your three outcomes it is. I am turning off Ollama's automatic updates; refuse to start a run if the server's version differs from the plan's."
+- "If both runs agree with each other, they become the solo baseline for everything that follows, in place of stage 2's record."
+- "Reviewer A: keep the wording and keep counting a bare REVISED as unreadable."
+- "Reviewer B: accepted with one change. Replace its first instruction with: "First write a few sentences on what you checked. If you found something wrong, say what. If you found nothing wrong, say so. Write no code in them.""
+- "Then run B as worded before, with every arm built by replay on the solo baseline wherever the structure allows. Stop and report after it."
+- "Points 56 to 78: all accepted. For reviewer B, report how many reviews were unreadable and why, with three examples of each kind. If "Verdict: APPROVED" or the like is common, say so before I read anything into the result; the replies are recorded, so they can be read again under a looser rule without calling the model."
+
+### No call under another version of the server
+
+**A run is refused where the Ollama server is of another version than its plan names.** Each model in a plan has a word for it, `runtime_version`. Before a store's work is begun the runner asks the server what version it is, as it did before, and now sets the answer against the plan's.
+
+- **Another version**: the run stops, saying both. No call is made, and nothing of that store is written.
+- **No version named**: the run stops the same way. See point 79.
+- **The whole of what the server says is the version.** `0.40.1` is not `0.40.19`.
+- **It is asked before each store's work**, so a server that changed between two stores of one plan stops the second. An experiment begun under one version is not gone on with under another: the test begins one, changes the stub's version, and asks for the rest.
+- **A finished experiment asks nobody anything**, as before. So the plans of stages 1 and 2 and of run A, which name no version, still write their results again, and can have no new call made for them.
+- **Where it is**: `ask_runtime` in `src/runner.rs`, with the errors `AnotherVersion` and `NoVersionNamed`. Its test is `no_call_is_made_under_another_version_of_the_server_than_the_plan_names` in `tests/runner.rs`.
+- **Broken five ways, and the test failed for each**: any version let by; a plan that names none let by; a version that only begins as the plan's does let by; the two versions said the wrong way round; and the server not asked at all.
+
+Every plan of slice 2 not yet run names `0.40.19`, the version the server gave on 3 December and under which run A was made. `tests/plans.rs` holds them to it. Nothing in `graphreact-kernel` or `graphreact-persistence` was changed.
+
+### The plans, as they stand after the rulings on run A
+
+| Plan | What it does | Calls it will make |
+| --- | --- | --- |
+| `solo-1`, `solo-2` | Qwen3.5 2B alone, from scratch, twice: as stage 2 ran it, on the stricter sets themselves | 331 each |
+| `b-reviewer-a-qwen`, `b-reviewer-b-qwen`, `b-gate-qwen` | Reviewer A, reviewer B and the gate, each added to `solo-1`'s store by replay | a review for each usable draft, or a second try for each draft handed back |
+| `b-reviewer-a`, `b-reviewer-b`, `b-gate` | The same three, each added to stage 2's stores of SmolLM3-3B and Phi-4-mini | at most 662 each, for the reviewers |
+| `b-plan-qwen`, `b-plan-smol`, `b-plan-phi` | Plan-then-code from scratch, under 1,536 tokens. As they were, with the version named | 331 each |
+| `think-qwen`, `think-smol` | The thinking arm. As they were, with the version named. **In neither run** | 100 each |
+| `solo-compared` | A comparison, with no model called: solo as stage 2 recorded it, `solo-1`, `solo-2`, and run A's from-scratch half, each two set against each other | none |
+| `b-compared-qwen` | Run B's comparison for Qwen3.5 2B: `solo-1`, plan-then-code, and the three arms added to `solo-1` | none |
+| `b-compared-smol`, `b-compared-phi` | As they were: solo as recorded, plan-then-code, and the three arms added to stage 2's stores | none |
+
+`a-replay`, `a-scratch` and `a-compared` are run A's, and stand as run.
+
+### Read into these rulings, and settled the narrowest way: not ruled on
+
+79. **A plan that names no version for a model an Ollama server serves is refused**, as one that names another is. The ruling spoke of a version that differs. A plan that left the word out would otherwise run under whatever the server had become.
+80. **"The plan's" version is each model's `runtime_version`**, the word a plan already had for a runtime that cannot be asked. For Ollama it was not needed before, and is now what the server is held to.
+81. **The version is asked before a store's work and not after it.** A server that changed while a store was at work is found at the next store, or at the next run, and not before.
+82. **Run A's two plans are not given a version.** They stand as they were run, and the runner will make no call for them again.
+83. **The two solo runs are two experiments from scratch**, `solo-1` and then `solo-2`, with nothing else running. Each is `each_model_alone`, as stage 2 was, and on the stricter sets themselves, so their stores know the tasks by those sets' names.
+84. **The two have other seeds than each other**, as any two makings from scratch have: a seed is made from a message's id, and a new run has new ids. So where the two agree, the seed has decided nothing either. Where they differ, these two runs do not tell the seed from a model that does not repeat itself.
+85. **"Agree with each other"** is read as: the comparison's agreement on all 331 tasks, and the whole text of every reply the same, read from the two stores.
+86. **Where the two agree, the first is what nodes are added to**, and its results are the solo arm of Qwen3.5 2B's comparison. The second is the check on it.
+87. **SmolLM3-3B's and Phi-4-mini's solo baseline is stage 2's record.** The two solo runs told are of Qwen3.5 2B, as proposed. No solo run of the other two was told, and none was made.
+88. **The paragraph that begins "Points 56 to 78: all accepted"** came pasted into Bukola's message, and is taken as Bukola's own word.
 
 ## Found while building
 

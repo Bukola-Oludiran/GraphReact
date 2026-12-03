@@ -34,20 +34,23 @@ A run with a real model is started only on Bukola's word. See `docs/lab/README.m
 | --- | --- |
 | `a-replay` | Run A. Reviewer A added to `stage-2-screening`'s store of Qwen3.5 2B, by replay |
 | `a-scratch` | Run A. The same solver and reviewer, from scratch |
-| `b-reviewer-a` | Run B. Reviewer A added to the stores of SmolLM3-3B and Phi-4-mini. For Qwen3.5 2B it is `a-replay` |
-| `b-reviewer-b` | Run B. Reviewer B, which says what it checked first, added to the three stores |
-| `b-gate` | Run B. The gate added to the three stores |
-| `b-plan-qwen`, `b-plan-smol`, `b-plan-phi` | Run B. Plan-then-code from scratch, under 1,536 tokens |
-| `think-qwen`, `think-smol` | The thinking arm, at 3,072 tokens and `medium`, on the hundred tasks of `subset-100.json`. In neither run |
 | `a-compared` | Run A's comparison, with no model called: solo as recorded, `a-replay` and `a-scratch`. The pair of the last two says on how many of the 331 tasks they agree, and names each that differs |
+| `solo-1`, `solo-2` | Qwen3.5 2B alone, from scratch, twice, as `stage-2-screening` ran it. Told on 3 December, to find why run A's from-scratch half wrote eight other drafts. Where the two agree, `solo-1` is Qwen3.5 2B's solo baseline from then on |
+| `solo-compared` | Their comparison, with no model called: solo as stage 2 recorded it, `solo-1`, `solo-2` and `a-scratch` |
+| `b-reviewer-a-qwen`, `b-reviewer-b-qwen`, `b-gate-qwen` | Run B, for Qwen3.5 2B. Reviewer A, reviewer B and the gate, each added to `solo-1`'s store by replay |
+| `b-reviewer-a`, `b-reviewer-b`, `b-gate` | Run B, for SmolLM3-3B and Phi-4-mini. The same three, each added to `stage-2-screening`'s stores of the two |
+| `b-plan-qwen`, `b-plan-smol`, `b-plan-phi` | Run B. Plan-then-code from scratch, under 1,536 tokens |
 | `b-compared-qwen`, `b-compared-smol`, `b-compared-phi` | Run B's comparisons, one for each model: solo, plan-then-code, reviewer A, reviewer B and the gate, each two set against each other |
+| `think-qwen`, `think-smol` | The thinking arm, at 3,072 tokens and `medium`, on the hundred tasks of `subset-100.json`. In neither run |
 
-Solo is not run again: it is `stage-2-under-plus`. Its `results.json` was written once more on 3 December, so that each task's line holds the digest of its answer. No answer was put to a checker for it, and `checks.jsonl` is byte for byte as it was.
+**Every plan here that had not been run by 3 December names the version of Ollama it is to be run under, 0.40.19, as each model's `runtime_version`.** The runner asks the server before a store's work, and makes no call under another version, or for a plan that names none. Run A's two plans name none and stand as run.
+
+For SmolLM3-3B and Phi-4-mini solo is not run again: it is `stage-2-under-plus`. Its `results.json` was written once more on 3 December, so that each task's line holds the digest of its answer. No answer was put to a checker for it, and `checks.jsonl` is byte for byte as it was.
 
 A plan that adds nodes is run from its own directory, and finds the recorded stores beside its own:
 
     cargo run -p graphreact-lab --bin grx-lab -- run experiments/slice-2/a-replay/plan.json experiments/slice-2/a-replay/out
 
-`slice-2/prompts.json` is no experiment. It holds every role's prompt as proposed: the solver's, which is stage 2's, and those of the solver told to plan, the solver's second try, reviewer A, reviewer B and the selector. A test pins each by its version. None but the solver's has been put to a real model. The plans hold the same words, and a test holds them to this file.
+`slice-2/prompts.json` is no experiment. It holds every role's prompt as proposed: the solver's, which is stage 2's, and those of the solver told to plan, the solver's second try, reviewer A, reviewer B and the selector. A test pins each by its version. The solver's and reviewer A's have been put to a real model. Reviewer B's first instruction is as Bukola ruled it on 3 December. The plans hold the same words, and a test holds them to this file.
 
 `slice-2/subset-100.json` is the fixed hundred: of the 331 tasks, those whose names have the smallest SHA-256.
