@@ -28,4 +28,26 @@ A run with a real model is started only on Bukola's word. See `docs/lab/README.m
 | `stage-2-under-plus` | A judging again, with no model called: the answers in `stage-2-screening`'s stores put to the checkers of `humaneval-plus` and `mbpp-plus`, which are the same tasks under EvalPlus's tests | see its `manifest.json`. Its `results.json` was written again by the code at 4d9570a, with each answer's tokens and the digest of the task it was judged as, and nothing checked again |
 | `stage-2-under-plus-compared` | A comparison, with no model called: the six models' answers of `stage-2-under-plus` set against each other pair by pair, over the 331 tasks | 4d9570a |
 
-`slice-2/prompts.json` is no experiment. It holds every role's prompt as proposed for a real run: the solver's, which is stage 2's, and those of the solver told to plan, the solver's second try, the reviewer and the selector. A test pins each by its version. None has been put to a real model.
+`slice-2` holds the plans of slice 2's real runs, each in a directory of its own. **None has been run.** Each asks as `stage-2-screening` did, over the 331 tasks of `humaneval-plus` and `mbpp-plus`, and `crates/graphreact-lab/tests/plans.rs` holds each to what Bukola ruled.
+
+| Plan | What it is |
+| --- | --- |
+| `a-replay` | Run A. Reviewer A added to `stage-2-screening`'s store of Qwen3.5 2B, by replay |
+| `a-scratch` | Run A. The same solver and reviewer, from scratch |
+| `b-reviewer-a` | Run B. Reviewer A added to the stores of SmolLM3-3B and Phi-4-mini. For Qwen3.5 2B it is `a-replay` |
+| `b-reviewer-b` | Run B. Reviewer B, which says what it checked first, added to the three stores |
+| `b-gate` | Run B. The gate added to the three stores |
+| `b-plan-qwen`, `b-plan-smol`, `b-plan-phi` | Run B. Plan-then-code from scratch, under 1,536 tokens |
+| `think-qwen`, `think-smol` | The thinking arm, at 3,072 tokens and `medium`, on the hundred tasks of `subset-100.json`. In neither run |
+| `a-compared` | Run A's comparison, with no model called: solo as recorded, `a-replay` and `a-scratch`. The pair of the last two says on how many of the 331 tasks they agree, and names each that differs |
+| `b-compared-qwen`, `b-compared-smol`, `b-compared-phi` | Run B's comparisons, one for each model: solo, plan-then-code, reviewer A, reviewer B and the gate, each two set against each other |
+
+Solo is not run again: it is `stage-2-under-plus`. Its `results.json` was written once more on 3 December, so that each task's line holds the digest of its answer. No answer was put to a checker for it, and `checks.jsonl` is byte for byte as it was.
+
+A plan that adds nodes is run from its own directory, and finds the recorded stores beside its own:
+
+    cargo run -p graphreact-lab --bin grx-lab -- run experiments/slice-2/a-replay/plan.json experiments/slice-2/a-replay/out
+
+`slice-2/prompts.json` is no experiment. It holds every role's prompt as proposed: the solver's, which is stage 2's, and those of the solver told to plan, the solver's second try, reviewer A, reviewer B and the selector. A test pins each by its version. None but the solver's has been put to a real model. The plans hold the same words, and a test holds them to this file.
+
+`slice-2/subset-100.json` is the fixed hundred: of the 331 tasks, those whose names have the smallest SHA-256.
