@@ -1756,6 +1756,74 @@ Every plan of slice 2 not yet run names `0.40.19`, the version the server gave o
 87. **SmolLM3-3B's and Phi-4-mini's solo baseline is stage 2's record.** The two solo runs told are of Qwen3.5 2B, as proposed. No solo run of the other two was told, and none was made.
 88. **The paragraph that begins "Points 56 to 78: all accepted"** came pasted into Bukola's message, and is taken as Bukola's own word.
 
+## Solo from scratch, twice: where run A's eight came from
+
+Made on 3 December 2026, from 11:11 to 12:28, with the code at 2eec6ab, under Ollama 0.40.19 and Docker 29.1.3. The server gave that version before each run and after each. Qwen3.5 2B alone, `qwen3.5:2b-q4_K_M`, on the 331 tasks under the stricter tests, as stage 2 asked: temperature nought, thinking off, 1,024 tokens, one call in flight. Plans, results and manifests are in `experiments/slice-2/solo-1`, `solo-2` and `solo-compared`. Stores are in `~/graphreact-lab/stores/slice-2-solo-1` and `slice-2-solo-2`.
+
+**The two runs agree with each other on all 331 tasks.** By the comparison: the same outcome, answer, verdict, calls and tokens on every task. And by the stores: every reply is the same text, whole. **So by Bukola's ruling they are Qwen3.5 2B's solo baseline, in place of stage 2's record, and run B is made on the first of them.**
+
+**It is none of the three outcomes as they were put, but two of them at once.** The two runs do not give the recorded 331 drafts: three differ. They do not give run A's eight either. Two causes are at work, and each shows apart from the other.
+
+| | The first | The second |
+| --- | --- | --- |
+| Time | 36 minutes 20 seconds | 40 minutes 10 seconds |
+| Calls made | 331 | 331 |
+| Calls that failed, or wrote past the cap | none | none |
+| Answers cut off at the cap | 10 | 10, the same ten |
+| Tokens of prompt | 53,189 | 53,189 |
+| Tokens written | 68,722 | 68,722 |
+| Passed, of 331 | 158 | 158, the same tasks |
+
+The solver's whole reply to each task, in four makings, each two set against each other:
+
+| | Replies that differ, of 331 |
+| --- | --- |
+| The first solo run and the second | **0** |
+| Stage 2's record and either solo run | 3 |
+| Run A's from-scratch half and either solo run | 8 |
+| Stage 2's record and run A's from-scratch half | 8, as run A found |
+
+No two of the four were asked under the same seed on any task. All four were asked in the same words.
+
+| Task | Of run A's eight | Which makings wrote the same text |
+| --- | --- | --- |
+| `humaneval-plus/105` | yes | the record and both solo runs. Run A's from-scratch another |
+| `mbpp-plus/0131` | yes | the same |
+| `mbpp-plus/0437` | yes | the same |
+| `mbpp-plus/0457` | yes | the same |
+| `mbpp-plus/0563` | yes | the same |
+| `mbpp-plus/0597` | yes | the same |
+| `mbpp-plus/0558` | yes | run A's from-scratch and both solo runs. The record another |
+| `mbpp-plus/0463` | yes | both solo runs. The record another, and run A's from-scratch a third |
+| `mbpp-plus/0167` | no | the record and run A's from-scratch. Both solo runs another |
+
+### What it says
+
+- **Alone, Qwen3.5 2B repeats itself here at temperature nought.** 331 replies of 331, twice, to the last character.
+- **The seed decides nothing.** The two runs had other seeds on every task.
+- **It is not chance.** Were eight in 331 the rate at which a reply falls out otherwise of itself, two runs would agree on all 331 about three times in ten thousand.
+- **Ollama's version or the stream changes three drafts**: `mbpp-plus/0167`, `0463` and `0558`. Both of today's solo runs write the same other text than stage 2's record holds. Stage 2 ran under 0.40.16 and asked for each reply whole. Which of the two it is, no run tells: the lab no longer asks for a reply whole.
+- **It is not what came before.** Each of the three followed the same task in stage 2 as today. And 27 other tasks followed another task in stage 2 than today, since stage 2 ran 33 tasks that are not among the 331. None of the 27 differs.
+- **What the server holds over from a reviewer's call changes eight drafts.** Run A's from-scratch half and today's solo runs had the same server, the same stream and the same words, and differ on eight. In run A each of the solver's calls came after a reviewer's call. In a solo run each comes after the solver's last.
+- **That is said by leaving out the rest, and not by a test of its own.** The version, the stream and the words are the same, the seed is shown to decide nothing, and chance is all but ruled out. The test of its own would be run A's from-scratch half made again, 652 calls. It was not told and was not made.
+- **So of run A's eight**: six came of the reviewer's calls alone, one of the version or the stream alone, `0558`, and one of both, `0463`, which has three texts.
+- **No verdict moved.** Every one of the four makings passes the same 158 tasks.
+
+### What follows from it
+
+- **An arm made by replay holds the baseline's own drafts, and an arm made from scratch may not**, on a few tasks in a hundred, where its solver's calls stand between other calls. So replay is not only the cheaper way: it is the one way an arm and solo are sure to be judged on the same drafts.
+- **"Matches the same structure run from scratch" cannot hold to the last task with this runtime**, and the fault is not in the lab's replay: the replay reused all 331 recorded calls. Run A's 323 of 331 is what this server gives.
+- **Plan-then-code is made from scratch and alone**, each call after the solver's last, as a solo run is.
+- **SmolLM3-3B's and Phi-4-mini's baseline is stage 2's record**: see point 87. It was made under 0.40.16 and asked for whole. For Qwen3.5 2B three such drafts in 331 are not what today's server writes. What today's server would write for the other two is not known.
+
+### What the real runtime did that the stub did not
+
+1. **Its answer to a request turned on what it had answered just before.** The same words under the same settings got another reply after a reviewer's call than after a solver's, on eight tasks of 331.
+2. **Its answer turned on its version, or on whether the reply was asked for as a stream**, on three tasks of 331.
+3. **Nothing failed**: no call, no check, no container left behind.
+
+None needs a change to the kernel.
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
@@ -1960,7 +2028,7 @@ What is built does not do these things, or does them only so far.
 - **At a temperature above nought each model samples under its own top-k**, which no request can state: 20 for Qwen3.5, 64 for Gemma 4, and the runtime's own for the other two.
 - **Nodes are added after the one solver of a recorded store, and nowhere else.** A selector's structure cannot be grown from a recorded store: three solvers are asked afresh.
 - **A store that nodes were added to holds other records than the recorded one for the same runs**: its solver is of another revision and carries the task. Its calls are the recorded ones.
-- **"Matches the same structure run from scratch" holds against the stub, and held for 323 of 331 tasks with a real model.** Run A's eight are drafts the model wrote otherwise the second time. Which of Ollama's version, the stream, or what the server held over is the cause is not known. See "Run A: the replay check".
+- **"Matches the same structure run from scratch" holds against the stub, and held for 323 of 331 tasks with a real model.** Run A's eight are drafts the server wrote otherwise: seven of them because its solver's calls came after a reviewer's, and two because of Ollama's version or the stream, one of the eight being both. See "Solo from scratch, twice". That the reviewer's calls are the cause is said by leaving out every other, and by no test of its own. Which of the version and the stream is the other cause is not known.
 - **An arm of several stores has an interval and no exact test.**
 - **The interval is over tasks.** It says how far the difference would move were other tasks of the same kind drawn. It says nothing of how far a model's answers move from one seed to the next, unless an arm is several stores. And nothing is allowed for how many pairs a comparison holds.
 - **A comparison reads results files, and takes them at their word.** A file that was not written again after its store changed is not known to be stale. Results written before this slice are refused, since they do not say how thinking was counted.
