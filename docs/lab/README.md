@@ -12,9 +12,9 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
 | What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2" and "After slice 2" | |
 | Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2" and "After slice 2" | Bukola, 1 and 2 Dec |
-| What is waited for | **Run A, and Bukola's word after it; then run B.** The judge's twelve tests pass since Bukola's ruling of 3 December on the container Docker lists and cannot remove. Bukola's word on the 17 points under "After slice 2", none of which is ruled on, and on reviewer B's words, which run B would use and Bukola has not seen. The thinking arm and the selector are in neither run. Set 2 is held | |
+| What is waited for | **Bukola's word after run A, which agreed on 323 of 331 tasks and so stopped.** On the eight drafts that differ and what is to be done to find their cause; and on reviewer A, which gave Qwen3.5 2B's drafts the bare word REVISED 291 times in 321. Then run B. The judge's twelve tests pass since Bukola's ruling of 3 December on the container Docker lists and cannot remove. Bukola's word on the 17 points under "After slice 2", none of which is ruled on, and on reviewer B's words, which run B would use and Bukola has not seen. The thinking arm and the selector are in neither run. Set 2 is held | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" Slice 2 has made no run: all of it is built and tested against the stub. One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1 and 2 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1 and 2 Dec |
 
 ## This machine
 
@@ -1504,7 +1504,7 @@ Bukola's word of 2 December 2026, the fourth of that day, on slice 2 as built:
 
 So points 1 to 55 of "Slice 2" are ruled on. They stand as put, but for those these rulings change: 22 and 37 (how a reviewer is read), 23 (an unreadable review), 25 (the selector), 28 (prose), 29, 30 and 46 (more room), and 36 and 47 (what "counted exactly" rests on). What each is now is in "How slice 2 behaves", which is brought up to date, and below.
 
-**No real run has been made.** Run A waits on the judge's tests: see "The judge's twelve tests, and Docker's leftover container".
+**Run A was made on 3 December**, once the judge's twelve tests passed: see "Run A: the replay check". Run B has not been made.
 
 ### The one request made by hand
 
@@ -1614,6 +1614,84 @@ What would make the twelve pass was Bukola's to choose, and was put to them on 3
 - **Its test** is in the judge's own file, with a stand-in for Docker that lists three containers, shows two, and says of the third what Docker says. It needs no container.
 - **Broken six ways, and a test failed for each.** Five in the new lines: one that is not there counted; any failure taken for not there; no container asked after; capitals not set aside, where Docker writes "No such container"; and one that is shown left out. The sixth is the judge no longer removing its container, against real Docker: the test that sees nothing left behind failed, so a real container that is left is still seen. The three containers that break left were removed.
 - **All twelve pass**, and all 262 tests of the lab with them, on 3 December. Docker still lists `79f6eb804b73`.
+
+## Run A: the replay check
+
+Made on 3 December 2026, from 09:46 to 10:28, with the code at edbafea, under Ollama 0.40.19 and Docker 29.1.3. Qwen3.5 2B, `qwen3.5:2b-q4_K_M`, its digest as stage 2's. The 331 tasks under the stricter tests, temperature nought, thinking off, 1,024 tokens, one call in flight. Plans, results and manifests are in `experiments/slice-2/a-replay`, `a-scratch` and `a-compared`. Stores are in `~/graphreact-lab/stores/slice-2-a-replay` and `slice-2-a-scratch`.
+
+**The two agree on 323 of the 331 tasks. That is short of all 331, so nothing further was started.** Run B has not been made.
+
+| | Reviewer A added by replay | The same structure from scratch |
+| --- | --- | --- |
+| Time | 9 minutes 36 seconds | 32 minutes 34 seconds |
+| Tasks sent in, and runs judged | 0, and 331 | 331, and 331 |
+| The solver's calls | 331, every one settled from stage 2's record. None made | 331 made |
+| The reviewer's calls | 321 made | 321 made |
+| Drafts not reviewed | 10, each cut off at the cap | 10, the same ten |
+| Tokens the solver wrote | 68,728, all of them stage 2's | 68,674 |
+| Tokens the reviewer wrote | 1,107 | 1,107 |
+| Tokens of prompt put to the solver | 53,189 | 53,189 |
+| Passed, of 331 | 158 | 158, the same tasks |
+| Calls that failed, or wrote past the cap | none | none |
+
+Solo, as recorded, passed 158 of the 331: the same 158.
+
+### Task by task agreement
+
+- **323 tasks agree in everything**: the kind of outcome, the solver's draft, the answer, the review, the judge's verdict, the calls, the tokens written, and every step between the nodes.
+- **Eight differ, and each differs first in the solver's draft.** The answer and the trail differ after it, and for six the tokens written. On none of the eight does the review differ, or the verdict: five fail on both sides and three pass on both.
+- **The replay's part held.** Every one of its 331 drafts is the recorded one, by its digest, and no solver call was made. Where the from-scratch run wrote the same draft, on 313 reviewed tasks and the ten that were cut off, the two makings agree in everything else too.
+- **So the eight are eight drafts that Qwen3.5 2B wrote otherwise on 3 December than on 2 December**, to the same prompt.
+
+| Task | Recorded draft | From scratch | The same for the first |
+| --- | --- | --- | --- |
+| `humaneval-plus/105` | 1,373 characters | 1,381 | 989 characters |
+| `mbpp-plus/0131` | 407 | 381 | 327 |
+| `mbpp-plus/0437` | 159 | 137 | 52 |
+| `mbpp-plus/0457` | 489 | 489 | 405 |
+| `mbpp-plus/0463` | 828 | 674 | 428 |
+| `mbpp-plus/0558` | 856 | 851 | 734 |
+| `mbpp-plus/0563` | 722 | 767 | 674 |
+| `mbpp-plus/0597` | 1,702 | 1,592 | 248 |
+
+Each pair is one text up to a point, and two from there on: a name is `reversed_list` in the one and `reversed_filtered` in the other, two lines stand in the other order, a comment is shorter. That is how it looks when a model's choice between two next tokens falls the other way and everything after follows from it.
+
+### The fault, as far as it is found
+
+**It is not found to its end.** What is known, and what is not:
+
+- **The lab put the same prompt to the model.** The solver's prompts came to 53,189 tokens in both makings, by the endpoint's own count, and each differing pair of drafts starts the same.
+- **The lab reads a stream as it read a whole reply**, on the 323: a draft that came by a stream has the digest of the one that came whole.
+- **Three things differ between a recorded draft and a new one, and the run does not tell them apart.** Ollama is 0.40.19 where it was 0.40.16. The reply is asked for as a stream where it was asked for whole. And the server had just answered a reviewer's call where in stage 2 it had just answered a solver's, so what it holds over from one call to the next is another thing.
+- **A fourth is the seed**, which differs between any two makings from scratch. At temperature nought it should decide nothing. In stage 1 again, six models' ten answers made twice afresh under 0.40.16 were the same all sixty times.
+- **That says little against chance.** If eight in 331 is the rate, sixty answers would show none about one time in four.
+- **What would tell them apart needs the model**, and so Bukola's word. Solo from scratch, twice, under today's Ollama: 662 calls, about 46 minutes. If both give the recorded 331 drafts, the cause is what the server held over from the reviewer's calls. If both give the same eight other drafts as this run, it is Ollama's version or the stream. If the two differ from each other, the model does not repeat itself here at temperature nought, and no making from scratch can be promised to match another.
+
+### What reviewer A did
+
+**Of 321 reviews, 291 were the one word REVISED and nothing after it.** No block, so no corrected answer. By the ruling such a review cannot be read, the draft stands, and it is counted: 291 times, as `no_block`.
+
+| What the reviewer replied | Reviews | Of drafts that pass | Of drafts that fail |
+| --- | --- | --- | --- |
+| APPROVED | 29 | 25 | 4 |
+| REVISED and a block | 1 | 0 | 1 |
+| REVISED and nothing else | 291 | 133 | 158 |
+| All | 321 | 158 | 163 |
+
+- **The one revision** was of `mbpp-plus/0305`. Its draft failed, and the revised answer fails.
+- **So the arm with reviewer A passes what solo passes**: 158, the same tasks. No draft was fixed and none broken.
+- **A review was 3.4 tokens long on average.** Every one ended of itself: none was cut off.
+- **By set**: 28 of the 29 approvals are of HumanEval's tasks. On MBPP's the reviewer said the bare word 161 times of 163.
+- **The words are read from the store**: REVISED alone 291 times, APPROVED alone 29 times, and one REVISED with a block. It is the model's reply, and not the lab's reading of it.
+
+### What the real runtime did that the stub did not
+
+1. **A reviewer that says REVISED and gives nothing.** The stub's reviewers approve, revise with a block, or write something unreadable because a test told them to. No test had a model do it nine times in ten.
+2. **A draft written from scratch that is not the recorded draft**, at temperature nought and to the same prompt. Against the stub the two always match, since its answer turns on nothing but the request.
+3. **A reply of three tokens.** Nothing in the lab minded.
+4. **Nothing failed**: no call, no check, no container left behind.
+
+Neither needs a change to the kernel.
 
 ## Found while building
 
@@ -1819,7 +1897,7 @@ What is built does not do these things, or does them only so far.
 - **At a temperature above nought each model samples under its own top-k**, which no request can state: 20 for Qwen3.5, 64 for Gemma 4, and the runtime's own for the other two.
 - **Nodes are added after the one solver of a recorded store, and nowhere else.** A selector's structure cannot be grown from a recorded store: three solvers are asked afresh.
 - **A store that nodes were added to holds other records than the recorded one for the same runs**: its solver is of another revision and carries the task. Its calls are the recorded ones.
-- **"Matches the same structure run from scratch" is shown against the stub**, whose answer does not turn on the seed. For a real model it would hold only where the seed decides nothing.
+- **"Matches the same structure run from scratch" holds against the stub, and held for 323 of 331 tasks with a real model.** Run A's eight are drafts the model wrote otherwise the second time. Which of Ollama's version, the stream, or what the server held over is the cause is not known. See "Run A: the replay check".
 - **An arm of several stores has an interval and no exact test.**
 - **The interval is over tasks.** It says how far the difference would move were other tasks of the same kind drawn. It says nothing of how far a model's answers move from one seed to the next, unless an arm is several stores. And nothing is allowed for how many pairs a comparison holds.
 - **A comparison reads results files, and takes them at their word.** A file that was not written again after its store changed is not known to be stale. Results written before this slice are refused, since they do not say how thinking was counted.
@@ -1831,7 +1909,9 @@ What is built does not do these things, or does them only so far.
 - **What the gate hands back is cut to its last 2,000 characters**, so a long account of what was wrong loses its start.
 - **The command's `compare` and its `--recorded` are held by a test of how its flags are read, and by hand.** No test starts the command for either. `compare` was run by hand on stage 2's results, twice, and wrote the same bytes.
 - **A container Docker lists and will not show is not counted as left behind.** By Bukola's ruling of 3 December. Docker still lists one of the judge's, from the machine's restart on 2 December, and says to every question about it that there is none such. Were Docker to list a container that is in truth still running and yet refuse to show it, the judge would not count it either. That has not been seen: the one that is listed ended with status nought before the restart.
-- **Runs A and B have not been made.** Their plans are written and held to the rulings by a test. Nothing of what they would show is known.
+- **Run B has not been made.** Run A was, and fell eight tasks short of the 331 it was to show. What run B would show is not known.
+- **Reviewer A, as worded, is no reviewer for Qwen3.5 2B.** It gave a corrected answer once in 321 reviews. Whether SmolLM3-3B or Phi-4-mini answer its words the same way is not known, nor what reviewer B's words would get from any of the three.
+- **An arm made by adding nodes to a recorded store may not be the arm a run from scratch would give.** Run A shows the drafts differing on eight tasks of 331 for Qwen3.5 2B. The verdicts did not differ on those eight. Run B's arms by replay rest on the recorded drafts, and are fair against solo, which is the same drafts.
 - **Agreement is of what the results say, and not of the stores' records.** Two replies that were not usable agree where they failed for the same reason and wrote the same number of tokens: their text is not in the results. And where nodes of a structure work side by side, two makings may hold the same steps in another order, which is counted as a trail that differs. Run A's structure has no two nodes side by side.
 - **The comparisons of runs A and B are plans no test holds.** They name results files that do not exist until the runs are made. A wrong name stops the comparison and costs no model's time.
 - **The recorded answers are Ollama 0.40.16's, asked for whole, and every new call will be 0.40.19's, asked for as a stream.** Those are two things that differ between a recorded draft and a new one. An arm made by adding nodes to a recorded store sets drafts written the one way beside reviews, or second tries, written the other. Run A's from-scratch half tests whether the two together matter for Qwen3.5 2B. Should its drafts differ from the recorded ones, it will not say which of the two is the cause. Nothing is planned that tests it for SmolLM3-3B or Phi-4-mini.

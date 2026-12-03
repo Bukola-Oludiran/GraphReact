@@ -28,7 +28,7 @@ A run with a real model is started only on Bukola's word. See `docs/lab/README.m
 | `stage-2-under-plus` | A judging again, with no model called: the answers in `stage-2-screening`'s stores put to the checkers of `humaneval-plus` and `mbpp-plus`, which are the same tasks under EvalPlus's tests | see its `manifest.json`. Its `results.json` was written again by the code at 4d9570a, with each answer's tokens and the digest of the task it was judged as, and nothing checked again |
 | `stage-2-under-plus-compared` | A comparison, with no model called: the six models' answers of `stage-2-under-plus` set against each other pair by pair, over the 331 tasks | 4d9570a |
 
-`slice-2` holds the plans of slice 2's real runs, each in a directory of its own. **None has been run.** Each asks as `stage-2-screening` did, over the 331 tasks of `humaneval-plus` and `mbpp-plus`, and `crates/graphreact-lab/tests/plans.rs` holds each to what Bukola ruled.
+`slice-2` holds the plans of slice 2's real runs, each in a directory of its own. **Run A was made on 3 December with the code at edbafea: `a-replay`, `a-scratch` and their comparison `a-compared`, each with its `out`. None of the others has been run.** Each asks as `stage-2-screening` did, over the 331 tasks of `humaneval-plus` and `mbpp-plus`, and `crates/graphreact-lab/tests/plans.rs` holds each to what Bukola ruled.
 
 | Plan | What it is |
 | --- | --- |
