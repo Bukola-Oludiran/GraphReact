@@ -34,6 +34,8 @@
 //!   its results and its manifest.
 //! - [`rejudge`]: judging a store's recorded answers again under another
 //!   set's checkers, with the stores only read and no model called.
+//! - [`appended`]: taking out of an answer the tests a model appended
+//!   after its last function.
 //! - [`compare`]: setting two arms against each other over the same
 //!   tasks, from their results: which tasks each passed that the other
 //!   failed, an exact test on those counts, an interval on the
@@ -42,6 +44,7 @@
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
+pub mod appended;
 pub mod chat;
 pub mod compare;
 pub mod gate;
@@ -64,6 +67,7 @@ pub mod structures;
 pub mod stub;
 pub mod task;
 
+pub use appended::{without_appended_tests, TakenOut, APPENDED_RULE};
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
 pub use compare::{
     compare, exact_two_sided, interval, read_arm, Arm, ArmSpec, ComparePlan, CompareReport, Judged,
