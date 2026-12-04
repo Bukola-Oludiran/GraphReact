@@ -44,6 +44,17 @@
 //! its stores that passed the task, and the interval is of the
 //! difference between those. The two counts and the exact test are
 //! given only for two arms of one store each.
+//!
+//! An arm may instead be several stores taken together as one, of one
+//! results file or of several: a task is then passed in it where any of
+//! the stores passed it, and what was written for it is what all of them
+//! wrote. That is the most any way of choosing between those stores'
+//! answers could pass. It stands as an arm of one store.
+//!
+//! Where a task's answers were handed in from recorded stores, what
+//! they cost to write there is counted with what the arm's own store
+//! wrote: the tokens written for a task are all that were written to
+//! come by its answer, wherever.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -80,6 +91,37 @@ pub struct ArmSpec {
     /// The stores of that file that are the arm: one, or several where
     /// a plan was run under several offsets.
     pub stores: Vec<String>,
+    /// Stores of other results files that are part of the arm too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub and: Vec<StoresOf>,
+    /// Whether the arm is its stores taken together as one: a task is
+    /// passed in it where any of them passed it, and what was written
+    /// for it is what all of them wrote. Left out, a task's score in an
+    /// arm of several stores is the share of them that passed it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passed_by_any: bool,
+}
+
+/// Stores of one results file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoresOf {
+    pub results: PathBuf,
+    pub stores: Vec<String>,
+}
+
+impl ArmSpec {
+    /// An arm of stores of one results file, each a store of its own.
+    #[must_use]
+    pub fn of(name: impl Into<String>, results: impl Into<PathBuf>, stores: &[&str]) -> Self {
+        Self {
+            name: name.into(),
+            results: results.into(),
+            stores: stores.iter().map(|store| (*store).to_owned()).collect(),
+            and: Vec::new(),
+            passed_by_any: false,
+        }
+    }
 }
 
 /// A comparison, as the host states it.
@@ -109,8 +151,12 @@ impl ComparePlan {
         })?;
         let beside = path.parent().unwrap_or(Path::new("."));
         for arm in &mut plan.arms {
-            if arm.results.is_relative() {
-                arm.results = beside.join(&arm.results);
+            let files = std::iter::once(&mut arm.results)
+                .chain(arm.and.iter_mut().map(|more| &mut more.results));
+            for results in files {
+                if results.is_relative() {
+                    *results = beside.join(&*results);
+                }
             }
         }
         Ok(plan)
@@ -176,7 +222,11 @@ fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, 
             .map(str::to_owned)
             .ok_or_else(|| format!("a task's line has no `{name}`"))
     };
-    let count = |name: &str| line[name].as_u64().unwrap_or(0);
+    // What the store counted for the task, and with it what the answers
+    // handed in to it had counted where they were recorded.
+    let count = |name: &str| {
+        line[name].as_u64().unwrap_or(0) + line["handed_in"][name].as_u64().unwrap_or(0)
+    };
     let (task, digest, passed) = if judged_again {
         // Every task a judging again lists is one it compared: its run
         // had ended and been scored.
@@ -212,7 +262,7 @@ fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, 
             thinking: count("thinking_tokens"),
             answer: count("answer_tokens"),
             calls: count("calls"),
-            thinking_exact,
+            thinking_exact: thinking_exact && line["handed_in"]["thinking_exact"] != json!(false),
             answer_digest: line["answer_sha256"].as_str().map(str::to_owned),
             review: line["review"].as_str().map(str::to_owned),
             outcome: line["outcome"].as_str().map(str::to_owned),
@@ -225,46 +275,111 @@ fn judged(line: &Value, judged_again: bool) -> Result<Option<(String, Judged)>, 
     )))
 }
 
-/// Read an arm from its results file.
-pub fn read_arm(spec: &ArmSpec) -> Result<Arm, RunError> {
-    let bytes = std::fs::read(&spec.results).map_err(io(&spec.results))?;
-    let results: Value = serde_json::from_slice(&bytes).map_err(|error| {
+/// Read the stores of one results file that an arm names. Gives too
+/// whether the file is a judging again's.
+fn read_stores(
+    arm: &str,
+    results: &Path,
+    names: &[String],
+) -> Result<(Vec<BTreeMap<String, Judged>>, bool), RunError> {
+    let bytes = std::fs::read(results).map_err(io(results))?;
+    let read: Value = serde_json::from_slice(&bytes).map_err(|error| {
         RunError::Plan(format!(
             "`{}` is not a results file: {error}",
-            spec.results.display()
+            results.display()
         ))
     })?;
-    let judged_again = results.get("judging_again").is_some();
-    if spec.stores.is_empty() {
-        return plan_error(format!("arm `{}` names no store", spec.name));
-    }
+    let judged_again = read.get("judging_again").is_some();
     let mut stores = Vec::new();
-    for name in &spec.stores {
-        let Some(store) = results["stores"]
+    for name in names {
+        let Some(store) = read["stores"]
             .as_array()
             .into_iter()
             .flatten()
             .find(|store| store["store"] == name.as_str())
         else {
             return plan_error(format!(
-                "`{}` has no store `{name}`, which arm `{}` names",
-                spec.results.display(),
-                spec.name
+                "`{}` has no store `{name}`, which arm `{arm}` names",
+                results.display(),
             ));
         };
         let mut tasks = BTreeMap::new();
         for line in store["tasks"].as_array().into_iter().flatten() {
             let read = judged(line, judged_again).map_err(|why| {
-                RunError::Plan(format!(
-                    "store `{name}` of `{}`: {why}",
-                    spec.results.display()
-                ))
+                RunError::Plan(format!("store `{name}` of `{}`: {why}", results.display()))
             })?;
             if let Some((task, judged)) = read {
                 tasks.insert(task, judged);
             }
         }
         stores.push(tasks);
+    }
+    Ok((stores, judged_again))
+}
+
+/// Several stores taken together as one: the tasks every one of them
+/// finished under one digest, each passed where any of them passed it,
+/// with what all of them wrote for it.
+///
+/// It holds no answer and no trail: it is no store's own. What it says
+/// is how many tasks at least one of the stores passed.
+fn together(stores: &[BTreeMap<String, Judged>]) -> BTreeMap<String, Judged> {
+    let Some(first) = stores.first() else {
+        return BTreeMap::new();
+    };
+    first
+        .iter()
+        .filter_map(|(task, judged)| {
+            let lines: Vec<&Judged> = stores
+                .iter()
+                .filter_map(|store| store.get(task))
+                .filter(|other| other.digest == judged.digest)
+                .collect();
+            if lines.len() != stores.len() {
+                return None;
+            }
+            let sum = |of: fn(&Judged) -> u64| lines.iter().map(|line| of(line)).sum::<u64>();
+            Some((
+                task.clone(),
+                Judged {
+                    digest: judged.digest.clone(),
+                    passed: lines.iter().any(|line| line.passed),
+                    written: sum(|line| line.written),
+                    thinking: sum(|line| line.thinking),
+                    answer: sum(|line| line.answer),
+                    calls: sum(|line| line.calls),
+                    thinking_exact: lines.iter().all(|line| line.thinking_exact),
+                    answer_digest: None,
+                    review: None,
+                    outcome: None,
+                    draft_digest: None,
+                    trail: Vec::new(),
+                },
+            ))
+        })
+        .collect()
+}
+
+/// Read an arm from its results file, or files.
+pub fn read_arm(spec: &ArmSpec) -> Result<Arm, RunError> {
+    let (mut stores, mut judged_again) = read_stores(&spec.name, &spec.results, &spec.stores)?;
+    if spec.stores.is_empty() {
+        return plan_error(format!("arm `{}` names no store", spec.name));
+    }
+    for more in &spec.and {
+        if more.stores.is_empty() {
+            return plan_error(format!(
+                "arm `{}` names no store of `{}`",
+                spec.name,
+                more.results.display()
+            ));
+        }
+        let (further, again) = read_stores(&spec.name, &more.results, &more.stores)?;
+        stores.extend(further);
+        judged_again |= again;
+    }
+    if spec.passed_by_any {
+        stores = vec![together(&stores)];
     }
     Ok(Arm {
         name: spec.name.clone(),
@@ -727,13 +842,33 @@ pub fn compare(plan: &ComparePlan, out: &Path) -> Result<CompareReport, RunError
         &comparison,
         &json!({
             "comparison": plan.name,
-            "arms": plan.arms.iter().zip(&arms).map(|(spec, arm)| json!({
-                "name": spec.name,
-                "results": shown(&spec.results),
-                "stores": spec.stores,
-                "read_from": if arm.judged_again { "a judging again" } else { "a run" },
-                "tasks_finished_in_every_store": finished_in(arm).len(),
-            })).collect::<Vec<_>>(),
+            "arms": plan.arms.iter().zip(&arms).map(|(spec, arm)| {
+                let mut said = json!({
+                    "name": spec.name,
+                    "results": shown(&spec.results),
+                    "stores": spec.stores,
+                    "read_from": if arm.judged_again { "a judging again" } else { "a run" },
+                    "tasks_finished_in_every_store": finished_in(arm).len(),
+                });
+                // An arm of one results file, each store its own, says
+                // what it always said.
+                if !spec.and.is_empty() {
+                    said["and"] = spec.and.iter().map(|more| json!({
+                        "results": shown(&more.results),
+                        "stores": more.stores,
+                    })).collect();
+                }
+                if spec.passed_by_any {
+                    said["passed_by_any"] = json!(true);
+                    said["tasks_passed_by_any"] = json!(arm
+                        .stores
+                        .iter()
+                        .flat_map(BTreeMap::values)
+                        .filter(|judged| judged.passed)
+                        .count());
+                }
+                said
+            }).collect::<Vec<_>>(),
             "tasks_drawn_again": {
                 "times": plan.resamples,
                 "seed": plan.seed,

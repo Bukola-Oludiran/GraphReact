@@ -74,7 +74,7 @@ pub use appended::{without_appended_tests, TakenOut, APPENDED_RULE};
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
 pub use compare::{
     compare, exact_two_sided, interval, read_arm, Arm, ArmSpec, ComparePlan, CompareReport, Judged,
-    COMPARISON, DEFAULT_RESAMPLES,
+    StoresOf, COMPARISON, DEFAULT_RESAMPLES,
 };
 pub use gate::{
     end_of, gate, gate_version, script_digest, GateAdapter, GateError, GateProps, GateRequest,

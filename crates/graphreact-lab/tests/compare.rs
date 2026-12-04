@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use graphreact_lab::{compare, ArmSpec, ComparePlan, COMPARISON};
+use graphreact_lab::{compare, read_arm, ArmSpec, ComparePlan, StoresOf, COMPARISON};
 use serde_json::{json, Value};
 
 fn json_of(path: &Path) -> Value {
@@ -74,11 +74,7 @@ fn a_judging_again(dir: &Path, name: &str, passed: &[bool], written: u64) -> Pat
 }
 
 fn arm(name: &str, results: &Path) -> ArmSpec {
-    ArmSpec {
-        name: name.to_owned(),
-        results: results.to_owned(),
-        stores: vec!["first".to_owned()],
-    }
+    ArmSpec::of(name, results, &["first"])
 }
 
 fn plan(arms: Vec<ArmSpec>) -> ComparePlan {
@@ -403,4 +399,205 @@ fn a_task_that_is_not_finished_in_an_arm_is_no_task_of_the_comparison() {
         })
     );
     assert_eq!(pair["tasks_a_passed_and_b_failed"], json!(["made/00"]));
+}
+
+#[test]
+fn an_arm_of_stores_taken_together_passes_a_task_where_any_of_them_did_and_wrote_what_all_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    // Three models alone, in three results files, and a way of
+    // choosing between their answers.
+    let one = a_run(dir.path(), "one", &[true, false, false, false, true], 10, 0);
+    let two = a_run(dir.path(), "two", &[false, true, false, false, true], 20, 5);
+    let three = a_run(
+        dir.path(),
+        "three",
+        &[false, false, false, true, true],
+        30,
+        0,
+    );
+    let chosen = a_run(
+        dir.path(),
+        "chosen",
+        &[true, true, false, false, true],
+        70,
+        0,
+    );
+    let any = ArmSpec {
+        and: vec![
+            StoresOf {
+                results: two.clone(),
+                stores: vec!["first".to_owned()],
+            },
+            StoresOf {
+                results: three.clone(),
+                stores: vec!["first".to_owned()],
+            },
+        ],
+        passed_by_any: true,
+        ..arm("any of the three", &one)
+    };
+    // It stands as one store: a task is passed in it where any of the
+    // three passed it, and what was written for it is the three's sum.
+    let read = read_arm(&any).unwrap();
+    assert_eq!(read.stores.len(), 1);
+    let passed: Vec<bool> = read.stores[0]
+        .values()
+        .map(|judged| judged.passed)
+        .collect();
+    assert_eq!(passed, [true, true, false, true, true]);
+    for judged in read.stores[0].values() {
+        assert_eq!(
+            (judged.written, judged.thinking, judged.answer, judged.calls),
+            (60, 5, 55, 3)
+        );
+        assert!(judged.thinking_exact);
+        // It is no store's own answer.
+        assert_eq!(judged.answer_digest, None);
+    }
+    let report = compare(
+        &plan(vec![arm("chosen", &chosen), any.clone(), arm("one", &one)]),
+        dir.path(),
+    )
+    .unwrap();
+    let said = json_of(&report.comparison);
+    assert_eq!(
+        said["arms"][1],
+        json!({
+            "name": "any of the three",
+            "results": said["arms"][1]["results"],
+            "stores": ["first"],
+            "and": [
+                { "results": said["arms"][1]["and"][0]["results"], "stores": ["first"] },
+                { "results": said["arms"][1]["and"][1]["results"], "stores": ["first"] },
+            ],
+            "passed_by_any": true,
+            "tasks_passed_by_any": 4,
+            "read_from": "a run",
+            "tasks_finished_in_every_store": 5,
+        })
+    );
+    // An arm of one results file says nothing of either.
+    assert!(said["arms"][0].get("and").is_none());
+    assert!(said["arms"][0].get("passed_by_any").is_none());
+    // Set against it as against a store: the counts, and the test on
+    // them. Nothing that chooses between the three can pass a task
+    // that none of them passed.
+    let pair = &said["pairs"][0];
+    assert_eq!(
+        (&pair["a"], &pair["b"]),
+        (&json!("chosen"), &json!("any of the three"))
+    );
+    assert_eq!(pair["passed"], json!({ "a": 3, "b": 4 }));
+    assert_eq!(pair["a_passed_and_b_failed"], 0);
+    assert_eq!(pair["tasks_b_passed_and_a_failed"], json!(["made/03"]));
+    assert_eq!(pair["exact_test_two_sided"], 1.0);
+    assert_eq!(pair["tokens_written_for_a_task"]["b"]["all"], 60.0);
+    assert_eq!(pair["tokens_written_for_a_task"]["b"]["calls"], 3.0);
+    // And against one of the three alone.
+    let pair = &said["pairs"][2];
+    assert_eq!(
+        (&pair["a"], &pair["b"]),
+        (&json!("any of the three"), &json!("one"))
+    );
+    assert_eq!(pair["passed"], json!({ "a": 4, "b": 2 }));
+    assert_eq!(pair["a_passed_and_b_failed"], 2);
+    assert_eq!(pair["b_passed_and_a_failed"], 0);
+
+    // The same stores without the word are three stores of one arm: a
+    // task's score is the share of them that passed it.
+    let shares = ArmSpec {
+        passed_by_any: false,
+        ..any.clone()
+    };
+    let read = read_arm(&shares).unwrap();
+    assert_eq!(read.stores.len(), 3);
+    // A task one of them did not finish, or finished under another
+    // checker, is no task of the three together.
+    let mut short = json_of(&three);
+    short["stores"][0]["tasks"][0]["finished"] = json!(false);
+    short["stores"][0]["tasks"][1]["digest"] = json!("another");
+    std::fs::write(&three, short.to_string()).unwrap();
+    let read = read_arm(&any).unwrap();
+    assert_eq!(
+        read.stores[0].keys().collect::<Vec<_>>(),
+        ["made/02", "made/03", "made/04"]
+    );
+    // A plan states it in these words, with each file beside the plan.
+    let plan_file = dir.path().join("plan.json");
+    std::fs::write(
+        &plan_file,
+        json!({
+            "name": "ceiling",
+            "seed": 1,
+            "arms": [
+                {"name": "chosen", "results": "chosen.json", "stores": ["first"]},
+                {"name": "any", "results": "one.json", "stores": ["first"],
+                 "and": [{"results": "two.json", "stores": ["first"]}],
+                 "passed_by_any": true},
+            ],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let loaded = ComparePlan::load(&plan_file).unwrap();
+    assert!(loaded.arms[1].passed_by_any && !loaded.arms[0].passed_by_any);
+    assert_eq!(loaded.arms[1].and[0].results, dir.path().join("two.json"));
+    assert!(loaded.arms[0].and.is_empty());
+    // Stores of a further file must be named, and be there.
+    let refused = |and: StoresOf| {
+        read_arm(&ArmSpec {
+            and: vec![and],
+            ..arm("any", &one)
+        })
+        .unwrap_err()
+        .to_string()
+    };
+    assert!(refused(StoresOf {
+        results: two.clone(),
+        stores: vec![],
+    })
+    .contains("names no store of"));
+    assert!(refused(StoresOf {
+        results: two,
+        stores: vec!["second".to_owned()],
+    })
+    .contains("has no store `second`"));
+}
+
+#[test]
+fn what_answers_handed_in_had_cost_is_counted_with_what_the_arms_store_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = a_run(dir.path(), "handed", &[true, false], 40, 10);
+    let mut results = json_of(&path);
+    // The first task's answers were handed in: three calls elsewhere
+    // had written them, and one count of thinking there was an
+    // estimate.
+    results["stores"][0]["tasks"][0]["handed_in"] = json!({
+        "completion_tokens": 300,
+        "thinking_tokens": 20,
+        "answer_tokens": 280,
+        "prompt_tokens": 900,
+        "calls": 3,
+        "thinking_exact": false,
+    });
+    std::fs::write(&path, results.to_string()).unwrap();
+    let read = read_arm(&arm("handed", &path)).unwrap();
+    let with = &read.stores[0]["made/00"];
+    assert_eq!(
+        (with.written, with.thinking, with.answer, with.calls),
+        (340, 30, 310, 4)
+    );
+    assert!(!with.thinking_exact);
+    // A task with nothing handed in is counted as it always was.
+    let without = &read.stores[0]["made/01"];
+    assert_eq!(
+        (
+            without.written,
+            without.thinking,
+            without.answer,
+            without.calls
+        ),
+        (40, 10, 30, 1)
+    );
+    assert!(without.thinking_exact);
 }
