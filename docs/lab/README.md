@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/slice-2`, off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. Neither is pushed | Bukola, 1 and 2 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2" and "After slice 2" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A" and "After the solo runs" | Bukola, 1, 2 and 3 Dec |
-| What is waited for | **Bukola's word after run B, which was made on 3 December and after which the work stopped, as ruled.** On what run B shows: no arm is told from solo but the gate for Qwen3.5 2B, and neither reviewer's words got a review worth the name from two models of the three. On the 16 points settled the narrowest way and not ruled on, 79 to 94, under "After run A" and "After the solo runs". On whether reviewer B's replies are to be read again under a looser rule, which calls no model: 46 of Phi-4-mini's write the verdict as code. On whether SmolLM3-3B and Phi-4-mini are to be run solo a second time. Nothing is started without that word. The thinking arm and the selector are in neither run. Set 2 is held | |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B" and "The last ruling of 4 December" | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. And three times on 4 December. On run B: points 79 to 94 accepted, reviewer B's replies to be read again by a looser rule, every arm to be judged again without the tests its model appended, one more solo run each for SmolLM3-3B and Phi-4-mini, a selecting gate to be built, and three kinds of arm to be made on the three models' recorded answers. On the selector's prompt: to be run as worded, with the choice read by the looser rule from the start. And on those runs: points 95 to 128 accepted, a selector's choice given in words to be read by a stated rule and judged, the selecting gate to be made again on stripped answers, the thinking arm left in no run, and the coding experiments ended. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A", "After the solo runs", "After run B" and "The last ruling of 4 December" | Bukola, 1, 2, 3 and 4 Dec |
+| What is waited for | **Nothing. The coding experiments ended on 4 December 2026, by Bukola's word, and the work stopped.** Not ruled on, and open should the work be taken up again: the 21 points settled the narrowest way, 129 to 149, under "The last ruling of 4 December". No run is started without Bukola's word. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 Dec |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2 and 3 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3 and 4 Dec |
 
 ## This machine
 
@@ -2357,7 +2357,7 @@ A reply with no choice read is a task with no usable answer, and counts as not p
 
 - **The looser reading recovered 36 choices of 708**: 31 of Qwen3.5 2B's, three of SmolLM3-3B's and two of Phi-4-mini's, every one as "Answer 2" on a line of its own. No model put its number inside a fence. Under the stricter rule Qwen3.5 2B's arm would have had 31 more tasks with no answer.
 - **SmolLM3-3B answered the selector's words in a form neither rule reads.** In 237 of its 326 replies the choice is in a sentence. 150 open "Answer 2 is the most likely to be right for every input the task allows." and say it nowhere else. 66 end in a sentence such as "The number of the answer I choose is 1." And 21 end in "Number: 1". Point 120 settled that words are not read, so each of the 237 is a task with no answer. Its 64 of 331 measures that reading, and not how SmolLM3-3B chooses.
-- **Read by a script that takes those words, SmolLM3-3B's arm would stand near 192 of 331.** The 237 name the first answer shown 72 times, the second 35 and the third 130, and the answers so named pass alone on 128 tasks. No such reading was made to stand and nothing was judged for it: the verdicts are the recorded ones of the answers named. It is still under Phi-4-mini alone.
+- **Read by a script that takes those words, SmolLM3-3B's arm would stand near 192 of 331.** The 237 name the first answer shown 72 times, the second 35 and the third 130, and the answers so named pass alone on 128 tasks. No such reading was made to stand and nothing was judged for it: the verdicts are the recorded ones of the answers named. It is still under Phi-4-mini alone. **Since then a rule was stated and the answers judged, by Bukola's ruling later that day: 189.** See "A selector's choice given in words".
 - **Qwen3.5 2B argued to the cap 30 times and chose nothing.** Each of the 30 is still weighing the answers at 1,024 tokens. 25 of them are HumanEval tasks.
 - **Each selector leans to a place.** Qwen3.5 2B took the first of three 59 times in a hundred and Phi-4-mini 51, where no lean would give 33. SmolLM3-3B took the third of three 64 times in a hundred, and in its worded choices 62 times: 130 of 211. The order is turned by the task's name, so the place says nothing of whose answer it is.
 - **Where the choice mattered, a selector did about as well as taking the first answer shown.** On the tasks where some of the answers shown pass alone and some fail, Qwen3.5 2B took one that passes on 77 of 129. The first shown passes on 76 of them, and a choice with no skill would take one that passes on 68. For Phi-4-mini it is 86 of 147, with 83 and 76. For SmolLM3-3B, on the few it chose, 21 of 34, with 20 and 18.
@@ -2400,7 +2400,7 @@ A draft with no usable answer is not reviewed: ten of Qwen3.5 2B's and nine of S
 
 ### The same, with the appended tests taken out
 
-Not asked for, and no check was made for it. Every answer the selecting gate or a selector took is one of the three recorded solo answers, and each of those was judged again without its appended tests in "Every arm of run B without the tests its model appended". So what their choices score under that rule can be read off, task by task. The interval is not given: the lab's comparison was not made for it.
+Not asked for when it was written, and no check was made for it. **Since then the selecting gate was made again on stripped answers and judged, by Bukola's ruling later that day: 228 where 227 is read off here.** See "The selecting gate on answers without their appended tests". The selectors' figures below are still read off. Every answer the selecting gate or a selector took is one of the three recorded solo answers, and each of those was judged again without its appended tests in "Every arm of run B without the tests its model appended". So what their choices score under that rule can be read off, task by task. The interval is not given: the lab's comparison was not made for it.
 
 | | Passed as recorded | Passed with appended tests taken out |
 | --- | --- | --- |
@@ -2433,7 +2433,7 @@ Not asked for, and no check was made for it. Every answer the selecting gate or 
 - **The one arm ahead of the best single model is the selecting gate, and most of its lead is Phi-4-mini's own assertions.** As recorded it is ahead of Phi-4-mini alone at 0.009 and of Phi-4-mini with the gate at 0.018. With appended tests taken out it is six tasks ahead of Phi-4-mini alone and not told from it.
 - **A check that runs the task's examples chose better than any of the three models did.** It is ahead of each selector, by 31 tasks or more, and it calls no model.
 - **A model asked to choose leaned to a place and added little.** Where the answers disagreed, each selector took one that passes about as often as the first answer shown does.
-- **SmolLM3-3B is not measured as a selector.** Nearly three replies in four gave the choice in words, which the rule as settled does not read. Read with its words it would stand near 192, under the best single model.
+- **SmolLM3-3B is not measured as a selector.** Nearly three replies in four gave the choice in words, which the rule as settled does not read. Read with its words it would stand near 192, under the best single model. Read by a stated rule and judged, later that day, it stands at 189: see "A selector's choice given in words".
 - **A stronger model's review does not lift a weaker model's drafts to where the stronger stands.** Phi-4-mini's reviews added six tasks to Qwen3.5 2B's 158 and four to SmolLM3-3B's 191, and Phi-4-mini alone passes 206. It fixed three drafts for each it broke, as it did with its own.
 - **Every arm here costs several times what the best single model wrote.** From 3.5 to 5.5 times its tokens for the arms of three families, and 3.2 and 2.7 times for the reviews of Qwen3.5 2B's drafts and of SmolLM3-3B's.
 - **Each arm is one making.** The selectors and the reviews were each asked once, at temperature nought, on one making of each model's solo answers.
@@ -2450,6 +2450,305 @@ Not asked for, and no check was made for it. Every answer the selecting gate or 
 8. **Nothing failed**: no call, no check, no container left behind, and the server gave version 0.40.19 before every step and after the last.
 
 None needs a change to the kernel.
+
+## The last ruling of 4 December: choices given in words, the selecting gate on stripped answers, and the end of the coding experiments
+
+Bukola's third word of 4 December 2026, on the report of the runs on recorded answers. It came pasted, with no other word, and is taken as Bukola's own (point 129):
+
+- "Points 95 to 128: all accepted."
+- "No model calls: Read a selector's choice given in words, by a rule you state, and judge what that recovers. Report the three selector arms again."
+- "Strip appended tests from the three models' recorded answers first, then run the selecting gate again on the stripped answers, and judge. Compare with Phi-4-mini alone, stripped. Give the ceiling stripped as well."
+- "Leave the thinking arm in no run."
+- "Then stop: the coding experiments end here. Write a short summary of runs A to C in the lab's record, with every limit, and commit."
+
+**Points 95 to 128 stand as they were settled.** Nothing of them is open.
+
+### Read into this ruling, and settled the narrowest way: not ruled on
+
+129. **The third message of 4 December** came pasted and with no other word, as the first two did. It is taken as Bukola's own.
+130. **"A rule you state"** is rule `choice-in-words/1`, stated in full under "A selector's choice given in words". **It was written after the replies had been read.** Its three forms are the three shapes SmolLM3-3B's replies were seen to have that morning. It is a rule fitted to these replies, and what it would read of another model's replies, or of replies to another prompt, is not known.
+131. **The rule reads three forms and closed lists of words, and nothing near them.** `more` may stand for `most` and `correct` for `right`, as the replies were seen to write, and five words may open a sentence. "Answer 1 is the correct choice", "I would choose Answer 1", "Number of the answer chosen: 1", "The answer is 2", "Option 2" and "the second" make no choice.
+132. **Every sentence that states a choice must name the same answer.** A reply whose words name two answers gives no choice: the last does not decide. A number that is no answer's gives none either.
+133. **Words are read only where the looser rule finds no place of a choice at all.** A reply that `choice-loosely/1` read stays as it was read, also where its words name another answer. A reply whose number names no answer stays without a choice, whatever its words say.
+134. **A reply that was cut off stays cut off**, whatever its words say.
+135. **"Judge what that recovers"** is a judging again of each selector's store, with `"answers": "choice_read_in_words"`. Where the store holds no choice for a task and the reply's words name one answer, that answer is put to the judge in a container, under the judge the run was made with. It is not read off the verdict the same text has in its solo store. Every other task keeps the verdict the store holds, and no model is called.
+136. **Words are read only into a run whose own account can be made again.** The answers a selector was shown and their order are worked out again from what its solvers sent it, and the store's own reading of the reply is made again. Where either comes out otherwise than the store says, the task's line says so and no words are read there.
+137. **A line of such a judging keeps the store's own count of usable answers.** A recovered line has no `answer_sha256`, since the store holds no answer for it, and `judged_sha256` says what was judged.
+138. **"Report the three selector arms again"** is a comparison, `c-compared-select-in-words`: each selector's arm read from its judging again, against Phi-4-mini alone and Phi-4-mini with the gate as recorded, under the seed and draws of the comparisons before it. A line of a judging again now carries what the handed-in answers cost, so an arm's tokens are counted as they were.
+139. **"Strip appended tests from the three models' recorded answers first"** is done by rule `appended/1`, at the host, as each task's message is made. The recorded stores are only read. The message says of each answer what was taken out and the digest of the answer as recorded. The node that stands in a solver's place says how its answer was taken, so the structure is another than `c-three-gate`'s. Tokens are counted as the answers cost where they were recorded: the appended tests were written, and are paid for.
+140. **"Then run the selecting gate again on the stripped answers, and judge"** is a new making, `c-three-gate-stripped`: the plan of `c-three-gate` with its name changed and `"answers": "without_appended_tests"`, and nothing else. The order, and which texts count as the same, are of the stripped texts. The judge is the run's own, on what the gate took. No model is called.
+141. **"Compare with Phi-4-mini alone, stripped"** is against the arm of `solo-smol-phi-judged-stripped`, 221 of 331. Phi-4-mini with the gate, stripped, 224, is set beside it, as every table before had both bases. It was not asked for.
+142. **"The ceiling stripped"** is the tasks passed by at least one of the three solo stores as each was judged again without appended tests.
+143. **The selecting gate's choices of the morning were not judged again stripped.** The 227 under "The same, with the appended tests taken out" is still read off. It is another thing than the new run: there the gate chose among the answers as written, and here among the stripped.
+144. **The selectors and the two reviews were not made again on stripped answers.** That would call a model.
+145. **Rule `appended/1` was left as it is**, though it was found to leave the blank lines that stood before an appended test: see "Found while building". The morning's judgings were made under it.
+146. **"Leave the thinking arm in no run."** Its plan stays in the repository. No run of it was made and none is proposed.
+147. **"The coding experiments end here"** is read as: after these two, no run on the task sets is made, with a model or without. The lab's code, plans, stores and the six models stay as they are. Whether the 17.28 GB of weights are to be removed is Bukola's to say. Set 2 stays held and unfetched. Nothing is pushed.
+148. **"Runs A to C".** Run A is the replay check of 3 December, and run B that day's fifteen arms. "Run C" is read as the arms on recorded answers of 4 December, whose plans are named `c-`, with the two made for this ruling. The solo runs and the judgings again are spoken of where a limit rests on them.
+149. **"With every limit"** is read as every limit that bears on what runs A to C say. They are gathered in the summary. The section "Limits" stays whole, and holds the rest.
+
+### What was built for it
+
+- **The reading of a choice given in words**, in `select.rs`: `read_choice_in_words`, rule `choice-in-words/1`, and `stated_in_words`, which gives every place a reply states a choice in words whatever else it holds. No run uses either: a selector reads as it did, by the stricter rule or the looser as its plan says. The looser rule's search for a place of choice was drawn out into a function of its own, so that both rules ask the same question of a reply.
+- **Judging again with a selector's worded choices read**, in `rejudge.rs`: a plan says `"answers": "choice_read_in_words"`. For each run of a selector's store it works out again which answers the selector was shown and in what order, sets that and the store's own reading against what the outcome says, and reads words only where both hold. An answer so named is put to the judge. A task's line says how its choice was come by, in what form, which answer of how many, whose it was, and whether the words of a reply that also gave a number name the same answer. The stores are only read and no model can be called.
+- **What the handed-in answers cost, on a line of a judging again.** A comparison could not count an arm's tokens from a judging again of a store with handed-in answers: the cost is in no store. The line carries it now, read from the task's message, and the limit that said otherwise is struck out below.
+- **Recorded answers handed in without their appended tests**, in `runner.rs` and `selecting.rs`: a `recorded_answers` experiment may say `"answers": "without_appended_tests"`. Each answer is put through rule `appended/1` at the host as the task's message is made. The message, the results and the manifest say the rule, the digest of each answer as recorded, whether it changed and what was taken out, and the structure says it too. A plan that says nothing hands answers in as recorded, and what was written for the plans of the morning is as it was.
+- **Six new plans**, under `experiments/slice-2`: `c-three-select-qwen-judged-in-words`, `-smol-` and `-phi-`; `c-compared-select-in-words`; `c-three-gate-stripped`; and `c-compared-stripped`. `tests/plans.rs` holds each to the ruling: that the three judgings read words and are of the three selectors' stores under the judge those were made with, that the gate's plan on stripped answers is the morning's plan with its name and that one word changed and nothing else, and the arms, seed and draws of the two comparisons.
+- **One test more once the runs were made**, in `tests/plans.rs`. It holds each of the six outputs to its own manifest and results: the commit it was made from, with the code differing from it in nothing; that no model was called; the rule's name, in a judging and in the gate's run; that every run's own account came out again as its store has it, and that every answer named in words was judged; the three stores handed in, each in its solver's place, and stripped; and each comparison's arms, seed and draws.
+- **125 checks broken, in two rounds.** Before the runs 87: 59 changes to the source and 28 to plan files. One failed nothing, the rule's name under another revision, and a test holds the name in its letters now: see "Found while building". After the runs 38: changes to the manifests, results and comparisons the runs wrote, each of which fails the test that holds the runs to them. A test fails for each of the 125, and every file was put back as it was.
+- **All 321 of the lab's tests pass**, the judge's twelve among them: 188 in the library, one in the command and 132 in `tests/`. Clippy and the formatter have nothing to say. At the commit the runs were made from, cb59535, there were 320 and all passed. The one more is the test that holds the runs.
+- **Four commits before the runs**, each of which compiles alone with its tests: the rule for words, answers handed in stripped, judging again with words read, and the plans. The unit tests were run at each, and the tests that make containers for the commit they bear on. The whole suite had been run on the same files before the first. **Three after them**: what the judgings wrote, what the gate's run wrote, and the test that holds the runs. The whole suite was run again on the last. Nothing was committed and no file of the lab's was changed while the runs were going, so that each names the commit it was made from.
+- **Nothing in `graphreact-kernel` or `graphreact-persistence` was changed**, and nothing was asked of the kernel that it lacked.
+
+### A selector's choice given in words
+
+**The rule, `choice-in-words/1`, as stated.**
+
+It reads only a reply that ended by itself and in which the looser rule, `choice-loosely/1`, finds no place of a choice: no line that is a number alone, no number in a fence, no line that is "Answer 2". Any other reply is left as it was read.
+
+The lines of the reply outside blocks of code are read sentence by sentence. Marks of emphasis are taken out (`*`, `_`, a backtick, `#`), capitals are not minded, and any run of spaces is one space. A sentence ends at a full stop, a mark of exclamation or a question mark that a space or the line's end follows. A sentence may open with `therefore`, `thus`, `hence`, `so` or `overall`, with a comma after it or none, and that word is set aside.
+
+A sentence states a choice in one of three forms, where `N` is a whole number:
+
+| Form | What the sentence is | As in |
+| --- | --- | --- |
+| As a label | It is all its line holds: the word `number`, a colon or a sign of equality or neither, and `N` or `answer N`, and nothing more | "Number: 2" |
+| In a sentence of choosing | It is `the number of the answer is N` or `the number of the answer I choose is N` and nothing more. Or it opens `I choose N` or `I choose Answer N`, whatever follows | "The number of the answer I choose is 1." and "I choose Answer 3 because it sorts first." |
+| In the prompt's words | It opens `Answer N is the most likely to be right`, whatever follows. `the` may be wanting, `more` may stand for `most` and `correct` for `right` | "Answer 2 is the most likely to be right for every input the task allows." |
+
+Every sentence of the reply that states a choice must name the same answer. If one names a number that is no answer's, or two name different answers, the reply gives no choice. The form counted for a reply is that of the last place it states its choice.
+
+The selector's prompt ends by asking for "the number of the answer you choose" and says to choose the answer "most likely to be right for every input the task allows". The second and third forms are those words given back. The rule was written after the replies were read (point 130).
+
+**What it recovers.** Made on 4 December 2026, from 17:26 to 17:31, with the code at cb59535 and Docker 29.1.3. No model was called and the stores were only read. Each selector's store of that day was judged again with its worded choices read, and every answer so named was put to the judge: 234 checks, all of them for SmolLM3-3B's store. The plans and their outputs are `c-three-select-qwen-judged-in-words`, `-smol-` and `-phi-`, and the comparison `c-compared-select-in-words`.
+
+**The rule recovers 234 choices, every one of them SmolLM3-3B's, and its arm goes from 64 to 189 of 331. Qwen3.5 2B's and Phi-4-mini's arms do not move: 185 and 196. No selector reaches the best single model, 206.**
+
+| | Qwen3.5 2B selects | SmolLM3-3B selects | Phi-4-mini selects |
+| --- | --- | --- | --- |
+| Tasks the selector was asked on | 326 | 326 | 326 |
+| Choices the run read, by the looser rule | 296 | 87 | 325 |
+| **Choices the words rule recovers** | **0** | **234** | **0** |
+| In the prompt's words | 0 | 153 | 0 |
+| In a sentence of choosing | 0 | 60 | 0 |
+| As a label | 0 | 21 | 0 |
+| **Replies still with no choice** | **30** | **5** | **1** |
+| Cut off at the cap | 30 | 1 | 0 |
+| No words the rule reads | 0 | 4 | 1 |
+| Answers named in words: pass the judge, and fail | | 125 and 109 | |
+| **Passed of 331, as the run read** | **185** | **64** | **196** |
+| **Passed of 331, with words read** | **185** | **189** | **196** |
+| Took the first answer shown, of all its choices | 182 of 296, 61 in a hundred | 105 of 321, 33 in a hundred | 167 of 325, 51 in a hundred |
+| Three shown: took the first, the second, the third | 149, 51, 54 of 254 | 74, 29, 173 of 276 | 142, 76, 60 of 278 |
+| Two shown: took the first, the second | 33, 9 of 42 | 31, 14 of 45 | 25, 22 of 47 |
+| Took Qwen3.5 2B's answer, SmolLM3-3B's, Phi-4-mini's | 116, 86, 94 | 102, 108, 111 | 111, 100, 114 |
+
+The three selector arms again, against Phi-4-mini alone, 206 of 331:
+
+| Arm | Passed, of 331 | Won | Lost | Exact test | Difference, points | Interval, points | Tokens written, a task | Model calls, a task |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B selects | 185 | 30 | 51 | 0.026 | -6.3 | -11.8 to -0.9 | 770.9 | 3.98 |
+| SmolLM3-3B selects, as the run read | 64 | 6 | 148 | 2e-36 | -42.9 | -48.6 to -37.2 | 618.6 | 3.98 |
+| **SmolLM3-3B selects, words read** | **189** | 24 | 41 | 0.046 | -5.1 | -10.0 to -0.6 | 618.6 | 3.98 |
+| Phi-4-mini selects | 196 | 26 | 36 | 0.253 | -3.0 | -7.9 to +1.5 | 645.3 | 3.98 |
+
+And against Phi-4-mini with the gate, 208 of 331:
+
+| Arm | Passed, of 331 | Won | Lost | Exact test | Difference, points | Interval, points |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B selects | 185 | 29 | 52 | 0.014 | -6.9 | -12.1 to -1.5 |
+| **SmolLM3-3B selects, words read** | **189** | 23 | 42 | 0.025 | -5.7 | -10.3 to -0.9 |
+| Phi-4-mini selects | 196 | 26 | 38 | 0.169 | -3.6 | -8.5 to +1.2 |
+
+The columns are as in the tables of the morning. The row "as the run read" is the morning's, from `c-compared-select`. Reading words costs no token: what an arm wrote is what it wrote that morning.
+
+- **The rule reads 234 of SmolLM3-3B's 239 unread replies.** One of the five it leaves was cut off. The other four state a choice in words the rule does not read, and each names answer 1: "Therefore, Answer 1 is the correct choice." on `humaneval-plus/050`, "I would choose Answer 1, as it is the first one presented." on `mbpp-plus/0273`, "Number of the answer chosen: 1" on `mbpp-plus/0436`, and "Therefore, the number of the chosen answer is 1." on `mbpp-plus/0600`. They were left unread, as point 131 says.
+- **SmolLM3-3B is measured as a selector now, and it chose no better than the other two.** With its words read its arm passes 189, between Qwen3.5 2B's 185 and Phi-4-mini's 196, and 17 tasks behind Phi-4-mini alone: 24 won and 41 lost, an exact test of 0.046.
+- **The morning's script said "near 192".** It took 237 replies for worded choices. The rule as stated reads 234 of them, and the arm stands at 189.
+- **Every answer named in words got from the judge the verdict it has alone**, on all 234. The same text was judged under the same checker, so this was to be expected, and it was checked and not taken on trust.
+- **SmolLM3-3B leans to the last answer of three.** With every choice counted it took the third of three 173 times of 276, 63 in a hundred, where no lean would give 33. The 87 choices the run read and the 234 read in words lean alike: 64 and 62 in a hundred. Qwen3.5 2B and Phi-4-mini lean to the first, as the morning found.
+- **Where the choice mattered, it did as well as taking the first answer shown, and no better.** On the 146 tasks where some of the answers shown pass alone and some fail, SmolLM3-3B took one that passes on 82. The first shown passes on 82 of them, and a choice with no skill would take one that passes on 75 or 76. That is the same picture as for the other two: 77 of 129 with 76 and 68, and 86 of 147 with 83 and 76.
+- **Qwen3.5 2B's and Phi-4-mini's arms are as they were.** Qwen3.5 2B's 30 unread replies were all cut off, still weighing the answers at the cap. Phi-4-mini's one ends in "1. Answer 1", which is no sentence the rule reads.
+- **Words and number name the same answer in 237 replies of 240.** Where a reply gave a number the run read and also states a choice in the rule's words, the two agree in 10 of 11 for Qwen3.5 2B, 75 of 75 for SmolLM3-3B and 152 of 154 for Phi-4-mini. The three that differ are `humaneval-plus/055` for Qwen3.5 2B and `mbpp-plus/0237` and `mbpp-plus/0639` for Phi-4-mini. The number stands in each (point 133). It is some sign that the rule's sentences mean what they are read to mean.
+- **The run's own account was made again on every task.** For all 993 runs the answers shown, their order and the store's reading of the reply came out as each outcome says. Nothing differs.
+- **The rule was written twice and the two agree.** A second writing in Python, from the rule's words and not from the lab's code, was put to the same three stores. It agrees with the lab's judging on all 331 tasks of each: how the choice was come by, its form, the answer named, why none was read, and whether words and number agree.
+- **The selecting gate of the morning is ahead of SmolLM3-3B selecting too**: 227 against 189, 59 tasks won to 21 lost. That pair is in no comparison of the lab's and was counted by a script from the two results files, as the morning's two were. The script gives the lab's own figures for the pair both made.
+- **The intervals of Qwen3.5 2B's and Phi-4-mini's arms differ by a few tenths from the morning's, though no verdict of theirs moved.** A pair's draws follow from the seed and the two arms' names, and the arms are named otherwise here.
+
+### The selecting gate on answers without their appended tests
+
+Made on 4 December 2026, from 17:31 to 17:48, with the code at cb59535 and Docker 29.1.3. No model was called, and the run asked the model's server nothing. The three recorded solo answers of each task were put through rule `appended/1` before anything saw them, and the selecting gate was made again on what was left: the morning's plan, `c-three-gate`, with its name and that one word changed. The judge is the run's own, on the answer the gate took. All 331 tasks were taken up. The plan and its outputs are `c-three-gate-stripped`, the comparison `c-compared-stripped`, and the store `~/graphreact-lab/stores/slice-2-c-three-gate-stripped`.
+
+**On stripped answers the selecting gate passes 228 of 331. Phi-4-mini alone, stripped, passes 221, and with the code gate 224. The selecting gate is seven tasks ahead of the best single model and is not told from it: 28 tasks won and 21 lost, an exact test of 0.392. The ceiling, stripped, is 260.**
+
+Against Phi-4-mini alone, judged without its appended tests, 221 of 331:
+
+| Arm | Passed, of 331 | Won | Lost | Exact test | Difference, points | Interval, points | Tokens written, a task | Model calls, a task |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **Phi-4-mini alone, stripped** | 221 | | | | | | 139.2 | 1.00 |
+| Phi-4-mini with the gate, stripped | 224 | 4 | 1 | 0.375 | +0.9 | -0.3 to +2.4 | 170.4 | 1.23 |
+| **Three families and the selecting gate, on stripped answers** | **228** | 28 | 21 | 0.392 | +2.1 | -1.8 to +6.3 | 483.3 | 3.00, none of them made here |
+| The ceiling, stripped: passed by at least one of the three | **260** | 39 | 0 | 4e-12 | +11.8 | +8.5 to +15.4 | 483.3 | 3.00 |
+
+Against Phi-4-mini with the gate, judged without appended tests, 224 of 331:
+
+| Arm | Passed, of 331 | Won | Lost | Exact test | Difference, points | Interval, points |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Phi-4-mini with the gate, stripped** | 224 | | | | | |
+| Phi-4-mini alone, stripped | 221 | 1 | 4 | 0.375 | -0.9 | -2.4 to +0.3 |
+| **Three families and the selecting gate, on stripped answers** | **228** | 26 | 22 | 0.665 | +1.2 | -3.0 to +5.4 |
+| The ceiling, stripped | **260** | 37 | 1 | 3e-10 | +10.9 | +7.6 to +14.5 |
+
+The columns are as in the tables of the morning, and the interval is over 10,000 draws of the 331 tasks under seed 20261202. Tokens are what the answers cost as they were recorded, appended tests and all. The two arms of Phi-4-mini are the morning's judgings again, `solo-smol-phi-judged-stripped` and `b-gate-judged-stripped`. In the second of them the gate itself saw the drafts as written, and only the final answer was judged stripped (point 109). In the new run the selecting gate saw the stripped answers.
+
+What the rule took out before the gate saw anything:
+
+| | Qwen3.5 2B | SmolLM3-3B | Phi-4-mini |
+| --- | --- | --- | --- |
+| Usable answers handed in | 321 | 322 | 329 |
+| Changed by the rule | 22 | 3 | 164 |
+| Assertions, calls and blocks run as a program taken out | 33, 1, 0 | 2, 1, 0 | 399, 67, 1 |
+
+Those are the counts of the morning's judgings again of the same three stores, as they should be: the same rule on the same answers.
+
+What the selecting gate did, beside what it did in the morning on the answers as written:
+
+| | Tasks, stripped | Passed the judge | Tasks, as written | Passed the judge |
+| --- | --- | --- | --- | --- |
+| Three texts to choose from | 279 | | 279 | |
+| Two | 47 | | 47 | |
+| One, taken with no check | 5 | 5 | 5 | 5 |
+| Took the first that passed the gate | 294 | 221 | 292 | 220 |
+| Of them: the first shown | 248 | 189 | 243 | 187 |
+| The second shown | 35 | 26 | 39 | 27 |
+| The third shown | 11 | 6 | 10 | 6 |
+| None passed the gate, and took the first shown | 32 | 2 | 34 | 2 |
+| **All** | **331** | **228** | **331** | **227** |
+| Checks made | 440 | | 445 | |
+| Turned away: for an example of the task | 137 | | 107 | |
+| For not running | 0 | | 37 | |
+| For not defining the function, time, memory, not Python | 6, 1, 1, 1 | | 6, 1, 1, 1 | |
+| Took Qwen3.5 2B's answer, SmolLM3-3B's, Phi-4-mini's | 89, 116, 126 | | 95, 117, 119 | |
+
+- **Stripping first changed the gate's choice on seven tasks of 331.** On the other 324 it took the same model's answer as in the morning, and those pass or fail as they did: 225 and 99. On one of the seven the morning's choice fails and the new one passes, on two both pass, and on four both fail. That is the whole of 228 against 227.
+- **The gate had already been doing most of what stripping does.** In the morning it turned away 37 answers for not running, 32 of them Phi-4-mini's, and went on to the next. Stripped, none fails to run. Of those same 37 answers, 30 are now turned away for an example of the task and seven pass the gate: most answers that stopped at an assertion of their own also get an example of the task wrong.
+- **So the lead of the morning was the base's and not the gate's.** As recorded the selecting gate was 21 tasks ahead of Phi-4-mini alone, with an exact test of 0.009. The gate's own count barely moves, 227 to 228. Phi-4-mini alone moves from 206 to 221 once its own assertions are out, and the lead is seven tasks and not told from chance. The interval runs from 1.8 points behind to 6.3 ahead.
+- **The figure read off in the morning stands.** "The same, with the appended tests taken out" gave 227, with 28 won and 22 lost against Phi-4-mini alone, by reading the stripped verdicts of the answers the morning's gate took. Made again on stripped answers and judged, it is 228, with 28 won and 21 lost.
+- **Every task it lost against the ceiling, it lost by passing a wrong answer**, as in the morning. On 32 tasks an answer passed the gate and fails the judge while another of the three passes: on 23 one other was right, and on nine both were. Where none passed the gate, 30 of the 32 tasks have no answer that passes the judge, and on the other two the first shown was taken and passes.
+- **The gate passes what the judge fails far more often than it fails what the judge passes.** Of its 440 checks 294 passed. The judge passes 221 of those answers and fails 73. Of the 146 it turned away, the judge passes six.
+- **The order alone would have given 196.** The answer shown first, taken with no check, passes on 196 tasks stripped. The gate's checks are worth 32 over that, where they were worth 33 in the morning.
+- **The ceiling moves by two tasks**, 258 to 260, and choosing among the three is worth up to 39 tasks over the best single model where as recorded it was worth 52. The selecting gate gets seven of the 39.
+- **The gate's verdicts and the morning's judgings agree on every task.** The answer the gate took is one of the three stripped answers, and each of those had been judged stripped that morning. The run's own judge gave it the same verdict on all 331.
+- **Which texts count as the same did not change**: 279 tasks with three texts, 47 with two and five with one, as in the morning. Stripping made no two answers alike, and the blank lines it leaves are one reason it could not (see "Found while building").
+- **Nothing failed**: no check, no container left behind, and each manifest's code differs from its commit in nothing.
+
+## Runs A to C: a short summary, with every limit
+
+Written on 4 December 2026, when the coding experiments ended by Bukola's word. It gathers what the three runs say and every limit on it. The sections above hold the tables it is drawn from, and nothing here is new but the gathering.
+
+**What was asked of the three runs.** Whether a structure of several nodes on the kernel gets more tasks right than one small model alone, and what it costs. The tasks are 331 short Python functions under EvalPlus's stricter tests, 163 of HumanEval and 168 of a sample of MBPP. The models are Qwen3.5 2B, SmolLM3-3B and Phi-4-mini, each at four bits, under Ollama 0.40.19 on one machine, at temperature nought, with thinking off, one call in flight, and 1,024 tokens a call.
+
+**Run A, 3 December: does an arm added to a recorded store match the same arm made from scratch?** On 323 tasks of 331 it does, in everything. The other eight differ first in the solver's draft, and on none of them does the verdict differ: both makings pass the 158 tasks solo passes. The replay itself held: it reused all 331 recorded drafts and asked the solver nothing. Two solo runs made to trace the eight showed Qwen3.5 2B writing the same 331 replies twice when asked alone, so the eight are the server's: what it writes turns on what it answered just before, and on three tasks on its version or on the reply being streamed. An arm added by replay is therefore the one way an arm and solo are judged on the same drafts, and every such arm after it was made so.
+
+**Run B, 3 December: a reviewer in two wordings, a code gate and plan-then-code, for each model.**
+
+| Passed, of 331 | Qwen3.5 2B | SmolLM3-3B | Phi-4-mini | Phi-4-mini, appended tests taken out |
+| --- | --- | --- | --- | --- |
+| Alone | 158 | 191 | 206 | 221 |
+| Plan-then-code | 150 | 179 | 212 | 213 |
+| Reviewer A | 158 | 192 | 204 | 223 |
+| Reviewer B | 158 | 191 | 212 | 224 |
+| The gate | **166** | 195 | 208 | 224 |
+
+- **One arm of twelve is told from its model alone**: the gate for Qwen3.5 2B, eight tasks won and none lost, an exact test of 0.008. The gate lost no task for any model, at about a quarter more calls.
+- **Neither reviewer's words got a review worth the name from two models of the three.** A reviewer gave the bare word REVISED, gave the draft's own answer back, or approved nearly everything, drafts that fail with the rest. Phi-4-mini under reviewer B fixed nine drafts and broke three, which is not told from chance.
+- **Plan-then-code wrote 1.7 to 1.9 times the tokens** and is behind solo for two models and ahead for one, none told from chance.
+- **Phi-4-mini wrote tests of its own under half its answers**, and 49 drafts stop at one of its own assertions. Judged without them it passes 221 alone and is over two thirds on four arms of five. The other two models do not move by a task.
+
+**Run C, 4 December: choosing among the three models' recorded answers.** No solver was asked again.
+
+| | Passed, of 331 | Against Phi-4-mini alone: won, lost, exact test |
+| --- | --- | --- |
+| Phi-4-mini alone, the best single model | 206 | |
+| Phi-4-mini with the gate | 208 | 2, 0, 0.500 |
+| Three families and the selecting gate | 227 | 40, 19, 0.009 |
+| Three families, Qwen3.5 2B selects | 185 | 30, 51, 0.026 |
+| Three families, SmolLM3-3B selects, as the run read | 64 | 6, 148, 2e-36 |
+| The same, with its choices given in words read | 189 | 24, 41, 0.046 |
+| Three families, Phi-4-mini selects | 196 | 26, 36, 0.253 |
+| Qwen3.5 2B's drafts, Phi-4-mini reviewing | 164 | 35, 77, 0.00009 |
+| SmolLM3-3B's drafts, Phi-4-mini reviewing | 195 | 42, 53, 0.305 |
+| The ceiling: passed by at least one of the three | 258 | 52, 0, 4e-16 |
+| **With appended tests taken out** | | |
+| Phi-4-mini alone | 221 | |
+| Phi-4-mini with the gate | 224 | 4, 1, 0.375 |
+| Three families and the selecting gate, made again on the stripped answers | **228** | 28, 21, 0.392 |
+| The ceiling | 260 | 39, 0, 4e-12 |
+
+- **The one arm ahead of the best single model is the selecting gate, and its lead was that model's own assertions.** As recorded it is 21 tasks ahead, with an exact test of 0.009. Made again on the answers without their appended tests it passes 228 against 221: seven tasks ahead, 28 won and 21 lost, and not told from Phi-4-mini alone. The interval runs from 1.8 points behind to 6.3 ahead.
+- **No model chose as well as a check that runs the task's examples.** The three selectors end at 185, 189 and 196, each under the best single model. Each leans to a place, the first for two and the last of three for the third, and where the answers disagreed each took one that passes about as often as the first answer shown does.
+- **One selector's 64 measured the lab's reading and not the model.** SmolLM3-3B gave its choice in a sentence nearly three times in four. Read by a rule written afterwards, and judged, its arm is 189.
+- **A stronger model's review did not lift a weaker model's drafts to where the stronger stands.** Phi-4-mini reviewing took Qwen3.5 2B's drafts from 158 to 164 and SmolLM3-3B's from 191 to 195, and passes 206 alone.
+- **Choosing among the three is worth up to 52 tasks as recorded and 39 stripped.** The selecting gate got 21 and seven of them, and no selector got any.
+- **Every arm of three families wrote 3.5 to 5.5 times the tokens of the best single model**, and the two cross-reviews 3.2 and 2.7 times.
+
+**What the three runs say together.**
+
+- **Adding nodes to a recorded store by replay works, and is the fair way to set an arm against solo.** It reuses every recorded draft. An arm made from scratch is judged on drafts that differ on a few tasks in a hundred, with this server.
+- **Only a check that runs code moved the count, and by little.** The gate won eight, four and two tasks for the three models and lost none. The selecting gate is the one arm of three families ahead of the best single model. Nothing that asked a model to judge an answer, in two reviewer wordings, as a selector or as another model's reviewer, is told from its model alone as better, and several are worse.
+- **No structure here is shown to beat the best single model once that model's own appended tests are out.** The nearest is the selecting gate on stripped answers, seven tasks ahead at three and a half times the tokens.
+- **The two largest effects found were not a structure's.** Phi-4-mini's own assertions under its answers cost it 15 tasks alone. And a rule that did not read a choice given in a sentence cost one selector arm 125.
+- **Every structure costs more than the model alone**: about a quarter more calls for the gate, twice the calls for a reviewer, 1.7 to 1.9 times the tokens for plan-then-code, and 3.5 to 5.5 times for three families.
+- **What the real models did that the stub did not is the larger part of what was learnt**: a reviewer that says REVISED and gives nothing or gives the draft back, a verdict written as code, a choice given in a sentence, a selector that argues to the cap, a model that appends tests which stop its own answer, and a server whose reply turns on the call before. None needed a change to the kernel.
+
+**Every limit on it.**
+
+*The tasks and the judge.*
+
+- **331 tasks of one kind**: a short Python function to a docstring or a sentence. 168 are of a sample of 200 of MBPP's tasks and 163 of HumanEval's 164. Nothing is said of longer programs, of other languages, or of work on files.
+- **The figures are this lab's and not EvalPlus's.** The tests are EvalPlus's. The limits are the lab's, sixty seconds and 256 MB for a task's tests together, the prompts are the lab's, and numpy is stood in for.
+- **A pass is a pass of those tests.** Where they want a number to its last digit the processor can decide, and on a loaded machine an answer near sixty seconds could fall either side.
+- **The judge guards against an answer that leaves early, and not against one written to cheat it.** No model here was asked to, and nothing looked for one that did.
+- **An answer is run as a program, so a model's own appended tests are part of it.** Every run's own figures are of the answer as written. The figures "with appended tests taken out" come of rule `appended/1`, which reads an answer as text and is this lab's reading of Bukola's words. It changes what was judged and nothing of what was made: in runs A and B and the morning of run C every gate, reviewer and selector saw the answers as written.
+
+*The models and the runtime.*
+
+- **Three small models at four bits, one runtime, one machine.** Nothing is said of larger models, of other quantisations or of another server.
+- **One setting**: temperature nought, thinking off, one prompt for each role, 1,024 tokens a call, and 4,096 of context that nothing checks a prompt against. For the selectors, which were shown three answers at once, the longest prompt and reply together were 3,079 tokens. For the other arms no such count was made.
+- **The cap decides some of it.** Ten of Qwen3.5 2B's solo answers were cut off at 1,024 tokens, and as a selector it was cut off 30 times before it chose. Each counts as a task not passed. What a larger cap would give is not known.
+- **Thinking was left in no run**, by Bukola's word. What any of the three does with thinking on is not known.
+- **Each arm is one making.** Qwen3.5 2B and Phi-4-mini were seen to repeat themselves alone. SmolLM3-3B differs in two replies of 331 between any two of its three makings. And a reply turns on what the server answered just before it, on eight tasks of 331 in run A. No reviewer, selector or second try was made twice.
+- **An arm added by replay rests on one making of its model's solo drafts**, and is fair against solo, which is the same drafts. Made from scratch it could differ on a few tasks in a hundred. Plan-then-code was made from scratch.
+- **Why eight drafts differed in run A is said by leaving out every other cause**, and by no test of its own. Which of the server's version and the stream changed three drafts is not known, and why SmolLM3-3B wavers at temperature nought is not known either.
+- **The three recorded answers handed to run C's arms were each written alone, on another day**, and the kernel verifies nothing of what is handed in: that rests on the lab's reading of the stores and on its tests.
+
+*The arms.*
+
+- **Each role is one wording.** Run B says what reviewer A's and reviewer B's words get from these three models, and little of reviewing as such. The selector's prompt is one wording, and one model of three mostly did not answer it in the form it asks for.
+- **A review that cannot be read, and one that approves, are the draft.** An arm whose reviewer is often unreadable looks like solo, and its pass rate does not show it.
+- **Plan-then-code differs from solo in two things at once**: the prompt, and a cap of 1,536 tokens.
+- **The gate holds a draft to the examples its task shows**, flaws with them, and reads three ways of showing one. On 68 of HumanEval's 164 tasks it reads none and asks only that a draft is Python and has the function. A draft handed back is not judged: only the second try is.
+- **The selecting gate sees what the gate sees.** As recorded, 72 of the 292 answers it passed fail the hidden tests.
+- **A selector's order is fixed by the task's name**, so its lean to a place and its skill cannot be fully told apart. A reply of a selector's that the lab cannot read is a task not passed.
+- **The rule that reads a choice given in words was written after the replies were read**, and fitted to them (point 130). It reads 234 of 239 replies of one model to one prompt. Four replies that state a choice in other words stay unread, and what the rule would make of other replies is not known. The stores still hold no choice for those 234 tasks: the reading is a judging made afterwards.
+- **The selectors and the two cross-reviews were not made again on stripped answers.** Their figures under that rule are read off or wanting.
+- **The ceiling is no arm that can be run.** It knows the hidden tests.
+- **A reviewer of another model than its solver's was run for Phi-4-mini only**, and the looser reading of a review was put to run B's three arms and to no other.
+- **Phi-4-mini with the gate, stripped, is an arm whose gate saw the drafts as written.** Only its final answers were judged stripped. The selecting gate of the last run saw the stripped answers. The two are not the same kind of arm, and the first is the nearer to what was run.
+- **An arm made again with a solver that appends nothing could come out otherwise.** Stripping takes the appended tests out of an answer. It does not make the answer the model would have written had it appended none.
+- **Answers handed in stripped have been run with the selecting gate only.** No selector and no reviewer has been shown them.
+
+*The counting.*
+
+- **The interval is over tasks and not over makings.** It says how far a difference would move were other tasks of the kind drawn, and nothing of how far a model moves from one making to the next.
+- **Nothing is allowed for the number of pairs.** Run B sets twelve arms against solo and twelve against plan-then-code. Run C's four comparisons hold fifteen pairs, ten, ten and six. The 0.008 and the 0.009 are each one among them.
+- **Over 331 tasks a difference under about five points is not told from chance** where two arms disagree on sixty tasks or more.
+- **Where an arm lost no task its interval cannot reach below nought.** The exact test is the one to read there.
+- **One figure was added together after the runs and not planned before them**: the 24 drafts Phi-4-mini's reviews fixed and the eight they broke, over three models' drafts, 0.007.
+- **Cost is given as tokens written and as calls.** A prompt's tokens and the minutes are in the results, and no comparison weighs them.
+- **Some counts are by scripts that are no part of the lab**: what a revision changed, the shapes of replies that could not be read, the tasks where a choice mattered, and pairs across two comparisons. They only read, no test holds them, and where they count what the lab counts they agree.
+- **The comparisons of runs A and B are plans no test holds.** Run C's are held by `tests/plans.rs`.
+- **The machine was doing other work through every run.** The minutes given are that day's.
 
 ## Found while building
 
@@ -2490,6 +2789,11 @@ None needs a change to the kernel.
 - **A manifest did not say how a selector reads its choice.** It gave the selector's version, which differs, and no word of why. Seen when a broken default failed no test. It says `"choice": "loosely"` now for a selector that reads so, and nothing for one that reads as before, so that what was written for older plans is as it was.
 - **A judging again that checked nothing named no commit.** It noted its code before its first check, with the judge's runtime, so that a judging with nothing to check asks nothing of Docker. `b-plan-smol-judged-stripped` changed no answer, made no check, and wrote a manifest with no code in it. Seen when the runs' manifests were read for the test that holds them. The code is noted either way now, a test holds that, and that one judging was made again: see point 127.
 - **A reading script counted a comparison as a choice.** The first count of SmolLM3-3B's worded choices took any last sentence that ends in an answer's number, as in "less error-prone than the explicit loop in Answer 2." It now asks that the sentence state a choice. The script is no part of the lab: see "Limits".
+- **Taking out appended tests leaves the blank lines that stood before them.** A stripped answer ends in the empty lines its model put between the function and its tests, so it is not, character for character, the same function written with nothing after it. A selecting gate shows each text once, and does not take those two for one text. Found by a test that expected the plain text and got the stripped one. Rule `appended/1` was left as it is, since the morning's judgings were made under it: see point 145.
+- **A selector's words and its number can name different answers.** Reading every reply's words beside the number the lab had read showed three replies of 240 where they differ: "I choose Answer 3 because" and then "1" on a line of its own. The number stands in each, as point 133 says. It is why a reply with a number is not read in words at all.
+- **A label and a sentence on one line.** "I choose Answer 1. Number: 2" was first expected to name two answers. It names one: a label is read only where it has its line to itself, and the rule's own test now sets the two on two lines.
+- **Two more checks that nothing could reach.** The judging again asked whether the node named as selector was a selector, and the hand-in asked whether a recorded outcome was an answer before it took its text. Neither can be otherwise where it stands, breaking either failed no test, and both were taken out. A reply that ended for another reason than its store says had no test of its own, and has one now.
+- **The words rule's name was held by no test.** Every test that named the rule named it by the lab's own constant, so the name could be changed and nothing fail. Found by breaking it: the one break of 87 that failed nothing. A test holds the name in its letters now, and the test of the runs holds what their manifests say. Rule `appended/1` is held by what the morning's judgings wrote. Rule `loosely/1` is still named by the lab's constant alone: see "Limits".
 
 ## Downloads
 
@@ -2687,11 +2991,11 @@ What is built does not do these things, or does them only so far.
 - **Reviewer A, as worded, is no reviewer for Qwen3.5 2B.** It gave a corrected answer once in 321 reviews. SmolLM3-3B and Phi-4-mini answer its words another way, with a block nearly every time, and the block is most often the draft. See "Run B".
 - **An arm made by adding nodes to a recorded store may not be the arm a run from scratch would give.** Run A shows the drafts differing on eight tasks of 331 for Qwen3.5 2B. The verdicts did not differ on those eight. Run B's arms by replay rest on the drafts of the solo runs of 3 December, and are fair against solo, which is the same drafts.
 - **Agreement is of what the results say, and not of the stores' records.** Two replies that were not usable agree where they failed for the same reason and wrote the same number of tokens: their text is not in the results. And where nodes of a structure work side by side, two makings may hold the same steps in another order, which is counted as a trail that differs. Run A's structure has no two nodes side by side.
-- **The comparisons of runs A and B, and of the solo runs, are plans no test holds.** The two comparisons of 4 December, `c-compared` and `c-compared-select`, are held by `tests/plans.rs`. A name that is no file or no store would have stopped a comparison, and none stopped. That each arm's name stands over the right results was checked by hand: tasks passed, won and lost were counted a second way from each arm's own results, and agree with what the comparisons wrote.
+- **The comparisons of runs A and B, and of the solo runs, are plans no test holds.** The four comparisons of 4 December, `c-compared`, `c-compared-select`, `c-compared-select-in-words` and `c-compared-stripped`, are held by `tests/plans.rs`. A name that is no file or no store would have stopped a comparison, and none stopped. That each arm's name stands over the right results was checked by hand: tasks passed, won and lost were counted a second way from each arm's own results, and agree with what the comparisons wrote.
 - **Stage 2's record is Ollama 0.40.16's, asked for whole, and no arm of run B rests on it.** Each rests on a solo run of 3 December, made under 0.40.19 and asked for as a stream, as its reviews and second tries were. Five drafts of 993 differ between the record and those runs. Which of the version and the stream changed them is not known, and for SmolLM3-3B's two it may be neither.
 - **Plan-then-code differs from solo in two things at once**: the prompt, and the cap, 1,536 tokens where solo had 1,024. A difference between the two arms is of both together.
 - **A reviewer of another model than its solver's has been run for one reviewer only.** Phi-4-mini reviewed Qwen3.5 2B's drafts and SmolLM3-3B's on 4 December. No other model has reviewed another's, and every reviewer of run B is of its solver's own model.
-- **The thinking arm is over a hundred tasks**, so its intervals will be wide: nearly twice as wide as over 331. The hundred were not drawn by set. And whether SmolLM3 takes the word `medium` is not known.
+- **The thinking arm is over a hundred tasks**, so its intervals would be wide: nearly twice as wide as over 331. The hundred were not drawn by set. And whether SmolLM3 takes the word `medium` is not known. **It was left in no run, by Bukola's word of 4 December.** Its plans stand in the repository, unrun.
 - **The fixed hundred are fixed by the tasks' names.** A set whose tasks were named otherwise would give another hundred.
 - **What a revision "fixed" or "broke" is said against the other arm of a pair.** It is what the words mean only where that arm is the drafts alone.
 - **That a plan asks as stage 2 did is held by a test of the plan files.** That the runner then reuses what is recorded is held by the tests against the stub, and was seen in runs A and B, where every recorded call was reused.
@@ -2699,21 +3003,40 @@ What is built does not do these things, or does them only so far.
 **The rulings of 4 December: judging again, the selecting gate, recorded answers, the selectors**
 
 - **Each arm on recorded answers is one making**, at temperature nought, on one making of each model's solo answers. That a selector or a reviewer would write the same replies again is not shown. SmolLM3-3B's solo answers are seen to waver on two tasks of 331.
-- **SmolLM3-3B is not measured as a selector.** 237 of its 326 choices were in words the rule does not read (points 120 and 124). Its 64 of 331 is what the rule reads. The 192 a reading of its words would give is a script's count from recorded verdicts, and no run was read so.
+- **SmolLM3-3B's 64 of 331 as a selector is what the run's rule reads, and not how it chooses.** 237 of its 326 choices were in words that rule does not read (points 120 and 124). By the last ruling of 4 December a rule was stated for such words and the answers it names were judged: 189. That rule was written after the replies were read, and the stores still hold no choice for those tasks.
 - **The selector's prompt is one wording.** It asks for the number on a line of its own, and one model of three mostly did not give it so. What another wording would get is not known.
-- **The selecting gate's lead over the best single model rests on that model's appended assertions.** As recorded it is told from Phi-4-mini alone. With appended tests taken out it is six tasks ahead and is not. Which is the fairer base is Bukola's to say.
-- **The figures "with appended tests taken out" for the arms of 4 December were read off, not judged.** They are the recorded verdicts of the solo answers each arm took, counted by a script. They have no interval. The two reviews have none at all.
+- **The selecting gate's lead over the best single model rests on that model's appended assertions.** As recorded it is told from Phi-4-mini alone. With appended tests taken out it was read off as six tasks ahead and not told from it. Made again on stripped answers and judged, it is seven ahead and is not. Which is the fairer base is Bukola's to say.
+- **The figures "with appended tests taken out" for the selectors of 4 December were read off, not judged.** They are the recorded verdicts of the solo answers each arm took, counted by a script. They have no interval. The two reviews have none at all. The selecting gate's was read off too, 227, and was then made again on stripped answers and judged, 228, with an interval.
 - **Taking out appended tests changes what was judged and nothing of what was made.** A gate still handed drafts back for their own assertions, a reviewer and a selector were still shown them, and the selecting gate still turned such an answer away.
 - **Rule `appended/1` reads an answer as text.** It takes out an `assert`, a call and nothing else, and an `if` on `__name__`, after the last `def` or `class` of the top level, and nothing else. A test written as a loop, as an assignment and a comparison, or above the function stays in. A second writing of the rule with Python's own parser agrees on all 4,802 answers, and both are this lab's reading of Bukola's words.
 - **The looser reading of a review was put to run B's three arms and to no other.** Phi-4-mini's reviews of the other two models' drafts hold 32 approvals written inside a fence, read as unreadable. No verdict would move.
 - **The kernel verifies nothing of answers handed in.** That each is what its recorded store holds rests on the lab's reading of the store and on its tests. The results give each handed-in answer's digest and the run it came from.
-- **A judging again of a store with handed-in answers would not carry what they cost.** The cost is in the run's own results and in no store.
+- **What handed-in answers cost is in no store's own counts.** It is in each task's message, in the run's results, and since the last ruling of 4 December on each line of a judging again of such a store, read from that message. Before that a judging again did not carry it.
 - **An arm of handed-in answers is not the arm a run from scratch would give**, where a solver wavers. Its three solvers were each asked alone, on another day, and not side by side.
 - **The selecting gate sees what the gate sees.** It passes an answer that runs the task's own examples, and 72 of the 292 answers it passed fail the hidden tests. Where a task shows no example it reads, the first answer that defines the function and runs is taken.
 - **The order answers are shown in is fixed by the task's name.** A selector's lean to a place and its skill cannot be fully told apart from one order a task. Each solver's answer is first on about a third of the tasks.
 - **The selecting gate and the selectors are in two comparisons.** No interval was made for a pair across them.
-- **Nothing is allowed for the number of pairs.** The first comparison of 4 December sets fifteen pairs against each other and the second ten. The selecting gate's 0.009 against the best single model is one of them.
+- **Nothing is allowed for the number of pairs.** The first comparison of 4 December sets fifteen pairs against each other and the second ten, and the two of the last ruling ten and six. The selecting gate's 0.009 against the best single model is one of them.
 - **A selector's check that an outcome came from one of its solvers has no test.** The structure never sends it another's. The like in the selecting gate was taken out as unreachable.
 - **The seven commits of the build each compile alone, and the unit tests were run at each.** The tests that make containers were run for two of the seven, and for the whole at the end.
 - **Twelve of the thirteen judgings again were made from 4787800, and one from c2caea2** (point 127). Its results are the same bytes either way.
 - **What the selectors and reviewers did was counted by scripts that are no part of the lab**: the shapes of replies with no choice, what words would give, the tasks where a choice mattered, what a revision changed, and the selecting gate against each selector. They only read, they are in `~/graphreact-lab/read` and not in the repository, and no test holds them. Where they count what the lab's results count, they agree: tasks passed, choices by form and place, and the exact test of the two pairs both made.
+
+**The last ruling of 4 December: choices given in words, and the selecting gate on stripped answers**
+
+- **Rule `choice-in-words/1` was written after the replies were read.** Its three forms are the shapes one model's replies to one prompt were seen to have. It reads 234 of that model's 239 unread replies, which is what it was fitted to do, and nothing is allowed for that. Four replies that state a choice in other words stay unread, each naming answer 1.
+- **Words are not read where a reply gave a number**, also in the three replies of 240 where the two name different answers.
+- **The reading of words is a judging made afterwards.** The selectors' stores hold no choice for the 234 tasks, the runs' own results still say 64, and nothing that reads a store sees the recovered choices. They are in the judging's own results.
+- **The selectors were not asked again.** SmolLM3-3B's 189 is one making read another way, and not a second making.
+- **The second writing of the rule is a script and no part of the lab.** It agrees with the lab on all 993 tasks. No test holds it, and it is in `~/graphreact-lab/read` and not in the repository. So are the counts of places, of whose answer was taken, of the tasks where a choice mattered, and of what the selecting gate did on stripped answers.
+- **The selecting gate on stripped answers is one making, on one making of each model's solo answers.** It calls no model. A second making was not made.
+- **Stripping is done to the answer and not to the model.** An answer by a solver that appended nothing could be another answer than the stripped one.
+- **Rule `appended/1` leaves the blank lines that stood before an appended test.** A stripped answer's digest is not that of the same function written plain, and a selecting gate does not take the two for one text.
+- **Tokens of an arm on stripped answers are what the answers cost as recorded.** What the stripped text alone would have cost to write was not counted.
+- **Answers handed in stripped have been run with the selecting gate alone**, against the stub and on the recorded answers. No selector and no reviewer has been shown them.
+- **The stripped arm of Phi-4-mini with the gate is the morning's**: its gate saw the drafts as written, and only its final answers were judged stripped.
+- **Pairs across two comparisons were counted by a script**: the morning's selecting gate against each selector with words read. No interval was made for them.
+- **The name of rule `loosely/1` is named in tests by the lab's own constant alone.** A change to the name would fail no test. It is older than this ruling and was left.
+- **The four commits of the build each compile alone with their tests, and the unit tests were run at each.** The tests that make containers were run for the commit they bear on. The whole suite was run on the same files before the first commit, and again after the last.
+- **All six outputs were made from cb59535.** A test holds each to its own manifest and results.
+- **Points 129 to 149 are not ruled on.** The coding experiments ended with them open.
