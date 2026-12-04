@@ -1258,6 +1258,7 @@ mod tests {
                 experiment: format!("solo-{at}"),
                 store: format!("model-0-{model}"),
                 model: ModelIdentity::named(*model),
+                answers: crate::selecting::HandedInAs::AsRecorded,
             })
             .collect()
     }

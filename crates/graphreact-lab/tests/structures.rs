@@ -16,8 +16,8 @@ use std::time::Duration;
 use graphreact_lab::stub::{Fault, Stub, StubAnswer};
 use graphreact_lab::{
     read_arm, selecting_gate_version, turn_of, ArmSpec, CallerSpec, ChatRequest, CodeJudge,
-    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, ReadsChoice, ReadsVerdict,
-    RecordedOf, Report, ReviewerPromptSpec, Room, RunError, Runner, Sampling, Seeds,
+    Experiment, HandedInAs, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, ReadsChoice,
+    ReadsVerdict, RecordedOf, Report, ReviewerPromptSpec, Room, RunError, Runner, Sampling, Seeds,
     SelectorPromptSpec, SolverSpec, StructureSpec, TaskSet, GATE_ADAPTER, MODEL, STORES,
 };
 use graphreact_persistence::{RuntimeRecordV1, StoreReader};
@@ -2801,6 +2801,7 @@ fn recorded_of(third: &str) -> Experiment {
             of("solos-ab", "model-1-fam-b"),
             of(third, "model-0-fam-c"),
         ],
+        answers: HandedInAs::AsRecorded,
     }
 }
 
@@ -3149,14 +3150,14 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
     };
     // A store for each solver, and no fewer.
     let mut two = by_gate.clone();
-    let Experiment::RecordedAnswers { of } = &mut two.experiment else {
+    let Experiment::RecordedAnswers { of, .. } = &mut two.experiment else {
         unreachable!()
     };
     of.pop();
     assert!(refused(two).contains("one recorded store for each solver"));
     // And no more.
     let mut four = by_gate.clone();
-    let Experiment::RecordedAnswers { of } = &mut four.experiment else {
+    let Experiment::RecordedAnswers { of, .. } = &mut four.experiment else {
         unreachable!()
     };
     of.push(RecordedOf {
@@ -3195,7 +3196,7 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
     nowhere.experiment = recorded_of("solo-d");
     assert!(refused(nowhere).contains("no store is at"));
     let mut not_solo = by_gate.clone();
-    let Experiment::RecordedAnswers { of } = &mut not_solo.experiment else {
+    let Experiment::RecordedAnswers { of, .. } = &mut not_solo.experiment else {
         unreachable!()
     };
     of[0] = RecordedOf {
@@ -3207,7 +3208,7 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
     // settings, with a reviewer after it: what it ended with is not
     // what its solver wrote.
     let mut reviewed_too = by_gate.clone();
-    let Experiment::RecordedAnswers { of } = &mut reviewed_too.experiment else {
+    let Experiment::RecordedAnswers { of, .. } = &mut reviewed_too.experiment else {
         unreachable!()
     };
     of[0] = RecordedOf {
@@ -3233,6 +3234,283 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
 }
 
 /// A task's trail with the solvers' steps in the order of their names.
+/// Three stub models, two of which write a line after a function.
+///
+/// `halve`: the first's is right, the second's is right with a false
+/// assertion after it, and the third's does what the task shows and no
+/// more. `total`: the first's is right with a line after it that
+/// prints what it gives, the second's is right, and the third's is
+/// wrong for an empty list.
+const TRIERS: [&str; 3] = ["try-a", "try-b", "try-c"];
+const HALVE_AND_A_FALSE_ASSERTION: &str =
+    "def halve(n: int) -> int:\n    return n // 2\n\nassert halve(7) == 4\n";
+const TOTAL_AND_A_PRINT: &str =
+    "def total(numbers):\n    return sum(numbers)\n\nprint(total([1, 2]))\n";
+
+fn triers() -> Stub {
+    Stub::start(|request| {
+        let model = request["model"].as_str().unwrap_or_default();
+        let asked = request["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default();
+        let code = match (model, asked.contains("halve")) {
+            ("try-a", true) => HALVE[0],
+            ("try-a", false) => TOTAL_AND_A_PRINT,
+            ("try-b", true) => HALVE_AND_A_FALSE_ASSERTION,
+            ("try-b", false) => TOTAL[0],
+            (_, true) => HALVE[1],
+            (_, false) => TOTAL[1],
+        };
+        StubAnswer::text(format!("Here it is.\n\n{}", block(code)))
+    })
+}
+
+#[test]
+fn recorded_answers_are_handed_in_without_the_tests_their_models_appended_where_the_plan_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = triers();
+    let (_, alone_results) = carry_out(alone(&stub, "triers", &TRIERS), dir.path());
+    assert_eq!(stub.count(), 6);
+    let of = |answers: HandedInAs| Experiment::RecordedAnswers {
+        of: TRIERS
+            .iter()
+            .enumerate()
+            .map(|(at, name)| RecordedOf {
+                experiment: "triers".to_owned(),
+                store: format!("model-{at}-{name}"),
+            })
+            .collect(),
+        answers,
+    };
+    let mut recorded = plan(&stub, "as-recorded", selecting(TRIERS), &TRIERS);
+    recorded.experiment = of(HandedInAs::AsRecorded);
+    let mut stripped = plan(&stub, "stripped", selecting(TRIERS), &TRIERS);
+    stripped.experiment = of(HandedInAs::WithoutAppendedTests);
+    drop(stub);
+    let solos = dir.path().join(STORES).join("triers");
+    let before = every_file(&solos);
+    let written = |task: usize| -> u64 {
+        (0..3)
+            .map(|store| {
+                alone_results["stores"][store]["tasks"][task]["completion_tokens"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .sum()
+    };
+    let last = |line: &Value| line["trail"].as_array().unwrap().last().unwrap().clone();
+    // What the rule leaves of the two answers with a line after them:
+    // the function, and the empty line that stood between it and what
+    // was taken out. So it is not, character for character, the text of
+    // the model that wrote the function and stopped.
+    let (halve_left, taken_out) =
+        graphreact_lab::without_appended_tests(HALVE_AND_A_FALSE_ASSERTION);
+    assert_eq!(
+        (halve_left.clone(), taken_out.assertions),
+        (format!("{}\n", HALVE[0]), 1)
+    );
+    let (total_left, taken_out) = graphreact_lab::without_appended_tests(TOTAL_AND_A_PRINT);
+    assert_eq!(
+        (total_left.clone(), taken_out.calls),
+        (format!("{}\n", TOTAL[0]), 1)
+    );
+
+    // Handed in as recorded. `halve`, turned one place: the second's
+    // fails the gate on its own false assertion, and the third's passes
+    // it and is taken, and is wrong.
+    let (report, results) = carry_out(recorded, dir.path());
+    let root = dir.path().join(STORES).join("as-recorded/first");
+    let [halve, total] = lines(&results, 0);
+    let took = last(halve);
+    assert_eq!(
+        (&took["chosen"], &took["chosen_from"], &took["of"]),
+        (&json!(2), &json!("solver-3"), &json!(3))
+    );
+    assert_eq!(took["checked"][0]["passed"], false);
+    assert_eq!(halve["measures"]["passed"], false);
+    assert_eq!(
+        checked_for(&root, "halve"),
+        [HALVE_AND_A_FALSE_ASSERTION, HALVE[1]]
+    );
+    // `total`: three texts, and the first, with its line after it, is
+    // what the gate is shown and what is judged.
+    let took = last(total);
+    assert_eq!(
+        (&took["chosen_from"], &took["of"]),
+        (&json!("solver-1"), &json!(3))
+    );
+    assert_eq!(checked_for(&root, "total"), [TOTAL_AND_A_PRINT]);
+    assert_eq!(
+        total["answer_sha256"],
+        graphreact_lab::answer_digest(TOTAL_AND_A_PRINT).as_str()
+    );
+    // Nothing says the answers were taken in any way but as recorded:
+    // not the results, the lines, the structure or the manifest.
+    assert_eq!(results["stores"][0].get("answers_handed_in_as"), None);
+    assert_eq!(halve["handed_in"]["by_node"]["solver-2"].get("taken"), None);
+    let manifest = json_of(&report.manifest);
+    assert_eq!(
+        manifest["stores"][0]["nodes"]["solver-2"]["props"].get("answers"),
+        None
+    );
+    assert_eq!(
+        manifest["stores"][0]["answers_handed_in"].get("taken"),
+        None
+    );
+    let as_recorded_structure = manifest["stores"][0]["structure"].clone();
+
+    // Handed in without what was appended. No model is there, and none
+    // is asked.
+    let (report, results) = carry_out(stripped.clone(), dir.path());
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let root = dir.path().join(STORES).join("stripped/first");
+    assert!(asked_of(&root, MODEL).is_empty());
+    let store = &results["stores"][0];
+    let [halve, total] = lines(&results, 0);
+    // `halve`: the second's, without its assertion, is tried first as
+    // it was, and now passes the gate and is taken. It is right.
+    let took = last(halve);
+    assert_eq!(
+        (&took["chosen"], &took["chosen_from"], &took["of"]),
+        (&json!(1), &json!("solver-2"), &json!(3))
+    );
+    assert_eq!(took["shown"], json!(["solver-2", "solver-3", "solver-1"]));
+    assert_eq!(took["passed_the_gate"], true);
+    assert_eq!(took["checked"].as_array().unwrap().len(), 1);
+    assert_eq!(halve["measures"]["passed"], true);
+    // What the gate was shown, and what the judge judged, is the answer
+    // with the assertion taken out.
+    assert_eq!(checked_for(&root, "halve"), [halve_left.as_str()]);
+    assert_eq!(
+        halve["answer_sha256"],
+        graphreact_lab::answer_digest(&halve_left).as_str()
+    );
+    // `total`: the first's, without its print.
+    let took = last(total);
+    assert_eq!(
+        (&took["chosen_from"], &took["of"]),
+        (&json!("solver-1"), &json!(3))
+    );
+    assert_eq!(checked_for(&root, "total"), [total_left.as_str()]);
+    assert_eq!(
+        total["answer_sha256"],
+        graphreact_lab::answer_digest(&total_left).as_str()
+    );
+    assert_eq!(total["measures"]["passed"], true);
+    // Each line says, for each node, how its answer was taken: the
+    // rule, the text as recorded by its digest, what was taken out, and
+    // whether that left another text.
+    let said = &halve["handed_in"]["by_node"];
+    assert_eq!(
+        said["solver-2"]["taken"],
+        json!({
+            "rule": graphreact_lab::APPENDED_RULE,
+            "recorded_sha256": graphreact_lab::answer_digest(HALVE_AND_A_FALSE_ASSERTION),
+            "changed": true,
+            "taken_out": { "assertions": 1, "calls": 0, "run_as_a_program": 0 },
+        })
+    );
+    assert_eq!(
+        said["solver-2"]["text_sha256"],
+        graphreact_lab::answer_digest(&halve_left).as_str()
+    );
+    assert_eq!(
+        said["solver-3"]["taken"],
+        json!({
+            "rule": graphreact_lab::APPENDED_RULE,
+            "recorded_sha256": graphreact_lab::answer_digest(HALVE[1]),
+            "changed": false,
+            "taken_out": { "assertions": 0, "calls": 0, "run_as_a_program": 0 },
+        })
+    );
+    assert_eq!(
+        said["solver-3"]["text_sha256"],
+        graphreact_lab::answer_digest(HALVE[1]).as_str()
+    );
+    // What the answers cost is what they cost to write whole, where
+    // they were recorded.
+    for (at, line) in [halve, total].into_iter().enumerate() {
+        assert_eq!(line["handed_in"]["completion_tokens"], written(at));
+        assert_eq!(line["handed_in"]["calls"], 3);
+        assert_eq!(line["completion_tokens"], 0);
+    }
+    // The store's results say how the answers were taken, and how many
+    // of each node's came out another text.
+    assert_eq!(
+        store["answers_handed_in_as"],
+        json!({
+            "taken": "without_appended_tests",
+            "rule": graphreact_lab::APPENDED_RULE,
+            "by_node": {
+                "solver-1": {
+                    "answers": 2, "changed": 1,
+                    "assertions": 0, "calls": 1, "run_as_a_program": 0,
+                },
+                "solver-2": {
+                    "answers": 2, "changed": 1,
+                    "assertions": 1, "calls": 0, "run_as_a_program": 0,
+                },
+                "solver-3": {
+                    "answers": 2, "changed": 0,
+                    "assertions": 0, "calls": 0, "run_as_a_program": 0,
+                },
+            },
+        })
+    );
+    // So do the manifest and the structure: each node in a solver's
+    // place says it, and the structure is another than the one handed
+    // the answers as recorded.
+    let manifest = json_of(&report.manifest);
+    let made = &manifest["stores"][0];
+    assert_eq!(
+        (
+            &made["answers_handed_in"]["taken"],
+            &made["answers_handed_in"]["rule"]
+        ),
+        (
+            &json!("without_appended_tests"),
+            &json!(graphreact_lab::APPENDED_RULE)
+        )
+    );
+    for node in ["solver-1", "solver-2", "solver-3"] {
+        assert_eq!(
+            made["nodes"][node]["props"]["answers"], "without_appended_tests",
+            "{node}"
+        );
+    }
+    assert!(as_recorded_structure.is_string());
+    assert!(made["structure"].is_string());
+    assert_ne!(made["structure"], as_recorded_structure);
+    // The recorded stores are as they were.
+    assert_eq!(every_file(&solos), before);
+    // A second run sends nothing, judges nothing, and writes the same
+    // bytes.
+    let out = dir.path().join("out/stripped");
+    let written_files = every_file(&out);
+    let (again, _) = carry_out(stripped.clone(), dir.path());
+    assert_eq!((again.sent, again.judged), (0, 0));
+    assert_eq!(every_file(&out), written_files);
+
+    // A plan says it in this word, and a plan that hands answers in as
+    // recorded is written as it always was, with no word of it.
+    let stated = serde_json::to_value(&stripped.experiment).unwrap();
+    assert_eq!(stated["answers"], "without_appended_tests");
+    assert_eq!(
+        serde_json::from_value::<Experiment>(stated.clone()).unwrap(),
+        stripped.experiment
+    );
+    let mut plain = stated.clone();
+    plain.as_object_mut().unwrap().remove("answers");
+    let read = serde_json::from_value::<Experiment>(plain.clone()).unwrap();
+    assert_eq!(read, of(HandedInAs::AsRecorded));
+    assert_eq!(serde_json::to_value(&read).unwrap(), plain);
+    let mut other = stated;
+    other["answers"] = json!("as_one_pleases");
+    assert!(serde_json::from_value::<Experiment>(other).is_err());
+}
+
 fn steps_of(line: &Value) -> Vec<String> {
     let mut steps = trail(line);
     let last = steps.len() - 1;
@@ -3284,7 +3562,8 @@ fn a_plan_states_recorded_answers_and_a_selecting_gate_in_these_words() {
                     experiment: "solo-2".into(),
                     store: "model-1-z".into()
                 },
-            ]
+            ],
+            answers: HandedInAs::AsRecorded,
         }
     );
     assert_eq!(plan.structure, Some(selecting(["x", "y", "z"])));

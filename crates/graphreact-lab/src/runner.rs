@@ -76,7 +76,7 @@ use crate::outcome::{outcomes_of, Outcome};
 use crate::review::{review_prompt, ReadsVerdict, UNREADABLE};
 use crate::same::first_difference;
 use crate::select::{ReadsChoice, SelectorPrompt};
-use crate::selecting::{RecordedProps, RECORDED_FIELD};
+use crate::selecting::{HandedInAs, RecordedProps, RECORDED_FIELD};
 use crate::solver::{
     Prompt, PromptError, SolverProps, COLLECTOR, DRAFT_SLOT, ERROR_SLOT, MODEL_ANSWER, OUTCOMES,
     RETURNED, TASK, TASK_SLOT,
@@ -184,8 +184,14 @@ pub enum Experiment {
     },
     /// The plan's structure with its solvers' answers handed in: for
     /// each solver, in the order the structure names them, the recorded
-    /// store its answers are read from. No solver is asked.
-    RecordedAnswers { of: Vec<RecordedOf> },
+    /// store its answers are read from. No solver is asked. `answers`
+    /// says how each is handed in, and left out is as its store holds
+    /// it.
+    RecordedAnswers {
+        of: Vec<RecordedOf>,
+        #[serde(default, skip_serializing_if = "HandedInAs::as_recorded")]
+        answers: HandedInAs,
+    },
 }
 
 /// A recorded store of another experiment.
@@ -963,7 +969,7 @@ impl Runner {
                 Ok(self.under_offsets(&stated()?, false, *offsets, *same_offset_again))
             }
             Experiment::AddNodes { to, stores } => self.grown(&stated()?, to, stores),
-            Experiment::RecordedAnswers { of } => {
+            Experiment::RecordedAnswers { of, .. } => {
                 let spec = stated()?;
                 if !spec.begins_with_a_desk() {
                     return Err(ShapeError::NoDeskToHandIn.into());
@@ -996,7 +1002,7 @@ impl Runner {
     /// under the plan's own prompt and settings: what is handed in is
     /// then what that solver of this plan would have been answered.
     fn handed_in(&self, spec: &StructureSpec) -> Result<Vec<HandedIn>, RunError> {
-        let Experiment::RecordedAnswers { of } = &self.plan.experiment else {
+        let Experiment::RecordedAnswers { of, .. } = &self.plan.experiment else {
             return Ok(Vec::new());
         };
         let prompt = self.plan.prompt.prompt()?;
@@ -1302,9 +1308,10 @@ impl Runner {
             let images: BTreeSet<&str> = sets.iter().map(|set| set.image.as_str()).collect();
             return Err(ShapeError::NotOneImage(images.len()).into());
         }
-        if let Experiment::RecordedAnswers { of } = &self.plan.experiment {
+        if let Experiment::RecordedAnswers { of, answers } = &self.plan.experiment {
             // Each solver's place is taken by a node that says where
-            // its answers were recorded, and by which model.
+            // its answers were recorded, by which model, and how they
+            // are handed in.
             let handed_in = store
                 .spec
                 .solvers()
@@ -1315,6 +1322,7 @@ impl Runner {
                         experiment: of.experiment.clone(),
                         store: of.store.clone(),
                         model: self.model_spec(&solver.model)?.identity(),
+                        answers: *answers,
                     })
                 })
                 .collect::<Result<Vec<_>, RunError>>()?;
@@ -1383,6 +1391,10 @@ impl Runner {
         let recorded = recorded.as_ref().map(|read| (read, read.runs()));
         let mut tasks = StoreTasks::default();
         let handed_in = self.handed_in(&store.spec)?;
+        let handed_in_as = match &self.plan.experiment {
+            Experiment::RecordedAnswers { answers, .. } => *answers,
+            _ => HandedInAs::AsRecorded,
+        };
         for set in sets {
             for task in &set.tasks {
                 if !handed_in.is_empty() {
@@ -1420,7 +1432,10 @@ impl Runner {
                                     .iter()
                                     .map(|handed| {
                                         let run = &handed.runs[&task.name];
-                                        (handed.node.clone(), what_is_handed_in(handed, run))
+                                        (
+                                            handed.node.clone(),
+                                            what_is_handed_in(handed, run, handed_in_as),
+                                        )
                                     })
                                     .collect::<serde_json::Map<String, Value>>()
                                     .into(),
@@ -2061,7 +2076,7 @@ impl Runner {
                 entry["structure"] = serde_json::to_value(&store.spec).expect("valid JSON");
                 entry["nodes"] = self.nodes(store, &read)?;
             }
-            if let Experiment::RecordedAnswers { of } = &self.plan.experiment {
+            if let Experiment::RecordedAnswers { of, answers } = &self.plan.experiment {
                 // No solver of this store was asked: what each node in
                 // a solver's place handed in is from one of these. What
                 // the store took up of the plan's tasks, and what it
@@ -2074,6 +2089,12 @@ impl Runner {
                     .map(|((node, _), of)| (node, json!(of)))
                     .collect::<BTreeMap<_, _>>());
                 entry["tasks_left_out"] = json!(asked.left_out);
+                // And where the answers were not handed in as their
+                // stores hold them: how, and for each node how many of
+                // its answers came out another text for it.
+                if !answers.as_recorded() {
+                    entry["answers_handed_in_as"] = handed_in_as_said(*answers, &entry["tasks"]);
+                }
             }
             if let Some(branch) = &store.branch {
                 entry["branch_of"] = json!(branch.parent);
@@ -2317,6 +2338,12 @@ impl Runner {
                     "tasks_taken_up": tasks.asked.len(),
                     "tasks_left_out": tasks.left_out,
                 });
+                if let Experiment::RecordedAnswers { answers, .. } = &plan.experiment {
+                    if !answers.as_recorded() {
+                        entry["answers_handed_in"]["taken"] = json!(answers);
+                        entry["answers_handed_in"]["rule"] = json!(answers.rule());
+                    }
+                }
             }
             listed.push(entry);
         }
@@ -2782,7 +2809,13 @@ fn sent_with<'a>(log: &'a [RuntimeRecordV1], run: &RunId) -> Option<&'a Value> {
 ///
 /// A run that ended with no outcome is handed in as a call that gave no
 /// answer, as it is read wherever a run's outcome is.
-fn what_is_handed_in(handed: &HandedIn, run: &RunId) -> Value {
+///
+/// Where answers are handed in without the tests their models appended,
+/// an answer's text is the recorded one with those taken out, and what
+/// is handed in says so: the rule, the digest of the text as recorded,
+/// what was taken out and whether that left another text. Only an
+/// answer's outcome holds a text, so nothing is taken out of any other.
+fn what_is_handed_in(handed: &HandedIn, run: &RunId, answers: HandedInAs) -> Value {
     let taken = final_outcome(&handed.read, run).and_then(|recorded| {
         handed
             .read
@@ -2808,7 +2841,25 @@ fn what_is_handed_in(handed: &HandedIn, run: &RunId) -> Value {
             }),
         ),
     };
-    json!({
+    let mut payload = payload;
+    let mut taken = None;
+    if let (HandedInAs::WithoutAppendedTests, Some(recorded)) = (
+        answers,
+        payload
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    ) {
+        let (text, out) = crate::appended::without_appended_tests(&recorded);
+        taken = Some(json!({
+            "rule": answers.rule(),
+            "recorded_sha256": crate::rejudge::answer_digest(&recorded),
+            "changed": text != recorded,
+            "taken_out": out,
+        }));
+        payload["text"] = json!(text);
+    }
+    let mut handed_in = json!({
         "outcome": outcome,
         "payload": payload,
         "from": {
@@ -2817,6 +2868,39 @@ fn what_is_handed_in(handed: &HandedIn, run: &RunId) -> Value {
             "run": run.as_str(),
         },
         "counted": tokens_of(&handed.read, run),
+    });
+    if let Some(taken) = taken {
+        handed_in["taken"] = taken;
+    }
+    handed_in
+}
+
+/// What a store's results say of answers that were not handed in as
+/// their stores hold them: how they were taken, and for each node how
+/// many answers it handed in, how many of them came out another text,
+/// and what was taken out of them in all. Worked out from the lines of
+/// the store's tasks.
+fn handed_in_as_said(answers: HandedInAs, tasks: &Value) -> Value {
+    let mut by_node: BTreeMap<String, BTreeMap<&'static str, u64>> = BTreeMap::new();
+    let none = serde_json::Map::new();
+    for line in tasks.as_array().map_or(&[][..], Vec::as_slice) {
+        let nodes = line["handed_in"]["by_node"].as_object().unwrap_or(&none);
+        for (node, said) in nodes {
+            let counted = by_node.entry(node.clone()).or_default();
+            let Some(taken) = said.get("taken") else {
+                continue;
+            };
+            *counted.entry("answers").or_default() += 1;
+            *counted.entry("changed").or_default() += u64::from(taken["changed"] == json!(true));
+            for kind in ["assertions", "calls", "run_as_a_program"] {
+                *counted.entry(kind).or_default() += taken["taken_out"][kind].as_u64().unwrap_or(0);
+            }
+        }
+    }
+    json!({
+        "taken": answers,
+        "rule": answers.rule(),
+        "by_node": by_node,
     })
 }
 
@@ -2842,14 +2926,22 @@ fn handed_in_said(recorded: &Value) -> Value {
             .map(|(node, handed)| {
                 (
                     node.clone(),
-                    json!({
-                        "outcome": handed["outcome"],
-                        "from": handed["from"],
-                        "text_sha256": handed["payload"]["text"]
-                            .as_str()
-                            .map(crate::rejudge::answer_digest),
-                        "counted": handed["counted"],
-                    }),
+                    {
+                        let mut said = json!({
+                            "outcome": handed["outcome"],
+                            "from": handed["from"],
+                            "text_sha256": handed["payload"]["text"]
+                                .as_str()
+                                .map(crate::rejudge::answer_digest),
+                            "counted": handed["counted"],
+                        });
+                        // How the answer was taken, where it was not
+                        // handed in as its store holds it.
+                        if let Some(taken) = handed.get("taken") {
+                            said["taken"] = taken.clone();
+                        }
+                        said
+                    },
                 )
             })
             .collect::<BTreeMap<_, _>>(),
@@ -2864,6 +2956,14 @@ fn handed_in_said(recorded: &Value) -> Value {
             .sum::<u64>());
     }
     said
+}
+
+/// What a run's line says of the answers handed in to it, for a run
+/// of a store that was handed its answers.
+pub(crate) fn handed_in_of(read: &Read, run: &RunId) -> Option<Value> {
+    sent_with(&read.log, run)
+        .and_then(|sent| sent.get(RECORDED_FIELD))
+        .map(handed_in_said)
 }
 
 /// One task's line in the results, and what of it is summed.
@@ -3019,8 +3119,8 @@ fn task_line(read: &Read, run: Option<&RunId>, asked: &Asked<'_>, roles: bool) -
     // Where answers were handed in: what the task's message held for
     // each node, and what those answers cost to write where they were
     // recorded. None of it is among this store's own counts below.
-    if let Some(recorded) = sent_with(&read.log, run).and_then(|sent| sent.get(RECORDED_FIELD)) {
-        value["handed_in"] = handed_in_said(recorded);
+    if let Some(handed_in) = handed_in_of(read, run) {
+        value["handed_in"] = handed_in;
     }
     let mut said = Vec::new();
     if roles {

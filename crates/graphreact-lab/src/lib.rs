@@ -123,8 +123,9 @@ pub use select::{
     SELECTOR_REVISION, WORDS_RULE,
 };
 pub use selecting::{
-    handed_in, recorded, selecting_gate, selecting_gate_version, RecordedProps, SelectingGateProps,
-    RECORDED, RECORDED_FIELD, RECORDED_VERSION, SELECTING_GATE, SELECTING_GATE_REVISION,
+    handed_in, recorded, selecting_gate, selecting_gate_version, HandedInAs, RecordedProps,
+    SelectingGateProps, RECORDED, RECORDED_FIELD, RECORDED_VERSION, SELECTING_GATE,
+    SELECTING_GATE_REVISION,
 };
 pub use solver::{
     carrying_version, collector, collector_node, fenced_blocks, fill, lines_outside_blocks,

@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use graphreact_lab::{
-    Answers, ArmSpec, CallerSpec, ComparePlan, Experiment, MoreRoom, Plan, PromptSpec, Prompts,
-    ReadsChoice, ReadsVerdict, RecordedOf, RejudgePlan, ReviewerPromptSpec, Room, SolverSpec,
-    StructureSpec, TaskSet,
+    Answers, ArmSpec, CallerSpec, ComparePlan, Experiment, HandedInAs, MoreRoom, Plan, PromptSpec,
+    Prompts, ReadsChoice, ReadsVerdict, RecordedOf, RejudgePlan, ReviewerPromptSpec, Room,
+    SolverSpec, StructureSpec, TaskSet,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -709,7 +709,8 @@ fn the_three_families_are_handed_their_recorded_solo_answers_and_a_gate_or_each_
         assert_eq!(
             plan.experiment,
             Experiment::RecordedAnswers {
-                of: the_three_recorded()
+                of: the_three_recorded(),
+                answers: HandedInAs::AsRecorded,
             },
             "{name}"
         );

@@ -365,15 +365,51 @@ pub fn selecting_gate() -> Component {
     .version(selecting_gate_version())
 }
 
+/// How a recorded answer is handed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandedInAs {
+    /// As its store holds it.
+    #[default]
+    AsRecorded,
+    /// Without the test code its model appended after its function, by
+    /// the rule of [`crate::appended`]. What the nodes after it see,
+    /// and what is judged, is the answer with that taken out.
+    WithoutAppendedTests,
+}
+
+impl HandedInAs {
+    /// Whether it is how a plan is taken to mean where it says nothing.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    #[must_use]
+    pub fn as_recorded(&self) -> bool {
+        *self == Self::AsRecorded
+    }
+
+    /// The rule the answers are taken by, where they are not handed in
+    /// as their stores hold them.
+    #[must_use]
+    pub fn rule(self) -> Option<&'static str> {
+        match self {
+            Self::AsRecorded => None,
+            Self::WithoutAppendedTests => Some(crate::appended::APPENDED_RULE),
+        }
+    }
+}
+
 /// What a node that hands in a recorded answer is told by its props:
-/// the experiment and the store the answer was recorded in, and the
-/// model that gave it. The node asks nothing. Its props are in the
-/// structure so that the structure says whose answers it was handed.
+/// the experiment and the store the answer was recorded in, the model
+/// that gave it, and how it is handed in where that is not as the
+/// store holds it. The node asks nothing. Its props are in the
+/// structure so that the structure says whose answers it was handed,
+/// and how.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordedProps {
     pub experiment: String,
     pub store: String,
     pub model: ModelIdentity,
+    #[serde(default, skip_serializing_if = "HandedInAs::as_recorded")]
+    pub answers: HandedInAs,
 }
 
 /// The outcome a task's message holds for a node, as a solver that
