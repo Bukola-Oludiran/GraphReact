@@ -13,7 +13,7 @@ use graphreact_lab::{
     ReadsChoice, ReadsVerdict, RecordedOf, RejudgePlan, ReviewerPromptSpec, Room, SolverSpec,
     StructureSpec, TaskSet,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 fn experiments() -> PathBuf {
@@ -1008,4 +1008,170 @@ fn the_new_arms_are_set_against_the_best_single_model_and_against_it_with_the_co
         })
         .collect();
     assert_eq!(together, three);
+}
+
+/// The commit the runs of 4 December on recorded answers, and the
+/// judgings again of that day, were made from.
+const COMMIT_OF_THE_RUNS: &str = "4787800430ef5669212d502b8218a0c67ba2f708";
+/// The one judging again that checked nothing, and the commit it was
+/// made again from so that its manifest names its code.
+const MADE_AGAIN: &str = "b-plan-smol-judged-stripped";
+const COMMIT_OF_THE_ONE_MADE_AGAIN: &str = "c2caea2173b76d9ef91f2803453f052fa7a936ca";
+
+/// Each run of 4 December on recorded answers, by its own manifest and
+/// results: made from the lab's code as committed, on the three solo
+/// stores in the plan's order, with no solver asked, and with the
+/// selector's choice read as the plan says.
+#[test]
+fn the_runs_on_recorded_answers_were_made_as_their_plans_say_by_their_own_manifests() {
+    let made = |name: &str| {
+        let out = experiments().join("slice-2").join(name).join("out");
+        (
+            json_of(&out.join("manifest.json")),
+            json_of(&out.join("results.json")),
+        )
+    };
+    let made_from = |manifest: &Value, commit: &str, name: &str| {
+        assert_eq!(
+            manifest["code"],
+            json!([{ "commit": commit, "differs_from_it": [] }]),
+            "{name}"
+        );
+    };
+    let recorded = the_three_recorded();
+    for (name, selects) in [
+        ("c-three-gate", None),
+        ("c-three-select-qwen", Some(MODELS[0].0)),
+        ("c-three-select-smol", Some(MODELS[1].0)),
+        ("c-three-select-phi", Some(MODELS[2].0)),
+    ] {
+        let plan = plan(name);
+        let (manifest, results) = made(name);
+        assert_eq!(manifest["experiment"], plan.name.as_str(), "{name}");
+        made_from(&manifest, COMMIT_OF_THE_RUNS, name);
+        // The answers came from the three solo stores, each in its
+        // solver's place, and every task was taken up.
+        let handed_in = &manifest["stores"][0]["answers_handed_in"];
+        assert_eq!(handed_in["tasks_taken_up"], 331, "{name}");
+        for (at, of) in recorded.iter().enumerate() {
+            let from = &handed_in["from"][at];
+            assert_eq!(from["node"], format!("solver-{}", at + 1), "{name}");
+            assert_eq!(from["experiment"], of.experiment.as_str(), "{name}");
+            assert_eq!(from["store"], of.store.as_str(), "{name}");
+        }
+        // No solver's model was asked anything. The server was asked of
+        // the selecting model alone, and ran the version the plan names.
+        for model in manifest["models"].as_array().unwrap() {
+            if selects == model["name"].as_str() {
+                assert_eq!(model["runtime"]["version"], SERVER, "{name}");
+            } else {
+                assert_eq!(model["runtime"], Value::Null, "{name}");
+            }
+        }
+        // A selector read its choice loosely, and the manifest says so.
+        match selects {
+            Some(_) => assert_eq!(manifest["prompts"]["selector"]["choice"], "loosely"),
+            None => assert_eq!(manifest["prompts"]["selector"], Value::Null),
+        }
+        let stores = results["stores"].as_array().unwrap();
+        assert_eq!(stores.len(), 1, "{name}");
+        assert_eq!(stores[0]["tasks"].as_array().unwrap().len(), 331, "{name}");
+        assert_eq!(stores[0]["tasks_left_out"], json!({}), "{name}");
+        // Only the selector called a model, where there is one.
+        let nodes = stores[0]["nodes"].as_object().unwrap();
+        for (node, said) in nodes {
+            let calls = said["calls_made"].as_u64().unwrap_or(0);
+            match (node.as_str(), selects) {
+                ("selector", Some(model)) => {
+                    assert!(calls > 0, "{name}");
+                    assert_eq!(said["model"]["name"], model, "{name}");
+                }
+                ("selecting-gate", None) => {}
+                _ => assert_eq!(calls, 0, "{name}: {node}"),
+            }
+        }
+    }
+
+    // The third model's reviews of the other two's drafts: added to the
+    // drafting model's solo store, every draft reused and none written
+    // again, every review made by the third model, under the server's
+    // version the plans name.
+    for (name, store) in [
+        ("c-phi-reviews-qwen", SOLO_STORE),
+        ("c-phi-reviews-smol", SOLO_STORES_OF_THE_OTHER_TWO[0]),
+    ] {
+        let plan = plan(name);
+        let (manifest, results) = made(name);
+        assert_eq!(manifest["experiment"], plan.name.as_str(), "{name}");
+        made_from(&manifest, COMMIT_OF_THE_RUNS, name);
+        let stores: Vec<&str> = manifest["stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|store| store["store"].as_str().unwrap())
+            .collect();
+        assert_eq!(stores, [store], "{name}");
+        for model in manifest["models"].as_array().unwrap() {
+            assert_eq!(model["runtime"]["version"], SERVER, "{name}");
+        }
+        let nodes = &results["stores"][0]["nodes"];
+        assert_eq!(nodes["solver"]["calls_made"], 0, "{name}");
+        assert_eq!(nodes["solver"]["calls_reused"], 331, "{name}");
+        assert_eq!(nodes["reviewer"]["calls_reused"], 0, "{name}");
+        assert!(
+            nodes["reviewer"]["calls_made"].as_u64().unwrap() > 0,
+            "{name}"
+        );
+        assert_eq!(nodes["reviewer"]["model"]["name"], MODELS[2].0, "{name}");
+        assert_eq!(
+            results["stores"][0]["tasks"].as_array().unwrap().len(),
+            331,
+            "{name}"
+        );
+    }
+
+    // Each judging again: of the stores its plan names, with the answers
+    // taken as its plan says, and no model called. One checked nothing
+    // and was made again, once a judging said its code either way.
+    let stripped = ARMS_OF_RUN_B.map(|arm| format!("{arm}-judged-stripped"));
+    let loosely = ["b-reviewer-b-qwen", "b-reviewer-b"].map(|arm| format!("{arm}-judged-loosely"));
+    for name in stripped.iter().chain(&loosely) {
+        let plan = judging(name);
+        let manifest = json_of(&experiments().join(format!("slice-2/{name}/out/manifest.json")));
+        assert_eq!(manifest["judging_again"], plan.name.as_str(), "{name}");
+        assert_eq!(manifest["of"], plan.of.as_str(), "{name}");
+        assert_eq!(manifest["models_called"], 0, "{name}");
+        assert_eq!(
+            manifest["answers"]["taken"],
+            serde_json::to_value(plan.answers).unwrap(),
+            "{name}"
+        );
+        let commit = if name == MADE_AGAIN {
+            COMMIT_OF_THE_ONE_MADE_AGAIN
+        } else {
+            COMMIT_OF_THE_RUNS
+        };
+        made_from(&manifest, commit, name);
+    }
+
+    // Each comparison's output is of its plan's arms, in its order, under
+    // its seed and its draws.
+    for name in ["c-compared", "c-compared-select"] {
+        let plan = comparison(name);
+        let out = json_of(&experiments().join(format!("slice-2/{name}/out/comparison.json")));
+        let arms: Vec<&str> = out["arms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arm| arm["name"].as_str().unwrap())
+            .collect();
+        let planned: Vec<&str> = plan.arms.iter().map(|arm| arm.name.as_str()).collect();
+        assert_eq!(arms, planned, "{name}");
+        assert_eq!(out["comparison"], plan.name.as_str(), "{name}");
+        assert_eq!(out["tasks_drawn_again"]["times"], plan.resamples, "{name}");
+        assert_eq!(out["tasks_drawn_again"]["seed"], plan.seed, "{name}");
+        for arm in out["arms"].as_array().unwrap() {
+            assert_eq!(arm["tasks_finished_in_every_store"], 331, "{name}");
+        }
+    }
 }
