@@ -1,6 +1,6 @@
 //! The structures the lab sets up, and how a plan states one.
 //!
-//! Four shapes, each ending in a collector:
+//! Five shapes, each ending in a collector:
 //!
 //! - **solo**: a solver.
 //! - **solver and reviewer**: the solver's draft goes to a reviewer,
@@ -11,6 +11,14 @@
 //!   that fails is handed back to the solver, once.
 //! - **selector**: a desk hands the task to three solvers, and a
 //!   selector names one of their answers.
+//! - **selecting gate**: a desk hands the task to three solvers, and a
+//!   selecting gate takes the first of their answers that passes the
+//!   gate's check, with no model.
+//!
+//! In the last two the solvers' answers may be handed in and not asked
+//! for: each solver's place is then taken by a node that emits the
+//! outcome a solver gave to the task in a recorded store, which the
+//! host puts in the task's message.
 //!
 //! A plan names the model of each node. A solver may be given more
 //! room, in one of two ways, each with a cap of its own on what it
@@ -32,11 +40,16 @@ use crate::gate::{gate, gate_version, GateProps, GATE};
 use crate::review::{reviewer, reviewer_version, ReadsVerdict, REVIEWER};
 use crate::seed::Seeds;
 use crate::select::{desk, selector, SelectorPrompt, SelectorProps, DESK, DESK_VERSION, SELECTOR};
+use crate::selecting::{
+    recorded, selecting_gate, selecting_gate_version, RecordedProps, SelectingGateProps, RECORDED,
+    RECORDED_VERSION, SELECTING_GATE,
+};
 use crate::solver::{
     carrying_version, collector, collector_node, outcomes_edge, role_node, solver,
     solver_that_carries, Prompt, SolverProps, ANSWER, COLLECTOR, NO_ANSWER, OUTCOMES, RETURNED,
     SOLVER, TASK, UNUSABLE,
 };
+use crate::task::Limits;
 
 /// The solver node of every structure that has one solver, and the
 /// collector every structure's outcomes go to.
@@ -46,9 +59,11 @@ pub const COLLECTOR_NODE: &str = "answers";
 pub const REVIEWER_NODE: &str = "reviewer";
 pub const GATE_NODE: &str = "gate";
 pub const SELECTOR_NODE: &str = "selector";
+pub const SELECTING_GATE_NODE: &str = "selecting-gate";
 pub const DESK_NODE: &str = "desk";
 
-/// How many solvers a selector chooses between.
+/// How many solvers a selector chooses between, and a selecting gate
+/// takes an answer from.
 pub const SOLVERS_TO_SELECT_FROM: usize = 3;
 
 /// The room in the queue of each node on a way back: the solver and the
@@ -137,22 +152,40 @@ pub enum StructureSpec {
         #[serde(default)]
         selector: CallerSpec,
     },
+    SelectingGate {
+        solvers: Vec<SolverSpec>,
+    },
 }
 
 impl StructureSpec {
     /// The node a task is sent to.
     #[must_use]
     pub fn entry(&self) -> &'static str {
-        match self {
-            Self::Selector { .. } => DESK_NODE,
-            _ => SOLVER_NODE,
+        if self.begins_with_a_desk() {
+            DESK_NODE
+        } else {
+            SOLVER_NODE
         }
+    }
+
+    /// Whether a desk hands its task to several solvers. Only then can
+    /// the solvers' answers be handed in.
+    #[must_use]
+    pub fn begins_with_a_desk(&self) -> bool {
+        matches!(self, Self::Selector { .. } | Self::SelectingGate { .. })
     }
 
     /// Whether a draft can be handed back in it.
     #[must_use]
     pub fn has_a_way_back(&self) -> bool {
         matches!(self, Self::SolverGate { .. })
+    }
+
+    /// Whether a node of it makes the gate's check, which is made in
+    /// one image.
+    #[must_use]
+    pub fn checks_by_code(&self) -> bool {
+        matches!(self, Self::SolverGate { .. } | Self::SelectingGate { .. })
     }
 
     /// Its solvers, each with the node it is.
@@ -162,7 +195,7 @@ impl StructureSpec {
             Self::Solo { solver }
             | Self::SolverReviewer { solver, .. }
             | Self::SolverGate { solver } => vec![(SOLVER_NODE.to_owned(), solver)],
-            Self::Selector { solvers, .. } => solvers
+            Self::Selector { solvers, .. } | Self::SelectingGate { solvers } => solvers
                 .iter()
                 .enumerate()
                 .map(|(at, solver)| (format!("{SOLVER_NODE}-{}", at + 1), solver))
@@ -196,7 +229,7 @@ impl StructureSpec {
                     selector.model.clone().unwrap_or(first),
                 );
             }
-            Self::Solo { .. } | Self::SolverGate { .. } => {}
+            Self::Solo { .. } | Self::SolverGate { .. } | Self::SelectingGate { .. } => {}
         }
         models
     }
@@ -210,7 +243,7 @@ impl StructureSpec {
             Self::Solo { solver }
             | Self::SolverReviewer { solver, .. }
             | Self::SolverGate { solver } => model.clone_into(&mut solver.model),
-            Self::Selector { .. } => return None,
+            Self::Selector { .. } | Self::SelectingGate { .. } => return None,
         }
         Some(changed)
     }
@@ -273,9 +306,21 @@ pub enum ShapeError {
     )]
     CannotThink(String),
     #[error(
-        "a selector chooses between {SOLVERS_TO_SELECT_FROM} solvers, and the structure names {0}"
+        "one answer is taken from those of {SOLVERS_TO_SELECT_FROM} solvers, and the structure names {0}"
     )]
     NotThreeSolvers(usize),
+    #[error(
+        "recorded answers are handed in where a desk hands a task to several solvers, and this structure has one solver, which is asked"
+    )]
+    NoDeskToHandIn,
+    #[error(
+        "the structure has {solvers} solvers, and answers are handed in for {handed_in}: one recorded store for each solver, in their order"
+    )]
+    NotOneForEachSolver { solvers: usize, handed_in: usize },
+    #[error(
+        "a solver whose answers are handed in is given no more room: its answers are as they were recorded"
+    )]
+    RoomForARecordedAnswer,
     #[error(
         "the structure has a gate, and the plan's task sets name {0} images: a gate checks in one"
     )]
@@ -346,7 +391,9 @@ impl Parts {
         let mut components = Components::new()
             .register(COLLECTOR, collector())
             .register(DESK, desk())
-            .register(GATE, gate());
+            .register(GATE, gate())
+            .register(SELECTING_GATE, selecting_gate())
+            .register(RECORDED, recorded());
         for prompt in std::iter::once(&self.prompt).chain(&self.plan_first) {
             components = components
                 .register(SOLVER, solver(prompt.clone(), seeds))
@@ -428,6 +475,87 @@ impl Parts {
         &self,
         spec: &StructureSpec,
         recorded: Option<&NodeSpec>,
+    ) -> Result<Structure, ShapeError> {
+        self.build_around(spec, recorded, None)
+    }
+
+    /// Build the structure a plan states with its solvers' answers
+    /// handed in: each solver's place is taken by a node that asks
+    /// nothing and emits the outcome recorded for it, `handed_in` in
+    /// the order the structure names its solvers.
+    pub fn build_handed_in(
+        &self,
+        spec: &StructureSpec,
+        handed_in: &[RecordedProps],
+    ) -> Result<Structure, ShapeError> {
+        if !spec.begins_with_a_desk() {
+            return Err(ShapeError::NoDeskToHandIn);
+        }
+        let solvers = spec.solvers();
+        if solvers.len() != handed_in.len() {
+            return Err(ShapeError::NotOneForEachSolver {
+                solvers: solvers.len(),
+                handed_in: handed_in.len(),
+            });
+        }
+        if solvers.iter().any(|(_, solver)| solver.room.is_some()) {
+            return Err(ShapeError::RoomForARecordedAnswer);
+        }
+        self.build_around(spec, None, Some(handed_in))
+    }
+
+    /// A desk, the nodes it hands a task to, and the node that takes
+    /// one of their answers, which goes to the collector. Each of the
+    /// nodes is a solver, or, where answers are handed in, the node
+    /// that hands in a recorded one.
+    fn fan(
+        &self,
+        components: &Components,
+        spec: &StructureSpec,
+        taker: NodeSpec,
+        handed_in: Option<&[RecordedProps]>,
+    ) -> Result<Structure, ShapeError> {
+        let solvers = spec.solvers();
+        if solvers.len() != SOLVERS_TO_SELECT_FROM {
+            return Err(ShapeError::NotThreeSolvers(solvers.len()));
+        }
+        let taker_id = taker.id.clone();
+        let mut structure = Structure::new()
+            .with_node(
+                components
+                    .node_at(DESK_NODE, DESK, DESK_VERSION)
+                    .expect("the desk is registered"),
+            )
+            .with_node(taker)
+            .with_node(
+                collector_node(components, COLLECTOR_NODE).expect("the collector is registered"),
+            )
+            .with_edge(outcomes_edge(&taker_id, COLLECTOR_NODE));
+        for (at, (node, solver)) in solvers.iter().enumerate() {
+            let asked_or_handed_in = match handed_in {
+                Some(handed_in) => role_node(
+                    components,
+                    node.as_str(),
+                    RECORDED,
+                    RECORDED_VERSION,
+                    &handed_in[at],
+                )
+                .expect("the node that hands in a recorded answer is registered"),
+                None => self.carrying_solver(components, node, solver, false, None)?,
+            };
+            structure = structure
+                .with_node(asked_or_handed_in)
+                .with_edge(EdgeSpec::new(DESK_NODE, node, "tasks").carrying([TASK]))
+                .with_edge(EdgeSpec::new(node, &taker_id, "answers").carrying(OUTCOMES));
+        }
+        Ok(structure)
+    }
+
+    fn build_around(
+        &self,
+        spec: &StructureSpec,
+        recorded: Option<&NodeSpec>,
+        handed_in: Option<&[RecordedProps]>,
     ) -> Result<Structure, ShapeError> {
         let components = self.components(0);
         let collector =
@@ -516,38 +644,38 @@ impl Parts {
                     role: "selector",
                     word: "selector",
                 })?;
-                let named: Vec<String> = spec.solvers().into_iter().map(|(node, _)| node).collect();
                 let props = SelectorProps {
                     call: self.caller(&models[SELECTOR_NODE], self.settings.clone())?,
-                    solvers: named.clone(),
+                    solvers: spec.solvers().into_iter().map(|(node, _)| node).collect(),
                 };
-                let mut structure = Structure::new()
-                    .with_node(
-                        components
-                            .node_at(DESK_NODE, DESK, DESK_VERSION)
-                            .expect("the desk is registered"),
-                    )
-                    .with_node(
-                        role_node(
-                            &components,
-                            SELECTOR_NODE,
-                            SELECTOR,
-                            &prompt.version(),
-                            &props,
-                        )
-                        .expect("the selector is registered under its prompt"),
-                    )
-                    .with_node(collector)
-                    .with_edge(outcomes_edge(SELECTOR_NODE, COLLECTOR_NODE));
-                for (node, solver) in named.iter().zip(solvers) {
-                    structure = structure
-                        .with_node(self.carrying_solver(&components, node, solver, false, None)?)
-                        .with_edge(EdgeSpec::new(DESK_NODE, node, "tasks").carrying([TASK]))
-                        .with_edge(
-                            EdgeSpec::new(node, SELECTOR_NODE, "answers").carrying(OUTCOMES),
-                        );
+                let selector = role_node(
+                    &components,
+                    SELECTOR_NODE,
+                    SELECTOR,
+                    &prompt.version(),
+                    &props,
+                )
+                .expect("the selector is registered under its prompt");
+                self.fan(&components, spec, selector, handed_in)?
+            }
+            StructureSpec::SelectingGate { solvers } => {
+                if solvers.len() != SOLVERS_TO_SELECT_FROM {
+                    return Err(ShapeError::NotThreeSolvers(solvers.len()));
                 }
-                structure
+                let props = SelectingGateProps {
+                    image: self.gate_image.clone().ok_or(ShapeError::NotOneImage(0))?,
+                    limits: Limits::default(),
+                    solvers: spec.solvers().into_iter().map(|(node, _)| node).collect(),
+                };
+                let taker = role_node(
+                    &components,
+                    SELECTING_GATE_NODE,
+                    SELECTING_GATE,
+                    &selecting_gate_version(),
+                    &props,
+                )
+                .expect("the selecting gate is registered");
+                self.fan(&components, spec, taker, handed_in)?
             }
         })
     }
@@ -1030,6 +1158,198 @@ mod tests {
         assert_eq!(
             parts.build(&StructureSpec::Selector { solvers, selector }, None),
             Err(ShapeError::NotThreeSolvers(2))
+        );
+    }
+
+    fn three() -> Vec<SolverSpec> {
+        vec![
+            SolverSpec::plain("thinks"),
+            SolverSpec::plain("plans"),
+            SolverSpec::plain("third"),
+        ]
+    }
+
+    #[test]
+    fn a_selecting_gate_has_a_desk_three_solvers_and_no_model_of_its_own() {
+        let parts = parts();
+        let spec = StructureSpec::SelectingGate { solvers: three() };
+        assert_eq!(spec.entry(), "desk");
+        assert!(spec.begins_with_a_desk() && spec.checks_by_code());
+        assert!(!spec.has_a_way_back());
+        // The only nodes that ask a model are its solvers.
+        assert_eq!(
+            spec.models().into_keys().collect::<Vec<_>>(),
+            ["solver-1", "solver-2", "solver-3"]
+        );
+        assert_eq!(spec.with_solver_model("plans"), None);
+        let structure = parts.build(&spec, None).unwrap();
+        assert_eq!(
+            structure.nodes.keys().collect::<Vec<_>>(),
+            [
+                "answers",
+                "desk",
+                "selecting-gate",
+                "solver-1",
+                "solver-2",
+                "solver-3"
+            ]
+        );
+        let taker = &structure.nodes["selecting-gate"];
+        assert_eq!(taker.component, SELECTING_GATE);
+        assert_eq!(taker.version, selecting_gate_version());
+        // It checks in the image it was given, under the judge's
+        // limits, and knows its solvers in order.
+        assert_eq!(
+            serde_json::from_value::<SelectingGateProps>(taker.props.clone()).unwrap(),
+            SelectingGateProps {
+                image: "python@sha256:0".into(),
+                limits: Limits::default(),
+                solvers: vec!["solver-1".into(), "solver-2".into(), "solver-3".into()],
+            }
+        );
+        assert_eq!(props(&structure, "solver-2").model.name, "plans");
+        assert_eq!(
+            edges(&structure),
+            [
+                edge("desk", "solver-1", "task"),
+                edge("desk", "solver-2", "task"),
+                edge("desk", "solver-3", "task"),
+                edge("selecting-gate", "answers", "answer+no_answer+unusable"),
+                edge("solver-1", "selecting-gate", "answer+no_answer+unusable"),
+                edge("solver-2", "selecting-gate", "answer+no_answer+unusable"),
+                edge("solver-3", "selecting-gate", "answer+no_answer+unusable"),
+            ]
+        );
+        // Three, and no other number. And an image to check in.
+        let mut two = three();
+        two.pop();
+        assert_eq!(
+            parts.build(&StructureSpec::SelectingGate { solvers: two }, None),
+            Err(ShapeError::NotThreeSolvers(2))
+        );
+        let mut imageless = parts.clone();
+        imageless.gate_image = None;
+        assert_eq!(
+            imageless.build(&spec, None),
+            Err(ShapeError::NotOneImage(0))
+        );
+        // The other structures neither begin with a desk nor, but for
+        // the gate's, check by code.
+        let solo = StructureSpec::Solo {
+            solver: SolverSpec::plain("plans"),
+        };
+        assert!(!solo.begins_with_a_desk() && !solo.checks_by_code());
+        let gated = StructureSpec::SolverGate {
+            solver: SolverSpec::plain("plans"),
+        };
+        assert!(!gated.begins_with_a_desk() && gated.checks_by_code());
+        let selector = StructureSpec::Selector {
+            solvers: three(),
+            selector: CallerSpec::default(),
+        };
+        assert!(selector.begins_with_a_desk() && !selector.checks_by_code());
+    }
+
+    fn handed_in() -> Vec<RecordedProps> {
+        ["thinks", "plans", "third"]
+            .iter()
+            .enumerate()
+            .map(|(at, model)| RecordedProps {
+                experiment: format!("solo-{at}"),
+                store: format!("model-0-{model}"),
+                model: ModelIdentity::named(*model),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn where_answers_are_handed_in_a_node_that_asks_nothing_stands_in_each_solvers_place() {
+        let parts = parts();
+        let shapes = [
+            StructureSpec::SelectingGate { solvers: three() },
+            StructureSpec::Selector {
+                solvers: three(),
+                selector: CallerSpec {
+                    model: Some("third".into()),
+                },
+            },
+        ];
+        for spec in shapes {
+            let asked = parts.build(&spec, None).unwrap();
+            let handed = parts.build_handed_in(&spec, &handed_in()).unwrap();
+            // The same nodes and the same edges: the three solvers are
+            // other nodes, and nothing else is.
+            assert_eq!(
+                handed.nodes.keys().collect::<Vec<_>>(),
+                asked.nodes.keys().collect::<Vec<_>>()
+            );
+            assert_eq!(edges(&handed), edges(&asked));
+            for (id, node) in &handed.nodes {
+                if !id.starts_with("solver-") {
+                    assert_eq!(node, &asked.nodes[id], "{id}");
+                    continue;
+                }
+                assert_eq!(node.component, RECORDED, "{id}");
+                assert_eq!(node.version, RECORDED_VERSION, "{id}");
+                // It takes a task and emits an outcome, and takes no
+                // reply of a model's: there is none it could ask for.
+                assert!(node.contract.accepts.contains(TASK), "{id}");
+                assert!(!node.contract.accepts.contains("model.answer"), "{id}");
+            }
+            // Each says whose answers it hands in, in the order the
+            // structure names its solvers.
+            assert_eq!(
+                serde_json::from_value::<RecordedProps>(handed.nodes["solver-2"].props.clone())
+                    .unwrap(),
+                handed_in()[1]
+            );
+            assert_ne!(handed.digest().0, asked.digest().0);
+        }
+        let gate = StructureSpec::SelectingGate { solvers: three() };
+        // One store for each solver.
+        assert_eq!(
+            parts.build_handed_in(&gate, &handed_in()[..2]),
+            Err(ShapeError::NotOneForEachSolver {
+                solvers: 3,
+                handed_in: 2
+            })
+        );
+        // Only where a desk hands the task to several solvers.
+        for one_solver in [
+            StructureSpec::Solo {
+                solver: SolverSpec::plain("plans"),
+            },
+            StructureSpec::SolverGate {
+                solver: SolverSpec::plain("plans"),
+            },
+            StructureSpec::SolverReviewer {
+                solver: SolverSpec::plain("plans"),
+                reviewer: CallerSpec::default(),
+            },
+        ] {
+            assert_eq!(
+                parts.build_handed_in(&one_solver, &handed_in()[..1]),
+                Err(ShapeError::NoDeskToHandIn)
+            );
+        }
+        // An answer that was recorded cannot be given more room.
+        let mut roomy = three();
+        roomy[1] = SolverSpec::with_room("plans", Room::Plan);
+        assert_eq!(
+            parts.build_handed_in(
+                &StructureSpec::SelectingGate { solvers: roomy },
+                &handed_in()
+            ),
+            Err(ShapeError::RoomForARecordedAnswer)
+        );
+        // A selecting gate with its answers handed in needs no model of
+        // the plan's at all, and a selector needs its own.
+        let mut modelless = parts.clone();
+        modelless.models.clear();
+        assert!(modelless.build_handed_in(&gate, &handed_in()).is_ok());
+        assert_eq!(
+            modelless.build(&gate, None),
+            Err(ShapeError::NoSuchModel("thinks".into()))
         );
     }
 

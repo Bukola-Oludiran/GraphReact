@@ -13,11 +13,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use graphreact_lab::stub::{Stub, StubAnswer};
+use graphreact_lab::stub::{Fault, Stub, StubAnswer};
 use graphreact_lab::{
-    turn_of, CallerSpec, ChatRequest, Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts,
-    ReadsVerdict, Report, ReviewerPromptSpec, Room, Runner, Sampling, Seeds, SelectorPromptSpec,
-    SolverSpec, StructureSpec, TaskSet, GATE_ADAPTER, MODEL, STORES,
+    read_arm, selecting_gate_version, turn_of, ArmSpec, CallerSpec, ChatRequest, CodeJudge,
+    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, ReadsVerdict, RecordedOf, Report,
+    ReviewerPromptSpec, Room, RunError, Runner, Sampling, Seeds, SelectorPromptSpec, SolverSpec,
+    StructureSpec, TaskSet, GATE_ADAPTER, MODEL, STORES,
 };
 use graphreact_persistence::{RuntimeRecordV1, StoreReader};
 use serde_json::{json, Value};
@@ -407,6 +408,20 @@ fn every_file(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     files
+}
+
+/// Copy a directory and all under it.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let path = entry.unwrap().path();
+        let to = to.join(path.file_name().unwrap());
+        if path.is_dir() {
+            copy_dir(&path, &to);
+        } else {
+            std::fs::copy(&path, &to).unwrap();
+        }
+    }
 }
 
 /// What a structure should come to, on each of the two tasks: which
@@ -2424,4 +2439,860 @@ fn every_roles_prompt_as_proposed_has_its_slots_and_the_solvers_is_the_one_stage
             ("the selector", "select-8c406aadc43e"),
         ]
     );
+}
+
+fn selecting(solvers: [&str; 3]) -> StructureSpec {
+    StructureSpec::SelectingGate {
+        solvers: solvers
+            .iter()
+            .map(|name| SolverSpec::plain(*name))
+            .collect(),
+    }
+}
+
+/// The drafts a store's selecting gate asked the gate's adapter to
+/// check for one task, in the order it asked.
+fn checked_for(root: &Path, task: &str) -> Vec<String> {
+    asked_of(root, GATE_ADAPTER)
+        .into_iter()
+        .inspect(|(node, _)| assert_eq!(node, "selecting-gate"))
+        .filter(|(_, input)| input["prompt"].as_str().unwrap().contains(task))
+        .map(|(_, input)| input["draft"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_selecting_gate_takes_the_first_answer_that_passes_the_gate_in_the_order_the_task_turns_them_to(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = models();
+    // The order of a task's answers is turned by its name: one place
+    // for `halve`, and none for `total`.
+    assert_eq!(
+        (turn_of("shown/halve", 3), turn_of("shown/total", 3)),
+        (1, 0)
+    );
+    // The first solver's function is under another name, the second's
+    // is right, and the third's does what the task shows and no more.
+    let (report, results) = carry_out(
+        plan(
+            &stub,
+            "first-that-passes",
+            selecting(["stub-stubborn", "stub-good", "stub-narrow"]),
+            &["stub-stubborn", "stub-good", "stub-narrow"],
+        ),
+        dir.path(),
+    );
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let root = dir.path().join(STORES).join("first-that-passes/first");
+    let [halve, total] = lines(&results, 0);
+    // `halve`: the second solver's answer is tried first, and passes.
+    // `total`: the first solver's is tried first and fails, and the
+    // second's passes. The third's is never checked in either.
+    for (line, [right, _, misnamed], chosen, tried, shown) in [
+        (halve, HALVE, 1, 1, ["solver-2", "solver-3", "solver-1"]),
+        (total, TOTAL, 2, 2, ["solver-1", "solver-2", "solver-3"]),
+    ] {
+        assert_eq!(line["measures"]["passed"], true, "{line}");
+        assert_eq!(line["from"], "selecting-gate");
+        assert_eq!(
+            line["answer_sha256"],
+            graphreact_lab::answer_digest(right).as_str()
+        );
+        let mut steps = trail(line);
+        let last = steps.len() - 1;
+        steps[..last].sort();
+        assert_eq!(
+            steps,
+            [
+                "solver-1>selecting-gate:answer",
+                "solver-2>selecting-gate:answer",
+                "solver-3>selecting-gate:answer",
+                "selecting-gate>answers:answer",
+            ]
+        );
+        let last = line["trail"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            (&last["chosen"], &last["chosen_from"], &last["of"]),
+            (&json!(chosen), &json!("solver-2"), &json!(3))
+        );
+        assert_eq!(last["shown"], json!(shown));
+        assert_eq!(last["passed_the_gate"], true);
+        let checked = last["checked"].as_array().unwrap();
+        assert_eq!(checked.len(), tried);
+        assert_eq!(checked[tried - 1]["passed"], true);
+        // Three calls to models and a check for each answer tried.
+        assert_eq!(line["calls"], 3 + tried);
+        let task = line["task"].as_str().unwrap().trim_start_matches("shown/");
+        let drafts = checked_for(&root, task);
+        assert_eq!(drafts.len(), tried);
+        assert_eq!(drafts.last().unwrap(), right);
+        if tried == 2 {
+            assert_eq!(checked[0]["from"], "solver-1");
+            assert_eq!(
+                (&checked[0]["passed"], &checked[0]["stage"]),
+                (&json!(false), &json!("define"))
+            );
+            assert_eq!(drafts[0], misnamed);
+        }
+    }
+    assert_eq!(
+        results["stores"][0]["by_set"]["shown"]["by_role"],
+        json!({
+            "selecting-gate.made_1_checks": 1,
+            "selecting-gate.made_2_checks": 1,
+            "selecting-gate.took_the_first_that_passed": 2,
+            "selecting-gate.took_the_answer_of.solver-2": 2,
+        })
+    );
+    // The node is the selecting gate at its version, and checks in the
+    // image of the task set.
+    let manifest = json_of(&report.manifest);
+    let node = &manifest["stores"][0]["nodes"]["selecting-gate"];
+    assert_eq!(node["component"], "SelectingGate");
+    assert_eq!(node["version"], selecting_gate_version().as_str());
+    assert_eq!(
+        node["props"]["solvers"],
+        json!(["solver-1", "solver-2", "solver-3"])
+    );
+    assert_eq!(
+        node["props"]["image"],
+        TaskSet::load(&tasks().join("shown"))
+            .unwrap()
+            .image
+            .as_str()
+    );
+
+    // The gate is no judge. Where the answer tried first does what the
+    // task shows and no more, it passes the gate, is taken, and fails
+    // the tests the task does not show, though a right answer stood
+    // behind it.
+    let (_, results) = carry_out(
+        plan(
+            &stub,
+            "first-and-not-best",
+            selecting(["stub-narrow", "stub-good", "stub-stubborn"]),
+            &["stub-narrow", "stub-good", "stub-stubborn"],
+        ),
+        dir.path(),
+    );
+    let [halve, total] = lines(&results, 0);
+    assert_eq!(halve["measures"]["passed"], true);
+    assert_eq!(total["measures"]["passed"], false);
+    let last = total["trail"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (
+            &last["chosen"],
+            &last["chosen_from"],
+            &last["passed_the_gate"]
+        ),
+        (&json!(1), &json!("solver-1"), &json!(true))
+    );
+    assert_eq!(last["checked"].as_array().unwrap().len(), 1);
+
+    // One text among the three: there is nothing to choose between, and
+    // no check is made. It is taken though it would not have passed.
+    let (_, results) = carry_out(
+        plan(
+            &stub,
+            "one-text-and-no-check",
+            selecting(["stub-stubborn", "stub-mute", "stub-stubborn"]),
+            &["stub-stubborn", "stub-mute"],
+        ),
+        dir.path(),
+    );
+    let root = dir.path().join(STORES).join("one-text-and-no-check/first");
+    assert!(asked_of(&root, GATE_ADAPTER).is_empty());
+    for line in lines(&results, 0) {
+        assert_eq!(line["outcome"], "answer");
+        assert_eq!(line["measures"]["passed"], false);
+        assert_eq!(line["calls"], 3);
+        let last = line["trail"].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            (&last["of"], &last["checked"], &last["passed_the_gate"]),
+            (&json!(1), &json!([]), &Value::Null)
+        );
+    }
+    assert_eq!(
+        results["stores"][0]["by_set"]["shown"]["by_role"],
+        json!({
+            "selecting-gate.made_0_checks": 2,
+            "selecting-gate.had_one_answer_and_took_it": 2,
+            "selecting-gate.took_the_answer_of.solver-1": 1,
+            "selecting-gate.took_the_answer_of.solver-3": 1,
+        })
+    );
+
+    // No answer that can be used: the outcome is unusable, and says
+    // that is why.
+    let (_, results) = carry_out(
+        plan(
+            &stub,
+            "nothing-to-take",
+            selecting(["stub-mute", "stub-mute", "stub-mute"]),
+            &["stub-mute"],
+        ),
+        dir.path(),
+    );
+    for line in lines(&results, 0) {
+        assert_eq!(
+            (&line["outcome"], &line["why"]),
+            (&json!("unusable"), &json!("none_usable"))
+        );
+    }
+    // None of the answers passes: the first of them all is taken, and
+    // the outcome says the gate passed none. The first family's `total`
+    // is under another name, the second's is wrong, and the third wrote
+    // no code.
+    let families = families();
+    let (_, results) = carry_out(
+        plan(&families, "none-passes", selecting(FAMILIES), &FAMILIES),
+        dir.path(),
+    );
+    let [_, total] = lines(&results, 0);
+    let last = total["trail"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&last["chosen"], &last["chosen_from"], &last["of"]),
+        (&json!(1), &json!("solver-1"), &json!(2))
+    );
+    assert_eq!(last["passed_the_gate"], false);
+    let checked = last["checked"].as_array().unwrap();
+    assert_eq!(checked.len(), 2);
+    assert!(checked.iter().all(|check| check["passed"] == false));
+    assert_eq!(
+        total["answer_sha256"],
+        graphreact_lab::answer_digest(TOTAL[2]).as_str()
+    );
+    assert_eq!(total["measures"]["passed"], false);
+    assert_eq!(
+        results["stores"][0]["by_set"]["shown"]["by_role"]
+            ["selecting-gate.none_passed_and_took_the_first"],
+        1
+    );
+
+    // A check that could not be made is another thing: nothing is
+    // taken, and the outcome is that no answer came. Here the container
+    // runtime makes any container but the gate's.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let shut = dir.path().join("docker-with-no-gate");
+        std::fs::write(
+            &shut,
+            "#!/bin/sh\nfor arg; do\n  if [ \"$arg\" = /checker/gate.py ]; then echo 'the gate is shut' >&2; exit 1; fi\ndone\nexec docker \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let name = "a-check-that-cannot-be-made";
+        let report = Runner::new(
+            plan(
+                &stub,
+                name,
+                selecting(["stub-stubborn", "stub-good", "stub-narrow"]),
+                &["stub-stubborn", "stub-good", "stub-narrow"],
+            ),
+            dir.path().join("out").join(name),
+        )
+        .with_stores(dir.path().join(STORES).join(name))
+        .with_patience(PATIENCE)
+        .with_judge(CodeJudge::with_docker(shut.to_str().unwrap()))
+        .run()
+        .unwrap();
+        let results = json_of(&report.results);
+        for line in lines(&results, 0) {
+            assert_eq!(line["outcome"], "no_answer", "{line}");
+            assert_eq!(line["from"], "selecting-gate");
+            assert_eq!(line["measures"]["passed"], false);
+            assert_eq!(
+                trail(line).last().unwrap(),
+                "selecting-gate>answers:no_answer"
+            );
+        }
+    }
+
+    // A selecting gate takes one of three.
+    let refused = |plan: Plan| {
+        Runner::new(plan, dir.path().join("refused"))
+            .with_patience(PATIENCE)
+            .run()
+            .unwrap_err()
+            .to_string()
+    };
+    let two = plan(
+        &stub,
+        "p",
+        StructureSpec::SelectingGate {
+            solvers: vec![
+                SolverSpec::plain("stub-good"),
+                SolverSpec::plain("stub-good"),
+            ],
+        },
+        &["stub-good"],
+    );
+    assert!(refused(two).contains("names 2"));
+}
+
+/// A wrong `total` under the right name: it fails the one example the
+/// task shows.
+const NOUGHT: &str = "def total(numbers):\n    return 0\n";
+
+/// Three stub models, each a family of its own, whose answers are set
+/// so that the order they are tried in decides what is taken.
+///
+/// `halve`: the first's does what the task shows and no more, the
+/// second's is under another name, the third's is right. `total`: the
+/// first's is under another name, the second's is wrong, and the third
+/// writes no code.
+fn families() -> Stub {
+    Stub::start(|request| {
+        let model = request["model"].as_str().unwrap_or_default();
+        let asked = request["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default();
+        let code = match (model, asked.contains("halve")) {
+            ("fam-a", true) => HALVE[1],
+            ("fam-a", false) => TOTAL[2],
+            ("fam-b", true) => HALVE[2],
+            ("fam-b", false) => NOUGHT,
+            ("fam-c", true) => HALVE[0],
+            _ => return StubAnswer::text("I would rather not."),
+        };
+        StubAnswer::text(format!("Here it is.\n\n{}", block(code)))
+    })
+}
+
+const FAMILIES: [&str; 3] = ["fam-a", "fam-b", "fam-c"];
+
+/// A plan of each of `models` alone, as stage 2's were: the solver that
+/// emits its answer and nothing with it.
+fn alone(stub: &Stub, name: &str, models: &[&str]) -> Plan {
+    let mut alone = plan(stub, name, solo(models[0]), models);
+    alone.experiment = Experiment::EachModelAlone {
+        same_offset_again: false,
+    };
+    alone.structure = None;
+    alone.prompts = Prompts::default();
+    alone.more_room = None;
+    alone
+}
+
+/// The three families' recorded stores: two of one experiment and the
+/// third of another.
+fn recorded_of(third: &str) -> Experiment {
+    let of = |experiment: &str, store: &str| RecordedOf {
+        experiment: experiment.to_owned(),
+        store: store.to_owned(),
+    };
+    Experiment::RecordedAnswers {
+        of: vec![
+            of("solos-ab", "model-0-fam-a"),
+            of("solos-ab", "model-1-fam-b"),
+            of(third, "model-0-fam-c"),
+        ],
+    }
+}
+
+#[test]
+fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_selector_with_no_solver_asked(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = families();
+    // Each family alone, recorded: two in one experiment and the third
+    // in another, and the third once more over the first task only.
+    let (_, ab) = carry_out(alone(&stub, "solos-ab", &FAMILIES[..2]), dir.path());
+    let (_, c) = carry_out(alone(&stub, "solo-c", &FAMILIES[2..]), dir.path());
+    let mut short = alone(&stub, "solo-c-short", &FAMILIES[2..]);
+    short.first_tasks = Some(1);
+    carry_out(short, dir.path());
+    assert_eq!(stub.count(), 7);
+    // The first family once more with a reviewer after it: a store that
+    // is more than a solver and a collector.
+    carry_out(
+        plan(
+            &stub,
+            "reviewed-a",
+            reviewed("fam-a", Some("fam-b")),
+            &FAMILIES[..2],
+        ),
+        dir.path(),
+    );
+    // And the third family once more, left part done: `halve` was
+    // answered, and `total` was put to it and never answered before the
+    // runner gave up.
+    let mut part = alone(&stub, "solo-c-part", &FAMILIES[2..]);
+    part.first_tasks = Some(1);
+    carry_out(part.clone(), dir.path());
+    stub.tell_model("fam-c", Fault::Hang);
+    part.first_tasks = None;
+    let gave_up = Runner::new(part, dir.path().join("out/solo-c-part"))
+        .with_stores(dir.path().join(STORES).join("solo-c-part"))
+        .with_patience(Duration::from_secs(3))
+        .run()
+        .unwrap_err();
+    assert!(matches!(gave_up, RunError::StillAtWork { .. }), "{gave_up}");
+    stub.forget();
+    // What the three wrote for each task, in tokens, where they were
+    // recorded.
+    let written = |task: usize| -> u64 {
+        [&ab["stores"][0], &ab["stores"][1], &c["stores"][0]]
+            .iter()
+            .map(|store| store["tasks"][task]["completion_tokens"].as_u64().unwrap())
+            .sum()
+    };
+    assert!(written(0) > 0 && written(1) > 0);
+
+    // The plans are made while the families' server is there to name,
+    // and carried out once it is gone: whatever asked a solver for
+    // anything would fail.
+    let mut by_gate = plan(&stub, "handed-to-a-gate", selecting(FAMILIES), &FAMILIES);
+    by_gate.experiment = recorded_of("solo-c");
+    let picker = models();
+    let mut by_selector = plan(
+        &stub,
+        "handed-to-a-selector",
+        selected(FAMILIES, "stub-picker"),
+        &FAMILIES,
+    );
+    by_selector.models.push(model(&picker, "stub-picker"));
+    by_selector.experiment = recorded_of("solo-c");
+    let mut one_task = plan(&stub, "handed-in-short", selecting(FAMILIES), &FAMILIES);
+    one_task.experiment = recorded_of("solo-c-short");
+    drop(stub);
+    let recorded: Vec<PathBuf> = [
+        "solos-ab",
+        "solo-c",
+        "solo-c-short",
+        "solo-c-part",
+        "reviewed-a",
+    ]
+    .iter()
+    .map(|name| dir.path().join(STORES).join(name))
+    .collect();
+    let before: Vec<_> = recorded.iter().map(|dir| every_file(dir)).collect();
+
+    // The selecting gate.
+    let (report, results) = carry_out(by_gate.clone(), dir.path());
+    assert_eq!((report.sent, report.judged), (2, 2));
+    assert_eq!(report.stores, ["first"]);
+    let root = dir.path().join(STORES).join("handed-to-a-gate/first");
+    // No model was asked for anything.
+    assert!(asked_of(&root, MODEL).is_empty());
+    let store = &results["stores"][0];
+    assert_eq!(
+        store["answers_handed_in_from"],
+        json!({
+            "solver-1": { "experiment": "solos-ab", "store": "model-0-fam-a" },
+            "solver-2": { "experiment": "solos-ab", "store": "model-1-fam-b" },
+            "solver-3": { "experiment": "solo-c", "store": "model-0-fam-c" },
+        })
+    );
+    assert_eq!(store["tasks_left_out"], json!({}));
+    let [halve, total] = lines(&results, 0);
+    // `halve`, turned one place: the second family's is tried first and
+    // is under another name, and the third's passes and is taken. It
+    // is the right one, and the judge passes it.
+    let last = halve["trail"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&last["chosen"], &last["chosen_from"], &last["of"]),
+        (&json!(2), &json!("solver-3"), &json!(3))
+    );
+    assert_eq!(last["shown"], json!(["solver-2", "solver-3", "solver-1"]));
+    assert_eq!(last["passed_the_gate"], true);
+    let checked = last["checked"].as_array().unwrap();
+    assert_eq!(checked.len(), 2);
+    assert_eq!(
+        (
+            &checked[0]["answer"],
+            &checked[0]["from"],
+            &checked[0]["passed"],
+            &checked[0]["stage"]
+        ),
+        (
+            &json!(1),
+            &json!("solver-2"),
+            &json!(false),
+            &json!("define")
+        )
+    );
+    assert_eq!(
+        (
+            &checked[1]["answer"],
+            &checked[1]["from"],
+            &checked[1]["passed"],
+            &checked[1]["stage"]
+        ),
+        (
+            &json!(2),
+            &json!("solver-3"),
+            &json!(true),
+            &json!("passed")
+        )
+    );
+    // The task shows two examples, and the answer that passed was
+    // tried with both.
+    assert_eq!(checked[1]["examples"], 2);
+    assert_eq!(halve["measures"]["passed"], true);
+    assert_eq!(checked_for(&root, "halve"), [HALVE[2], HALVE[0]]);
+    // `total`: the third family gave no code, and neither of the other
+    // two passes, so the first of them is taken, and fails.
+    let last = total["trail"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&last["chosen"], &last["chosen_from"], &last["of"]),
+        (&json!(1), &json!("solver-1"), &json!(2))
+    );
+    assert_eq!(last["shown"], json!(["solver-1", "solver-2"]));
+    assert_eq!(last["passed_the_gate"], false);
+    assert_eq!(
+        (&last["checked"][0]["stage"], &last["checked"][1]["stage"]),
+        (&json!("define"), &json!("examples"))
+    );
+    assert_eq!(total["measures"]["passed"], false);
+    assert_eq!(
+        total["answer_sha256"],
+        graphreact_lab::answer_digest(TOTAL[2]).as_str()
+    );
+    assert_eq!(checked_for(&root, "total"), [TOTAL[2], NOUGHT]);
+    assert_eq!(
+        store["by_set"]["shown"]["by_role"],
+        json!({
+            "selecting-gate.made_2_checks": 2,
+            "selecting-gate.none_passed_and_took_the_first": 1,
+            "selecting-gate.took_the_first_that_passed": 1,
+            "selecting-gate.took_the_answer_of.solver-1": 1,
+            "selecting-gate.took_the_answer_of.solver-3": 1,
+        })
+    );
+    for (at, line) in [halve, total].into_iter().enumerate() {
+        // Each node in a solver's place emitted what was recorded for
+        // it, as a solver would have.
+        let mut steps = trail(line);
+        let last = steps.len() - 1;
+        steps[..last].sort();
+        assert_eq!(steps[last], "selecting-gate>answers:answer");
+        assert_eq!(
+            steps[..2],
+            [
+                "solver-1>selecting-gate:answer",
+                "solver-2>selecting-gate:answer"
+            ]
+        );
+        // The store's own counts hold two checks and no token. What the
+        // answers cost where they were recorded is said apart.
+        assert_eq!(line["calls"], 2, "{line}");
+        assert_eq!(line["completion_tokens"], 0);
+        let handed_in = &line["handed_in"];
+        assert_eq!(handed_in["calls"], 3);
+        assert_eq!(handed_in["completion_tokens"], written(at));
+        assert_eq!(handed_in["thinking_exact"], true);
+        assert_eq!(
+            handed_in["by_node"]["solver-1"]["from"]["experiment"],
+            "solos-ab"
+        );
+        assert_eq!(
+            handed_in["by_node"]["solver-2"]["from"]["store"],
+            "model-1-fam-b"
+        );
+        assert_eq!(
+            handed_in["by_node"]["solver-2"]["counted"]["completion_tokens"],
+            ab["stores"][1]["tasks"][at]["completion_tokens"]
+        );
+        assert_eq!(
+            handed_in["by_node"]["solver-3"]["from"]["run"],
+            c["stores"][0]["tasks"][at]["run"]
+        );
+    }
+    assert_eq!(steps_of(halve)[2], "solver-3>selecting-gate:answer");
+    assert_eq!(steps_of(total)[2], "solver-3>selecting-gate:unusable");
+    assert_eq!(
+        halve["handed_in"]["by_node"]["solver-3"]["text_sha256"],
+        graphreact_lab::answer_digest(HALVE[0]).as_str()
+    );
+    assert_eq!(
+        (
+            &total["handed_in"]["by_node"]["solver-3"]["outcome"],
+            &total["handed_in"]["by_node"]["solver-3"]["text_sha256"]
+        ),
+        (&json!("unusable"), &Value::Null)
+    );
+    // The structure says whose answers each node handed in.
+    let manifest = json_of(&report.manifest);
+    let nodes = &manifest["stores"][0]["nodes"];
+    assert_eq!(nodes["solver-1"]["component"], "Recorded");
+    assert_eq!(
+        nodes["solver-3"]["props"],
+        json!({
+            "experiment": "solo-c",
+            "store": "model-0-fam-c",
+            "model": { "name": "fam-c", "digest": "sha256:fam-c" },
+        })
+    );
+    let handed_in = &manifest["stores"][0]["answers_handed_in"];
+    assert_eq!(handed_in["tasks_taken_up"], 2);
+    assert_eq!(handed_in["from"][2]["node"], "solver-3");
+    assert_eq!(handed_in["from"][2]["experiment"], "solo-c");
+    // No runtime was asked about any of the families' models.
+    assert_eq!(manifest["models"][0]["runtime"], Value::Null);
+    // A second run sends nothing, judges nothing, and writes the same
+    // bytes.
+    let out = dir.path().join("out/handed-to-a-gate");
+    let written_files = every_file(&out);
+    let (again, _) = carry_out(by_gate.clone(), dir.path());
+    assert_eq!((again.sent, again.judged), (0, 0));
+    assert_eq!(every_file(&out), written_files);
+
+    // The selector, of a model that is there to be asked. It is shown
+    // the same answers in the same order, and asked once a task.
+    let (report, results) = carry_out(by_selector, dir.path());
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let asked = sent_to(&picker);
+    assert_eq!(asked.len(), 2);
+    assert!(asked
+        .iter()
+        .all(|(model, asked)| model == "stub-picker" && asked.starts_with("SELECT")));
+    let [halve, total] = lines(&results, 0);
+    let last = halve["trail"].as_array().unwrap().last().unwrap();
+    assert_eq!(
+        (&last["asked"], &last["chosen"], &last["chosen_from"]),
+        (&json!(true), &json!(2), &json!("solver-3"))
+    );
+    assert_eq!(last["shown"], json!(["solver-2", "solver-3", "solver-1"]));
+    assert_eq!(halve["measures"]["passed"], true);
+    // Neither answer to `total` is right, and the selector names none.
+    assert_eq!(
+        (&total["outcome"], &total["why"]),
+        (&json!("unusable"), &json!("no_choice"))
+    );
+    for (at, line) in [halve, total].into_iter().enumerate() {
+        assert_eq!(line["calls"], 1);
+        assert!(line["completion_tokens"].as_u64().unwrap() > 0);
+        assert_eq!(line["handed_in"]["completion_tokens"], written(at));
+    }
+    // An arm read from these results counts, for a task, what the
+    // selector wrote and what the three answers had cost.
+    let arm = read_arm(&ArmSpec::of("handed in", &report.results, &["first"])).unwrap();
+    for (at, line) in [halve, total].into_iter().enumerate() {
+        let judged = &arm.stores[0][line["task"].as_str().unwrap()];
+        assert_eq!(
+            judged.written,
+            line["completion_tokens"].as_u64().unwrap() + written(at)
+        );
+        assert_eq!(judged.calls, 4);
+    }
+
+    // A task is taken up only if every one of the recorded stores was
+    // sent it.
+    let (report, results) = carry_out(one_task, dir.path());
+    assert_eq!((report.sent, report.judged), (1, 1));
+    assert_eq!(
+        results["stores"][0]["tasks_left_out"],
+        json!({ "not_in_a_recorded_store": ["shown/total"] })
+    );
+    assert_eq!(results["stores"][0]["tasks"].as_array().unwrap().len(), 1);
+    // Nor is it taken up where its run in one of them never ended.
+    let mut part_done = by_gate.clone();
+    part_done.name = "handed-in-part-done".to_owned();
+    part_done.experiment = recorded_of("solo-c-part");
+    let (report, results) = carry_out(part_done, dir.path());
+    assert_eq!((report.sent, report.judged), (1, 1));
+    assert_eq!(
+        results["stores"][0]["tasks_left_out"],
+        json!({ "not_ended_in_a_recorded_store": ["shown/total"] })
+    );
+    assert_eq!(results["stores"][0]["tasks"][0]["task"], "shown/halve");
+    // Nor where the task is now put in other words than the recorded
+    // stores were sent it in.
+    let sets = dir.path().join("sets");
+    copy_dir(&tasks().join("shown"), &sets.join("shown"));
+    let reworded_prompt = sets.join("shown/total/prompt.md");
+    let mut words = std::fs::read_to_string(&reworded_prompt).unwrap();
+    words.push_str("\nAn empty list comes to nought.\n");
+    std::fs::write(&reworded_prompt, words).unwrap();
+    let mut reworded = by_gate.clone();
+    reworded.name = "handed-in-reworded".to_owned();
+    reworded.task_sets = vec![sets.join("shown")];
+    let (report, results) = carry_out(reworded, dir.path());
+    assert_eq!((report.sent, report.judged), (1, 1));
+    assert_eq!(
+        results["stores"][0]["tasks_left_out"],
+        json!({ "another_prompt": ["shown/total"] })
+    );
+    assert_eq!(results["stores"][0]["tasks"][0]["task"], "shown/halve");
+
+    // The recorded stores are what they were, byte for byte.
+    for (dir, before) in recorded.iter().zip(&before) {
+        assert_eq!(&every_file(dir), before);
+    }
+
+    // What cannot be handed in is refused before anything is made.
+    let refused = |plan: Plan| {
+        let out = dir.path().join("refused");
+        let error = Runner::new(plan, &out)
+            .with_stores(dir.path().join(STORES).join("refused"))
+            .with_patience(PATIENCE)
+            .run()
+            .unwrap_err()
+            .to_string();
+        assert!(!out.exists(), "{error}");
+        error
+    };
+    // A store for each solver, and no fewer.
+    let mut two = by_gate.clone();
+    let Experiment::RecordedAnswers { of } = &mut two.experiment else {
+        unreachable!()
+    };
+    of.pop();
+    assert!(refused(two).contains("one recorded store for each solver"));
+    // And no more.
+    let mut four = by_gate.clone();
+    let Experiment::RecordedAnswers { of } = &mut four.experiment else {
+        unreachable!()
+    };
+    of.push(RecordedOf {
+        experiment: "solo-c-short".to_owned(),
+        store: "model-0-fam-c".to_owned(),
+    });
+    let error = refused(four);
+    assert!(
+        error.contains("has 3 solvers") && error.contains("handed in for 4"),
+        "{error}"
+    );
+    // A structure with one solver, which is asked.
+    let mut asked = by_gate.clone();
+    asked.structure = Some(solo("fam-a"));
+    asked.experiment = recorded_of("solo-c");
+    assert!(refused(asked).contains("where a desk hands a task to several solvers"));
+    // A store that put its tasks to another model than the structure
+    // names for that solver.
+    let mut other_model = by_gate.clone();
+    other_model.structure = Some(selecting(["fam-b", "fam-a", "fam-c"]));
+    let error = refused(other_model);
+    assert!(
+        error.contains("it put its tasks to `fam-a") && error.contains("`solver-1` is `fam-b"),
+        "{error}"
+    );
+    // A store recorded under other settings, or under another prompt.
+    let mut other_settings = by_gate.clone();
+    other_settings.settings.max_tokens += 1;
+    assert!(refused(other_settings).contains("under other settings"));
+    let mut other_prompt = by_gate.clone();
+    other_prompt.prompt.user = "{task}\nOne block of Python, please.".to_owned();
+    assert!(refused(other_prompt).contains("which is not this plan's prompt"));
+    // A store that is not there, and one that is more than a solver
+    // and a collector.
+    let mut nowhere = by_gate.clone();
+    nowhere.experiment = recorded_of("solo-d");
+    assert!(refused(nowhere).contains("no store is at"));
+    let mut not_solo = by_gate.clone();
+    let Experiment::RecordedAnswers { of } = &mut not_solo.experiment else {
+        unreachable!()
+    };
+    of[0] = RecordedOf {
+        experiment: "handed-to-a-gate".to_owned(),
+        store: "first".to_owned(),
+    };
+    assert!(refused(not_solo).contains("not a solver and a collector and nothing else"));
+    // One whose solver is this plan's own, under its prompt and its
+    // settings, with a reviewer after it: what it ended with is not
+    // what its solver wrote.
+    let mut reviewed_too = by_gate.clone();
+    let Experiment::RecordedAnswers { of } = &mut reviewed_too.experiment else {
+        unreachable!()
+    };
+    of[0] = RecordedOf {
+        experiment: "reviewed-a".to_owned(),
+        store: "first".to_owned(),
+    };
+    assert!(refused(reviewed_too).contains("not a solver and a collector and nothing else"));
+    // A solver whose answers are handed in is given no more room.
+    let mut roomy = by_gate.clone();
+    roomy.structure = Some(StructureSpec::SelectingGate {
+        solvers: vec![
+            SolverSpec::with_room("fam-a", Room::Plan),
+            SolverSpec::plain("fam-b"),
+            SolverSpec::plain("fam-c"),
+        ],
+    });
+    assert!(refused(roomy).contains("given no more room"));
+    // And names for a recorded store's tasks are for nodes added to
+    // one.
+    let mut named = by_gate;
+    named.recorded_as = [("shown".to_owned(), "other".to_owned())].into();
+    assert!(refused(named).contains("adds nodes to none"));
+}
+
+/// A task's trail with the solvers' steps in the order of their names.
+fn steps_of(line: &Value) -> Vec<String> {
+    let mut steps = trail(line);
+    let last = steps.len() - 1;
+    steps[..last].sort();
+    steps
+}
+
+#[test]
+fn a_plan_states_recorded_answers_and_a_selecting_gate_in_these_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let written = json!({
+        "name": "from a file",
+        "experiment": {"kind": "recorded_answers", "of": [
+            {"experiment": "solo-1", "store": "model-0-x"},
+            {"experiment": "solo-2", "store": "model-0-y"},
+            {"experiment": "solo-2", "store": "model-1-z"},
+        ]},
+        "models": [
+            {"name": "x", "base_url": "http://127.0.0.1:1/v1", "runtime": "stub"},
+            {"name": "y", "base_url": "http://127.0.0.1:1/v1", "runtime": "stub"},
+            {"name": "z", "base_url": "http://127.0.0.1:1/v1", "runtime": "stub"},
+        ],
+        "task_sets": ["sets/strict"],
+        "prompt": {"label": "plain", "user": "{task}"},
+        "settings": {
+            "temperature": 0.0, "top_p": 1.0, "max_tokens": 1024, "stop": [],
+            "frequency_penalty": 0.0, "presence_penalty": 0.0,
+            "reasoning_effort": "none", "context_length": 4096,
+        },
+        "structure": {"kind": "selecting_gate",
+                      "solvers": [{"model": "x"}, {"model": "y"}, {"model": "z"}]},
+    });
+    let file = dir.path().join("plan.json");
+    std::fs::write(&file, written.to_string()).unwrap();
+    let plan = Plan::load(&file).unwrap();
+    assert_eq!(
+        plan.experiment,
+        Experiment::RecordedAnswers {
+            of: vec![
+                RecordedOf {
+                    experiment: "solo-1".into(),
+                    store: "model-0-x".into()
+                },
+                RecordedOf {
+                    experiment: "solo-2".into(),
+                    store: "model-0-y".into()
+                },
+                RecordedOf {
+                    experiment: "solo-2".into(),
+                    store: "model-1-z".into()
+                },
+            ]
+        }
+    );
+    assert_eq!(plan.structure, Some(selecting(["x", "y", "z"])));
+    let spec = plan.structure.unwrap();
+    assert_eq!(spec.entry(), "desk");
+    // A selecting gate asks no model: the only nodes that would are
+    // its solvers.
+    assert_eq!(
+        spec.models().into_keys().collect::<Vec<_>>(),
+        ["solver-1", "solver-2", "solver-3"]
+    );
+    // A word neither has a use for is refused.
+    let mut wordy = written.clone();
+    wordy["structure"]["selector"] = json!({});
+    std::fs::write(&file, wordy.to_string()).unwrap();
+    assert!(Plan::load(&file).is_err());
+    let mut wordy = written;
+    wordy["experiment"]["stores"] = json!([]);
+    std::fs::write(&file, wordy.to_string()).unwrap();
+    assert!(Plan::load(&file).is_err());
 }

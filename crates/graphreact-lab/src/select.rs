@@ -157,6 +157,32 @@ pub fn turn_of(task: &str, solvers: usize) -> usize {
     usize::try_from(turns).unwrap_or(0)
 }
 
+/// The answers among the outcomes of `solvers` to a task, in the order
+/// they are shown or tried: each text once, in the order the solvers
+/// are named, turned by the task as [`turn_of`] says. Each comes with
+/// the solver whose answer it is: the first to give that text, in that
+/// order. With them, how far the order was turned.
+///
+/// `text_of` gives a solver's answer, and nothing for a solver whose
+/// outcome holds none.
+pub(crate) fn answers_in_turn<'a>(
+    solvers: &[String],
+    task: &str,
+    text_of: impl Fn(&str) -> Option<&'a str>,
+) -> (usize, Vec<(String, String)>) {
+    let turn = turn_of(task, solvers.len());
+    let mut answers: Vec<(String, String)> = Vec::new();
+    for solver in solvers.iter().cycle().skip(turn).take(solvers.len()) {
+        let Some(text) = text_of(solver) else {
+            continue;
+        };
+        if !answers.iter().any(|(_, answer)| answer == text) {
+            answers.push((solver.clone(), text.to_owned()));
+        }
+    }
+    (turn, answers)
+}
+
 /// Read a selector's reply: which of `of` answers it names, counting
 /// from nought.
 ///
@@ -253,26 +279,11 @@ impl Selector {
         // the props name their solvers, turned by the task. An outcome
         // that holds a text is an answer: the other two kinds hold
         // none.
-        let turn = turn_of(&task.task, props.solvers.len());
-        let mut answers: Vec<(String, String)> = Vec::new();
-        for solver in props
-            .solvers
-            .iter()
-            .cycle()
-            .skip(turn)
-            .take(props.solvers.len())
-        {
-            let Some(text) = got
-                .get(solver)
+        let (turn, answers) = answers_in_turn(&props.solvers, &task.task, |solver| {
+            got.get(solver)
                 .and_then(|got| got.payload.get("text"))
                 .and_then(Value::as_str)
-            else {
-                continue;
-            };
-            if !answers.iter().any(|(_, answer)| answer == text) {
-                answers.push((solver.clone(), text.to_owned()));
-            }
-        }
+        });
         let shown = Shown {
             task,
             turn,
@@ -535,6 +546,57 @@ mod tests {
             u64::try_from(turn_of("set/one", 3)).unwrap(),
             u64::from_be_bytes(first) % 3
         );
+    }
+
+    #[test]
+    fn answers_stand_in_the_order_their_solvers_are_named_turned_by_the_task_each_text_once() {
+        const SOLVERS: [&str; 3] = ["a", "b", "c"];
+        let solvers: Vec<String> = SOLVERS.map(str::to_owned).to_vec();
+        let in_turn = |task: &str, texts: [Option<&'static str>; 3]| {
+            answers_in_turn(&solvers, task, |solver| {
+                texts[SOLVERS.iter().position(|one| *one == solver).unwrap()]
+            })
+        };
+        // A task for each turn there is.
+        let task_turned = |turn: usize| {
+            (0..1000)
+                .map(|at| format!("set/{at}"))
+                .find(|task| turn_of(task, 3) == turn)
+                .unwrap()
+        };
+        let named = |answers: &[(String, String)]| -> Vec<String> {
+            answers.iter().map(|(solver, _)| solver.clone()).collect()
+        };
+        let all = [Some("x = 1\n"), Some("x = 2\n"), Some("x = 3\n")];
+        for (turn, order) in [
+            (0, ["a", "b", "c"]),
+            (1, ["b", "c", "a"]),
+            (2, ["c", "a", "b"]),
+        ] {
+            let (turned, answers) = in_turn(&task_turned(turn), all);
+            assert_eq!(turned, turn);
+            assert_eq!(named(&answers), order, "{turn}");
+        }
+        // A solver with no answer has no place, and the rest keep
+        // their order.
+        let (_, answers) = in_turn(&task_turned(1), [Some("x = 1\n"), None, Some("x = 3\n")]);
+        assert_eq!(named(&answers), ["c", "a"]);
+        // A text two solvers gave stands once, as the answer of the
+        // first of them in the order turned.
+        let (_, answers) = in_turn(
+            &task_turned(2),
+            [Some("same\n"), Some("other\n"), Some("same\n")],
+        );
+        assert_eq!(
+            answers,
+            [
+                ("c".to_owned(), "same\n".to_owned()),
+                ("b".to_owned(), "other\n".to_owned())
+            ]
+        );
+        // None at all.
+        let (_, answers) = in_turn("set/one", [None, None, None]);
+        assert!(answers.is_empty());
     }
 
     #[test]

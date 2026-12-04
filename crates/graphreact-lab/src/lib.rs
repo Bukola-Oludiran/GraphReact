@@ -19,6 +19,9 @@
 //! - [`select`]: the selector, which is shown a task and several
 //!   answers and names one, and the desk, which hands a task to each of
 //!   several solvers.
+//! - [`selecting`]: the selecting gate, which is handed several answers
+//!   and takes the first that passes the gate's check, and the node
+//!   that hands in an answer recorded in another store.
 //! - [`structures`]: the structures the lab sets up, how a plan states
 //!   one with the model of each node, and the changes that grow a
 //!   recorded solver and collector into another.
@@ -64,6 +67,7 @@ pub mod runner;
 pub mod same;
 pub mod seed;
 pub mod select;
+pub mod selecting;
 pub mod solver;
 pub mod structures;
 #[cfg(feature = "stub")]
@@ -107,14 +111,18 @@ pub use review::{
     REVISED, UNREADABLE,
 };
 pub use runner::{
-    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, Report, ReviewerPromptSpec,
-    RunError, Runner, SelectorPromptSpec, MANIFEST, RESULTS, SETUP, STORES,
+    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, RecordedOf, Report,
+    ReviewerPromptSpec, RunError, Runner, SelectorPromptSpec, MANIFEST, RESULTS, SETUP, STORES,
 };
 pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};
 pub use select::{
     desk, read_choice, selector, turn_of, SelectorPrompt, SelectorProps, ANSWERS_SLOT, ANSWER_SLOT,
     DESK, DESK_VERSION, NUMBER_SLOT, SELECTOR, SELECTOR_REVISION,
+};
+pub use selecting::{
+    handed_in, recorded, selecting_gate, selecting_gate_version, RecordedProps, SelectingGateProps,
+    RECORDED, RECORDED_FIELD, RECORDED_VERSION, SELECTING_GATE, SELECTING_GATE_REVISION,
 };
 pub use solver::{
     carrying_version, collector, collector_node, fenced_blocks, fill, lines_outside_blocks,
@@ -125,7 +133,7 @@ pub use solver::{
 };
 pub use structures::{
     growth, CallerSpec, ModelRoom, Parts, Room, ShapeError, SolverSpec, StructureSpec,
-    COLLECTOR_NODE, DESK_NODE, GATE_NODE, MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE, SELECTOR_NODE,
-    SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
+    COLLECTOR_NODE, DESK_NODE, GATE_NODE, MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE,
+    SELECTING_GATE_NODE, SELECTOR_NODE, SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
 };
 pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};
