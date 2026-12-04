@@ -255,6 +255,23 @@ fn the_other_two_models_are_run_solo_from_scratch_as_the_first_was() {
             .unwrap();
         assert_eq!(store, format!("model-{at}-{named}"));
     }
+    // And they are the two stores the run made, by its own manifest,
+    // each model under the version of the server the plan names.
+    let manifest = json_of(&experiments().join("slice-2/solo-smol-phi/out/manifest.json"));
+    let stores: Vec<&str> = manifest["stores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|store| store["store"].as_str().unwrap())
+        .collect();
+    assert_eq!(stores, SOLO_STORES_OF_THE_OTHER_TWO);
+    let made_under: Vec<&Value> = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| &model["runtime"]["version"])
+        .collect();
+    assert_eq!(made_under, [SERVER, SERVER]);
 }
 
 #[test]

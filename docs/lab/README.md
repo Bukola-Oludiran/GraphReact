@@ -11,10 +11,10 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | Branch | `lab/slice-2`, off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. Neither is pushed | Bukola, 1 and 2 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
 | What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2" and "After slice 2" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2" and "After slice 2" | Bukola, 1 and 2 Dec |
-| What is waited for | **Bukola's word after run A, which agreed on 323 of 331 tasks and so stopped.** On the eight drafts that differ and what is to be done to find their cause; and on reviewer A, which gave Qwen3.5 2B's drafts the bare word REVISED 291 times in 321. Then run B. The judge's twelve tests pass since Bukola's ruling of 3 December on the container Docker lists and cannot remove. Bukola's word on the 23 points under "After slice 2", 56 to 78, none of which is ruled on, and on reviewer B's words, which run B would use and Bukola has not seen. The thinking arm and the selector are in neither run. Set 2 is held | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A" and "After the solo runs" | Bukola, 1, 2 and 3 Dec |
+| What is waited for | **Bukola's word after run B, which was made on 3 December and after which the work stopped, as ruled.** On what run B shows: no arm is told from solo but the gate for Qwen3.5 2B, and neither reviewer's words got a review worth the name from two models of the three. On the 16 points settled the narrowest way and not ruled on, 79 to 94, under "After run A" and "After the solo runs". On whether reviewer B's replies are to be read again under a looser rule, which calls no model: 46 of Phi-4-mini's write the verdict as code. On whether SmolLM3-3B and Phi-4-mini are to be run solo a second time. Nothing is started without that word. The thinking arm and the selector are in neither run. Set 2 is held | |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1 and 2 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2 and 3 Dec |
 
 ## This machine
 
@@ -1842,7 +1842,8 @@ Bukola's word of 3 December 2026 on the report of the two solo runs. It came as 
 - **Two new comparisons, `solo-compared-smol` and `solo-compared-phi`**, each set the new solo run against stage 2's record under the stricter tests. No model is called for them.
 - **`tests/plans.rs` holds the new plan to the first model's**, and each store a plan adds nodes to, to the place its model has in the solo plan it names, with the model as that plan names it, digest and all. The test is `the_other_two_models_are_run_solo_from_scratch_as_the_first_was`, and the one of the plans that add nodes was widened.
 - **Sixteen checks broken, and a test failed for each**: in the solo plan, another temperature, another cap, another count of attempts, another name, a seed kept from one making to the next, another server version for one model, a third model in place of one, and the two models turned about. In the plans that add nodes: stage 2's record as the baseline again, the first model's baseline, the second solo run, stage 2's name for a store, a third store, stage 2's names for the tasks, and a model of another digest than the solo run's.
-- **All 265 of the lab's tests pass**, the judge's twelve among them: 152 in the library, one in the command and 112 in `tests/`. Clippy and the formatter have nothing to say. Nothing in `graphreact-kernel` or `graphreact-persistence` was changed.
+- **After the solo run was made, its test also holds it to its own manifest**: the two stores the run made are the two the plans name, in that order, and each model was run under 0.40.19. Three checks more were broken in the manifest, and the test failed for each: a store of another name, the two stores turned about, and a model made under another version.
+- **All 265 of the lab's tests pass**, the judge's twelve among them: 152 in the library, one in the command and 112 in `tests/`. Clippy and the formatter have nothing to say. That was so before the runs and is so after them. Nothing in `graphreact-kernel` or `graphreact-persistence` was changed.
 
 ### The plans, as they stand for run B
 
@@ -1904,6 +1905,177 @@ What it says:
 - **Each model's replay arms rest on the new run**, by the ruling: for SmolLM3-3B on 329 drafts that are the record's and two that are not, and for Phi-4-mini on the record's own text made again.
 
 What the real runtime did that the stub did not: its answer turned on its version, or on whether the reply was asked for as a stream, or on nothing the lab holds still, on two of SmolLM3-3B's 331 tasks. Nothing failed: no call, no check, no container left behind. Nothing needs a change to the kernel.
+
+## Run B: reviewer A, reviewer B, the gate and plan-then-code, for three models
+
+Made on 3 December 2026 under Ollama 0.40.19 and Docker 29.1.3. The server gave that version before every step. Qwen3.5 2B's arms were made from 12:30 to 14:29 with the code at c1cf41d, and SmolLM3-3B's and Phi-4-mini's from 15:54 to 22:30 at db100ec. Every step ended clean, and each manifest's code differs from its commit in nothing. The 331 tasks under the stricter tests, temperature nought, thinking off, one call in flight. Solo, the reviewers and the gate's second tries wrote under 1,024 tokens a call, and plan-then-code under 1,536.
+
+Reviewer A, reviewer B and the gate were each added by replay to the model's solo run of 3 December. In each of the nine arms all 331 of the solver's first calls were reused, and only the reviews and the second tries were asked of the model. Plan-then-code was made from scratch. The plans, results and manifests are in `experiments/slice-2/b-*`, and the stores in `~/graphreact-lab/stores/slice-2-b-*`.
+
+**To be read before anything is read into reviewer B.** Bukola asked to be told if "Verdict: APPROVED" or the like is common.
+
+- **For Phi-4-mini it is.** 46 of its 329 reviews end in the word APPROVED alone inside a fence of three backticks, as if the word were code. The lab reads a verdict outside code only, so it found none and counted the 46 as unreadable. They are 46 of that arm's 52 unreadable reviews.
+- **It moves no answer and no verdict.** An approval and an unreadable review both leave the draft standing. Read the looser way, the arm still passes 212. What moves is how often the reviewer approved: 192 of 329 and not 146.
+- **For Qwen3.5 2B and SmolLM3-3B it is not.** One of Qwen3.5 2B's 78 unreadable reviews has such a form, and none of SmolLM3-3B's ten. Four of SmolLM3-3B's ten are a verdict word misspelt.
+- **No looser reading was made to stand.** Every count below is the lab's own reading, as ruled. The replies are in the stores.
+
+### Each arm against solo
+
+| Model | Arm | Passed, of 331 | Won | Lost | Exact test | Difference, points | Interval, points | Tokens written, a task | Model calls, a task |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | **solo** | 158 | | | | | | 207.6 | 1.00 |
+| | plan-then-code | 150 | 33 | 41 | 0.416 | -2.4 | -7.6 to +2.7 | 390.7 | 1.00 |
+| | reviewer A | 158 | 0 | 0 | 1 | 0.0 | 0.0 to 0.0 | 211.0 | 1.97 |
+| | reviewer B | 158 | 0 | 0 | 1 | 0.0 | 0.0 to 0.0 | 391.0 | 1.97 |
+| | gate | 166 | 8 | 0 | 0.008 | +2.4 | +0.9 to +4.2 | 261.8 | 1.30 |
+| SmolLM3-3B | **solo** | 191 | | | | | | 136.5 | 1.00 |
+| | plan-then-code | 179 | 26 | 38 | 0.169 | -3.6 | -8.2 to +1.2 | 230.0 | 1.00 |
+| | reviewer A | 192 | 2 | 1 | 1 | +0.3 | -0.6 to +1.5 | 396.6 | 1.97 |
+| | reviewer B | 191 | 0 | 0 | 1 | 0.0 | 0.0 to 0.0 | 312.5 | 1.97 |
+| | gate | 195 | 4 | 0 | 0.125 | +1.2 | +0.3 to +2.4 | 214.1 | 1.21 |
+| Phi-4-mini | **solo** | 206 | | | | | | 139.2 | 1.00 |
+| | plan-then-code | 212 | 38 | 32 | 0.550 | +1.8 | -3.0 to +6.6 | 256.2 | 1.00 |
+| | reviewer A | 204 | 8 | 10 | 0.815 | -0.6 | -3.0 to +1.8 | 276.8 | 1.99 |
+| | reviewer B | 212 | 9 | 3 | 0.146 | +1.8 | 0.0 to +3.9 | 377.7 | 1.99 |
+| | gate | 208 | 2 | 0 | 0.500 | +0.6 | 0.0 to +1.5 | 170.4 | 1.23 |
+
+Won is tasks the arm passed and solo failed, and lost the other way. The exact test is two-sided, on the tasks the two disagree on. The difference is the arm's pass rate less solo's. The interval is over 10,000 draws of the 331 tasks, seed 20261202, from the draw 0.025 of the way along to the one 0.975 of the way along. Tokens written are every call's of a task, the reused first draft's among them. Model calls are the solver's and the reviewer's, and leave out the gate's own checks.
+
+### Each arm against plan-then-code
+
+| Model | Arm | Passed, of 331 | Won | Lost | Exact test | Difference, points | Interval, points |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | **plan-then-code** | 150 | | | | | |
+| | solo | 158 | 41 | 33 | 0.416 | +2.4 | -2.7 to +7.6 |
+| | reviewer A | 158 | 41 | 33 | 0.416 | +2.4 | -2.7 to +7.6 |
+| | reviewer B | 158 | 41 | 33 | 0.416 | +2.4 | -2.7 to +7.3 |
+| | gate | 166 | 45 | 29 | 0.081 | +4.8 | -0.3 to +10.0 |
+| SmolLM3-3B | **plan-then-code** | 179 | | | | | |
+| | solo | 191 | 38 | 26 | 0.169 | +3.6 | -1.2 to +8.2 |
+| | reviewer A | 192 | 39 | 26 | 0.136 | +3.9 | -0.9 to +8.8 |
+| | reviewer B | 191 | 38 | 26 | 0.169 | +3.6 | -0.9 to +8.5 |
+| | gate | 195 | 40 | 24 | 0.060 | +4.8 | 0.0 to +9.7 |
+| Phi-4-mini | **plan-then-code** | 212 | | | | | |
+| | solo | 206 | 32 | 38 | 0.550 | -1.8 | -6.6 to +3.0 |
+| | reviewer A | 204 | 32 | 40 | 0.410 | -2.4 | -7.3 to +2.7 |
+| | reviewer B | 212 | 36 | 36 | 1 | 0.0 | -4.8 to +5.1 |
+| | gate | 208 | 33 | 37 | 0.720 | -1.2 | -6.0 to +3.6 |
+
+Here won is tasks the arm passed and plan-then-code failed. Tokens and calls are as in the table above.
+
+### What the reviewers did
+
+| Model | Reviewer | Drafts reviewed | Approved | Revised | Unreadable | Revisions that gave the draft's own answer back | Revisions with another answer | Of those: fixed a draft | Broke one | Failed before and after | Passed before and after | Tokens, a review |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | A | 321 | 29 | 1 | 291 | 0 | 1 | 0 | 0 | 1 | 0 | 3.4 |
+| | B | 321 | 243 | 0 | 78 | | | | | | | 189.1 |
+| SmolLM3-3B | A | 322 | 13 | 249 | 60 | 222 | 27 | 2 | 1 | 11 | 13 | 267.4 |
+| | B | 322 | 310 | 2 | 10 | 0 | 2 | 0 | 0 | 2 | 0 | 180.9 |
+| Phi-4-mini | A | 329 | 0 | 329 | 0 | 274 | 55 | 8 | 10 | 22 | 15 | 138.4 |
+| | B | 329 | 146 | 131 | 52 | 98 | 33 | 9 | 3 | 10 | 11 | 240.0 |
+
+A draft with no usable answer is not reviewed: ten of Qwen3.5 2B's, nine of SmolLM3-3B's and two of Phi-4-mini's. "The draft's own answer back" is a revision whose answer, as the lab takes it from the reply, is the draft's to the last character.
+
+- **Most revisions change nothing.** SmolLM3-3B under reviewer A said REVISED and then wrote the draft's own answer again 222 times of 249. Phi-4-mini did so 274 times of 329 under reviewer A and 98 times of 131 under reviewer B.
+- **Reviewer A's first word says nothing of the draft.** SmolLM3-3B began 309 of its 322 reviews with REVISED, and Phi-4-mini all 329. Qwen3.5 2B wrote the bare word 291 times of 321.
+- **The same model on the same drafts turns about with the words.** SmolLM3-3B said REVISED to 96 drafts in a hundred under reviewer A, and APPROVED to 96 in a hundred under reviewer B, 121 of them drafts that fail.
+- **Where a revision did change the answer, it broke about as often as it fixed**, but for one arm: 2 fixed and 1 broken, 8 and 10, and for Phi-4-mini under reviewer B 9 and 3.
+- **Approvals do not follow the verdict.** Under reviewer B, SmolLM3-3B approved 189 drafts that pass and 121 that fail. Phi-4-mini approved 92 that pass and 54 that fail, and Qwen3.5 2B 146 and 97.
+- **Phi-4-mini under reviewer B is the one arm where reviewing did something that might be more than chance**: nine tasks won and three lost, with an exact test of 0.146. It is not told from solo.
+
+What reviewer B's approvals held, beside the verdict: SmolLM3-3B was told to write no code in its account, and 157 of its 310 approvals hold a block of code. In 149 it is the draft's own code, in seven it is other code, and one holds several. The lab reads the verdict and keeps the draft.
+
+### Reviewer B's unreadable reviews
+
+| Model | Reviews | Unreadable | The word REVISED and no code after it | Cut off at the cap | The verdict word alone inside a fence | A verdict word misspelt | Corrected code and no verdict | REVISED and more than one block |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 321 | 78 | 56 | 20 | 0 | 0 | 2 | 0 |
+| SmolLM3-3B | 322 | 10 | 0 | 3 | 0 | 4 | 2 | 1 |
+| Phi-4-mini | 329 | 52 | 0 | 2 | 46 | 1 | 0 | 3 |
+
+The lab's own reasons are four: no block after REVISED, cut off, no verdict, and several blocks. "No verdict" is here told apart by what the reply holds: the word inside a fence, a word misspelt, and corrected code with no word. That telling apart is a reading of the stores made for this report. It is no part of the lab.
+
+Three of each kind, or all there are:
+
+| Model | Kind | Tasks | What the reply holds |
+| --- | --- | --- | --- |
+| Qwen3.5 2B | REVISED and no code after it | `humaneval-plus/006`, `024`, `037` | An account, then the word REVISED as the last line, and nothing after |
+| | Cut off | `humaneval-plus/012`, `036`, `039` | Still weighing the draft at 1,024 tokens |
+| | Corrected code and no verdict | `humaneval-plus/005`, `119` | The first says "The draft is REVISED." and gives a block. The second gives a block and no word |
+| SmolLM3-3B | Cut off | `humaneval-plus/124`, `137`, `mbpp-plus/0631` | Two say one sentence over and over to the cap. The third writes one correction after another |
+| | A verdict word misspelt | `mbpp-plus/0020`, `0775`, `0079`, `0790` | REVIEWED twice and REISED twice as the verdict's line, each with corrected code after it |
+| | Corrected code and no verdict | `mbpp-plus/0558`, `0751` | A block of corrected code that a sentence announces, as in "The draft is incorrect. Here is the corrected version:", under no verdict word |
+| | REVISED and more than one block | `mbpp-plus/0235` | A correction, then "a more efficient way" in a second block |
+| Phi-4-mini | The verdict word alone inside a fence | `humaneval-plus/039`, `067`, `080` | An account that finds nothing wrong, then APPROVED between two lines of three backticks |
+| | Cut off | `humaneval-plus/095`, `128` | One sentence over and over to the cap |
+| | A verdict word misspelt | `mbpp-plus/0560` | REVIEWED as the last line, and no code |
+| | REVISED and more than one block | `humaneval-plus/115`, `mbpp-plus/0765`, `0780` | The corrected code once in the account and once more after REVISED |
+
+What a looser reading would change, were one ruled:
+
+- **Phi-4-mini**: 46 unreadable reviews become approvals, of 30 drafts that pass and 16 that fail. No answer changes. Three more could be read as revisions, all of drafts that fail.
+- **SmolLM3-3B**: seven could be read as revisions, the four misspelt, the two with no word and the one of two blocks. Two of the seven are of drafts that pass. What their corrections would score is not known: they were not judged.
+- **Qwen3.5 2B**: two could be read as revisions, one of a draft that passes.
+
+### What the gate did
+
+| Model | Drafts put to it | Passed at the first try | Handed back | For its examples | For not defining the function | For not running | Other | Second try passed the gate | And passed the judge | Second try was the same answer again | Second try had no usable answer |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 321 | 221 | 100 | 81 | 11 | 7 | 1 | 9 | 8 | 70 | 0 |
+| SmolLM3-3B | 322 | 253 | 69 | 62 | 3 | 2 | 2 | 5 | 4 | 20 | 34 |
+| Phi-4-mini | 329 | 252 | 77 | 15 | 13 | 49 | 0 | 3 | 2 | 65 | 0 |
+
+- **The gate lost no task for any model**, and won eight, four and two. Only Qwen3.5 2B's eight are told from chance by the exact test.
+- **Most second tries are the first answer written again**: 70 of Qwen3.5 2B's 100 and 65 of Phi-4-mini's 77.
+- **Half of SmolLM3-3B's second tries gave no answer the lab could take**: 16 ran to the cap and 18 held several blocks, of 69. Its first drafts did so nine times in 331. All 34 were of drafts that fail, so nothing was lost by it, and whatever a second try might have gained there was.
+- **Phi-4-mini's drafts were handed back mostly for not running**: 49 of 77. Every one of the 49 holds assertions of the model's own after its function, and stops at one of them. All 49 fail the judge as well, which runs an answer as a program. Whether the function above the assertion is right is not known. `mbpp-plus/0057` is one where it was: the second try left the false assertion out and passes.
+- **The two tasks whose own examples are wrong did no harm.** `humaneval-plus/047` and `116` were handed back to all three models, each wrote its answer again, and each still passes. See "The gate, put to the sets' own solutions".
+- **The tasks won**: Qwen3.5 2B `humaneval-plus/090`, `106`, `mbpp-plus/0079`, `0105`, `0422`, `0437`, `0453`, `0635`. SmolLM3-3B `humaneval-plus/094`, `mbpp-plus/0057`, `0123`, `0730`. Phi-4-mini `mbpp-plus/0123`, `0587`.
+
+### Replies with no usable answer, and the time
+
+| Model | Arm | Tasks with no usable answer | Of them cut off at the cap | Model calls made | Minutes of calls made |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | solo | 10 | 10 | 331 | 29 |
+| | plan-then-code | 29 | 26 | 331 | 52 |
+| | reviewer A | 10 | 10 | 321 | 4 |
+| | reviewer B | 10 | 10 | 321 | 24 |
+| | gate | 10 | 10 | 100 | 8 |
+| SmolLM3-3B | solo | 9 | 6 | 331 | 24 |
+| | plan-then-code | 15 | 7 | 331 | 42 |
+| | reviewer A | 9 | 6 | 322 | 47 |
+| | reviewer B | 9 | 6 | 322 | 33 |
+| | gate | 43 | 22 | 69 | 15 |
+| Phi-4-mini | solo | 2 | 2 | 331 | 31 |
+| | plan-then-code | 1 | 1 | 331 | 81 |
+| | reviewer A | 2 | 2 | 329 | 33 |
+| | reviewer B | 2 | 2 | 329 | 60 |
+| | gate | 2 | 2 | 77 | 9 |
+
+Those not cut off wrote no block, or several. No call failed in any arm, and none wrote past its cap.
+
+### What it says
+
+- **No arm is told from solo for SmolLM3-3B or Phi-4-mini.** The smallest exact test among their eight arms is 0.125. For Qwen3.5 2B the gate is, at 0.008, and no other arm.
+- **Plan-then-code costs most and gains nothing that shows.** It writes from 1.7 to 1.9 times solo's tokens. It is behind solo for two models and ahead for one, and none of the three is told from chance. It differs from solo in the prompt and in the cap at once.
+- **Reviewer A is solo, near enough, for all three**: 158 and 158, 192 and 191, 204 and 206. For Qwen3.5 2B because it gives no code, and for the other two because it gives the draft's own code back. It doubles the calls and for SmolLM3-3B nearly trebles the tokens.
+- **Reviewer B is solo for two models**, by approving nearly everything or by giving no code. For Phi-4-mini it won nine and lost three.
+- **The gate is the one structure that lost nothing**, at about a quarter more calls. It cannot lose a task whose draft passes its examples, and where the examples were wrong the models stood by their answers.
+- **Against plan-then-code the gate is ahead for two models and behind for one**, and no pair there is told from chance. The nearest are 0.060 and 0.081.
+- **A verdict word is weak evidence of a review.** Across the three models the word alone decided little: the same word came with the same code, the other word came for failing drafts, and one model wrote it as code.
+
+### What the real runtime did that the stub did not
+
+1. **A reviewer that says REVISED and gives the draft's own answer back**, most of the time, for two models.
+2. **A verdict written as code**: the word alone inside a fence, 46 times.
+3. **A verdict word misspelt**: REISED and REVIEWED, five times.
+4. **A reviewer told to write no code in its account that wrote the draft out there**, and then approved it: 149 times.
+5. **A reply that says one sentence over and over until the cap.**
+6. **A second try that is worse formed than the first**: SmolLM3-3B's, half of which could not be taken.
+7. **A verdict that turns with the wording and not with the draft.**
+8. **Nothing failed**: no call, no check, no container left behind, and the server's version held through every step.
+
+None needs a change to the kernel.
 
 ## Found while building
 
@@ -2096,7 +2268,7 @@ What is built does not do these things, or does them only so far.
 
 **Slice 2: roles, the gate, structures, nodes added, and the analysis**
 
-- **One request has been made to a real model in this slice, by hand, and no run.** Reviewer A's words, reviewer B's, the selector's, the plan-first prompt, what a gate hands back and both kinds of room have been tried against the stub alone. What a real model makes of any of them is not known.
+- **One request has been made to a real model in this slice by hand.** Reviewer A's words, reviewer B's, the plan-first prompt and what a gate hands back have been put to three real models, in runs A and B. The selector's words and thinking as a kind of room have been tried against the stub alone. What a real model makes of those two is not known.
 - **Thinking is not counted exactly on Ollama for a reply that holds thinking and an answer.** The one request made by hand brought 760 pieces for 1,024 tokens. The split is then an estimate, and the results say so task by task. This will be so of every task of the thinking arm that thinks and answers. One request is all that is known of it: whether the shortfall is always of this size, or is the same for SmolLM3, is not.
 - **Where fewer pieces came than tokens, the tokens that came in no piece are shared between thinking and answer as the pieces are.** Which they were is not known: the marks a model writes around its thinking, or tokens the server packed into one piece.
 - **The cap is kept by the endpoint.** The lab states it in the request and counts, afterwards, every call that wrote past it. It does not stop a reply itself.
@@ -2123,15 +2295,23 @@ What is built does not do these things, or does them only so far.
 - **What the gate hands back is cut to its last 2,000 characters**, so a long account of what was wrong loses its start.
 - **The command's `compare` and its `--recorded` are held by a test of how its flags are read, and by hand.** No test starts the command for either. `compare` was run by hand on stage 2's results, twice, and wrote the same bytes.
 - **A container Docker lists and will not show is not counted as left behind.** By Bukola's ruling of 3 December. Docker still lists one of the judge's, from the machine's restart on 2 December, and says to every question about it that there is none such. Were Docker to list a container that is in truth still running and yet refuse to show it, the judge would not count it either. That has not been seen: the one that is listed ended with status nought before the restart.
-- **Run B has not been made.** Run A was, and fell eight tasks short of the 331 it was to show. What run B would show is not known.
-- **Reviewer A, as worded, is no reviewer for Qwen3.5 2B.** It gave a corrected answer once in 321 reviews. Whether SmolLM3-3B or Phi-4-mini answer its words the same way is not known, nor what reviewer B's words would get from any of the three.
-- **An arm made by adding nodes to a recorded store may not be the arm a run from scratch would give.** Run A shows the drafts differing on eight tasks of 331 for Qwen3.5 2B. The verdicts did not differ on those eight. Run B's arms by replay rest on the recorded drafts, and are fair against solo, which is the same drafts.
+- **Run B is one making of each arm**, at temperature nought. That a model's reviews and second tries would come out the same in a second making is not shown. For Qwen3.5 2B the solver alone was shown to repeat itself.
+- **SmolLM3-3B and Phi-4-mini were run solo once** (point 90). Phi-4-mini wrote stage 2's record again whole, so it is seen to repeat itself across the two. SmolLM3-3B's two changed drafts are of no known cause.
+- **Nothing is allowed for the number of pairs set against each other in run B**: twelve arms against solo and twelve against plan-then-code. The one difference told from chance, the gate's for Qwen3.5 2B at 0.008, is one of twelve against solo.
+- **Over 331 tasks a difference under about five points is not told from chance** where two arms disagree on sixty tasks or more, as plan-then-code and solo do. The intervals say so.
+- **Where an arm lost no task its interval cannot reach below nought**, since no draw of the tasks holds a task lost. The gate's intervals are of that kind. The exact test is the one to read there.
+- **Run B says what these words get from these three models, and little of reviewing as such.** Reviewer A got no usable review from any of the three: a bare word from one, and the draft's own answer back from the other two. Reviewer B got near nothing but approvals from two.
+- **A draft's own assertions are part of the answer.** The judge and the gate run an answer as a program. 49 of Phi-4-mini's solo drafts stop at an assertion the model wrote under its own function, and fail for that. How many of those functions are right is not known, and Phi-4-mini's figures in every arm are the lower for it.
+- **What a revision changed, and the kinds of reply the lab could not read, were counted by reading the stores with scripts that are no part of the lab.** They only read, they are not in the repository, and no test holds them. They are kept in `~/graphreact-lab/read`. Where they count the same thing as the lab's results they agree with them.
+- **The machine was doing other work through the runs.** The minutes given are that day's, on this machine.
+- **Reviewer A, as worded, is no reviewer for Qwen3.5 2B.** It gave a corrected answer once in 321 reviews. SmolLM3-3B and Phi-4-mini answer its words another way, with a block nearly every time, and the block is most often the draft. See "Run B".
+- **An arm made by adding nodes to a recorded store may not be the arm a run from scratch would give.** Run A shows the drafts differing on eight tasks of 331 for Qwen3.5 2B. The verdicts did not differ on those eight. Run B's arms by replay rest on the drafts of the solo runs of 3 December, and are fair against solo, which is the same drafts.
 - **Agreement is of what the results say, and not of the stores' records.** Two replies that were not usable agree where they failed for the same reason and wrote the same number of tokens: their text is not in the results. And where nodes of a structure work side by side, two makings may hold the same steps in another order, which is counted as a trail that differs. Run A's structure has no two nodes side by side.
-- **The comparisons of runs A and B are plans no test holds.** They name results files that do not exist until the runs are made. A wrong name stops the comparison and costs no model's time.
-- **The recorded answers are Ollama 0.40.16's, asked for whole, and every new call will be 0.40.19's, asked for as a stream.** Those are two things that differ between a recorded draft and a new one. An arm made by adding nodes to a recorded store sets drafts written the one way beside reviews, or second tries, written the other. Run A's from-scratch half tests whether the two together matter for Qwen3.5 2B. Should its drafts differ from the recorded ones, it will not say which of the two is the cause. Nothing is planned that tests it for SmolLM3-3B or Phi-4-mini.
+- **The comparisons of runs A and B, and of the solo runs, are plans no test holds.** A name that is no file or no store would have stopped a comparison, and none stopped. That each arm's name stands over the right results was checked by hand: tasks passed, won and lost were counted a second way from each arm's own results, and agree with what the comparisons wrote.
+- **Stage 2's record is Ollama 0.40.16's, asked for whole, and no arm of run B rests on it.** Each rests on a solo run of 3 December, made under 0.40.19 and asked for as a stream, as its reviews and second tries were. Five drafts of 993 differ between the record and those runs. Which of the version and the stream changed them is not known, and for SmolLM3-3B's two it may be neither.
 - **Plan-then-code differs from solo in two things at once**: the prompt, and the cap, 1,536 tokens where solo had 1,024. A difference between the two arms is of both together.
 - **A reviewer in the plans is of its solver's own model.** The structure with a reviewer of another model is built and is in no plan.
 - **The thinking arm is over a hundred tasks**, so its intervals will be wide: nearly twice as wide as over 331. The hundred were not drawn by set. And whether SmolLM3 takes the word `medium` is not known.
 - **The fixed hundred are fixed by the tasks' names.** A set whose tasks were named otherwise would give another hundred.
 - **What a revision "fixed" or "broke" is said against the other arm of a pair.** It is what the words mean only where that arm is the drafts alone.
-- **That a plan asks as stage 2 did is held by a test of the plan files.** That the runner then reuses what is recorded is held by the tests against the stub, and by run A when it is made.
+- **That a plan asks as stage 2 did is held by a test of the plan files.** That the runner then reuses what is recorded is held by the tests against the stub, and was seen in runs A and B, where every recorded call was reused.
