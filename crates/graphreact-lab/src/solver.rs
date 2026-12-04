@@ -465,6 +465,52 @@ pub fn fenced_blocks(reply: &str) -> Vec<String> {
     blocks
 }
 
+/// One part of a reply: a line that is in no block of code and is no
+/// fence of one, or a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Part<'a> {
+    Line(&'a str),
+    Block(String),
+}
+
+/// A reply part by part, in the order the parts stand: its lines as
+/// [`lines_outside_blocks`] has them, and its blocks as
+/// [`fenced_blocks`] has them, each where it stands among the lines.
+#[must_use]
+pub(crate) fn parts_in_order(reply: &str) -> Vec<Part<'_>> {
+    let lines: Vec<&str> = reply.lines().collect();
+    // Each block that closes: the line of its opening fence, and of its
+    // closing one.
+    let mut blocks: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<(usize, usize)> = None;
+    for (at, line) in lines.iter().enumerate() {
+        match (open, fence(line)) {
+            (None, Some((ticks, after))) if !after.contains('`') => open = Some((ticks, at)),
+            (Some((ticks, opened)), Some((closing, after)))
+                if closing >= ticks && after.trim().is_empty() =>
+            {
+                blocks.push((opened, at));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    let mut parts = Vec::new();
+    let mut next = 0;
+    for (opened, closed) in blocks {
+        parts.extend(lines[next..opened].iter().map(|line| Part::Line(line)));
+        let inside = &lines[opened + 1..closed];
+        let mut block = inside.join("\n");
+        if !inside.is_empty() {
+            block.push('\n');
+        }
+        parts.push(Part::Block(block));
+        next = closed + 1;
+    }
+    parts.extend(lines[next..].iter().map(|line| Part::Line(line)));
+    parts
+}
+
 /// Read a model's reply as an answer: the one block of code in it.
 pub fn read_answer(answer: &ChatAnswer) -> Result<String, Why> {
     if answer.finish_reason != "stop" {
@@ -874,6 +920,47 @@ pub fn outcomes_edge(from: &str, to: &str) -> EdgeSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_part_by_part_holds_the_lines_and_the_blocks_the_two_readings_give() {
+        for reply in [
+            "One.\n```python\ndef f():\n    pass\n```\nTwo.\n\n```\nAPPROVED\n```\n",
+            "```\n```\nno block here\n```python\nnever closed\n",
+            "   ```py\nx = 1\n   ````\nafter\n````\nin four\n```\nstill in\n````\n",
+            "no fence at all\nsecond line",
+            "```a`b\nnot a fence\n```\ntext\n```\n",
+            "",
+        ] {
+            let parts = parts_in_order(reply);
+            let lines: Vec<&str> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Line(line) => Some(*line),
+                    Part::Block(_) => None,
+                })
+                .collect();
+            let blocks: Vec<String> = parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Block(block) => Some(block.clone()),
+                    Part::Line(_) => None,
+                })
+                .collect();
+            assert_eq!(lines, lines_outside_blocks(reply), "{reply}");
+            assert_eq!(blocks, fenced_blocks(reply), "{reply}");
+        }
+        // And each part stands where it stood.
+        assert_eq!(
+            parts_in_order("a\n```\nb\n```\nc\n```\n```\nd"),
+            [
+                Part::Line("a"),
+                Part::Block("b\n".to_owned()),
+                Part::Line("c"),
+                Part::Block(String::new()),
+                Part::Line("d"),
+            ]
+        );
+    }
 
     fn answer(content: &str, finish_reason: &str) -> ChatAnswer {
         ChatAnswer {

@@ -97,8 +97,9 @@ pub use pi::{
 };
 pub use rejudge::{answer_digest, Checked, RejudgePlan, RejudgeReport, Rejudger, Under, CHECKS};
 pub use review::{
-    read_review, review_prompt, reviewer, reviewer_version, ReadsVerdict, Review, APPROVED,
-    REVIEWER, REVIEWER_REVISION, REVISED, UNREADABLE,
+    read_review, read_review_loosely, review_prompt, reviewer, reviewer_version, Loosely,
+    ReadsVerdict, Review, APPROVED, LOOSE_RULE, MISSPELT_BY_AT_MOST, REVIEWER, REVIEWER_REVISION,
+    REVISED, UNREADABLE,
 };
 pub use runner::{
     Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, Report, ReviewerPromptSpec,

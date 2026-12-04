@@ -32,9 +32,9 @@ use serde_json::json;
 use crate::chat::ChatAnswer;
 use crate::seed::Seeds;
 use crate::solver::{
-    ask, failure_of, fenced_blocks, item_key, lines_outside_blocks, props_of, role_version,
-    take_kept, task_of, Prompt, PromptError, SolverProps, TaskMessage, Why, ANSWER, DRAFT_SLOT,
-    MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, TASK_SLOT,
+    ask, failure_of, fenced_blocks, item_key, lines_outside_blocks, parts_in_order, props_of,
+    role_version, take_kept, task_of, Part, Prompt, PromptError, SolverProps, TaskMessage, Why,
+    ANSWER, DRAFT_SLOT, MODEL_ANSWER, MODEL_FAILED, NO_ANSWER, TASK_SLOT,
 };
 
 /// The component a reviewer node names.
@@ -144,6 +144,154 @@ pub fn read_review(answer: &ChatAnswer, verdict: ReadsVerdict) -> Result<Review,
             }
         }
         _ => Err(Why::NoVerdict),
+    }
+}
+
+/// The looser rule's revision. A judging that reads reviews again by
+/// it says which rule it read them by.
+pub const LOOSE_RULE: &str = "loosely/1";
+
+/// How far from [`REVISED`] a word may be and still be taken for it
+/// misspelt: this many letters put in, left out or changed.
+pub const MISSPELT_BY_AT_MOST: usize = 2;
+
+/// The looser form a review was read by, where the reading by its last
+/// verdict line could not read it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Loosely {
+    /// Its verdict stands alone inside a fence, as if it were code.
+    VerdictInAFence,
+    /// A word close to [`REVISED`] stands alone on a line, and the
+    /// reply's one block of code stands after it.
+    MisspeltVerdict,
+    /// It gives no verdict, and holds one block of code that is not
+    /// the draft.
+    CodeWithNoVerdict,
+}
+
+impl Loosely {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::VerdictInAFence => "verdict_in_a_fence",
+            Self::MisspeltVerdict => "misspelt_verdict",
+            Self::CodeWithNoVerdict => "code_with_no_verdict",
+        }
+    }
+}
+
+/// How many letters must be put in, left out or changed to make one
+/// word of another.
+fn edits(one: &str, other: &str) -> usize {
+    let (one, other): (Vec<char>, Vec<char>) = (one.chars().collect(), other.chars().collect());
+    let mut row: Vec<usize> = (0..=other.len()).collect();
+    for (at, a) in one.iter().enumerate() {
+        let mut before = row[0];
+        row[0] = at + 1;
+        for (to, b) in other.iter().enumerate() {
+            let changed = before + usize::from(a != b);
+            before = row[to + 1];
+            row[to + 1] = changed.min(row[to] + 1).min(before + 1);
+        }
+    }
+    row[other.len()]
+}
+
+/// Read a reviewer's reply by a looser rule than
+/// [`ReadsVerdict::LastLine`], [`LOOSE_RULE`]. `draft` is the draft the
+/// reviewer was shown.
+///
+/// A reply that rule reads is read as that rule reads it, and the form
+/// is `None`. A reply that was cut off stays cut off. Any other is read
+/// in the first of three further forms that fits it:
+///
+/// - **A verdict inside a fence.** A block that holds one of the two
+///   words and nothing else but marks around it is a verdict, and is no
+///   block of code. The last verdict of the reply, on a line of its own
+///   or in such a block, is then its verdict, and [`REVISED`] must have
+///   exactly one block of code that is not empty, as it must by the
+///   stricter rule.
+/// - **A misspelt verdict followed by code.** The reply holds no
+///   verdict, and a line of it is one word that is within
+///   [`MISSPELT_BY_AT_MOST`] letters of [`REVISED`]. The reply holds
+///   exactly one block, not empty, and it stands after that line: the
+///   block is the answer.
+/// - **Corrected code with no verdict.** The reply holds no verdict,
+///   and exactly one block, not empty, that is not the draft character
+///   for character: the block is the answer.
+///
+/// Whatever fits none of them is as unreadable as it was, for the
+/// reason the stricter rule gave.
+pub fn read_review_loosely(
+    answer: &ChatAnswer,
+    draft: &str,
+) -> Result<(Review, Option<Loosely>), Why> {
+    let why = match read_review(answer, ReadsVerdict::LastLine) {
+        Ok(review) => return Ok((review, None)),
+        Err(why) => why,
+    };
+    if why == Why::CutOff {
+        return Err(why);
+    }
+    let bare = |text: &str| {
+        text.trim_matches(|c: char| !c.is_alphabetic())
+            .to_uppercase()
+    };
+    let parts = parts_in_order(&answer.content);
+    // The last verdict of the reply, wherever it stands: on a line of
+    // its own, or alone in a fence. The last line that is REVISED
+    // misspelt. And the blocks that are no verdict, each with its place.
+    let (mut verdict, mut misspelt) = (None, None);
+    let mut code: Vec<(usize, &String)> = Vec::new();
+    for (at, part) in parts.iter().enumerate() {
+        match part {
+            Part::Line(line) => {
+                let word = bare(line);
+                if word == APPROVED || word == REVISED {
+                    verdict = Some(word);
+                } else if !word.is_empty()
+                    && word.chars().all(char::is_alphabetic)
+                    && edits(&word, REVISED) <= MISSPELT_BY_AT_MOST
+                {
+                    misspelt = Some(at);
+                }
+            }
+            Part::Block(block) => {
+                let word = bare(block);
+                if word == APPROVED || word == REVISED {
+                    verdict = Some(word);
+                } else {
+                    code.push((at, block));
+                }
+            }
+        }
+    }
+    // The one block of code, where there is exactly one and it is not
+    // empty, and where it stands.
+    let one = match code.as_slice() {
+        [(at, block)] if !block.trim().is_empty() => Some((*at, (*block).clone())),
+        _ => None,
+    };
+    if let Some(verdict) = verdict {
+        // The stricter rule failed, so a verdict stood in a fence: with
+        // none there it read this same verdict over these same blocks.
+        // The fence that held a verdict was a block to it, and is none
+        // here.
+        return match (verdict.as_str(), one) {
+            (APPROVED, _) => Ok((Review::Approved, Some(Loosely::VerdictInAFence))),
+            (_, Some((_, text))) => Ok((Review::Revised(text), Some(Loosely::VerdictInAFence))),
+            _ => Err(why),
+        };
+    }
+    match (misspelt, one) {
+        (Some(word), Some((block, text))) if block > word => {
+            Ok((Review::Revised(text), Some(Loosely::MisspeltVerdict)))
+        }
+        (_, Some((_, text))) if text != draft => {
+            Ok((Review::Revised(text), Some(Loosely::CodeWithNoVerdict)))
+        }
+        _ => Err(why),
     }
 }
 
@@ -362,6 +510,197 @@ mod tests {
             Err(Why::CutOff)
         );
         assert_eq!(first(&reply("APPROVED", "")), Err(Why::CutOff));
+    }
+
+    const DRAFT: &str = "def f():\n    return 1\n";
+    const OTHER: &str = "def f():\n    return 2\n";
+
+    fn loosely(content: &str) -> Result<(Review, Option<Loosely>), Why> {
+        read_review_loosely(&reply(content, "stop"), DRAFT)
+    }
+
+    fn fenced(code: &str) -> String {
+        format!("```python\n{code}```\n")
+    }
+
+    #[test]
+    fn a_reply_the_stricter_rule_reads_is_read_as_it_reads_it() {
+        assert_eq!(
+            loosely("All the examples hold.\n\nAPPROVED"),
+            Ok((Review::Approved, None))
+        );
+        assert_eq!(
+            loosely(&format!(
+                "It is off by one.\n\nREVISED\n\n{}",
+                fenced(OTHER)
+            )),
+            Ok((Review::Revised(OTHER.to_owned()), None))
+        );
+        // And what it could not use of a verdict on a line of its own,
+        // the looser rule cannot use either: REVISED with no block, and
+        // with two.
+        assert_eq!(loosely("It is wrong.\n\nREVISED"), Err(Why::NoBlock));
+        assert_eq!(
+            loosely(&format!("REVISED\n{}{}", fenced(OTHER), fenced(DRAFT))),
+            Err(Why::SeveralBlocks)
+        );
+        // A reply that was cut off is cut off, whatever it holds.
+        assert_eq!(
+            read_review_loosely(&reply("```\nAPPROVED\n```\n", "length"), DRAFT),
+            Err(Why::CutOff)
+        );
+    }
+
+    #[test]
+    fn a_verdict_alone_inside_a_fence_is_a_verdict_and_no_block_of_code() {
+        let form = Some(Loosely::VerdictInAFence);
+        assert_eq!(
+            loosely("I found nothing wrong.\n\n```\nAPPROVED\n```\n"),
+            Ok((Review::Approved, form))
+        );
+        assert_eq!(
+            loosely("Fine.\n\n```text\n**Approved.**\n```"),
+            Ok((Review::Approved, form))
+        );
+        // REVISED in a fence, and then the one block of code.
+        assert_eq!(
+            loosely(&format!(
+                "Off by one.\n```\nREVISED\n```\n{}",
+                fenced(OTHER)
+            )),
+            Ok((Review::Revised(OTHER.to_owned()), form))
+        );
+        // With no block of code, or with two, it is as unreadable as it
+        // was: by the stricter rule it held no verdict.
+        assert_eq!(loosely("```\nREVISED\n```\n"), Err(Why::NoVerdict));
+        assert_eq!(
+            loosely(&format!(
+                "```\nREVISED\n```\n{}{}",
+                fenced(OTHER),
+                fenced(DRAFT)
+            )),
+            Err(Why::NoVerdict)
+        );
+        // The last verdict is the reply's, wherever each stands: on a
+        // line of its own and then in a fence, or in two fences.
+        assert_eq!(
+            loosely(&format!(
+                "REVISED\n{}\nOn reflection:\n```\nAPPROVED\n```\n",
+                fenced(OTHER)
+            )),
+            Ok((Review::Approved, form))
+        );
+        assert_eq!(
+            loosely(&format!(
+                "```\nAPPROVED\n```\nOn reflection:\n\nREVISED\n{}",
+                fenced(OTHER)
+            )),
+            Ok((Review::Revised(OTHER.to_owned()), form))
+        );
+        assert_eq!(
+            loosely(&format!(
+                "```\nREVISED\n```\n{}\nOn reflection:\n```\nAPPROVED\n```\n",
+                fenced(OTHER)
+            )),
+            Ok((Review::Approved, form))
+        );
+        // A block that holds a verdict among other things is code.
+        assert_eq!(
+            loosely("```\n# APPROVED\nx = 1\n```\n"),
+            Ok((
+                Review::Revised("# APPROVED\nx = 1\n".to_owned()),
+                Some(Loosely::CodeWithNoVerdict)
+            ))
+        );
+    }
+
+    #[test]
+    fn a_word_close_to_revised_on_a_line_of_its_own_is_revised_where_one_block_follows_it() {
+        let form = Some(Loosely::MisspeltVerdict);
+        for word in ["REISED", "REVIEWED", "Revise", "**REVISSED**"] {
+            assert_eq!(
+                loosely(&format!("It is off by one.\n\n{word}\n\n{}", fenced(OTHER))),
+                Ok((Review::Revised(OTHER.to_owned()), form)),
+                "{word}"
+            );
+        }
+        // The block is the answer even where it is the draft again, as
+        // it is after REVISED itself.
+        assert_eq!(
+            loosely(&format!("REISED\n{}", fenced(DRAFT))),
+            Ok((Review::Revised(DRAFT.to_owned()), form))
+        );
+        // With no block after it, it is no verdict: and then nothing
+        // of the reply is one.
+        assert_eq!(loosely("Looked at it.\n\nREVIEWED"), Err(Why::NoVerdict));
+        assert_eq!(
+            loosely(&format!("{}\nREVIEWED", fenced(DRAFT))),
+            Err(Why::NoVerdict)
+        );
+        assert_eq!(
+            loosely(&format!("REISED\n{}{}", fenced(OTHER), fenced(DRAFT))),
+            Err(Why::NoVerdict)
+        );
+        // A word three letters off, or one of several on its line, is
+        // not REVISED misspelt. What follows is then code with no
+        // verdict, or the draft again with none.
+        assert_eq!(edits("REVISION", REVISED), 3);
+        assert_eq!(edits("REVIEWED", REVISED), 2);
+        assert_eq!(edits("REISED", REVISED), 1);
+        assert_eq!(edits(REVISED, REVISED), 0);
+        assert_eq!(edits("", REVISED), 7);
+        for said in ["REVISION", "NOW REISED"] {
+            assert_eq!(
+                loosely(&format!("{said}\n{}", fenced(DRAFT))),
+                Err(Why::NoVerdict),
+                "{said}"
+            );
+            assert_eq!(
+                loosely(&format!("{said}\n{}", fenced(OTHER))),
+                Ok((
+                    Review::Revised(OTHER.to_owned()),
+                    Some(Loosely::CodeWithNoVerdict)
+                )),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_block_that_is_not_the_draft_is_a_revision_where_no_verdict_is_given() {
+        let form = Some(Loosely::CodeWithNoVerdict);
+        assert_eq!(
+            loosely(&format!("The draft is REVISED.\n\n{}", fenced(OTHER))),
+            Ok((Review::Revised(OTHER.to_owned()), form))
+        );
+        assert_eq!(
+            loosely(&fenced(OTHER)),
+            Ok((Review::Revised(OTHER.to_owned()), form))
+        );
+        // The draft again is no correction, two blocks are no one
+        // answer, and an empty block is none.
+        assert_eq!(
+            loosely(&format!("It looks right.\n\n{}", fenced(DRAFT))),
+            Err(Why::NoVerdict)
+        );
+        assert_eq!(
+            loosely(&format!("{}{}", fenced(OTHER), fenced(OTHER))),
+            Err(Why::NoVerdict)
+        );
+        assert_eq!(loosely("```\n```\n"), Err(Why::NoVerdict));
+        assert_eq!(loosely("It looks right to me."), Err(Why::NoVerdict));
+    }
+
+    #[test]
+    fn the_forms_are_stated_by_a_word_each() {
+        for (form, word) in [
+            (Loosely::VerdictInAFence, "verdict_in_a_fence"),
+            (Loosely::MisspeltVerdict, "misspelt_verdict"),
+            (Loosely::CodeWithNoVerdict, "code_with_no_verdict"),
+        ] {
+            assert_eq!(form.as_str(), word);
+            assert_eq!(serde_json::to_value(form).unwrap(), json!(word));
+        }
     }
 
     #[test]
