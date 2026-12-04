@@ -1,0 +1,95 @@
+{
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo from scratch",
+      "read_from": "a run",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/slice-2/solo-compared-phi-2/../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ],
+      "tasks_finished_in_every_store": 331
+    },
+    {
+      "name": "Phi-4-mini: solo from scratch, a second time",
+      "read_from": "a run",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/slice-2/solo-compared-phi-2/../solo-smol-phi-2/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ],
+      "tasks_finished_in_every_store": 331
+    }
+  ],
+  "comparison": "slice-2-solo-compared-phi-2",
+  "pairs": [
+    {
+      "a": "Phi-4-mini: solo from scratch",
+      "a_passed_and_b_failed": 0,
+      "agreement": {
+        "differ_in": {},
+        "tasks": [],
+        "tasks_that_agree": 331,
+        "tasks_that_differ": 0
+      },
+      "answers": {
+        "different": 0,
+        "one_or_both_gave_none": 2,
+        "tasks_with_different_answers": [],
+        "the_same": 329
+      },
+      "b": "Phi-4-mini: solo from scratch, a second time",
+      "b_passed_and_a_failed": 0,
+      "difference": 0.0,
+      "exact_test_two_sided": 1.0,
+      "interval": [
+        0.0,
+        0.0
+      ],
+      "pass_rate": {
+        "a": 0.622356495468278,
+        "b": 0.622356495468278
+      },
+      "passed": {
+        "a": 206,
+        "b": 206
+      },
+      "passed_by_both": 206,
+      "passed_by_neither": 125,
+      "reviews": {
+        "a": null,
+        "b": null
+      },
+      "tasks_a_passed_and_b_failed": [],
+      "tasks_b_passed_and_a_failed": [],
+      "tasks_compared": 331,
+      "tasks_left_out": {
+        "finished_in_a_alone": 0,
+        "finished_in_b_alone": 0,
+        "judged_by_another_checker": 0
+      },
+      "tokens_written_for_a_task": {
+        "a": {
+          "all": 139.202416918429,
+          "answer": 139.202416918429,
+          "calls": 1.0,
+          "tasks_with_thinking_estimated": 0,
+          "thinking": 0.0,
+          "thinking_counted_exactly": true
+        },
+        "b": {
+          "all": 139.202416918429,
+          "answer": 139.202416918429,
+          "calls": 1.0,
+          "tasks_with_thinking_estimated": 0,
+          "thinking": 0.0,
+          "thinking_counted_exactly": true
+        }
+      }
+    }
+  ],
+  "pairs_compared": 1,
+  "tasks_drawn_again": {
+    "interval": "of the differences the draws gave, put in order, from the one 0.025 of the way along to the one 0.975 of the way along",
+    "seed": 20261202,
+    "times": 10000
+  }
+}
