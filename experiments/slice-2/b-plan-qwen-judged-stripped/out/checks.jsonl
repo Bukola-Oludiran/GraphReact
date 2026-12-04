@@ -1,0 +1,1 @@
+{"store":"first","task":"mbpp-plus/0419","under":"mbpp-plus/0419","under_digest":"sha256:8785bb92b0b800d0f8857c9f2f9befbe2963ab9848def452607419e285778d54","answer":"f5a1daea38de4ef487cfa864b3f453a136dd4db202d4e212a95a71b658baef11","passed":false,"reached_the_end":false,"timed_out":false,"out_of_memory":false,"exit_code":1,"said":"AssertionError: out: None, exp: 243"}
