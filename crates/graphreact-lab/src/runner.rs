@@ -75,7 +75,7 @@ use crate::ollama::definition;
 use crate::outcome::{outcomes_of, Outcome};
 use crate::review::{review_prompt, ReadsVerdict, UNREADABLE};
 use crate::same::first_difference;
-use crate::select::SelectorPrompt;
+use crate::select::{ReadsChoice, SelectorPrompt};
 use crate::selecting::{RecordedProps, RECORDED_FIELD};
 use crate::solver::{
     Prompt, PromptError, SolverProps, COLLECTOR, DRAFT_SLOT, ERROR_SLOT, MODEL_ANSWER, OUTCOMES,
@@ -249,6 +249,12 @@ pub struct SelectorPromptSpec {
     /// How one answer is shown, with `{n}` for its number and
     /// `{answer}` for its text.
     pub each: String,
+    /// `alone_on_a_line`, for a choice read as a whole number alone on
+    /// a line, which is what it is taken to be if a plan does not say;
+    /// or `loosely`, for one also read from inside a fence or written
+    /// as `Answer 2`.
+    #[serde(default, skip_serializing_if = "ReadsChoice::is_default")]
+    pub choice: ReadsChoice,
 }
 
 /// The prompts of the roles beside the solver's own, as a plan states
@@ -1262,6 +1268,7 @@ impl Runner {
                         spec.user.clone(),
                         spec.each.clone(),
                     )
+                    .map(|prompt| prompt.reading(spec.choice))
                 })
                 .transpose()?,
             settings: plan.settings.clone(),
@@ -2400,13 +2407,23 @@ impl Runner {
                     }),
                 ),
                 "selector": plan.prompts.selector.as_ref().zip(parts.selector.as_ref()).map(
-                    |(spec, prompt)| json!({
-                        "label": spec.label,
-                        "version": prompt.version(),
-                        "system": spec.system,
-                        "user": spec.user,
-                        "each": spec.each,
-                    }),
+                    |(spec, prompt)| {
+                        let mut said = json!({
+                            "label": spec.label,
+                            "version": prompt.version(),
+                            "system": spec.system,
+                            "user": spec.user,
+                            "each": spec.each,
+                        });
+                        // How its choice is read, where that is not as
+                        // it always was: what is written for a selector
+                        // that reads a number alone is what was written
+                        // before there was another way.
+                        if !spec.choice.is_default() {
+                            said["choice"] = json!(spec.choice);
+                        }
+                        said
+                    },
                 ),
             });
             manifest["more_room"] = json!(plan.more_room);
@@ -2629,9 +2646,9 @@ pub(crate) fn tokens_of(read: &Read, run: &RunId) -> BTreeMap<&'static str, Valu
 fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
     /// What a step says of itself beside its type: why a reply could
     /// not be read, what a reviewer made of a draft, which try it was,
-    /// what a gate found, what a selector chose, and what a selecting
-    /// gate checked and took.
-    const SAID: [&str; 13] = [
+    /// what a gate found, what a selector chose and the form its
+    /// choice was read in, and what a selecting gate checked and took.
+    const SAID: [&str; 14] = [
         "why",
         "review",
         "try",
@@ -2645,6 +2662,7 @@ fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
         "stage",
         "checked",
         "passed_the_gate",
+        "read_by",
     ];
     read.log
         .iter()
@@ -2711,6 +2729,10 @@ fn counted_as(step: &Value, collectors: &BTreeSet<&str>) -> Vec<String> {
         ));
         if let (true, Some(chosen)) = (asked, step["chosen"].as_u64()) {
             counted.push(format!("{from}.chose_{chosen}"));
+        }
+        // The form its choice was read in, where it reads loosely.
+        if let Some(form) = step["read_by"].as_str() {
+            counted.push(format!("{from}.read_its_choice.{form}"));
         }
         if let Some(solver) = step["chosen_from"].as_str() {
             counted.push(format!("{from}.took_the_answer_of.{solver}"));

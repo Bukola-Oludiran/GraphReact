@@ -16,9 +16,9 @@ use std::time::Duration;
 use graphreact_lab::stub::{Fault, Stub, StubAnswer};
 use graphreact_lab::{
     read_arm, selecting_gate_version, turn_of, ArmSpec, CallerSpec, ChatRequest, CodeJudge,
-    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, ReadsVerdict, RecordedOf, Report,
-    ReviewerPromptSpec, Room, RunError, Runner, Sampling, Seeds, SelectorPromptSpec, SolverSpec,
-    StructureSpec, TaskSet, GATE_ADAPTER, MODEL, STORES,
+    Experiment, ModelSpec, MoreRoom, Plan, PromptSpec, Prompts, ReadsChoice, ReadsVerdict,
+    RecordedOf, Report, ReviewerPromptSpec, Room, RunError, Runner, Sampling, Seeds,
+    SelectorPromptSpec, SolverSpec, StructureSpec, TaskSet, GATE_ADAPTER, MODEL, STORES,
 };
 use graphreact_persistence::{RuntimeRecordV1, StoreReader};
 use serde_json::{json, Value};
@@ -77,7 +77,10 @@ fn at_length() -> String {
 /// its verdict on a line of its own.
 /// As a selector: `picker` says why and then names the right function
 /// among those shown, by its number on a line of its own; any other
-/// names none.
+/// names none. `fencer` and `namer` choose as `picker` does and say it
+/// otherwise: the one puts the number alone inside a fence, as if it
+/// were code, and the other names the answer by the word it was shown
+/// under.
 fn models() -> Stub {
     Stub::start(|request| {
         let model = request["model"].as_str().unwrap_or_default();
@@ -116,6 +119,12 @@ fn models() -> Stub {
             return match chosen {
                 Some(n) if model == "stub-picker" => StubAnswer::text(format!(
                     "Of the 3 answers, answer {n} does what the task asks.\n\n{n}"
+                )),
+                Some(n) if model == "stub-fencer" => StubAnswer::text(format!(
+                    "Answer {n} does what the task asks.\n\n```\n{n}\n```"
+                )),
+                Some(n) if model == "stub-namer" => StubAnswer::text(format!(
+                    "The others fail an example the task shows.\n\nAnswer {n}"
                 )),
                 _ => StubAnswer::text("None of them is right."),
             };
@@ -193,6 +202,7 @@ fn prompts() -> Prompts {
             user: "SELECT\n{task}\n\n{answers}Say why in a few sentences, then give the number of the answer that is right on a line of its own."
                 .to_owned(),
             each: "Answer {n}:\n```python\n{answer}```\n\n".to_owned(),
+            choice: ReadsChoice::default(),
         }),
     }
 }
@@ -3295,4 +3305,99 @@ fn a_plan_states_recorded_answers_and_a_selecting_gate_in_these_words() {
     wordy["experiment"]["stores"] = json!([]);
     std::fs::write(&file, wordy.to_string()).unwrap();
     assert!(Plan::load(&file).is_err());
+}
+
+#[test]
+fn a_selector_told_to_read_loosely_takes_a_choice_in_a_fence_or_as_answer_n_and_says_which() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = models();
+    // Two texts to choose between for each task, the narrow answer and
+    // the right one, and a selector that names the right one.
+    let run = |name: &str, selector: &str, choice: ReadsChoice| {
+        let mut plan = plan(
+            &stub,
+            name,
+            selected(["stub-narrow", "stub-good", "stub-narrow"], selector),
+            &["stub-narrow", "stub-good", selector],
+        );
+        plan.prompts.selector.as_mut().unwrap().choice = choice;
+        carry_out(plan, dir.path())
+    };
+    let by_role = |results: &Value| results["stores"][0]["by_set"]["shown"]["by_role"].clone();
+    let version = |report: &Report| {
+        json_of(&report.manifest)["stores"][0]["nodes"]["selector"]["version"].clone()
+    };
+    // What the manifest says of the selector's prompt.
+    let stated = |report: &Report| json_of(&report.manifest)["prompts"]["selector"].clone();
+
+    // Read as a selector's reply always was, a number inside a fence is
+    // no choice, and the task has no answer.
+    let (strict, results) = run("fenced-strictly", "stub-fencer", ReadsChoice::AloneOnALine);
+    for line in lines(&results, 0) {
+        assert_eq!(
+            (&line["outcome"], &line["why"]),
+            (&json!("unusable"), &json!("no_choice"))
+        );
+    }
+    // Read loosely, each of the three forms is a choice, the outcome
+    // says which, and the set's tally counts it.
+    for (name, selector, form) in [
+        ("fenced", "stub-fencer", "in_a_fence"),
+        ("named", "stub-namer", "as_answer_n"),
+        ("alone", "stub-picker", "alone_on_a_line"),
+    ] {
+        let (report, results) = run(name, selector, ReadsChoice::Loosely);
+        let [halve, total] = lines(&results, 0);
+        for (line, chosen) in [(halve, 1), (total, 2)] {
+            let last = line["trail"].as_array().unwrap().last().unwrap();
+            assert_eq!(
+                (&last["asked"], &last["chosen"], &last["read_by"]),
+                (&json!(true), &json!(chosen), &json!(form)),
+                "{name}"
+            );
+            assert_eq!(last["chosen_from"], "solver-2", "{name}");
+            assert_eq!(line["measures"]["passed"], true, "{name}");
+        }
+        let counted = by_role(&results);
+        assert_eq!(
+            counted[format!("selector.read_its_choice.{form}")],
+            2,
+            "{name}: {counted}"
+        );
+        // How often it took the first answer shown is counted as it
+        // always was: once here, of two.
+        assert_eq!(
+            (&counted["selector.chose_1"], &counted["selector.chose_2"]),
+            (&json!(1), &json!(1)),
+            "{name}"
+        );
+        // And it is another version of the selector than the one that
+        // reads a number alone on a line and nothing else. The manifest
+        // says how it reads.
+        assert_ne!(version(&report), version(&strict), "{name}");
+        assert_eq!(stated(&report)["choice"], "loosely", "{name}");
+        assert_eq!(stated(&report)["version"], version(&report), "{name}");
+    }
+    // A selector that reads as it always did says nothing of the form:
+    // its outcome, its tally and its version are as they were.
+    let (report, results) = run("alone-strictly", "stub-picker", ReadsChoice::AloneOnALine);
+    for line in lines(&results, 0) {
+        let last = line["trail"].as_array().unwrap().last().unwrap();
+        assert_eq!(last["chosen_from"], "solver-2");
+        assert_eq!(last.get("read_by"), None);
+    }
+    assert!(by_role(&results)
+        .as_object()
+        .unwrap()
+        .keys()
+        .all(|counted| !counted.contains("read_its_choice")));
+    assert_eq!(version(&report), version(&strict));
+    // Nor is anything written of how it reads: not in the manifest, and
+    // not in the plan as it is written out.
+    assert_eq!(stated(&report).get("choice"), None);
+    let written = serde_json::to_value(prompts().selector.unwrap()).unwrap();
+    assert_eq!(written.get("choice"), None, "{written}");
+    let mut loose = prompts().selector.unwrap();
+    loose.choice = ReadsChoice::Loosely;
+    assert_eq!(serde_json::to_value(loose).unwrap()["choice"], "loosely");
 }

@@ -18,7 +18,10 @@
 //!   first: the choice is the last line of its reply, outside any block
 //!   of code, that is a whole number and nothing else but marks around
 //!   it. No such line, or one that names no answer, is an unusable
-//!   outcome.
+//!   outcome. A selector told to read its choice loosely also takes,
+//!   where the reply has no such line, a number that stands alone
+//!   inside a fence or is written as `Answer 2`, and its outcome says
+//!   which of the three forms the choice was read in.
 //! - With one, that is the answer, and no call is made.
 //! - With none, the outcome is unusable, and no call is made.
 //!
@@ -37,9 +40,9 @@ use sha2::{Digest, Sha256};
 use crate::chat::{ChatAnswer, ChatMessage};
 use crate::seed::Seeds;
 use crate::solver::{
-    ask, failure_of, fill, lines_outside_blocks, props_of, role_version, take_kept, task_of,
-    Prompt, PromptError, SolverProps, TaskMessage, Why, ANSWER, MODEL_ANSWER, MODEL_FAILED,
-    NO_ANSWER, OUTCOMES, TASK, TASK_SLOT, UNUSABLE,
+    ask, failure_of, fill, lines_outside_blocks, parts_in_order, props_of, role_version, take_kept,
+    task_of, Part, Prompt, PromptError, SolverProps, TaskMessage, Why, ANSWER, MODEL_ANSWER,
+    MODEL_FAILED, NO_ANSWER, OUTCOMES, TASK, TASK_SLOT, UNUSABLE,
 };
 
 /// The component a selector node names.
@@ -52,6 +55,71 @@ pub const DESK_VERSION: &str = "1";
 /// The revision of the selector: how it lays answers out and reads a
 /// reply. It is part of the component's version.
 pub const SELECTOR_REVISION: &str = "selector/2";
+
+/// The looser rule's revision. A selector that reads its choice by it
+/// has it in its version.
+pub const CHOICE_RULE: &str = "choice-loosely/1";
+
+/// How a selector's reply is read for its choice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadsChoice {
+    /// By the last line, outside any block of code, that is a whole
+    /// number and nothing else but marks around it: [`read_choice`].
+    #[default]
+    AloneOnALine,
+    /// By that line where the reply has one, and where it has none by a
+    /// number that stands alone inside a fence or is written as
+    /// `Answer 2`: [`read_choice_loosely`].
+    Loosely,
+}
+
+impl ReadsChoice {
+    /// Whether it is the reading a plan is taken to mean where it says
+    /// none.
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The selector's revision under this way of reading. Under the
+    /// first it is the selector's own, so a selector that reads as it
+    /// always did is the version it always was.
+    #[must_use]
+    pub fn revision(self) -> String {
+        match self {
+            Self::AloneOnALine => SELECTOR_REVISION.to_owned(),
+            Self::Loosely => format!("{SELECTOR_REVISION}/{CHOICE_RULE}"),
+        }
+    }
+}
+
+/// The form a selector's choice was read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChoiceForm {
+    /// A whole number alone on a line, outside any block of code: what
+    /// a selector is asked for.
+    AloneOnALine,
+    /// A block that holds the choice and nothing else, as if it were
+    /// code.
+    InAFence,
+    /// A line that is the word `Answer` and a whole number.
+    AsAnswer,
+}
+
+impl ChoiceForm {
+    /// The form, as an outcome says it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AloneOnALine => "alone_on_a_line",
+            Self::InAFence => "in_a_fence",
+            Self::AsAnswer => "as_answer_n",
+        }
+    }
+}
 
 /// What stands in a selector's prompt for the answers it is shown.
 pub const ANSWERS_SLOT: &str = "{answers}";
@@ -66,6 +134,7 @@ pub const ANSWER_SLOT: &str = "{answer}";
 pub struct SelectorPrompt {
     prompt: Prompt,
     each: String,
+    choice: ReadsChoice,
 }
 
 impl SelectorPrompt {
@@ -96,13 +165,29 @@ impl SelectorPrompt {
                 None => prompt,
             },
             each,
+            choice: ReadsChoice::default(),
         })
     }
 
-    /// The version of the selector under this prompt.
+    /// The same prompt, with the reply to it read for its choice as
+    /// `choice` says.
+    #[must_use]
+    pub fn reading(mut self, choice: ReadsChoice) -> Self {
+        self.choice = choice;
+        self
+    }
+
+    /// How the reply to it is read for its choice.
+    #[must_use]
+    pub fn reads(&self) -> ReadsChoice {
+        self.choice
+    }
+
+    /// The version of the selector under this prompt and this way of
+    /// reading its reply.
     #[must_use]
     pub fn version(&self) -> String {
-        role_version(SELECTOR_REVISION, &[&self.prompt], &[&self.each])
+        role_version(&self.choice.revision(), &[&self.prompt], &[&self.each])
     }
 
     /// The answers as the model is shown them, numbered from one.
@@ -195,14 +280,99 @@ pub fn read_choice(answer: &ChatAnswer, of: usize) -> Result<usize, Why> {
     if answer.finish_reason != "stop" {
         return Err(Why::CutOff);
     }
-    let number = lines_outside_blocks(&answer.content)
+    match last_number_alone(&answer.content) {
+        Some(number) => named(number, of),
+        None => Err(Why::NoChoice),
+    }
+}
+
+/// A text that is a whole number and nothing else but marks around it:
+/// the number.
+fn number_alone(text: &str) -> Option<&str> {
+    let bare = text.trim_matches(|c: char| !c.is_alphanumeric());
+    (!bare.is_empty() && bare.chars().all(|c| c.is_ascii_digit())).then_some(bare)
+}
+
+/// The last line of a reply, outside any block of code, that is a whole
+/// number and nothing else but marks around it.
+fn last_number_alone(reply: &str) -> Option<&str> {
+    lines_outside_blocks(reply)
         .into_iter()
         .rev()
-        .map(|line| line.trim_matches(|c: char| !c.is_alphanumeric()))
-        .find(|line| !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()));
-    match number.map(str::parse::<usize>) {
-        Some(Ok(named)) if (1..=of).contains(&named) => Ok(named - 1),
+        .find_map(number_alone)
+}
+
+/// Which of `of` answers a number names, counting from nought.
+fn named(number: &str, of: usize) -> Result<usize, Why> {
+    match number.parse::<usize>() {
+        Ok(named) if (1..=of).contains(&named) => Ok(named - 1),
         _ => Err(Why::NoChoice),
+    }
+}
+
+/// A text that is the word `Answer` and a whole number, with nothing
+/// else but marks around them and between them: the number.
+fn answer_and_number(text: &str) -> Option<&str> {
+    let bare = text.trim_matches(|c: char| !c.is_alphanumeric());
+    let word = bare.get(.."answer".len())?;
+    if !word.eq_ignore_ascii_case("answer") {
+        return None;
+    }
+    number_alone(&bare[word.len()..])
+}
+
+/// Read a selector's reply by a looser rule than [`read_choice`],
+/// [`CHOICE_RULE`]: which of `of` answers it names, counting from
+/// nought, and the form the choice was read in.
+///
+/// A reply that was cut off stays cut off. A reply with a line that is
+/// a whole number alone is read as [`read_choice`] reads it, and
+/// nothing else in it is looked at: if that number names no answer the
+/// reply makes no choice. Any other reply is read by the last place it
+/// gives a choice in one of two further forms:
+///
+/// - **A choice inside a fence.** A block that holds a whole number, or
+///   the word `Answer` and a whole number, and nothing else but marks.
+/// - **A choice written as `Answer 2`.** A line, outside any block,
+///   that is the word `Answer` and a whole number and nothing else but
+///   marks around them and between them. A line that stands over a
+///   block of code is the heading of an answer copied out, and is no
+///   choice.
+///
+/// If the last such place names no answer, the reply makes no choice.
+pub fn read_choice_loosely(answer: &ChatAnswer, of: usize) -> Result<(usize, ChoiceForm), Why> {
+    if answer.finish_reason != "stop" {
+        return Err(Why::CutOff);
+    }
+    if let Some(number) = last_number_alone(&answer.content) {
+        return named(number, of).map(|chosen| (chosen, ChoiceForm::AloneOnALine));
+    }
+    let parts = parts_in_order(&answer.content);
+    let mut last = None;
+    for (at, part) in parts.iter().enumerate() {
+        match part {
+            Part::Block(block) => {
+                if let Some(number) = number_alone(block).or_else(|| answer_and_number(block)) {
+                    last = Some((number, ChoiceForm::InAFence));
+                }
+            }
+            Part::Line(line) => {
+                let Some(number) = answer_and_number(line) else {
+                    continue;
+                };
+                // What stands next after it, blank lines apart.
+                let next = parts[at + 1..]
+                    .iter()
+                    .find(|next| !matches!(next, Part::Line(line) if line.trim().is_empty()));
+                if !matches!(next, Some(Part::Block(_))) {
+                    last = Some((number, ChoiceForm::AsAnswer));
+                }
+            }
+        }
+    }
+    match last {
+        Some((number, form)) => named(number, of).map(|chosen| (chosen, form)),
+        None => Err(Why::NoChoice),
     }
 }
 
@@ -343,10 +513,25 @@ impl NodeBehavior for Selector {
                     .asked
                     .ok_or("a selector was answered and had not asked")?;
                 let answer = ChatAnswer::from_result(&message.payload)?;
-                match read_choice(&answer, shown.answers.len()) {
-                    Ok(chosen) => {
+                let of = shown.answers.len();
+                let read = match self.prompt.reads() {
+                    ReadsChoice::AloneOnALine => {
+                        read_choice(&answer, of).map(|chosen| (chosen, None))
+                    }
+                    ReadsChoice::Loosely => {
+                        read_choice_loosely(&answer, of).map(|(chosen, form)| (chosen, Some(form)))
+                    }
+                };
+                match read {
+                    Ok((chosen, form)) => {
                         let mut outcome = json!({});
                         shown.said(&mut outcome, chosen, true);
+                        // A selector that reads loosely says which form
+                        // it read the choice in. One that reads as it
+                        // always did says what it always said.
+                        if let Some(form) = form {
+                            outcome["read_by"] = json!(form.as_str());
+                        }
                         ctx.emit(ANSWER, outcome)?
                     }
                     Err(why) => ctx.emit(
@@ -489,6 +674,140 @@ mod tests {
                 "{content:?}"
             );
         }
+    }
+
+    #[test]
+    fn the_looser_rule_reads_what_the_stricter_reads_and_a_choice_in_a_fence_or_as_answer_n() {
+        let read = |content: &str| read_choice_loosely(&reply(content, "stop"), 3);
+        // Whatever the stricter rule reads is read the same, and said
+        // to be a number alone on a line.
+        for content in [
+            "2",
+            "Answer 1 fails on the empty list. Answer 3 is the same as 1.\n\n2",
+            "The first is right.\n\n**1**",
+            "3.",
+            "1\nNo, that one loops for ever.\n3\n",
+            "2\n```python\n3\n```",
+            // A number alone stands whatever else the reply holds,
+            // before it or after it.
+            "Answer 3\n\n1",
+            "1\n\nAnswer 3",
+            "```\n3\n```\n2",
+        ] {
+            let strict = read_choice(&reply(content, "stop"), 3).unwrap();
+            assert_eq!(
+                read(content),
+                Ok((strict, ChoiceForm::AloneOnALine)),
+                "{content:?}"
+            );
+        }
+        // The choice inside a fence, as if it were code.
+        for (content, chosen) in [
+            ("Answer 1 fails on the empty list.\n\n```\n2\n```", 1),
+            ("```text\n3\n```", 2),
+            ("```\nAnswer 2\n```\n", 1),
+            ("```\n**1**\n```", 0),
+        ] {
+            assert_eq!(
+                read(content),
+                Ok((chosen, ChoiceForm::InAFence)),
+                "{content:?}"
+            );
+        }
+        // The choice written as the word and the number.
+        for (content, chosen) in [
+            ("The second handles the empty list.\n\nAnswer 2", 1),
+            ("**Answer 3**", 2),
+            ("Answer: 1", 0),
+            ("answer 2.", 1),
+            ("Answer #2", 1),
+            ("ANSWER 3:", 2),
+        ] {
+            assert_eq!(
+                read(content),
+                Ok((chosen, ChoiceForm::AsAnswer)),
+                "{content:?}"
+            );
+        }
+        // Of the two further forms, the last place a choice is given.
+        assert_eq!(
+            read("Answer 1\nOn reflection:\n```\n3\n```"),
+            Ok((2, ChoiceForm::InAFence))
+        );
+        assert_eq!(
+            read("```\n3\n```\nOn reflection:\nAnswer 1"),
+            Ok((0, ChoiceForm::AsAnswer))
+        );
+        // A line that names an answer and stands over a block is the
+        // heading of that answer copied out, and no choice.
+        let copied = "Answer 1:\n```python\nx = 1\n```\nAnswer 2:\n\n```python\nx = 2\n```\n";
+        assert_eq!(read(&format!("{copied}Both run.")), Err(Why::NoChoice));
+        assert_eq!(
+            read(&format!("{copied}Both run.\n\nAnswer 1")),
+            Ok((0, ChoiceForm::AsAnswer))
+        );
+    }
+
+    #[test]
+    fn the_looser_rule_reads_no_choice_into_words_and_passes_over_no_number_that_names_none() {
+        for content in [
+            "",
+            "the second one",
+            "Answer 2 is right",
+            "I choose Answer 2",
+            "Answer two",
+            "Answers 2",
+            "Option 2",
+            "Answer 2.5",
+            "Answer 2 3",
+            "```\n2 or 3\n```",
+            "```python\nreturn 2\n```",
+            // The last place a choice is given names no answer.
+            "Answer 2\n\nAnswer 4",
+            "```\n2\n```\n```\n0\n```",
+            // A number alone that names no answer is the reply's
+            // choice, and no other form is looked for.
+            "Answer 2\n\n7",
+            "```\n2\n```\n0",
+        ] {
+            assert_eq!(
+                read_choice_loosely(&reply(content, "stop"), 3),
+                Err(Why::NoChoice),
+                "{content:?}"
+            );
+        }
+        assert_eq!(
+            read_choice_loosely(&reply("Answer 2", "length"), 3),
+            Err(Why::CutOff)
+        );
+    }
+
+    #[test]
+    fn a_selector_that_reads_loosely_is_another_version_and_one_that_does_not_is_as_it_was() {
+        let strict = prompt();
+        assert_eq!(strict.reads(), ReadsChoice::AloneOnALine);
+        assert_eq!(
+            strict.version(),
+            role_version(SELECTOR_REVISION, &[&strict.prompt], &[&strict.each])
+        );
+        let loose = prompt().reading(ReadsChoice::Loosely);
+        assert_eq!(loose.reads(), ReadsChoice::Loosely);
+        assert_ne!(loose.version(), strict.version());
+        assert_eq!(
+            ReadsChoice::Loosely.revision(),
+            "selector/2/choice-loosely/1"
+        );
+        // A plan says it in these words, and says nothing for the first.
+        assert_eq!(
+            serde_json::to_value(ReadsChoice::Loosely).unwrap(),
+            json!("loosely")
+        );
+        assert_eq!(
+            serde_json::from_value::<ReadsChoice>(json!("alone_on_a_line")).unwrap(),
+            ReadsChoice::default()
+        );
+        assert!(ReadsChoice::default().is_default());
+        assert!(!ReadsChoice::Loosely.is_default());
     }
 
     #[test]
