@@ -24,6 +24,22 @@
 //! An answer was written to a prompt. It is put to another set's task
 //! only if that task's prompt is, byte for byte, the prompt the store
 //! says was sent.
+//!
+//! A judging may also take each answer otherwise than the store holds
+//! it, [`Answers`], and then the set it judges under may be the store's
+//! own:
+//!
+//! - **Without what its model appended after its function**: its own
+//!   assertions and calls, by the rule of [`crate::appended`].
+//! - **As a reviewer's reply comes to when it is read by a looser
+//!   rule**, [`crate::review::read_review_loosely`]: the reply is in
+//!   the store, and is read again where the lab could not read it when
+//!   it came.
+//!
+//! In both, an answer that comes out as the store holds it is put to no
+//! checker again: the store's own verdict stands for it. What is set
+//! beside the recorded verdicts is then what the other way of taking
+//! the answers changes, and nothing else.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
@@ -34,14 +50,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::chat::{ChatRequest, ModelIdentity};
+use crate::appended::{without_appended_tests, TakenOut, APPENDED_RULE};
+use crate::chat::{ChatAnswer, ChatRequest, ModelIdentity};
 use crate::judge::{CodeJudge, Verdict, JUDGE_LABEL, PASSED};
 use crate::model::MODEL;
 use crate::outcome::Outcome;
+use crate::review::{
+    read_review, read_review_loosely, ReadsVerdict, Review, LOOSE_RULE, UNREADABLE,
+};
 use crate::runner::{
     code_version, hex, io, outcome_of, prompt_of, read_json, set_and_own, shown, tokens_of,
     write_whole, Read, RunError, MANIFEST, RESULTS, SETUP,
 };
+use crate::solver::{ANSWER, MODEL_ANSWER};
+use crate::structures::{REVIEWER_NODE, SOLVER_NODE};
 use crate::task::{Task, TaskSet};
 
 /// The file of checks made, one to a line, in the judging's directory.
@@ -62,6 +84,39 @@ pub struct Under {
     pub under: PathBuf,
 }
 
+/// How a judging takes each answer a store holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answers {
+    /// As the store holds it. Every answer is put to a checker.
+    #[default]
+    AsRecorded,
+    /// Without the test code its model appended after its function.
+    /// An answer nothing is taken out of is put to no checker.
+    WithoutAppendedTests,
+    /// As its reviewer's reply comes to when a review the lab could
+    /// not read is read again by the looser rule. An answer that reading
+    /// leaves as it was is put to no checker.
+    ReviewedLoosely,
+}
+
+impl Answers {
+    #[allow(clippy::trivially_copy_pass_by_ref)]
+    fn as_recorded(&self) -> bool {
+        *self == Self::AsRecorded
+    }
+
+    /// The rule answers are taken by, where they are not taken as the
+    /// store holds them.
+    fn rule(self) -> Option<&'static str> {
+        match self {
+            Self::AsRecorded => None,
+            Self::WithoutAppendedTests => Some(APPENDED_RULE),
+            Self::ReviewedLoosely => Some(LOOSE_RULE),
+        }
+    }
+}
+
 /// A judging again, as the host states it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +128,9 @@ pub struct RejudgePlan {
     /// each new one is set beside.
     pub recorded_judge: String,
     pub sets: Vec<Under>,
+    /// How each answer is taken. Left out, as the store holds it.
+    #[serde(default, skip_serializing_if = "Answers::as_recorded")]
+    pub answers: Answers,
 }
 
 impl RejudgePlan {
@@ -269,8 +327,14 @@ impl Tally {
     /// used, what the store's own judge said of it, and the check made
     /// of it now. An answer that could not be used was put to no
     /// checker, then or now, and has none.
-    fn count(&mut self, task: &str, usable: bool, passed_recorded: bool, check: Option<&Checked>) {
-        let passed_under = check.is_some_and(|check| check.passed);
+    fn count(
+        &mut self,
+        task: &str,
+        usable: bool,
+        passed_recorded: bool,
+        passed_under: bool,
+        check: Option<&Checked>,
+    ) {
         self.compared += 1;
         self.usable += u64::from(usable);
         self.passed_recorded += u64::from(passed_recorded);
@@ -405,6 +469,260 @@ fn standing<'a>(
     }
 }
 
+/// A review, as a store holds it: the draft the reviewer was shown,
+/// what its model replied, and what the lab made of the reply when it
+/// came.
+struct Reviewed {
+    draft: String,
+    reply: ChatAnswer,
+    review: String,
+    why: Option<String>,
+}
+
+/// The review of a run, if a reviewer gave an outcome in it.
+fn reviewed(read: &Read, run: &RunId) -> Option<Reviewed> {
+    let commits = || {
+        read.log.iter().filter_map(|record| match record {
+            RuntimeRecordV1::ActivationCommitted(commit) if commit.run_id == *run => Some(commit),
+            _ => None,
+        })
+    };
+    let (review, why) = commits()
+        .flat_map(|commit| &commit.emitted_messages)
+        .filter(|message| message.from == REVIEWER_NODE && message.message_type == ANSWER)
+        .filter_map(|message| {
+            let review = message.payload.get("review")?.as_str()?.to_owned();
+            let why = message.payload.get("why").and_then(Value::as_str);
+            Some((review, why.map(str::to_owned)))
+        })
+        .next_back()?;
+    let draft = commits()
+        .flat_map(|commit| &commit.emitted_messages)
+        .filter(|message| {
+            message.from == SOLVER_NODE
+                && message.to == REVIEWER_NODE
+                && message.message_type == ANSWER
+        })
+        .filter_map(|message| message.payload.get("text")?.as_str().map(str::to_owned))
+        .next_back()?;
+    // The reviewer's call, by the node that asked for it, and the
+    // reply that settled it.
+    let asked: BTreeSet<&str> = commits()
+        .flat_map(|commit| &commit.effect_intents)
+        .filter(|intent| intent.adapter == MODEL && intent.node_id == REVIEWER_NODE)
+        .map(|intent| intent.id.as_str())
+        .collect();
+    let reply = read
+        .log
+        .iter()
+        .filter_map(|record| match record {
+            RuntimeRecordV1::EffectCompleted {
+                effect_id,
+                result_message: Some(message),
+                ..
+            } if asked.contains(effect_id.as_str()) && message.message_type == MODEL_ANSWER => {
+                ChatAnswer::from_result(&message.payload).ok()
+            }
+            _ => None,
+        })
+        .next_back()?;
+    Some(Reviewed {
+        draft,
+        reply,
+        review,
+        why,
+    })
+}
+
+/// An answer as a judging takes it.
+struct Taken {
+    /// The text that is judged.
+    text: String,
+    /// Whether it is put to a checker: always where answers are taken
+    /// as recorded, and otherwise only where the text is another than
+    /// the store holds.
+    checked: bool,
+    /// What the task's line says of how it was taken.
+    said: Vec<(&'static str, Value)>,
+    /// What was taken out of it, where that is what the judging does.
+    out: TakenOut,
+    /// What a reviewer made of the draft as the store has it and as
+    /// the looser rule reads it, with the form it was read by, where
+    /// that is what the judging does and the run has a review.
+    review: Option<(String, Option<String>, String, Option<&'static str>)>,
+    /// Whether the stricter rule, put to the reply again, reads it
+    /// otherwise than the store says it was read.
+    strict_reading_differs: bool,
+}
+
+/// Take a run's answer as the plan says.
+fn take(answers: Answers, read: &Read, run: &RunId, recorded: &str) -> Taken {
+    let mut taken = Taken {
+        text: recorded.to_owned(),
+        checked: answers.as_recorded(),
+        said: Vec::new(),
+        out: TakenOut::default(),
+        review: None,
+        strict_reading_differs: false,
+    };
+    match answers {
+        Answers::AsRecorded => {}
+        Answers::WithoutAppendedTests => {
+            let (text, out) = without_appended_tests(recorded);
+            taken.said.push(("taken_out", json!(out)));
+            taken.text = text;
+            taken.out = out;
+        }
+        Answers::ReviewedLoosely => {
+            let Some(reviewed) = reviewed(read, run) else {
+                return taken;
+            };
+            // The reply read once more as it was read when it came: it
+            // must come to what the store says of it, or this is not
+            // the reply, or not the rule.
+            let (again, again_why) = match read_review(&reviewed.reply, ReadsVerdict::LastLine) {
+                Ok(Review::Approved) => ("approved", None),
+                Ok(Review::Revised(_)) => ("revised", None),
+                Err(why) => (UNREADABLE, Some(why.as_str())),
+            };
+            taken.strict_reading_differs =
+                again != reviewed.review || again_why != reviewed.why.as_deref();
+            let (loosely, form) = if reviewed.review == UNREADABLE {
+                match read_review_loosely(&reviewed.reply, &reviewed.draft) {
+                    Ok((Review::Approved, form)) => {
+                        taken.text.clone_from(&reviewed.draft);
+                        ("approved", form)
+                    }
+                    Ok((Review::Revised(text), form)) => {
+                        taken.text = text;
+                        ("revised", form)
+                    }
+                    Err(_) => (UNREADABLE, None),
+                }
+            } else {
+                (reviewed.review.as_str(), None)
+            };
+            let form = form.map(crate::review::Loosely::as_str);
+            taken.said.extend([
+                ("review", json!(reviewed.review)),
+                ("why", json!(reviewed.why)),
+                ("review_read_loosely", json!(loosely)),
+                ("read_by", json!(form)),
+                (
+                    "strict_reading_differs",
+                    json!(taken.strict_reading_differs),
+                ),
+            ]);
+            taken.review = Some((
+                reviewed.review.clone(),
+                reviewed.why.clone(),
+                loosely.to_owned(),
+                form,
+            ));
+        }
+    }
+    if !answers.as_recorded() {
+        taken.checked = taken.text != recorded;
+        taken
+            .said
+            .push(("judged_sha256", json!(answer_digest(&taken.text))));
+        taken.said.push(("checked_again", json!(taken.checked)));
+    }
+    taken
+}
+
+/// What taking the answers another way came to over one store.
+#[derive(Default)]
+struct Changes {
+    answers: u64,
+    changed: u64,
+    taken_out: TakenOut,
+    /// Reviews by what the store says each was, by what the looser rule
+    /// reads each as, and by the form it was read by.
+    as_recorded: BTreeMap<String, u64>,
+    read_loosely: BTreeMap<String, u64>,
+    read_by: BTreeMap<&'static str, u64>,
+    strict_reading_differs: Vec<String>,
+    /// Of the answers changed: by the verdict then and the verdict now.
+    now_pass: Vec<String>,
+    now_fail: Vec<String>,
+    pass_as_before: u64,
+    fail_as_before: u64,
+}
+
+impl Changes {
+    fn count(&mut self, task: &str, taken: &Taken, passed_recorded: bool, passed_under: bool) {
+        self.answers += 1;
+        self.taken_out.assertions += taken.out.assertions;
+        self.taken_out.calls += taken.out.calls;
+        self.taken_out.run_as_a_program += taken.out.run_as_a_program;
+        if let Some((review, why, loosely, form)) = &taken.review {
+            let kind = match why {
+                Some(why) => format!("{review}.{why}"),
+                None => review.clone(),
+            };
+            *self.as_recorded.entry(kind.clone()).or_default() += 1;
+            // A review that is as unreadable as it was is so for the
+            // reason it was.
+            let now = if loosely == UNREADABLE {
+                kind
+            } else {
+                loosely.clone()
+            };
+            *self.read_loosely.entry(now).or_default() += 1;
+            if let Some(form) = form {
+                *self.read_by.entry(form).or_default() += 1;
+            }
+        }
+        if taken.strict_reading_differs {
+            self.strict_reading_differs.push(task.to_owned());
+        }
+        if !taken.checked {
+            return;
+        }
+        self.changed += 1;
+        match (passed_recorded, passed_under) {
+            (false, true) => self.now_pass.push(task.to_owned()),
+            (true, false) => self.now_fail.push(task.to_owned()),
+            (true, true) => self.pass_as_before += 1,
+            (false, false) => self.fail_as_before += 1,
+        }
+    }
+
+    fn value(&self, answers: Answers) -> Value {
+        let mut value = json!({
+            "taken": answers,
+            "rule": answers.rule(),
+            // The answers that could be used, and how many of them
+            // come out another text than the store holds: those, and
+            // no others, were put to a checker.
+            "answers": self.answers,
+            "changed_and_checked_again": self.changed,
+            "of_those": {
+                "failed_and_now_pass": self.now_pass,
+                "passed_and_now_fail": self.now_fail,
+                "pass_as_before": self.pass_as_before,
+                "fail_as_before": self.fail_as_before,
+            },
+        });
+        match answers {
+            Answers::AsRecorded => {}
+            Answers::WithoutAppendedTests => value["taken_out"] = json!(self.taken_out),
+            Answers::ReviewedLoosely => {
+                value["reviews"] = json!({
+                    "as_recorded": self.as_recorded,
+                    "read_loosely": self.read_loosely,
+                    "read_by": self.read_by,
+                });
+                // Nought where the replies found are the ones the store
+                // read, by the rule it read them by.
+                value["strict_reading_differs"] = json!(self.strict_reading_differs);
+            }
+        }
+        value
+    }
+}
+
 /// The one that judges again.
 #[derive(Debug, Clone)]
 pub struct Rejudger {
@@ -532,7 +850,11 @@ impl Rejudger {
                 else {
                     continue;
                 };
-                let answer = answer_digest(&text);
+                let taken = take(self.plan.answers, read, &run, &text);
+                if !taken.checked {
+                    continue;
+                }
+                let answer = answer_digest(&taken.text);
                 let key = (name.clone(), task.clone());
                 if checks
                     .get(&key)
@@ -544,7 +866,7 @@ impl Rejudger {
                     self.look(&mut looked, &others)?;
                     have_looked = true;
                 }
-                let verdict = self.judge.check(image, under, &text)?;
+                let verdict = self.judge.check(image, under, &taken.text)?;
                 let check = Checked {
                     store: name.clone(),
                     task: task.clone(),
@@ -594,6 +916,7 @@ impl Rejudger {
         for (name, read) in stores {
             let mut by_set: BTreeMap<String, Tally> = BTreeMap::new();
             let mut tasks = Vec::new();
+            let mut changes = Changes::default();
             for (task, run) in read.runs() {
                 let (set, own) = set_and_own(&task);
                 let Some(other) = others.beside(set) else {
@@ -632,11 +955,31 @@ impl Rejudger {
                 // Every answer that could be used has its check by
                 // now, and it is of this answer under this task: the
                 // results are written when the last check is made.
-                let check = match &outcome {
-                    Outcome::Answer { .. } => checks.get(&(name.clone(), task.clone())),
+                let taken = match &outcome {
+                    Outcome::Answer { text } => Some(take(self.plan.answers, read, &run, text)),
                     Outcome::Unusable { .. } | Outcome::NoAnswer { .. } => None,
                 };
-                tally.count(&task, outcome.is_usable(), passed_recorded, check);
+                let check = match &taken {
+                    Some(taken) if taken.checked => checks.get(&(name.clone(), task.clone())),
+                    _ => None,
+                };
+                // An answer that was put to no checker again, because it
+                // comes out as the store holds it, keeps the store's
+                // verdict.
+                let passed_under = match &taken {
+                    Some(taken) if !taken.checked => passed_recorded,
+                    _ => check.is_some_and(|check| check.passed),
+                };
+                tally.count(
+                    &task,
+                    outcome.is_usable(),
+                    passed_recorded,
+                    passed_under,
+                    check,
+                );
+                if let Some(taken) = &taken {
+                    changes.count(&task, taken, passed_recorded, passed_under);
+                }
                 let mut line = json!({
                     "task": task,
                     "under": under.name,
@@ -654,7 +997,7 @@ impl Rejudger {
                         Outcome::Unusable { .. } | Outcome::NoAnswer { .. } => None,
                     },
                     "passed_recorded": passed_recorded,
-                    "passed_under": check.is_some_and(|check| check.passed),
+                    "passed_under": passed_under,
                     "timed_out_under": check.is_some_and(|check| check.timed_out),
                     "out_of_memory_under": check.is_some_and(|check| check.out_of_memory),
                     "said_under": check.map(|check| check.said.clone()),
@@ -663,6 +1006,11 @@ impl Rejudger {
                 // it: the same whichever tests judge it.
                 for (name, counted) in tokens_of(read, &run) {
                     line[name] = counted;
+                }
+                // How the answer was taken, where it was not taken as
+                // the store holds it.
+                for (name, said) in taken.into_iter().flat_map(|taken| taken.said) {
+                    line[name] = said;
                 }
                 tasks.push(line);
             }
@@ -678,25 +1026,52 @@ impl Rejudger {
                     (set, value)
                 })
                 .collect();
-            listed.push(json!({
+            let mut store = json!({
                 "store": name,
                 "model": model_of(&read.log),
                 "by_set": by_set,
                 "all_sets": all.value(),
                 "tasks": tasks,
-            }));
+            });
+            if !self.plan.answers.as_recorded() {
+                store["answers"] = changes.value(self.plan.answers);
+            }
+            listed.push(store);
         }
-        json!({
+        let mut results = json!({
             "judging_again": self.plan.name,
             "of": self.plan.of,
             "recorded_judge": self.plan.recorded_judge,
             "judge": JUDGE_LABEL,
             "stores": listed,
-        })
+        });
+        if !self.plan.answers.as_recorded() {
+            results["answers"] = json!({
+                "taken": self.plan.answers,
+                "rule": self.plan.answers.rule(),
+            });
+        }
+        results
     }
 
     /// The manifest: what was read, and what it was judged under.
     fn manifest(&self, stores: &[(String, Read)], others: &Others, looked: &Looked) -> Value {
+        let mut manifest = self.manifest_as_recorded(stores, others, looked);
+        if !self.plan.answers.as_recorded() {
+            manifest["answers"] = json!({
+                "taken": self.plan.answers,
+                "rule": self.plan.answers.rule(),
+            });
+        }
+        manifest
+    }
+
+    fn manifest_as_recorded(
+        &self,
+        stores: &[(String, Read)],
+        others: &Others,
+        looked: &Looked,
+    ) -> Value {
         json!({
             "judging_again": self.plan.name,
             "of": self.plan.of,
@@ -852,15 +1227,15 @@ mod tests {
             ..fails.clone()
         };
         let mut tally = Tally::default();
-        tally.count("sums/both", true, true, Some(&passes));
-        tally.count("sums/then", true, true, Some(&fails));
-        tally.count("sums/now", true, false, Some(&passes));
-        tally.count("sums/neither", true, false, Some(&fails));
-        tally.count("sums/slow", true, true, Some(&slow));
-        tally.count("sums/slower", true, false, Some(&slow));
-        tally.count("sums/greedy", true, false, Some(&greedy));
+        tally.count("sums/both", true, true, passes.passed, Some(&passes));
+        tally.count("sums/then", true, true, fails.passed, Some(&fails));
+        tally.count("sums/now", true, false, passes.passed, Some(&passes));
+        tally.count("sums/neither", true, false, fails.passed, Some(&fails));
+        tally.count("sums/slow", true, true, slow.passed, Some(&slow));
+        tally.count("sums/slower", true, false, slow.passed, Some(&slow));
+        tally.count("sums/greedy", true, false, greedy.passed, Some(&greedy));
         // An answer that could not be used has no check.
-        tally.count("sums/unusable", false, false, None);
+        tally.count("sums/unusable", false, false, false, None);
         assert_eq!(tally.compared, 8);
         assert_eq!(tally.usable, 7);
         assert_eq!(tally.passed_recorded, 3);
@@ -888,9 +1263,9 @@ mod tests {
             another_prompt: vec!["words/reworded".into()],
             ..Tally::default()
         };
-        other.count("words/both", true, true, Some(&passes));
-        other.count("words/slow", true, true, Some(&slow));
-        other.count("words/greedy", true, false, Some(&greedy));
+        other.count("words/both", true, true, passes.passed, Some(&passes));
+        other.count("words/slow", true, true, slow.passed, Some(&slow));
+        other.count("words/greedy", true, false, greedy.passed, Some(&greedy));
         let mut all = Tally::default();
         all.add(&tally);
         all.add(&other);

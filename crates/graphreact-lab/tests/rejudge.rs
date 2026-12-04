@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use graphreact_lab::stub::{Stub, StubAnswer};
 use graphreact_lab::{
-    CodeJudge, Experiment, ModelSpec, Plan, PromptSpec, Prompts, RejudgePlan, Rejudger, RunError,
-    Runner, Sampling, TaskSet, Under, CHECKS, JUDGE_LABEL, STORES,
+    answer_digest, Answers, CallerSpec, CodeJudge, Experiment, ModelSpec, Plan, PromptSpec,
+    Prompts, ReadsVerdict, RejudgePlan, Rejudger, ReviewerPromptSpec, RunError, Runner, Sampling,
+    SolverSpec, StructureSpec, TaskSet, Under, APPENDED_RULE, CHECKS, JUDGE_LABEL, LOOSE_RULE,
+    STORES,
 };
 use serde_json::{json, Value};
 
@@ -134,6 +136,7 @@ fn again(sets: &[(&str, PathBuf)]) -> RejudgePlan {
                 under: under.clone(),
             })
             .collect(),
+        answers: Answers::AsRecorded,
     }
 }
 
@@ -665,4 +668,585 @@ fn the_command_reads_the_stores_of_the_experiment_the_plan_names_from_under_home
         said.contains("there is no `judge`") && said.contains("grx-lab rejudge"),
         "{said}"
     );
+}
+
+/// The same two sets, each judged again under itself, with the answers
+/// taken as `answers` says.
+fn under_themselves(answers: Answers) -> RejudgePlan {
+    RejudgePlan {
+        answers,
+        ..again(&[
+            ("sums", tasks().join("sums")),
+            ("words", tasks().join("words")),
+        ])
+    }
+}
+
+/// Two stub models that write lines after their functions. `stub-tries`
+/// asserts something false of a right `add`, and prints what a right
+/// `double` gives. `stub-plain` writes a right `add` and nothing after
+/// it, and after a wrong `double` an assertion that holds.
+const TRIED: [&str; 2] = ["stub-tries", "stub-plain"];
+const ADD_AND_A_FALSE_ASSERTION: &str =
+    "def add(a, b):\n    return a + b\n\nassert add(1, 1) == 3\n";
+const DOUBLE_AND_A_PRINT: &str = "def double(n):\n    return 2 * n\n\nprint(double(2))\n";
+const WRONG_DOUBLE_AND_AN_ASSERTION: &str =
+    "def double(n):\n    return n\n\nassert double(0) == 0\n";
+
+fn models_that_try_their_functions() -> Stub {
+    Stub::start(|request| {
+        let model = request["model"].as_str().unwrap_or_default();
+        let asked = request["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default();
+        let tries = model == "stub-tries";
+        let code = if asked.contains("`add(") {
+            if tries {
+                ADD_AND_A_FALSE_ASSERTION
+            } else {
+                "def add(a, b):\n    return a + b\n"
+            }
+        } else if asked.contains("`double(") {
+            if tries {
+                DOUBLE_AND_A_PRINT
+            } else {
+                WRONG_DOUBLE_AND_AN_ASSERTION
+            }
+        } else {
+            "def reverse(text):\n    return text[::-1]\n"
+        };
+        StubAnswer::text(format!("Here it is.\n\n```python\n{code}```\n"))
+    })
+}
+
+#[test]
+fn answers_are_judged_again_without_the_tests_their_models_appended_and_the_rest_keep_their_verdicts(
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = models_that_try_their_functions();
+    let mut first = plan(&stub);
+    first.models.truncate(2);
+    for (model, name) in first.models.iter_mut().zip(TRIED) {
+        model.name = name.to_owned();
+        model.digest = Some(format!("sha256:{name}"));
+    }
+    let out = dir.path().join("first");
+    let report = Runner::new(first, &out)
+        .with_patience(PATIENCE)
+        .run()
+        .unwrap();
+    assert_eq!((report.sent, report.judged), (6, 6));
+    drop(stub);
+    let stores = out.join(STORES);
+    let before = every_file(&stores);
+
+    let out = dir.path().join("again");
+    let plan = under_themselves(Answers::WithoutAppendedTests);
+    let report = Rejudger::new(plan.clone(), &out, &stores).run().unwrap();
+    // Three answers come out another text than the stores hold, and
+    // those three alone are put to a checker: the two of the model that
+    // tries its functions, and the other's `double`.
+    assert_eq!(report.checked, 3);
+    assert_eq!(every_file(&stores), before);
+    let checks = std::fs::read_to_string(out.join(CHECKS)).unwrap();
+    let checked: Vec<Value> = checks
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        checked
+            .iter()
+            .map(|check| (
+                check["store"].as_str().unwrap(),
+                check["task"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("model-0-stub-tries", "sums/add"),
+            ("model-0-stub-tries", "sums/double"),
+            ("model-1-stub-plain", "sums/double"),
+        ]
+    );
+    // What was checked is the answer without its last lines.
+    assert_eq!(
+        checked[0]["answer"],
+        answer_digest("def add(a, b):\n    return a + b\n\n").as_str()
+    );
+
+    let results = json_of(&report.results);
+    assert_eq!(
+        results["answers"],
+        json!({ "taken": "without_appended_tests", "rule": APPENDED_RULE })
+    );
+    let tries = &results["stores"][0];
+    // Its `add` failed for its own false assertion, and passes without
+    // it. Its `double` passed, and passes.
+    assert_eq!(
+        (
+            &tries["all_sets"]["passed_recorded"],
+            &tries["all_sets"]["passed_under"]
+        ),
+        (&json!(2), &json!(3))
+    );
+    assert_eq!(
+        tries["by_set"]["sums"]["passed_under_and_not_recorded"],
+        json!(["sums/add"])
+    );
+    assert_eq!(
+        tries["answers"],
+        json!({
+            "taken": "without_appended_tests",
+            "rule": APPENDED_RULE,
+            "answers": 3,
+            "changed_and_checked_again": 2,
+            "of_those": {
+                "failed_and_now_pass": ["sums/add"],
+                "passed_and_now_fail": [],
+                "pass_as_before": 1,
+                "fail_as_before": 0,
+            },
+            "taken_out": { "assertions": 1, "calls": 1, "run_as_a_program": 0 },
+        })
+    );
+    let line = |store: usize, task: &str| {
+        results["stores"][store]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["task"] == task)
+            .unwrap()
+            .clone()
+    };
+    let add = line(0, "sums/add");
+    assert_eq!(
+        (&add["passed_recorded"], &add["passed_under"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(add["checked_again"], true);
+    assert_eq!(
+        add["taken_out"],
+        json!({ "assertions": 1, "calls": 0, "run_as_a_program": 0 })
+    );
+    // The line holds both digests: of the answer as the store holds
+    // it, and of the text that was judged.
+    assert_eq!(
+        add["answer_sha256"],
+        answer_digest(ADD_AND_A_FALSE_ASSERTION).as_str()
+    );
+    assert_eq!(
+        add["judged_sha256"],
+        answer_digest("def add(a, b):\n    return a + b\n\n").as_str()
+    );
+    // An answer nothing is taken out of is put to no checker, and
+    // keeps the verdict the store holds for it.
+    let reverse = line(0, "words/reverse");
+    assert_eq!(reverse["checked_again"], false);
+    assert_eq!(
+        (&reverse["passed_recorded"], &reverse["passed_under"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(reverse["judged_sha256"], reverse["answer_sha256"]);
+    assert_eq!(reverse["said_under"], Value::Null);
+    // The other model's wrong `double` is wrong without its assertion
+    // too, and its `add` was never checked again.
+    let plain = &results["stores"][1];
+    assert_eq!(
+        (
+            &plain["all_sets"]["passed_recorded"],
+            &plain["all_sets"]["passed_under"]
+        ),
+        (&json!(2), &json!(2))
+    );
+    assert_eq!(plain["answers"]["changed_and_checked_again"], 1);
+    assert_eq!(plain["answers"]["of_those"]["fail_as_before"], 1);
+    assert_eq!(
+        plain["answers"]["taken_out"],
+        json!({ "assertions": 1, "calls": 0, "run_as_a_program": 0 })
+    );
+    assert_eq!(line(1, "sums/add")["checked_again"], false);
+    assert_eq!(line(1, "sums/double")["passed_under"], false);
+    let manifest = json_of(&report.manifest);
+    assert_eq!(
+        manifest["answers"],
+        json!({ "taken": "without_appended_tests", "rule": APPENDED_RULE })
+    );
+    assert_eq!(manifest["models_called"], 0);
+
+    // A second run checks nothing and writes the same bytes, with a
+    // judge that can run no container.
+    let written = every_file(&out);
+    let second = Rejudger::new(plan, &out, &stores)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(second.checked, 0);
+    assert_eq!(every_file(&out), written);
+
+    // The same stores with the answers taken as recorded: every usable
+    // answer is checked, the verdicts are the stores' own, and nothing
+    // is said of how the answers were taken.
+    let as_recorded = dir.path().join("as-recorded");
+    let report = Rejudger::new(under_themselves(Answers::AsRecorded), &as_recorded, &stores)
+        .run()
+        .unwrap();
+    assert_eq!(report.checked, 6);
+    let results = json_of(&report.results);
+    assert!(results.get("answers").is_none());
+    for store in 0..2 {
+        let all = &results["stores"][store]["all_sets"];
+        assert_eq!(all["passed_recorded"], all["passed_under"], "{store}");
+        assert!(results["stores"][store].get("answers").is_none());
+        for line in results["stores"][store]["tasks"].as_array().unwrap() {
+            assert!(line.get("checked_again").is_none(), "{line}");
+            assert!(line.get("judged_sha256").is_none(), "{line}");
+            assert!(line.get("taken_out").is_none(), "{line}");
+        }
+    }
+    assert!(json_of(&report.manifest).get("answers").is_none());
+}
+
+/// What a stub reviewer replies to each task, none of it readable by
+/// the last line that is a verdict: its verdict inside a fence, a
+/// misspelt verdict and then code, and code with no verdict at all.
+const FIXED_ADD: &str = "def add(a, b):\n    return a + b\n";
+const BROKEN_DOUBLE: &str = "def double(n):\n    return n + n + 1\n";
+const ANOTHER_REVERSE: &str = "def reverse(text):\n    return \"\".join(reversed(text))\n";
+
+fn a_solver_and_a_reviewer_that_cannot_be_read() -> Stub {
+    Stub::start(|request| {
+        let asked = request["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default();
+        let block = |code: &str| format!("```python\n{code}```\n");
+        let (add, double) = (asked.contains("`add("), asked.contains("`double("));
+        // One reviewer says what it did and then gives its verdict on a
+        // line of its own: a reply the first word reads no verdict in.
+        if asked.starts_with("REVIEW") && request["model"] == MODELS[2] {
+            return StubAnswer::text("I ran the examples.\n\nAPPROVED");
+        }
+        if asked.starts_with("REVIEW") {
+            return StubAnswer::text(if add {
+                format!(
+                    "The draft takes away.\n\n```\nREVISED\n```\n\n{}",
+                    block(FIXED_ADD)
+                )
+            } else if double {
+                format!("It should add one.\n\nREVISD\n\n{}", block(BROKEN_DOUBLE))
+            } else {
+                format!("I would write it so.\n\n{}", block(ANOTHER_REVERSE))
+            });
+        }
+        // The drafts: a wrong `add`, and the other two right.
+        StubAnswer::text(block(if add {
+            "def add(a, b):\n    return a - b\n"
+        } else if double {
+            "def double(n):\n    return 2 * n\n"
+        } else {
+            "def reverse(text):\n    return text[::-1]\n"
+        }))
+    })
+}
+
+#[test]
+fn reviews_that_could_not_be_read_are_read_again_by_the_looser_rule_and_the_revisions_judged() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = a_solver_and_a_reviewer_that_cannot_be_read();
+    let mut first = plan(&stub);
+    first.models.truncate(2);
+    first.experiment = Experiment::Structure {
+        offsets: 1,
+        same_offset_again: false,
+    };
+    first.structure = Some(StructureSpec::SolverReviewer {
+        solver: SolverSpec::plain(MODELS[0]),
+        reviewer: CallerSpec {
+            model: Some(MODELS[1].to_owned()),
+        },
+    });
+    first.prompts.reviewer = Some(ReviewerPromptSpec {
+        label: "review-and-say".to_owned(),
+        system: None,
+        user: "REVIEW\n{task}\n\nThe draft:\n```python\n{draft}```\n\nSay what you checked, then APPROVED or REVISED on a line of its own.".to_owned(),
+        verdict: ReadsVerdict::LastLine,
+    });
+    let out = dir.path().join("first");
+    let report = Runner::new(first, &out)
+        .with_patience(PATIENCE)
+        .run()
+        .unwrap();
+    assert_eq!((report.sent, report.judged), (3, 3));
+    // Three drafts and three reviews.
+    assert_eq!(stub.requests().len(), 6);
+    drop(stub);
+    let stores = out.join(STORES);
+    let before = every_file(&stores);
+    // As the store has it, no review could be read, and each draft
+    // stood: the wrong `add` failed and the other two passed.
+    let ran = json_of(&report.results);
+    assert_eq!(
+        ran["stores"][0]["by_set"]["sums"]["by_role"],
+        json!({ "reviewer.unreadable.no_verdict": 2 })
+    );
+
+    let out = dir.path().join("again");
+    let plan = under_themselves(Answers::ReviewedLoosely);
+    let report = Rejudger::new(plan.clone(), &out, &stores).run().unwrap();
+    // Each review is read as a revision, and each revision is judged.
+    assert_eq!(report.checked, 3);
+    assert_eq!(every_file(&stores), before);
+    let results = json_of(&report.results);
+    assert_eq!(
+        results["answers"],
+        json!({ "taken": "reviewed_loosely", "rule": LOOSE_RULE })
+    );
+    let store = &results["stores"][0];
+    assert_eq!(
+        store["answers"],
+        json!({
+            "taken": "reviewed_loosely",
+            "rule": LOOSE_RULE,
+            "answers": 3,
+            "changed_and_checked_again": 3,
+            "of_those": {
+                // The revision of `add` is right where the draft was
+                // not, the revision of `double` is wrong where the
+                // draft was right, and `reverse` is right either way.
+                "failed_and_now_pass": ["sums/add"],
+                "passed_and_now_fail": ["sums/double"],
+                "pass_as_before": 1,
+                "fail_as_before": 0,
+            },
+            "reviews": {
+                "as_recorded": { "unreadable.no_verdict": 3 },
+                "read_loosely": { "revised": 3 },
+                "read_by": {
+                    "code_with_no_verdict": 1,
+                    "misspelt_verdict": 1,
+                    "verdict_in_a_fence": 1,
+                },
+            },
+            // The replies found in the store are the ones it read, by
+            // the rule it read them by.
+            "strict_reading_differs": [],
+        })
+    );
+    assert_eq!(
+        (
+            &store["all_sets"]["passed_recorded"],
+            &store["all_sets"]["passed_under"]
+        ),
+        (&json!(2), &json!(2))
+    );
+    for (task, form, draft, revision, then, now) in [
+        (
+            "sums/add",
+            "verdict_in_a_fence",
+            "def add(a, b):\n    return a - b\n",
+            FIXED_ADD,
+            false,
+            true,
+        ),
+        (
+            "sums/double",
+            "misspelt_verdict",
+            "def double(n):\n    return 2 * n\n",
+            BROKEN_DOUBLE,
+            true,
+            false,
+        ),
+        (
+            "words/reverse",
+            "code_with_no_verdict",
+            "def reverse(text):\n    return text[::-1]\n",
+            ANOTHER_REVERSE,
+            true,
+            true,
+        ),
+    ] {
+        let line = store["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|line| line["task"] == task)
+            .unwrap();
+        assert_eq!(
+            (&line["review"], &line["why"]),
+            (&json!("unreadable"), &json!("no_verdict")),
+            "{task}"
+        );
+        assert_eq!(line["review_read_loosely"], "revised", "{task}");
+        assert_eq!(line["read_by"], form, "{task}");
+        assert_eq!(line["strict_reading_differs"], false, "{task}");
+        assert_eq!(line["checked_again"], true, "{task}");
+        assert_eq!(
+            line["answer_sha256"],
+            answer_digest(draft).as_str(),
+            "{task}"
+        );
+        assert_eq!(
+            line["judged_sha256"],
+            answer_digest(revision).as_str(),
+            "{task}"
+        );
+        assert_eq!(
+            (&line["passed_recorded"], &line["passed_under"]),
+            (&json!(then), &json!(now)),
+            "{task}"
+        );
+    }
+    // A second run checks nothing and writes the same bytes.
+    let written = every_file(&out);
+    let second = Rejudger::new(plan, &out, &stores)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(second.checked, 0);
+    assert_eq!(every_file(&out), written);
+
+    // A store with no reviewer has no review to read again: nothing is
+    // checked, and every verdict stands.
+    let (solo, _) = first_of_three(dir.path());
+    let out = dir.path().join("no-reviewer");
+    let report = Rejudger::new(under_themselves(Answers::ReviewedLoosely), &out, &solo)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(report.checked, 0);
+    let results = json_of(&report.results);
+    for store in 0..3 {
+        let said = &results["stores"][store];
+        assert_eq!(
+            said["all_sets"]["passed_recorded"],
+            said["all_sets"]["passed_under"]
+        );
+        assert_eq!(said["answers"]["changed_and_checked_again"], 0);
+        assert_eq!(
+            said["answers"]["reviews"],
+            json!({ "as_recorded": {}, "read_loosely": {}, "read_by": {} })
+        );
+    }
+}
+
+#[test]
+fn a_review_the_store_read_by_another_rule_is_said_to_read_otherwise_by_the_stricter_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = a_solver_and_a_reviewer_that_cannot_be_read();
+    // A reviewer read by its first word, whose reply gives its verdict
+    // last: as the store has it, no review could be read.
+    let mut first = plan(&stub);
+    first.models.remove(1);
+    first.experiment = Experiment::Structure {
+        offsets: 1,
+        same_offset_again: false,
+    };
+    first.structure = Some(StructureSpec::SolverReviewer {
+        solver: SolverSpec::plain(MODELS[0]),
+        reviewer: CallerSpec {
+            model: Some(MODELS[2].to_owned()),
+        },
+    });
+    first.prompts.reviewer = Some(ReviewerPromptSpec {
+        label: "review".to_owned(),
+        system: None,
+        user: "REVIEW\n{task}\n\nThe draft:\n```python\n{draft}```\n\nSay APPROVED, or REVISED and the whole answer in one block.".to_owned(),
+        verdict: ReadsVerdict::FirstWord,
+    });
+    let out = dir.path().join("first");
+    let report = Runner::new(first, &out)
+        .with_patience(PATIENCE)
+        .run()
+        .unwrap();
+    assert_eq!((report.sent, report.judged), (3, 3));
+    drop(stub);
+    let stores = out.join(STORES);
+    let ran = json_of(&report.results);
+    assert_eq!(
+        ran["stores"][0]["by_set"]["sums"]["by_role"],
+        json!({ "reviewer.unreadable.no_verdict": 2 })
+    );
+
+    // The stricter rule this judging puts to each reply reads an
+    // approval where the store has none. That is said of each task, in
+    // its line and in the store's count. An approval leaves the draft,
+    // which is what the store ended with: nothing is checked.
+    let report = Rejudger::new(
+        under_themselves(Answers::ReviewedLoosely),
+        dir.path().join("again"),
+        &stores,
+    )
+    .with_judge(no_judge())
+    .run()
+    .unwrap();
+    assert_eq!(report.checked, 0);
+    let results = json_of(&report.results);
+    let store = &results["stores"][0];
+    assert_eq!(
+        store["answers"]["strict_reading_differs"],
+        json!(["sums/add", "sums/double", "words/reverse"])
+    );
+    assert_eq!(
+        store["answers"]["reviews"],
+        json!({
+            "as_recorded": { "unreadable.no_verdict": 3 },
+            "read_loosely": { "approved": 3 },
+            "read_by": {},
+        })
+    );
+    assert_eq!(store["answers"]["changed_and_checked_again"], 0);
+    for line in store["tasks"].as_array().unwrap() {
+        assert_eq!(line["strict_reading_differs"], true, "{line}");
+        assert_eq!(
+            (
+                &line["review"],
+                &line["review_read_loosely"],
+                &line["read_by"]
+            ),
+            (&json!("unreadable"), &json!("approved"), &Value::Null),
+            "{line}"
+        );
+        assert_eq!(line["checked_again"], false, "{line}");
+        assert_eq!(line["passed_recorded"], line["passed_under"], "{line}");
+    }
+}
+
+/// The first experiment, three solvers alone, under a directory of its
+/// own.
+fn first_of_three(dir: &Path) -> (PathBuf, usize) {
+    first(&dir.join("three-alone"))
+}
+
+#[test]
+fn a_plan_for_judging_again_says_how_its_answers_are_taken_or_takes_them_as_recorded() {
+    let stated = |answers: Option<&str>| {
+        let mut plan = json!({
+            "name": "again",
+            "of": "first",
+            "recorded_judge": JUDGE_LABEL,
+            "sets": [{ "recorded": "sums", "under": "sums" }],
+        });
+        if let Some(answers) = answers {
+            plan["answers"] = json!(answers);
+        }
+        serde_json::from_value::<RejudgePlan>(plan)
+    };
+    assert_eq!(stated(None).unwrap().answers, Answers::AsRecorded);
+    assert_eq!(
+        stated(Some("without_appended_tests")).unwrap().answers,
+        Answers::WithoutAppendedTests
+    );
+    assert_eq!(
+        stated(Some("reviewed_loosely")).unwrap().answers,
+        Answers::ReviewedLoosely
+    );
+    assert!(stated(Some("as_one_pleases")).is_err());
+    // A plan that takes its answers as recorded is written as it
+    // always was, with no word of it.
+    let written = serde_json::to_value(stated(None).unwrap()).unwrap();
+    assert!(written.get("answers").is_none());
+    let written = serde_json::to_value(stated(Some("reviewed_loosely")).unwrap()).unwrap();
+    assert_eq!(written["answers"], "reviewed_loosely");
 }

@@ -33,7 +33,10 @@
 //! - [`runner`]: the runner, which carries out an experiment and writes
 //!   its results and its manifest.
 //! - [`rejudge`]: judging a store's recorded answers again under another
-//!   set's checkers, with the stores only read and no model called.
+//!   set's checkers, with the stores only read and no model called. The
+//!   answers may be taken as recorded, with the tests a model appended
+//!   taken out, or as a looser reading of a reviewer's replies gives
+//!   them.
 //! - [`appended`]: taking out of an answer the tests a model appended
 //!   after its last function.
 //! - [`compare`]: setting two arms against each other over the same
@@ -95,7 +98,9 @@ pub use pi::{
     pi, pi_node, PiAdapter, PiProps, PiRequest, WorkspaceRef, DEFAULT_PI_LIMIT, MODEL_REQUESTS, PI,
     PI_ANSWER, PI_COMMIT, PI_CONTAINER_LABEL, PI_FAILED, PI_IMAGE, PI_NODE, RUN,
 };
-pub use rejudge::{answer_digest, Checked, RejudgePlan, RejudgeReport, Rejudger, Under, CHECKS};
+pub use rejudge::{
+    answer_digest, Answers, Checked, RejudgePlan, RejudgeReport, Rejudger, Under, CHECKS,
+};
 pub use review::{
     read_review, read_review_loosely, review_prompt, reviewer, reviewer_version, Loosely,
     ReadsVerdict, Review, APPROVED, LOOSE_RULE, MISSPELT_BY_AT_MOST, REVIEWER, REVIEWER_REVISION,
