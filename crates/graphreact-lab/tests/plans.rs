@@ -1310,3 +1310,114 @@ fn the_runs_on_recorded_answers_were_made_as_their_plans_say_by_their_own_manife
         }
     }
 }
+
+/// The commit the runs of the last ruling of 4 December were made
+/// from: the judgings with choices given in words read, the selecting
+/// gate on answers without their appended tests, and the two
+/// comparisons.
+const COMMIT_OF_THE_LAST_RUNS: &str = "cb59535ac93e3b5a1e446ff60623a0a8f7347c48";
+
+/// Each run of the last ruling of 4 December, by its own manifest and
+/// results: made from the lab's code as committed, with no model
+/// called, the choices read by the rule under its name, and the answers
+/// handed to the gate stripped by the rule the morning's judgings took
+/// the same answers by.
+#[test]
+fn the_runs_of_the_last_ruling_were_made_as_their_plans_say_by_their_own_manifests() {
+    let out =
+        |name: &str, file: &str| json_of(&experiments().join(format!("slice-2/{name}/out/{file}")));
+    let code = json!([{ "commit": COMMIT_OF_THE_LAST_RUNS, "differs_from_it": [] }]);
+
+    // The three judgings: each of one selector's store, with words read
+    // by the rule under its name and no model called. Every run's own
+    // account came out again as its store has it, and every answer
+    // named in words was put to the judge.
+    for key in ["qwen", "smol", "phi"] {
+        let name = format!("c-three-select-{key}-judged-in-words");
+        let plan = judging(&name);
+        let manifest = out(&name, "manifest.json");
+        assert_eq!(manifest["judging_again"], plan.name.as_str(), "{name}");
+        assert_eq!(manifest["of"], plan.of.as_str(), "{name}");
+        assert_eq!(manifest["models_called"], 0, "{name}");
+        assert_eq!(manifest["code"], code, "{name}");
+        let taken = json!({ "taken": "choice_read_in_words", "rule": "choice-in-words/1" });
+        assert_eq!(manifest["answers"], taken, "{name}");
+        let results = out(&name, "results.json");
+        assert_eq!(results["answers"], taken, "{name}");
+        let stores = results["stores"].as_array().unwrap();
+        assert_eq!(stores.len(), 1, "{name}");
+        assert_eq!(stores[0]["tasks"].as_array().unwrap().len(), 331, "{name}");
+        let said = &stores[0]["answers"];
+        assert_eq!(said["order_made_again_differs"], json!([]), "{name}");
+        assert_eq!(said["reading_made_again_differs"], json!([]), "{name}");
+        let in_words: u64 = said["choices"]["read_in_words"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|count| count.as_u64().unwrap())
+            .sum();
+        assert_eq!(said["changed_and_checked_again"], in_words, "{name}");
+    }
+
+    // The selecting gate on the stripped answers: the three solo stores,
+    // each in its solver's place, every task taken up, the answers
+    // taken by the rule under its name, and no model asked anything.
+    let name = "c-three-gate-stripped";
+    let plan = plan(name);
+    let manifest = out(name, "manifest.json");
+    assert_eq!(manifest["experiment"], plan.name.as_str());
+    assert_eq!(manifest["code"], code);
+    let handed_in = &manifest["stores"][0]["answers_handed_in"];
+    assert_eq!(handed_in["tasks_taken_up"], 331);
+    assert_eq!(handed_in["taken"], "without_appended_tests");
+    assert_eq!(handed_in["rule"], "appended/1");
+    for (at, of) in the_three_recorded().iter().enumerate() {
+        let from = &handed_in["from"][at];
+        assert_eq!(from["node"], format!("solver-{}", at + 1));
+        assert_eq!(from["experiment"], of.experiment.as_str());
+        assert_eq!(from["store"], of.store.as_str());
+    }
+    for model in manifest["models"].as_array().unwrap() {
+        assert_eq!(model["runtime"], Value::Null);
+    }
+    assert_eq!(manifest["prompts"]["selector"], Value::Null);
+    let results = out(name, "results.json");
+    let stores = results["stores"].as_array().unwrap();
+    assert_eq!(stores.len(), 1);
+    assert_eq!(stores[0]["tasks"].as_array().unwrap().len(), 331);
+    assert_eq!(stores[0]["tasks_left_out"], json!({}));
+    assert_eq!(
+        stores[0]["answers_handed_in_as"]["taken"],
+        "without_appended_tests"
+    );
+    // The gate's own checks are its calls, and it has no model. A
+    // node that stands in a solver's place made none.
+    let nodes = stores[0]["nodes"].as_object().unwrap();
+    assert_eq!(nodes["selecting-gate"]["model"], Value::Null);
+    for (node, said) in nodes {
+        if node != "selecting-gate" {
+            assert_eq!(said["calls_made"].as_u64().unwrap_or(0), 0, "{node}");
+        }
+    }
+
+    // Each comparison's output is of its plan's arms, in its order, under
+    // its seed and its draws, over all 331 tasks.
+    for name in ["c-compared-select-in-words", "c-compared-stripped"] {
+        let plan = comparison(name);
+        let out = out(name, "comparison.json");
+        let arms: Vec<&str> = out["arms"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|arm| arm["name"].as_str().unwrap())
+            .collect();
+        let planned: Vec<&str> = plan.arms.iter().map(|arm| arm.name.as_str()).collect();
+        assert_eq!(arms, planned, "{name}");
+        assert_eq!(out["comparison"], plan.name.as_str(), "{name}");
+        assert_eq!(out["tasks_drawn_again"]["times"], plan.resamples, "{name}");
+        assert_eq!(out["tasks_drawn_again"]["seed"], plan.seed, "{name}");
+        for arm in out["arms"].as_array().unwrap() {
+            assert_eq!(arm["tasks_finished_in_every_store"], 331, "{name}");
+        }
+    }
+}
