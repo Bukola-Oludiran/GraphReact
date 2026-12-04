@@ -12,10 +12,11 @@ use std::time::Duration;
 
 use graphreact_lab::stub::{Stub, StubAnswer};
 use graphreact_lab::{
-    answer_digest, Answers, CallerSpec, CodeJudge, Experiment, ModelSpec, Plan, PromptSpec,
-    Prompts, ReadsVerdict, RejudgePlan, Rejudger, ReviewerPromptSpec, RunError, Runner, Sampling,
-    SolverSpec, StructureSpec, TaskSet, Under, APPENDED_RULE, CHECKS, JUDGE_LABEL, LOOSE_RULE,
-    STORES,
+    answer_digest, read_arm, Answers, ArmSpec, CallerSpec, CodeJudge, Experiment, HandedInAs,
+    ModelSpec, Plan, PromptSpec, Prompts, ReadsChoice, ReadsVerdict, RecordedOf, RejudgePlan,
+    Rejudger, ReviewerPromptSpec, RunError, Runner, Sampling, SelectorPromptSpec, SolverSpec,
+    StructureSpec, TaskSet, Under, APPENDED_RULE, CHECKS, JUDGE_LABEL, LOOSE_RULE, STORES,
+    WORDS_RULE,
 };
 use serde_json::{json, Value};
 
@@ -1219,6 +1220,468 @@ fn a_review_the_store_read_by_another_rule_is_said_to_read_otherwise_by_the_stri
     }
 }
 
+/// Three stub solvers. For `add` and for `double` the first writes
+/// the right function and the other two each a wrong one. For
+/// `reverse` the first is right, the second wrong, and the third
+/// writes no code.
+const SOLVERS: [&str; 3] = ["sol-a", "sol-b", "sol-c"];
+const ADDS: [&str; 3] = [
+    "def add(a, b):\n    return a + b\n",
+    "def add(a, b):\n    return a - b\n",
+    "def add(a, b):\n    return a * b\n",
+];
+const DOUBLES: [&str; 3] = [
+    "def double(n):\n    return 2 * n\n",
+    "def double(n):\n    return n\n",
+    "def double(n):\n    return n + 1\n",
+];
+const REVERSES: [&str; 2] = [
+    "def reverse(text):\n    return text[::-1]\n",
+    "def reverse(text):\n    return text\n",
+];
+
+/// The three solvers, and three selectors that give their choices
+/// otherwise than they were asked to.
+///
+/// `sel-words` says its choice in words: the right `add` in a sentence
+/// of choosing, the second solver's wrong `double` as a label; and for
+/// `reverse` it gives the right one's number on a line of its own after
+/// saying in words that it chooses the other.
+///
+/// `sel-left` gives no choice the rule reads: for `add` it writes past
+/// its cap, for `double` its words name two answers, and for `reverse`
+/// they name none.
+///
+/// `sel-named` names the right answer by the word it was shown under.
+fn solvers_and_selectors_that_say_it_in_words() -> Stub {
+    Stub::start(|request| {
+        let model = request["model"].as_str().unwrap_or_default();
+        let asked = request["messages"]
+            .as_array()
+            .and_then(|messages| messages.last())
+            .and_then(|message| message["content"].as_str())
+            .unwrap_or_default();
+        let block = |code: &str| format!("```python\n{code}```\n");
+        let (add, double) = (asked.contains("`add("), asked.contains("`double("));
+        if asked.starts_with("SELECT") {
+            // The number an answer is shown under.
+            let shown = |text: &str| {
+                (1..=3)
+                    .find(|n| asked.contains(&format!("Answer {n}:\n{}", block(text))))
+                    .unwrap_or(0)
+            };
+            let (right, wrong) = if add {
+                (shown(ADDS[0]), shown(ADDS[1]))
+            } else if double {
+                (shown(DOUBLES[0]), shown(DOUBLES[1]))
+            } else {
+                (shown(REVERSES[0]), shown(REVERSES[1]))
+            };
+            return StubAnswer::text(match (model, add, double) {
+                ("sel-words", true, _) => format!(
+                    "Answer {right} is the most likely to be right for every input the task allows.\n\nThe number of the answer I choose is {right}."
+                ),
+                ("sel-words", _, true) => {
+                    format!("They differ in what they give back.\n\n**Number:** {wrong}")
+                }
+                ("sel-words", ..) => {
+                    format!("I choose Answer {wrong} because it is the shorter.\n\n{right}")
+                }
+                ("sel-left", true, _) => {
+                    format!("I choose Answer {right}. {}", "And so on. ".repeat(200))
+                }
+                ("sel-left", _, true) => format!(
+                    "Answer {right} is the most likely to be right.\n\nThe number of the answer I choose is {wrong}."
+                ),
+                ("sel-left", ..) => "Both of them turn the text about.".to_owned(),
+                _ => format!("The others are wrong.\n\nAnswer {right}"),
+            });
+        }
+        let texts: &[&str] = if add {
+            &ADDS
+        } else if double {
+            &DOUBLES
+        } else {
+            &REVERSES
+        };
+        let at = SOLVERS.iter().position(|name| *name == model).unwrap_or(0);
+        match texts.get(at) {
+            Some(code) => StubAnswer::text(format!("Here it is.\n\n{}", block(code))),
+            None => StubAnswer::text("I would rather not."),
+        }
+    })
+}
+
+/// A selector of `selecting` over the three solvers' recorded answers.
+fn handed_to(stub: &Stub, selecting: &str, choice: ReadsChoice) -> Plan {
+    let mut handed = plan(stub);
+    handed.name = format!("handed-to-{selecting}");
+    handed.models = SOLVERS
+        .iter()
+        .chain([&selecting])
+        .map(|name| ModelSpec {
+            name: (*name).to_owned(),
+            ..handed.models[0].clone()
+        })
+        .collect();
+    handed.experiment = Experiment::RecordedAnswers {
+        of: SOLVERS
+            .iter()
+            .enumerate()
+            .map(|(at, name)| RecordedOf {
+                experiment: "solvers".to_owned(),
+                store: format!("model-{at}-{name}"),
+            })
+            .collect(),
+        answers: HandedInAs::AsRecorded,
+    };
+    handed.structure = Some(StructureSpec::Selector {
+        solvers: SOLVERS
+            .iter()
+            .map(|name| SolverSpec::plain(*name))
+            .collect(),
+        selector: CallerSpec {
+            model: Some(selecting.to_owned()),
+        },
+    });
+    handed.prompts.selector = Some(SelectorPromptSpec {
+        label: "pick".to_owned(),
+        system: None,
+        user: "SELECT\n{task}\n\n{answers}Say why, then give the number of the answer that is right on a line of its own.".to_owned(),
+        each: "Answer {n}:\n```python\n{answer}```\n\n".to_owned(),
+        choice,
+    });
+    handed
+}
+
+fn line_of<'a>(store: &'a Value, task: &str) -> &'a Value {
+    store["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|line| line["task"] == task)
+        .unwrap()
+}
+
+#[test]
+fn a_selectors_choice_given_in_words_is_read_and_the_answer_it_names_judged_with_no_model_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = solvers_and_selectors_that_say_it_in_words();
+    let carry_out = |plan: Plan| {
+        let name = plan.name.clone();
+        let report = Runner::new(plan, dir.path().join("out").join(&name))
+            .with_stores(dir.path().join(STORES).join(&name))
+            .with_patience(PATIENCE)
+            .run()
+            .unwrap();
+        (json_of(&report.results), dir.path().join(STORES).join(name))
+    };
+    // The three solvers alone, recorded.
+    let mut solvers = plan(&stub);
+    solvers.name = "solvers".to_owned();
+    solvers.models = SOLVERS
+        .iter()
+        .map(|name| ModelSpec {
+            name: (*name).to_owned(),
+            ..solvers.models[0].clone()
+        })
+        .collect();
+    let (alone, alone_stores) = carry_out(solvers);
+    // What the three wrote for a task, in tokens, where they were
+    // recorded.
+    let written = |task: &str| -> u64 {
+        (0..3)
+            .map(|store| {
+                line_of(&alone["stores"][store], task)["completion_tokens"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .sum()
+    };
+    // Each selector over their recorded answers, read by the looser
+    // rule but for the last, which is read as a selector always was.
+    let (words, words_stores) = carry_out(handed_to(&stub, "sel-words", ReadsChoice::Loosely));
+    let (_, left_stores) = carry_out(handed_to(&stub, "sel-left", ReadsChoice::Loosely));
+    let (_, named_stores) = carry_out(handed_to(&stub, "sel-named", ReadsChoice::AloneOnALine));
+    // Nine answers, and three selectors asked three times each.
+    assert_eq!(stub.requests().len(), 18);
+    drop(stub);
+    // As the first store has it: the two choices given in words alone
+    // are no choice, and the one given by its number is the right
+    // `reverse`.
+    let ran = &words["stores"][0];
+    for task in ["sums/add", "sums/double"] {
+        assert_eq!(
+            (&line_of(ran, task)["outcome"], &line_of(ran, task)["why"]),
+            (&json!("unusable"), &json!("no_choice")),
+            "{task}"
+        );
+    }
+    assert_eq!(line_of(ran, "words/reverse")["measures"]["passed"], true);
+    let before = every_file(&words_stores);
+
+    let out = dir.path().join("again");
+    let plan = under_themselves(Answers::ChoiceReadInWords);
+    let report = Rejudger::new(plan.clone(), &out, &words_stores)
+        .run()
+        .unwrap();
+    // The two answers named in words are judged, and nothing else is.
+    assert_eq!(report.checked, 2);
+    assert_eq!(every_file(&words_stores), before);
+    let results = json_of(&report.results);
+    // The rule is named by its revision, which a change to the rule
+    // must change: what is written here is what the judgings made
+    // under it say.
+    assert_eq!(WORDS_RULE, "choice-in-words/1");
+    assert_eq!(
+        results["answers"],
+        json!({ "taken": "choice_read_in_words", "rule": WORDS_RULE })
+    );
+    assert_eq!(
+        json_of(&report.manifest)["answers"],
+        json!({ "taken": "choice_read_in_words", "rule": WORDS_RULE })
+    );
+    let store = &results["stores"][0];
+    assert_eq!(
+        store["answers"],
+        json!({
+            "taken": "choice_read_in_words",
+            "rule": WORDS_RULE,
+            "answers": 3,
+            "changed_and_checked_again": 2,
+            "of_those": {
+                // The `add` named in words is the right one. The
+                // `double` named in words is a wrong one.
+                "failed_and_now_pass": ["sums/add"],
+                "passed_and_now_fail": [],
+                "pass_as_before": 0,
+                "fail_as_before": 1,
+            },
+            "choices": {
+                "as_recorded": { "alone_on_a_line": 1 },
+                "not_asked": 0,
+                "read_in_words": { "as_a_label": 1, "in_a_sentence_of_choosing": 1 },
+                "none": {},
+            },
+            // The reply to `reverse` gives one answer's number and says
+            // in words that it chooses the other. The number stands.
+            "words_beside_a_choice_recorded": {
+                "name_the_same_answer": 0,
+                "name_another": ["words/reverse"],
+            },
+            "order_made_again_differs": [],
+            "reading_made_again_differs": [],
+        })
+    );
+    assert_eq!(
+        (
+            &store["all_sets"]["passed_recorded"],
+            &store["all_sets"]["passed_under"],
+            // What the store could use is as the store has it.
+            &store["all_sets"]["usable"],
+        ),
+        (&json!(1), &json!(2), &json!(1))
+    );
+    for (task, form, from, text, of, now) in [
+        (
+            "sums/add",
+            "in_a_sentence_of_choosing",
+            "solver-1",
+            ADDS[0],
+            3,
+            true,
+        ),
+        (
+            "sums/double",
+            "as_a_label",
+            "solver-2",
+            DOUBLES[1],
+            3,
+            false,
+        ),
+    ] {
+        let line = line_of(store, task);
+        assert_eq!(
+            (&line["choice"], &line["read_by"], &line["chosen_from"]),
+            (&json!("in_words"), &json!(form), &json!(from)),
+            "{task}"
+        );
+        assert_eq!(line["no_choice_because"], Value::Null, "{task}");
+        assert_eq!(line["of"], of, "{task}");
+        // The answer chosen is the one shown under the number named.
+        let shown = line["shown"].as_array().unwrap();
+        let chosen = usize::try_from(line["chosen"].as_u64().unwrap()).unwrap();
+        assert_eq!(shown.len(), of, "{task}");
+        assert_eq!(shown[chosen - 1], from, "{task}");
+        // The store has no answer for the task, and the one judged is
+        // the one named.
+        assert_eq!(line["outcome"], "unusable", "{task}");
+        assert_eq!(line["answer_sha256"], Value::Null, "{task}");
+        assert_eq!(
+            line["judged_sha256"],
+            answer_digest(text).as_str(),
+            "{task}"
+        );
+        assert_eq!(line["checked_again"], true, "{task}");
+        assert_eq!(
+            (&line["passed_recorded"], &line["passed_under"]),
+            (&json!(false), &json!(now)),
+            "{task}"
+        );
+        // What the three answers cost to write where they were recorded
+        // is on the line, apart from what the selector's own call cost.
+        assert_eq!(line["handed_in"]["calls"], 3, "{task}");
+        assert_eq!(
+            line["handed_in"]["completion_tokens"],
+            written(task),
+            "{task}"
+        );
+        assert_eq!(line["calls"], 1, "{task}");
+        assert!(line["completion_tokens"].as_u64().unwrap() > 0, "{task}");
+    }
+    let line = line_of(store, "words/reverse");
+    assert_eq!(
+        (&line["choice"], &line["read_by"], &line["chosen_from"]),
+        (
+            &json!("as_recorded"),
+            &json!("alone_on_a_line"),
+            &json!("solver-1")
+        )
+    );
+    // Two answers were shown: the third solver wrote no code.
+    assert_eq!(
+        (&line["of"], &line["words_agree"]),
+        (&json!(2), &json!(false))
+    );
+    assert_eq!(line["checked_again"], false);
+    assert_eq!(
+        (&line["passed_recorded"], &line["passed_under"]),
+        (&json!(true), &json!(true))
+    );
+    assert_eq!(
+        line["handed_in"]["completion_tokens"],
+        written("words/reverse")
+    );
+    // The order each line says is the order the store's own results say
+    // the answers were shown in, where they say it.
+    let said = line_of(ran, "words/reverse")["trail"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap();
+    assert_eq!(line["shown"], said["shown"]);
+    assert_eq!(line["chosen"], said["chosen"]);
+    // An arm read from this judging counts, for each task, what the
+    // selector wrote and what the three answers had cost, as an arm
+    // read from the store's own results does; and its verdicts are the
+    // ones given here.
+    let ran_at = dir.path().join("out/handed-to-sel-words/results.json");
+    let as_ran = read_arm(&ArmSpec::of("as it ran", &ran_at, &["first"])).unwrap();
+    let in_words = read_arm(&ArmSpec::of("in words", &report.results, &["first"])).unwrap();
+    assert!(in_words.judged_again && !as_ran.judged_again);
+    for (task, then, now) in [
+        ("sums/add", false, true),
+        ("sums/double", false, false),
+        ("words/reverse", true, true),
+    ] {
+        let (before, after) = (&as_ran.stores[0][task], &in_words.stores[0][task]);
+        assert_eq!((before.passed, after.passed), (then, now), "{task}");
+        assert_eq!(
+            after.written,
+            line_of(store, task)["completion_tokens"].as_u64().unwrap() + written(task),
+            "{task}"
+        );
+        assert_eq!((after.written, after.calls), (before.written, 4), "{task}");
+    }
+    // A second run checks nothing and writes the same bytes.
+    let written_files = every_file(&out);
+    let second = Rejudger::new(plan.clone(), &out, &words_stores)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(second.checked, 0);
+    assert_eq!(every_file(&out), written_files);
+
+    // The selector whose replies give no choice the rule reads: nothing
+    // is judged, and each line says why.
+    let report = Rejudger::new(plan.clone(), dir.path().join("left"), &left_stores)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(report.checked, 0);
+    let results = json_of(&report.results);
+    let store = &results["stores"][0];
+    assert_eq!(
+        store["answers"]["choices"],
+        json!({
+            "as_recorded": {},
+            "not_asked": 0,
+            "read_in_words": {},
+            "none": { "cut_off": 1, "names_more_than_one": 1, "no_words_of_choice": 1 },
+        })
+    );
+    assert_eq!(store["answers"]["answers"], 0);
+    assert_eq!(store["answers"]["reading_made_again_differs"], json!([]));
+    assert_eq!(store["all_sets"]["passed_under"], 0);
+    for (task, why) in [
+        ("sums/add", "cut_off"),
+        ("sums/double", "names_more_than_one"),
+        ("words/reverse", "no_words_of_choice"),
+    ] {
+        let line = line_of(store, task);
+        assert_eq!(
+            (&line["choice"], &line["no_choice_because"]),
+            (&json!("none"), &json!(why)),
+            "{task}"
+        );
+        assert_eq!(line.get("judged_sha256"), None, "{task}");
+        assert_eq!(line["passed_under"], false, "{task}");
+    }
+
+    // The selector that was read as a selector always was, and named
+    // its answers as `Answer 2`: the looser rule has a place to read
+    // each choice at, and its words are not read for one.
+    let report = Rejudger::new(plan.clone(), dir.path().join("named"), &named_stores)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(report.checked, 0);
+    let results = json_of(&report.results);
+    assert_eq!(
+        results["stores"][0]["answers"]["choices"]["none"],
+        json!({ "a_choice_in_another_form": 3 })
+    );
+    assert_eq!(
+        results["stores"][0]["answers"]["reading_made_again_differs"],
+        json!([])
+    );
+
+    // Stores with no selector have no choice to read: nothing is
+    // checked, every verdict stands, and no line speaks of a choice.
+    let report = Rejudger::new(plan, dir.path().join("alone"), &alone_stores)
+        .with_judge(no_judge())
+        .run()
+        .unwrap();
+    assert_eq!(report.checked, 0);
+    let results = json_of(&report.results);
+    for store in 0..3 {
+        let said = &results["stores"][store];
+        assert_eq!(
+            said["all_sets"]["passed_recorded"],
+            said["all_sets"]["passed_under"]
+        );
+        assert_eq!(said["answers"]["changed_and_checked_again"], 0);
+        assert_eq!(
+            said["answers"]["choices"],
+            json!({ "as_recorded": {}, "not_asked": 0, "read_in_words": {}, "none": {} })
+        );
+        for line in said["tasks"].as_array().unwrap() {
+            assert_eq!(line.get("choice"), None, "{line}");
+            assert_eq!(line.get("handed_in"), None, "{line}");
+        }
+    }
+}
+
 /// The first experiment, three solvers alone, under a directory of its
 /// own.
 fn first_of_three(dir: &Path) -> (PathBuf, usize) {
@@ -1247,6 +1710,10 @@ fn a_plan_for_judging_again_says_how_its_answers_are_taken_or_takes_them_as_reco
     assert_eq!(
         stated(Some("reviewed_loosely")).unwrap().answers,
         Answers::ReviewedLoosely
+    );
+    assert_eq!(
+        stated(Some("choice_read_in_words")).unwrap().answers,
+        Answers::ChoiceReadInWords
     );
     assert!(stated(Some("as_one_pleases")).is_err());
     // A plan that takes its answers as recorded is written as it
