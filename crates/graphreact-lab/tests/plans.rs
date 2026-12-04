@@ -73,12 +73,13 @@ const SERVER: &str = "0.40.19";
 /// server's version, and stand as they were run.
 const RUN_BEFORE_THE_VERSION_WAS_NAMED: [&str; 2] = ["a-replay", "a-scratch"];
 
-const EVERY_PLAN: [&str; 16] = [
+const EVERY_PLAN: [&str; 17] = [
     "a-replay",
     "a-scratch",
     "solo-1",
     "solo-2",
     "solo-smol-phi",
+    "solo-smol-phi-2",
     "b-reviewer-a-qwen",
     "b-reviewer-b-qwen",
     "b-gate-qwen",
@@ -272,6 +273,27 @@ fn the_other_two_models_are_run_solo_from_scratch_as_the_first_was() {
         .map(|model| &model["runtime"]["version"])
         .collect();
     assert_eq!(made_under, [SERVER, SERVER]);
+}
+
+#[test]
+fn the_other_two_models_are_run_solo_a_second_time_and_the_two_plans_differ_in_their_names_alone() {
+    // Ruled on 4 December: one more solo run of each, to see whether
+    // each repeats itself. So the second plan is the first with another
+    // name, as the first model's second solo run was: the same two
+    // models in the same order, each alone, every call made once and
+    // nothing recorded reused.
+    let (first, second) = (plan("solo-smol-phi"), plan("solo-smol-phi-2"));
+    assert_eq!(first.name, SOLO_OF_THE_OTHER_TWO);
+    assert_eq!(second.name, "slice-2-solo-smol-phi-2");
+    assert_eq!(tasks_of(&first), tasks_of(&second));
+    let mut renamed = second.clone();
+    renamed.name.clone_from(&first.name);
+    renamed.task_sets.clone_from(&first.task_sets);
+    assert_eq!(renamed, first);
+    // A store is named by its model's place in the plan, so the second
+    // run keeps each model in a store of the first run's name, under an
+    // experiment of its own.
+    assert_eq!(second.models, first.models);
 }
 
 #[test]
