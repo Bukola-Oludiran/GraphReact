@@ -3,7 +3,12 @@
     "rule": "appended/1",
     "taken": "without_appended_tests"
   },
-  "code": [],
+  "code": [
+    {
+      "commit": "c2caea2173b76d9ef91f2803453f052fa7a936ca",
+      "differs_from_it": []
+    }
+  ],
   "judge": {
     "container_runtime": null,
     "label": "code-judge/3"
