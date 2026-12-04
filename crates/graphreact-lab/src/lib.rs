@@ -117,9 +117,10 @@ pub use runner::{
 pub use same::{but_for_time, first_difference, TIME_SUFFIX};
 pub use seed::{Seed, Seeds, SEEDS};
 pub use select::{
-    desk, read_choice, read_choice_loosely, selector, turn_of, ChoiceForm, ReadsChoice,
-    SelectorPrompt, SelectorProps, ANSWERS_SLOT, ANSWER_SLOT, CHOICE_RULE, DESK, DESK_VERSION,
-    NUMBER_SLOT, SELECTOR, SELECTOR_REVISION,
+    desk, read_choice, read_choice_in_words, read_choice_loosely, selector, stated_in_words,
+    turn_of, ChoiceForm, NoWords, ReadsChoice, SelectorPrompt, SelectorProps, WordsForm,
+    ANSWERS_SLOT, ANSWER_SLOT, CHOICE_RULE, DESK, DESK_VERSION, NUMBER_SLOT, SELECTOR,
+    SELECTOR_REVISION, WORDS_RULE,
 };
 pub use selecting::{
     handed_in, recorded, selecting_gate, selecting_gate_version, RecordedProps, SelectingGateProps,

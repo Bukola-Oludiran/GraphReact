@@ -344,10 +344,20 @@ pub fn read_choice_loosely(answer: &ChatAnswer, of: usize) -> Result<(usize, Cho
     if answer.finish_reason != "stop" {
         return Err(Why::CutOff);
     }
-    if let Some(number) = last_number_alone(&answer.content) {
-        return named(number, of).map(|chosen| (chosen, ChoiceForm::AloneOnALine));
+    match place_of_a_choice(&answer.content) {
+        Some((number, form)) => named(&number, of).map(|chosen| (chosen, form)),
+        None => Err(Why::NoChoice),
     }
-    let parts = parts_in_order(&answer.content);
+}
+
+/// The place the looser rule reads a reply's choice at, if the reply
+/// has one: the number that stands there, as it is written, and the
+/// form it stands in. The number may name no answer.
+fn place_of_a_choice(reply: &str) -> Option<(String, ChoiceForm)> {
+    if let Some(number) = last_number_alone(reply) {
+        return Some((number.to_owned(), ChoiceForm::AloneOnALine));
+    }
+    let parts = parts_in_order(reply);
     let mut last = None;
     for (at, part) in parts.iter().enumerate() {
         match part {
@@ -370,10 +380,245 @@ pub fn read_choice_loosely(answer: &ChatAnswer, of: usize) -> Result<(usize, Cho
             }
         }
     }
-    match last {
-        Some((number, form)) => named(number, of).map(|chosen| (chosen, form)),
-        None => Err(Why::NoChoice),
+    last.map(|(number, form)| (number.to_owned(), form))
+}
+
+/// The revision of the rule a choice given in words is read by.
+pub const WORDS_RULE: &str = "choice-in-words/1";
+
+/// The form a choice given in words was read in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WordsForm {
+    /// A line that is the word `Number` and a whole number.
+    AsALabel,
+    /// A sentence that says an answer is chosen.
+    InASentenceOfChoosing,
+    /// A sentence that says of an answer what the selector was asked to
+    /// choose by: that it is the most likely to be right.
+    InThePromptsWords,
+}
+
+impl WordsForm {
+    /// The form, as a line of results says it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AsALabel => "as_a_label",
+            Self::InASentenceOfChoosing => "in_a_sentence_of_choosing",
+            Self::InThePromptsWords => "in_the_prompts_words",
+        }
     }
+}
+
+/// Why a reply gives no choice in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoWords {
+    /// The reply did not end of its own accord.
+    CutOff,
+    /// The looser rule finds a place of choice in the reply. What stands
+    /// there is the reply's choice, or its want of one, and its words
+    /// are not read.
+    AChoiceInAnotherForm,
+    /// No sentence of the reply states a choice.
+    NoWordsOfChoice,
+    /// A sentence that states a choice names a number that is no
+    /// answer's.
+    NamesNoAnswer,
+    /// Two sentences that state a choice name different answers.
+    NamesMoreThanOne,
+}
+
+impl NoWords {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::CutOff => "cut_off",
+            Self::AChoiceInAnotherForm => "a_choice_in_another_form",
+            Self::NoWordsOfChoice => "no_words_of_choice",
+            Self::NamesNoAnswer => "names_no_answer",
+            Self::NamesMoreThanOne => "names_more_than_one",
+        }
+    }
+}
+
+/// The words a sentence may open with before it states a choice, each
+/// with or without a comma after it.
+const OPENINGS: [&str; 5] = ["therefore", "thus", "hence", "so", "overall"];
+
+/// A line as its sentences: without marks of emphasis, in small
+/// letters, with one space between words. A sentence ends at a full
+/// stop, a mark of exclamation or a question mark that a space or the
+/// line's end follows, and is given without the marks it ends in.
+fn sentences(line: &str) -> Vec<String> {
+    let bare: String = line
+        .chars()
+        .filter(|c| !matches!(c, '*' | '_' | '`' | '#'))
+        .collect();
+    let bare = bare
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    let mut sentences = Vec::new();
+    let mut sentence = String::new();
+    let mut chars = bare.chars().peekable();
+    while let Some(c) = chars.next() {
+        sentence.push(c);
+        let ends = matches!(c, '.' | '!' | '?') && chars.peek().is_none_or(|next| *next == ' ');
+        if ends || chars.peek().is_none() {
+            let whole = sentence.trim().trim_end_matches(['.', '!', '?']).trim();
+            if !whole.is_empty() {
+                sentences.push(whole.to_owned());
+            }
+            sentence.clear();
+        }
+    }
+    sentences
+}
+
+/// A text that begins with a whole number: the number, and what
+/// follows it.
+fn number_first(text: &str) -> Option<(&str, &str)> {
+    let digits = text.len() - text.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    (digits > 0).then(|| text.split_at(digits))
+}
+
+/// A text that begins with a whole number, with or without the word
+/// `answer` before it: the number, and what follows it.
+fn answer_first(text: &str) -> Option<(&str, &str)> {
+    number_first(text.strip_prefix("answer ").unwrap_or(text))
+}
+
+/// Whether a word ends where this text begins.
+fn word_ends(rest: &str) -> bool {
+    !rest
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The number a sentence names as the choice, and the form it states
+/// the choice in, if it states one. `whole_line` says whether the
+/// sentence is all its line holds.
+fn stated(sentence: &str, whole_line: bool) -> Option<(&str, WordsForm)> {
+    // A label: the word and the number, with a colon or a sign of
+    // equality between them or nothing.
+    if whole_line {
+        if let Some(after) = sentence.strip_prefix("number") {
+            let after = after.trim_start();
+            let after = after.strip_prefix([':', '=']).unwrap_or(after).trim_start();
+            if let Some((number, "")) = answer_first(after) {
+                return Some((number, WordsForm::AsALabel));
+            }
+        }
+    }
+    let said = OPENINGS
+        .iter()
+        .find_map(|opening| {
+            let after = sentence.strip_prefix(opening)?;
+            after.strip_prefix(", ").or_else(|| after.strip_prefix(' '))
+        })
+        .unwrap_or(sentence);
+    // A sentence of choosing: the whole of it says what the number of
+    // the answer is, or it opens by saying which is chosen.
+    for opening in [
+        "the number of the answer i choose is ",
+        "the number of the answer is ",
+    ] {
+        if let Some((number, "")) = said.strip_prefix(opening).and_then(answer_first) {
+            return Some((number, WordsForm::InASentenceOfChoosing));
+        }
+    }
+    if let Some((number, rest)) = said.strip_prefix("i choose ").and_then(answer_first) {
+        if word_ends(rest) {
+            return Some((number, WordsForm::InASentenceOfChoosing));
+        }
+    }
+    // The prompt's words: it opens by saying of one answer that it is
+    // the most likely to be right.
+    let (number, rest) = said.strip_prefix("answer ").and_then(number_first)?;
+    let rest = rest.strip_prefix(" is ")?;
+    let rest = rest.strip_prefix("the ").unwrap_or(rest);
+    let rest = rest
+        .strip_prefix("most")
+        .or_else(|| rest.strip_prefix("more"))?
+        .strip_prefix(" likely to be ")?;
+    let rest = rest
+        .strip_prefix("right")
+        .or_else(|| rest.strip_prefix("correct"))?;
+    word_ends(rest).then_some((number, WordsForm::InThePromptsWords))
+}
+
+/// Every place a reply states a choice in words, in order: the number
+/// it names there, as it is written, and the form. Only its lines
+/// outside blocks of code are read.
+#[must_use]
+pub fn stated_in_words(reply: &str) -> Vec<(String, WordsForm)> {
+    let mut places = Vec::new();
+    for line in lines_outside_blocks(reply) {
+        let sentences = sentences(line);
+        let whole_line = sentences.len() == 1;
+        for sentence in &sentences {
+            if let Some((number, form)) = stated(sentence, whole_line) {
+                places.push((number.to_owned(), form));
+            }
+        }
+    }
+    places
+}
+
+/// Read a selector's reply for a choice given in words, by
+/// [`WORDS_RULE`]: which of `of` answers it names, counting from
+/// nought, and the form of the last place it states the choice in.
+///
+/// It is a rule for the replies [`read_choice_loosely`] reads no choice
+/// in, and reads no other: a reply that was cut off stays cut off, and
+/// one with a place of choice by the looser rule is left to that rule,
+/// whether or not the number there names an answer.
+///
+/// The lines outside blocks of code are read sentence by sentence,
+/// without marks of emphasis and in small letters. A sentence may open
+/// with `therefore`, `thus`, `hence`, `so` or `overall`, which is set
+/// aside. It states a choice in one of three forms:
+///
+/// - **As a label.** It is all its line holds, and is the word `number`
+///   and a whole number, with a colon or a sign of equality between
+///   them or nothing: `Number: 2`.
+/// - **In a sentence of choosing.** It is `the number of the answer is
+///   2` or `the number of the answer I choose is 2` and nothing more, or
+///   it opens `I choose 2`. The number may have the word `answer`
+///   before it.
+/// - **In the prompt's words.** It opens `Answer 2 is the most likely
+///   to be right`, where `the` may be wanting, `more` may stand for
+///   `most` and `correct` for `right`.
+///
+/// Every sentence that states a choice must name the same answer. If
+/// any names a number that is no answer's, or two name different
+/// answers, the reply gives no choice.
+pub fn read_choice_in_words(answer: &ChatAnswer, of: usize) -> Result<(usize, WordsForm), NoWords> {
+    if answer.finish_reason != "stop" {
+        return Err(NoWords::CutOff);
+    }
+    if place_of_a_choice(&answer.content).is_some() {
+        return Err(NoWords::AChoiceInAnotherForm);
+    }
+    let places = stated_in_words(&answer.content);
+    let Some((_, form)) = places.last() else {
+        return Err(NoWords::NoWordsOfChoice);
+    };
+    let mut chosen = None;
+    for (number, _) in &places {
+        let named = named(number, of).map_err(|_| NoWords::NamesNoAnswer)?;
+        if chosen.is_some_and(|chosen| chosen != named) {
+            return Err(NoWords::NamesMoreThanOne);
+        }
+        chosen = Some(named);
+    }
+    chosen
+        .map(|chosen| (chosen, *form))
+        .ok_or(NoWords::NoWordsOfChoice)
 }
 
 /// One solver's outcome, as a selector keeps it until the rest are in.
@@ -780,6 +1025,195 @@ mod tests {
             read_choice_loosely(&reply("Answer 2", "length"), 3),
             Err(Why::CutOff)
         );
+    }
+
+    #[test]
+    fn a_choice_given_in_words_is_read_in_each_of_its_three_forms() {
+        let read = |content: &str| read_choice_in_words(&reply(content, "stop"), 3);
+        for (content, chosen, form) in [
+            // A label: the word and the number, and nothing else on the
+            // line.
+            ("Both loop over the list.\n\nNumber: 2", 1, WordsForm::AsALabel),
+            ("Number 3", 2, WordsForm::AsALabel),
+            ("**Number:** 1.", 0, WordsForm::AsALabel),
+            ("number = Answer 2", 1, WordsForm::AsALabel),
+            // A sentence of choosing.
+            (
+                "The number of the answer I choose is 2.",
+                1,
+                WordsForm::InASentenceOfChoosing,
+            ),
+            (
+                "They differ in the loop. The number of the answer is Answer 3.",
+                2,
+                WordsForm::InASentenceOfChoosing,
+            ),
+            (
+                "Therefore, I choose Answer 1.",
+                0,
+                WordsForm::InASentenceOfChoosing,
+            ),
+            (
+                "I choose 2 because it handles the empty list.",
+                1,
+                WordsForm::InASentenceOfChoosing,
+            ),
+            ("So I choose Answer 3!", 2, WordsForm::InASentenceOfChoosing),
+            // The prompt's own words.
+            (
+                "Answer 2 is the most likely to be right for every input the task allows.",
+                1,
+                WordsForm::InThePromptsWords,
+            ),
+            (
+                "Overall, Answer 3 is most likely to be correct.",
+                2,
+                WordsForm::InThePromptsWords,
+            ),
+            (
+                "Thus answer 1 is more likely to be right.",
+                0,
+                WordsForm::InThePromptsWords,
+            ),
+            // Said twice of one answer: the form is the last place's.
+            (
+                "Answer 2 is the most likely to be right.\n\nThe number of the answer I choose is 2.",
+                1,
+                WordsForm::InASentenceOfChoosing,
+            ),
+            (
+                "I choose Answer 03.\n\nNumber: 3",
+                2,
+                WordsForm::AsALabel,
+            ),
+        ] {
+            assert_eq!(read(content), Ok((chosen, form)), "{content:?}");
+        }
+    }
+
+    #[test]
+    fn words_that_come_near_stating_a_choice_and_do_not_state_one_are_no_choice() {
+        let read = |content: &str| read_choice_in_words(&reply(content, "stop"), 3);
+        for content in [
+            "The three answers are the same.",
+            // It says the contrary, or less than a choice.
+            "Answer 2 is not the most likely to be right.",
+            "Answer 2 is the least likely to be right.",
+            "Answer 2 is the most likely to be rightly rejected.",
+            "I do not choose Answer 1.",
+            "I would choose Answer 1, as it is the first.",
+            "If so, I choose Answer 1.",
+            "Answer 1 is the correct choice.",
+            "The answer is 2.",
+            // A label is the word, the number and nothing else, and has
+            // its line to itself.
+            "Number of the answer chosen: 1",
+            "Numbers 1 and 2 are the same.",
+            "Number: 1 or 2",
+            "Number: 1. It is the shortest.",
+            // The whole of the sentence says what the number is.
+            "The number of the answer I choose is 1 or 2.",
+            "The number of the answer I choose is one.",
+            // A number is a whole word.
+            "I choose Answer 1st.",
+            // Words inside a block of code are no part of the reply's
+            // sentences.
+            "```\nI choose Answer 1.\n```\nThey all pass.",
+        ] {
+            assert_eq!(read(content), Err(NoWords::NoWordsOfChoice), "{content:?}");
+        }
+    }
+
+    #[test]
+    fn words_are_read_only_where_they_name_one_answer_and_the_looser_rule_has_no_place() {
+        let read = |content: &str, finish: &str| read_choice_in_words(&reply(content, finish), 3);
+        // Cut off stays cut off, whatever it says.
+        assert_eq!(read("I choose Answer 1.", "length"), Err(NoWords::CutOff));
+        // A place the looser rule reads at is that rule's to read: a
+        // number alone, in a fence, or as `Answer 2`, whether it names
+        // an answer or none.
+        for content in [
+            "I choose Answer 1.\n\n2",
+            "I choose Answer 1.\n\n7",
+            "I choose Answer 1.\n\n```\n9\n```",
+            "Answer 4\n\nI choose Answer 1.",
+        ] {
+            assert_eq!(
+                read(content, "stop"),
+                Err(NoWords::AChoiceInAnotherForm),
+                "{content:?}"
+            );
+        }
+        // A number that is no answer's, in any sentence that states a
+        // choice.
+        for content in [
+            "I choose Answer 4.",
+            "Number: 0",
+            "Answer 2 is the most likely to be right.\n\nNumber: 12",
+            "The number of the answer is 99999999999999999999999999.",
+        ] {
+            assert_eq!(
+                read(content, "stop"),
+                Err(NoWords::NamesNoAnswer),
+                "{content:?}"
+            );
+        }
+        // Two answers named: the reply says one thing and then another,
+        // and neither is taken.
+        for content in [
+            "Answer 2 is the most likely to be right.\n\nThe number of the answer I choose is 1.",
+            "I choose Answer 1. I choose Answer 3.",
+        ] {
+            assert_eq!(
+                read(content, "stop"),
+                Err(NoWords::NamesMoreThanOne),
+                "{content:?}"
+            );
+        }
+        // And with two answers shown, a third is none.
+        assert_eq!(
+            read_choice_in_words(&reply("I choose Answer 3.", "stop"), 2),
+            Err(NoWords::NamesNoAnswer)
+        );
+    }
+
+    #[test]
+    fn every_place_a_reply_states_a_choice_in_words_is_found_whatever_else_it_holds() {
+        // The places are found in a reply that gives its choice as it
+        // was asked to as well: what its words say can then be set
+        // beside its number.
+        assert_eq!(
+            stated_in_words("I choose Answer 3 because it has a test.\n\n1"),
+            vec![("3".to_owned(), WordsForm::InASentenceOfChoosing)]
+        );
+        assert_eq!(
+            stated_in_words(
+                "Answer 1 is the most likely to be right. The others loop.\n```python\nNumber: 2\n```\nNumber: 1\n"
+            ),
+            vec![
+                ("1".to_owned(), WordsForm::InThePromptsWords),
+                ("1".to_owned(), WordsForm::AsALabel),
+            ]
+        );
+        assert_eq!(stated_in_words("2"), Vec::new());
+    }
+
+    #[test]
+    fn a_line_is_its_sentences_in_small_letters_without_marks_of_emphasis() {
+        assert_eq!(
+            sentences(
+                "  **Therefore**, I choose `Answer 1`.  It is 1.5 times as fast!  Is it? yes"
+            ),
+            vec![
+                "therefore, i choose answer 1",
+                "it is 1.5 times as fast",
+                "is it",
+                "yes"
+            ]
+        );
+        assert_eq!(sentences("### Number:   2 ..."), vec!["number: 2"]);
+        assert_eq!(sentences(" . "), Vec::<String>::new());
+        assert_eq!(sentences(""), Vec::<String>::new());
     }
 
     #[test]
