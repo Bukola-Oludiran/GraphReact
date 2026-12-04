@@ -74,7 +74,7 @@ const SERVER: &str = "0.40.19";
 /// server's version, and stand as they were run.
 const RUN_BEFORE_THE_VERSION_WAS_NAMED: [&str; 2] = ["a-replay", "a-scratch"];
 
-const EVERY_PLAN: [&str; 23] = [
+const EVERY_PLAN: [&str; 24] = [
     "a-replay",
     "a-scratch",
     "solo-1",
@@ -98,6 +98,7 @@ const EVERY_PLAN: [&str; 23] = [
     "c-three-select-phi",
     "c-phi-reviews-qwen",
     "c-phi-reviews-smol",
+    "c-three-gate-stripped",
 ];
 
 /// Run B's arms, by the plan each was run under: the three models
@@ -831,39 +832,42 @@ fn reviewer_b_is_asked_of_the_third_model_on_the_recorded_drafts_of_each_of_the_
     }
 }
 
+/// A judging again is of the run `of`, takes its answers as `answers`
+/// says, and judges each of the run's sets under itself.
+fn holds(name: &str, of: &str, answers: Answers) {
+    let judging = judging(name);
+    let run = plan(of);
+    assert_eq!(judging.name, format!("slice-2-{name}"));
+    assert_eq!(judging.of, run.name, "{name}");
+    assert_eq!(judging.answers, answers, "{name}");
+    // The verdicts each new one is set beside are those of the
+    // judge the run itself was made under.
+    let results = json_of(&experiments().join(format!("slice-2/{of}/out/results.json")));
+    assert_eq!(results["judge"], judging.recorded_judge.as_str(), "{name}");
+    // Each set under itself: the same tasks and the same checkers,
+    // so all that differs is how an answer is taken.
+    let under: Vec<PathBuf> = judging
+        .sets
+        .iter()
+        .map(|set| set.under.canonicalize().unwrap())
+        .collect();
+    let sets: Vec<PathBuf> = run
+        .task_sets
+        .iter()
+        .map(|set| set.canonicalize().unwrap())
+        .collect();
+    assert_eq!(under, sets, "{name}");
+    for set in &judging.sets {
+        assert_eq!(
+            set.under.file_name().unwrap().to_str(),
+            Some(set.recorded.as_str()),
+            "{name}"
+        );
+    }
+}
+
 #[test]
 fn every_arm_of_run_b_is_judged_again_without_appended_tests_and_reviewer_bs_arms_read_loosely() {
-    let holds = |name: &str, of: &str, answers: Answers| {
-        let judging = judging(name);
-        let run = plan(of);
-        assert_eq!(judging.name, format!("slice-2-{name}"));
-        assert_eq!(judging.of, run.name, "{name}");
-        assert_eq!(judging.answers, answers, "{name}");
-        // The verdicts each new one is set beside are those of the
-        // judge the run itself was made under.
-        let results = json_of(&experiments().join(format!("slice-2/{of}/out/results.json")));
-        assert_eq!(results["judge"], judging.recorded_judge.as_str(), "{name}");
-        // Each set under itself: the same tasks and the same checkers,
-        // so all that differs is how an answer is taken.
-        let under: Vec<PathBuf> = judging
-            .sets
-            .iter()
-            .map(|set| set.under.canonicalize().unwrap())
-            .collect();
-        let sets: Vec<PathBuf> = run
-            .task_sets
-            .iter()
-            .map(|set| set.canonicalize().unwrap())
-            .collect();
-        assert_eq!(under, sets, "{name}");
-        for set in &judging.sets {
-            assert_eq!(
-                set.under.file_name().unwrap().to_str(),
-                Some(set.recorded.as_str()),
-                "{name}"
-            );
-        }
-    };
     for arm in ARMS_OF_RUN_B {
         holds(
             &format!("{arm}-judged-stripped"),
@@ -1009,6 +1013,136 @@ fn the_new_arms_are_set_against_the_best_single_model_and_against_it_with_the_co
         })
         .collect();
     assert_eq!(together, three);
+}
+
+/// The last of the rulings of 4 December, which calls no model: each
+/// selector's store is judged again with its choices given in words
+/// read, and the selecting gate is run once more on the three models'
+/// answers with what each model appended taken out first.
+#[test]
+fn the_plans_that_call_no_model_read_choices_in_words_and_strip_the_answers_before_the_gate() {
+    let said = |arm: &ArmSpec| (plan_of(&arm.results), arm.stores.clone());
+    let earlier = comparison("c-compared-select");
+
+    // Each selector's store, judged again under its own sets.
+    let selectors = ["qwen", "smol", "phi"].map(|key| format!("c-three-select-{key}"));
+    for of in &selectors {
+        holds(
+            &format!("{of}-judged-in-words"),
+            of,
+            Answers::ChoiceReadInWords,
+        );
+    }
+    // The three arms again, against the same two as before: all that
+    // differs from the comparison of 4 December is that each selector's
+    // arm is read from its judging again.
+    let compared = comparison("c-compared-select-in-words");
+    assert_eq!(compared.name, "slice-2-c-compared-select-in-words");
+    assert_eq!(
+        (compared.seed, compared.resamples),
+        (earlier.seed, earlier.resamples)
+    );
+    assert_eq!(compared.arms.len(), earlier.arms.len());
+    for (arm, was) in compared.arms[..2].iter().zip(&earlier.arms[..2]) {
+        assert_eq!((&arm.name, said(arm)), (&was.name, said(was)));
+        assert!(arm.and.is_empty() && !arm.passed_by_any, "{}", arm.name);
+    }
+    for ((arm, was), of) in compared.arms[2..]
+        .iter()
+        .zip(&earlier.arms[2..])
+        .zip(&selectors)
+    {
+        assert_eq!(plan_of(&was.results), *of);
+        assert_eq!(
+            said(arm),
+            (format!("{of}-judged-in-words"), was.stores.clone())
+        );
+        assert!(arm.name.starts_with(&was.name), "{}", arm.name);
+        assert!(arm.and.is_empty() && !arm.passed_by_any, "{}", arm.name);
+    }
+
+    // The selecting gate once more: the plan of 4 December, but for its
+    // name and how the answers are handed in.
+    let (first, stripped) = (plan("c-three-gate"), plan("c-three-gate-stripped"));
+    assert_eq!(stripped.name, "slice-2-c-three-gate-stripped");
+    assert_eq!(
+        stripped.experiment,
+        Experiment::RecordedAnswers {
+            of: the_three_recorded(),
+            answers: HandedInAs::WithoutAppendedTests,
+        }
+    );
+    assert_eq!(tasks_of(&stripped), tasks_of(&first));
+    // As the two are written, they differ in those two words and in
+    // nothing else.
+    let written = |name: &str| json_of(&experiments().join(format!("slice-2/{name}/plan.json")));
+    let (mut again, before) = (written("c-three-gate-stripped"), written("c-three-gate"));
+    again["name"] = before["name"].clone();
+    assert_eq!(
+        again["experiment"]
+            .as_object_mut()
+            .unwrap()
+            .remove("answers"),
+        Some(json!("without_appended_tests"))
+    );
+    assert_eq!(again, before);
+    // The rule the answers are stripped by is the one the judgings again
+    // of 4 December took the same answers by.
+    for of in ["solo-1", "solo-smol-phi"] {
+        let judged =
+            json_of(&experiments().join(format!("slice-2/{of}-judged-stripped/out/manifest.json")));
+        assert_eq!(
+            judged["answers"]["rule"],
+            HandedInAs::WithoutAppendedTests.rule().unwrap(),
+            "{of}"
+        );
+    }
+
+    // It is set against the best single model alone and with the code
+    // gate, and the ceiling: the arms the comparison of 4 December set
+    // the selecting gate against, each read from its judging again
+    // without appended tests.
+    let unstripped = comparison("c-compared");
+    let compared = comparison("c-compared-stripped");
+    assert_eq!(compared.name, "slice-2-c-compared-stripped");
+    assert_eq!(
+        (compared.seed, compared.resamples),
+        (unstripped.seed, unstripped.resamples)
+    );
+    let stripped_of = |arm: &ArmSpec| {
+        let (plan, stores) = said(arm);
+        (format!("{plan}-judged-stripped"), stores)
+    };
+    let ceiling = unstripped.arms.last().unwrap();
+    assert!(ceiling.passed_by_any);
+    assert_eq!(compared.arms.len(), 4);
+    assert_eq!(said(&compared.arms[0]), stripped_of(&unstripped.arms[0]));
+    assert_eq!(said(&compared.arms[1]), stripped_of(&unstripped.arms[1]));
+    assert_eq!(plan_of(&unstripped.arms[2].results), "c-three-gate");
+    assert_eq!(
+        said(&compared.arms[2]),
+        ("c-three-gate-stripped".to_owned(), vec!["first".to_owned()])
+    );
+    assert_eq!(said(&compared.arms[3]), stripped_of(ceiling));
+    for (at, arm) in compared.arms.iter().enumerate() {
+        assert_eq!(arm.passed_by_any, at == 3, "{}", arm.name);
+        assert_eq!(arm.and.is_empty(), at != 3, "{}", arm.name);
+    }
+    let parts = |arm: &ArmSpec, stripped: bool| -> Vec<(String, Vec<String>)> {
+        arm.and
+            .iter()
+            .map(|more| {
+                let plan = plan_of(&more.results);
+                let plan = if stripped {
+                    format!("{plan}-judged-stripped")
+                } else {
+                    plan
+                };
+                (plan, more.stores.clone())
+            })
+            .collect()
+    };
+    assert_eq!(parts(&compared.arms[3], false), parts(ceiling, true));
 }
 
 /// The commit the runs of 4 December on recorded answers, and the

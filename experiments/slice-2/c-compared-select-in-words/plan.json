@@ -1,0 +1,42 @@
+{
+  "name": "slice-2-c-compared-select-in-words",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo",
+      "results": "../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: gate",
+      "results": "../b-gate/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Three families: Qwen3.5 2B selects, choices given in words read",
+      "results": "../c-three-select-qwen-judged-in-words/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Three families: SmolLM3-3B selects, choices given in words read",
+      "results": "../c-three-select-smol-judged-in-words/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Three families: Phi-4-mini selects, choices given in words read",
+      "results": "../c-three-select-phi-judged-in-words/out/results.json",
+      "stores": [
+        "first"
+      ]
+    }
+  ]
+}

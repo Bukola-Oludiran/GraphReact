@@ -1,0 +1,16 @@
+{
+  "name": "slice-2-c-three-select-smol-judged-in-words",
+  "of": "slice-2-c-three-select-smol",
+  "recorded_judge": "code-judge/3",
+  "sets": [
+    {
+      "recorded": "humaneval-plus",
+      "under": "../../../crates/graphreact-lab/tasks/humaneval-plus"
+    },
+    {
+      "recorded": "mbpp-plus",
+      "under": "../../../crates/graphreact-lab/tasks/mbpp-plus"
+    }
+  ],
+  "answers": "choice_read_in_words"
+}

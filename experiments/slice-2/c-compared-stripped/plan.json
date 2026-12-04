@@ -1,0 +1,45 @@
+{
+  "name": "slice-2-c-compared-stripped",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo, without appended tests",
+      "results": "../solo-smol-phi-judged-stripped/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: gate, without appended tests",
+      "results": "../b-gate-judged-stripped/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Three families: selecting gate, on answers without appended tests",
+      "results": "../c-three-gate-stripped/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Ceiling: passed by at least one of the three, without appended tests",
+      "results": "../solo-1-judged-stripped/out/results.json",
+      "stores": [
+        "model-0-qwen3.5-2b-q4-K-M"
+      ],
+      "and": [
+        {
+          "results": "../solo-smol-phi-judged-stripped/out/results.json",
+          "stores": [
+            "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+            "model-1-phi4-mini-3.8b-q4-K-M"
+          ]
+        }
+      ],
+      "passed_by_any": true
+    }
+  ]
+}
