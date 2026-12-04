@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use graphreact_lab::{
-    Experiment, MoreRoom, Plan, PromptSpec, Prompts, ReadsVerdict, ReviewerPromptSpec, Room,
+    Answers, ArmSpec, CallerSpec, ComparePlan, Experiment, MoreRoom, Plan, PromptSpec, Prompts,
+    ReadsChoice, ReadsVerdict, RecordedOf, RejudgePlan, ReviewerPromptSpec, Room, SolverSpec,
     StructureSpec, TaskSet,
 };
 use serde_json::Value;
@@ -73,7 +74,7 @@ const SERVER: &str = "0.40.19";
 /// server's version, and stand as they were run.
 const RUN_BEFORE_THE_VERSION_WAS_NAMED: [&str; 2] = ["a-replay", "a-scratch"];
 
-const EVERY_PLAN: [&str; 17] = [
+const EVERY_PLAN: [&str; 23] = [
     "a-replay",
     "a-scratch",
     "solo-1",
@@ -91,7 +92,65 @@ const EVERY_PLAN: [&str; 17] = [
     "b-plan-phi",
     "think-qwen",
     "think-smol",
+    "c-three-gate",
+    "c-three-select-qwen",
+    "c-three-select-smol",
+    "c-three-select-phi",
+    "c-phi-reviews-qwen",
+    "c-phi-reviews-smol",
 ];
+
+/// Run B's arms, by the plan each was run under: the three models
+/// alone, and each of them under plan-then-code, reviewer A, reviewer B
+/// and the gate.
+const ARMS_OF_RUN_B: [&str; 11] = [
+    "solo-1",
+    "solo-smol-phi",
+    "b-plan-qwen",
+    "b-plan-smol",
+    "b-plan-phi",
+    "b-reviewer-a-qwen",
+    "b-reviewer-a",
+    "b-reviewer-b-qwen",
+    "b-reviewer-b",
+    "b-gate-qwen",
+    "b-gate",
+];
+
+fn judging(name: &str) -> RejudgePlan {
+    RejudgePlan::load(&experiments().join("slice-2").join(name).join("plan.json")).unwrap()
+}
+
+fn comparison(name: &str) -> ComparePlan {
+    ComparePlan::load(&experiments().join("slice-2").join(name).join("plan.json")).unwrap()
+}
+
+/// The plan whose `out` a results file is in, by its directory's name.
+fn plan_of(results: &Path) -> String {
+    assert!(
+        results.ends_with("out/results.json"),
+        "{}",
+        results.display()
+    );
+    let dir = results.parent().unwrap().parent().unwrap();
+    dir.file_name().unwrap().to_str().unwrap().to_owned()
+}
+
+/// The three recorded solo stores, one of each family, in stage 2's
+/// order.
+fn the_three_recorded() -> Vec<RecordedOf> {
+    [
+        (SOLO_BASELINE, SOLO_STORE),
+        (SOLO_OF_THE_OTHER_TWO, SOLO_STORES_OF_THE_OTHER_TWO[0]),
+        (SOLO_OF_THE_OTHER_TWO, SOLO_STORES_OF_THE_OTHER_TWO[1]),
+    ]
+    .into_iter()
+    .map(|(experiment, store)| RecordedOf {
+        experiment: experiment.to_owned(),
+        store: store.to_owned(),
+    })
+    .collect()
+}
 
 /// The names of every task of a plan's sets, before any is left out.
 fn tasks_of(plan: &Plan) -> Vec<String> {
@@ -294,6 +353,25 @@ fn the_other_two_models_are_run_solo_a_second_time_and_the_two_plans_differ_in_t
     // run keeps each model in a store of the first run's name, under an
     // experiment of its own.
     assert_eq!(second.models, first.models);
+    // And those are the two stores the second run made, by its own
+    // manifest, each model under the version of the server the plan
+    // names.
+    let manifest = json_of(&experiments().join("slice-2/solo-smol-phi-2/out/manifest.json"));
+    assert_eq!(manifest["experiment"], second.name.as_str());
+    let stores: Vec<&str> = manifest["stores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|store| store["store"].as_str().unwrap())
+        .collect();
+    assert_eq!(stores, SOLO_STORES_OF_THE_OTHER_TWO);
+    let made_under: Vec<&Value> = manifest["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| &model["runtime"]["version"])
+        .collect();
+    assert_eq!(made_under, [SERVER, SERVER]);
 }
 
 #[test]
@@ -601,4 +679,333 @@ fn thinking_is_an_arm_of_its_own_on_a_fixed_hundred_tasks_at_3072_tokens_and_med
         assert_eq!(plan.prompts, Prompts::default(), "{name}");
         assert_eq!(plan.only_tasks.as_ref(), Some(&listed), "{name}");
     }
+}
+
+#[test]
+fn the_three_families_are_handed_their_recorded_solo_answers_and_a_gate_or_each_model_takes_one() {
+    let proposed = proposed();
+    let (first, others) = (plan("solo-1"), plan("solo-smol-phi"));
+    // The three models as their solo runs name them, digest and all.
+    let models = vec![
+        first.models[0].clone(),
+        others.models[0].clone(),
+        others.models[1].clone(),
+    ];
+    let solvers: Vec<SolverSpec> = MODELS
+        .iter()
+        .map(|(model, _)| SolverSpec::plain(*model))
+        .collect();
+    let mut selecting = Vec::new();
+    for name in [
+        "c-three-gate",
+        "c-three-select-qwen",
+        "c-three-select-smol",
+        "c-three-select-phi",
+    ] {
+        let plan = plan(name);
+        assert_eq!(plan.name, format!("slice-2-{name}"));
+        // No solver is asked: each one's answers are those of its
+        // model's recorded solo run, the first of each.
+        assert_eq!(
+            plan.experiment,
+            Experiment::RecordedAnswers {
+                of: the_three_recorded()
+            },
+            "{name}"
+        );
+        assert_eq!(plan.models, models, "{name}");
+        assert_eq!(tasks_of(&plan), tasks_of(&first), "{name}");
+        assert_eq!(plan.more_room, None, "{name}");
+        assert_eq!(plan.only_tasks, None, "{name}");
+        assert!(plan.recorded_as.is_empty(), "{name}");
+        match plan.structure.as_ref().unwrap() {
+            // The gate asks no model, and so the plan states no prompt
+            // beside the solver's, by which the recorded stores are
+            // known to be of this plan's asking.
+            StructureSpec::SelectingGate { solvers: stated } => {
+                assert_eq!(name, "c-three-gate");
+                assert_eq!(stated, &solvers);
+                assert_eq!(plan.prompts, Prompts::default());
+            }
+            // The selector's prompt is the proposed one, word for word.
+            StructureSpec::Selector {
+                solvers: stated,
+                selector,
+            } => {
+                assert_eq!(stated, &solvers, "{name}");
+                assert_eq!(
+                    plan.prompts,
+                    Prompts {
+                        selector: proposed.prompts.selector.clone(),
+                        ..Prompts::default()
+                    },
+                    "{name}"
+                );
+                // Its choice is read by the looser rule from the start,
+                // as ruled on 4 December: a number alone on a line,
+                // inside a fence, or written as `Answer 2`.
+                assert_eq!(
+                    plan.prompts.selector.as_ref().unwrap().choice,
+                    ReadsChoice::Loosely,
+                    "{name}"
+                );
+                selecting.push(selector.model.clone().unwrap());
+            }
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+    // Once with each model selecting, in stage 2's order.
+    assert_eq!(selecting, MODELS.map(|(model, _)| model.to_owned()));
+}
+
+#[test]
+fn reviewer_b_is_asked_of_the_third_model_on_the_recorded_drafts_of_each_of_the_other_two() {
+    let proposed = proposed();
+    let reviewing = MODELS[2].0;
+    for (name, baseline, store, model, own) in [
+        (
+            "c-phi-reviews-qwen",
+            SOLO_BASELINE,
+            SOLO_STORE,
+            MODELS[0].0,
+            "b-reviewer-b-qwen",
+        ),
+        (
+            "c-phi-reviews-smol",
+            SOLO_OF_THE_OTHER_TWO,
+            SOLO_STORES_OF_THE_OTHER_TWO[0],
+            MODELS[1].0,
+            "b-reviewer-b",
+        ),
+    ] {
+        let plan = plan(name);
+        assert_eq!(plan.name, format!("slice-2-{name}"));
+        // Nodes added to the drafting model's recorded solo store, and
+        // to no other.
+        assert_eq!(
+            plan.experiment,
+            Experiment::AddNodes {
+                to: baseline.to_owned(),
+                stores: vec![store.to_owned()]
+            },
+            "{name}"
+        );
+        // The drafting model, which is asked nothing again, and the
+        // reviewing one.
+        let named: Vec<&str> = plan
+            .models
+            .iter()
+            .map(|model| model.name.as_str())
+            .collect();
+        assert_eq!(named, [model, reviewing], "{name}");
+        assert_eq!(
+            plan.structure,
+            Some(StructureSpec::SolverReviewer {
+                solver: SolverSpec::plain(model),
+                reviewer: CallerSpec {
+                    model: Some(reviewing.to_owned())
+                },
+            }),
+            "{name}"
+        );
+        // Reviewer B's prompt as run B asked it, word for word: all
+        // that differs from that arm is whose model reviews.
+        let own = self::plan(own);
+        assert_eq!(
+            plan.prompts,
+            Prompts {
+                reviewer: Some(proposed.reviewer_b.clone()),
+                ..Prompts::default()
+            },
+            "{name}"
+        );
+        assert_eq!(plan.prompts, own.prompts, "{name}");
+        let Some(StructureSpec::SolverReviewer { reviewer, .. }) = &own.structure else {
+            panic!("{name}: the arm it is set beside has no reviewer");
+        };
+        assert_eq!(reviewer.model, None, "{name}");
+        assert_eq!(plan.more_room, None, "{name}");
+        assert_eq!(plan.only_tasks, None, "{name}");
+        assert!(plan.recorded_as.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn every_arm_of_run_b_is_judged_again_without_appended_tests_and_reviewer_bs_arms_read_loosely() {
+    let holds = |name: &str, of: &str, answers: Answers| {
+        let judging = judging(name);
+        let run = plan(of);
+        assert_eq!(judging.name, format!("slice-2-{name}"));
+        assert_eq!(judging.of, run.name, "{name}");
+        assert_eq!(judging.answers, answers, "{name}");
+        // The verdicts each new one is set beside are those of the
+        // judge the run itself was made under.
+        let results = json_of(&experiments().join(format!("slice-2/{of}/out/results.json")));
+        assert_eq!(results["judge"], judging.recorded_judge.as_str(), "{name}");
+        // Each set under itself: the same tasks and the same checkers,
+        // so all that differs is how an answer is taken.
+        let under: Vec<PathBuf> = judging
+            .sets
+            .iter()
+            .map(|set| set.under.canonicalize().unwrap())
+            .collect();
+        let sets: Vec<PathBuf> = run
+            .task_sets
+            .iter()
+            .map(|set| set.canonicalize().unwrap())
+            .collect();
+        assert_eq!(under, sets, "{name}");
+        for set in &judging.sets {
+            assert_eq!(
+                set.under.file_name().unwrap().to_str(),
+                Some(set.recorded.as_str()),
+                "{name}"
+            );
+        }
+    };
+    for arm in ARMS_OF_RUN_B {
+        holds(
+            &format!("{arm}-judged-stripped"),
+            arm,
+            Answers::WithoutAppendedTests,
+        );
+    }
+    for arm in ["b-reviewer-b-qwen", "b-reviewer-b"] {
+        holds(
+            &format!("{arm}-judged-loosely"),
+            arm,
+            Answers::ReviewedLoosely,
+        );
+    }
+    // The eleven are every plan of the runs but run A's two, the two
+    // second solo runs, the thinking arms that were in no run, and
+    // this stretch's own.
+    let mut arms: Vec<&str> = EVERY_PLAN
+        .into_iter()
+        .filter(|name| {
+            !(name.starts_with("a-")
+                || name.starts_with("c-")
+                || name.starts_with("think-")
+                || name.ends_with("-2"))
+        })
+        .collect();
+    arms.sort_unstable();
+    let mut judged = ARMS_OF_RUN_B.to_vec();
+    judged.sort_unstable();
+    assert_eq!(judged, arms);
+}
+
+#[test]
+fn the_new_arms_are_set_against_the_best_single_model_and_against_it_with_the_code_gate() {
+    let best = SOLO_STORES_OF_THE_OTHER_TWO[1];
+    // The best single model: of the three recorded solo stores, the one
+    // that passed the most tasks.
+    let passed = |of: &RecordedOf| {
+        let run = of.experiment.trim_start_matches("slice-2-");
+        let results = json_of(&experiments().join(format!("slice-2/{run}/out/results.json")));
+        let store = results["stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|store| store["store"] == of.store.as_str())
+            .unwrap()
+            .clone();
+        store["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|task| task["measures"]["passed"] == true)
+            .count()
+    };
+    let three = the_three_recorded();
+    let most = three.iter().max_by_key(|of| passed(of)).unwrap();
+    assert_eq!(
+        (most.experiment.as_str(), most.store.as_str()),
+        (SOLO_OF_THE_OTHER_TWO, best)
+    );
+
+    let earlier = comparison("b-compared-phi");
+    let said = |arm: &ArmSpec| (plan_of(&arm.results), arm.stores.clone());
+    let wanted = |plan: &str, stores: &[&str]| {
+        (
+            plan.to_owned(),
+            stores.iter().map(|store| (*store).to_owned()).collect(),
+        )
+    };
+    for (name, rest) in [
+        (
+            "c-compared",
+            vec![
+                wanted("c-three-gate", &["first"]),
+                wanted("c-phi-reviews-qwen", &[SOLO_STORE]),
+                wanted("c-phi-reviews-smol", &[SOLO_STORES_OF_THE_OTHER_TWO[0]]),
+                wanted("solo-1", &[SOLO_STORE]),
+            ],
+        ),
+        (
+            "c-compared-select",
+            vec![
+                wanted("c-three-select-qwen", &["first"]),
+                wanted("c-three-select-smol", &["first"]),
+                wanted("c-three-select-phi", &["first"]),
+            ],
+        ),
+    ] {
+        let compared = comparison(name);
+        assert_eq!(compared.name, format!("slice-2-{name}"));
+        // Drawn as run B's comparisons were.
+        assert_eq!(
+            (compared.seed, compared.resamples),
+            (earlier.seed, earlier.resamples),
+            "{name}"
+        );
+        // First that model alone and then it with the gate, each the
+        // arm run B's comparison of that model called by the same name.
+        let arms: Vec<(String, Vec<String>)> = compared.arms.iter().map(said).collect();
+        assert_eq!(arms[0], wanted("solo-smol-phi", &[best]), "{name}");
+        assert_eq!(arms[1], wanted("b-gate", &[best]), "{name}");
+        for arm in &compared.arms[..2] {
+            let was = earlier
+                .arms
+                .iter()
+                .find(|was| was.name == arm.name)
+                .unwrap_or_else(|| panic!("{name}: {}", arm.name));
+            assert_eq!(said(was), said(arm), "{name}");
+        }
+        assert_eq!(arms[2..], rest[..], "{name}");
+        // Each arm is a store of its own but the ceiling, which is the
+        // last of its comparison.
+        for (at, arm) in compared.arms.iter().enumerate() {
+            let ceiling = name == "c-compared" && at + 1 == compared.arms.len();
+            assert_eq!(arm.passed_by_any, ceiling, "{name}: {}", arm.name);
+            assert_eq!(arm.and.is_empty(), !ceiling, "{name}: {}", arm.name);
+        }
+    }
+    // The ceiling is the three recorded solo stores taken together: a
+    // task is passed in it where at least one of the three passed it.
+    let ceiling = comparison("c-compared").arms.pop().unwrap();
+    let mut stores = vec![said(&ceiling)];
+    stores.extend(
+        ceiling
+            .and
+            .iter()
+            .map(|more| (plan_of(&more.results), more.stores.clone())),
+    );
+    assert_eq!(
+        stores,
+        [
+            wanted("solo-1", &[SOLO_STORE]),
+            wanted("solo-smol-phi", &SOLO_STORES_OF_THE_OTHER_TWO)
+        ]
+    );
+    let together: Vec<RecordedOf> = stores
+        .iter()
+        .flat_map(|(plan, stores)| {
+            stores.iter().map(move |store| RecordedOf {
+                experiment: format!("slice-2-{plan}"),
+                store: store.clone(),
+            })
+        })
+        .collect();
+    assert_eq!(together, three);
 }

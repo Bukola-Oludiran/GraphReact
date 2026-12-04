@@ -25,7 +25,8 @@
       "label": "select",
       "system": "You are a careful reviewer of Python code.",
       "user": "Here is a task, and several answers to it.\n\nThe task:\n\n{task}\n\n{answers}Choose the answer most likely to be right for every input the task allows.\n\nFirst write a few sentences on how the answers differ and why you choose the one you do. Write no code in them.\n\nThen, on a line of its own, write the number of the answer you choose and nothing else.",
-      "each": "Answer {n}:\n\n```python\n{answer}```\n\n"
+      "each": "Answer {n}:\n\n```python\n{answer}```\n\n",
+      "choice": "loosely"
     }
   },
   "reviewer_b": {
