@@ -272,6 +272,16 @@ struct Looked {
     images: BTreeMap<String, String>,
 }
 
+impl Looked {
+    /// Note the version of this code, unless it is the last one noted.
+    fn note_code(&mut self) {
+        let code = code_version();
+        if self.code.last() != Some(&code) {
+            self.code.push(code);
+        }
+    }
+}
+
 /// How one task of a store stands.
 enum Standing<'a> {
     /// The store has no score for it under the label the plan names.
@@ -806,10 +816,7 @@ impl Rejudger {
     /// Read what this code is and what the judge runs in, once, before
     /// the first check of a run.
     fn look(&self, looked: &mut Looked, others: &Others) -> Result<(), RunError> {
-        let code = code_version();
-        if looked.code.last() != Some(&code) {
-            looked.code.push(code);
-        }
+        looked.note_code();
         let version = self.judge.ready()?;
         looked.judge = Some(json!({ "runtime": "docker", "version": version }));
         for (_, set) in &others.sets {
@@ -891,6 +898,13 @@ impl Rejudger {
                 checks.insert(key, check);
                 checked += 1;
             }
+        }
+
+        // A run that had nothing to check still says what code read the
+        // stores and wrote the results. It asks nothing of the judge's
+        // runtime, which made no check.
+        if !have_looked {
+            looked.note_code();
         }
 
         let results = self.out.join(RESULTS);

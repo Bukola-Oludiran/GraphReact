@@ -1197,6 +1197,12 @@ fn a_review_the_store_read_by_another_rule_is_said_to_read_otherwise_by_the_stri
         })
     );
     assert_eq!(store["answers"]["changed_and_checked_again"], 0);
+    // Nothing was checked, so the judge's runtime was asked nothing. The
+    // manifest still says what code read the stores.
+    let manifest = json_of(&report.manifest);
+    assert!(manifest["code"][0]["commit"].is_string(), "{manifest}");
+    assert_eq!(manifest["code"].as_array().unwrap().len(), 1);
+    assert_eq!(manifest["judge"]["container_runtime"], Value::Null);
     for line in store["tasks"].as_array().unwrap() {
         assert_eq!(line["strict_reading_differs"], true, "{line}");
         assert_eq!(
