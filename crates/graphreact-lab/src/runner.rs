@@ -706,6 +706,24 @@ impl Read {
         runs
     }
 
+    /// What each task was sent as: the message its run began with, by
+    /// the task's name.
+    pub(crate) fn sent(&self) -> BTreeMap<String, Value> {
+        let mut sent = BTreeMap::new();
+        for record in &self.log {
+            if let RuntimeRecordV1::RunStarted { message, .. } = record {
+                if message.message_type != TASK {
+                    continue;
+                }
+                if let Some(task) = message.payload.get("task").and_then(Value::as_str) {
+                    sent.entry(task.to_owned())
+                        .or_insert_with(|| message.payload.clone());
+                }
+            }
+        }
+        sent
+    }
+
     fn ended(&self, run: &RunId) -> bool {
         self.model
             .run_status(run)

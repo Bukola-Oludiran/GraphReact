@@ -41,13 +41,37 @@
 //! directory: the 300 tasks, what the set is, and thirty of the tasks
 //! written out to be checked by hand. The same seed gives the same
 //! bytes. No model is called.
+//!
+//! `grx-lab calls <plan.json> <out-dir> [--stores <dir>]`: carry out an
+//! experiment of calls, or carry on with one that was begun.
+//!
+//! The plan is a JSON file: see `graphreact_lab::calls::CallsPlan`. It
+//! names who is asked, the tasks and the arms. Each arm has a store of
+//! its own, kept as a run's stores are. `results.json`, `manifest.json`,
+//! `setup.json` and `replies.md` are written to the directory: the last
+//! is thirty raw replies drawn by the plan's seed, to be read by hand
+//! before any count is reported. **This calls the model the plan
+//! names.**
+//!
+//! `grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file
+//! <file>]`: one request made by hand to the model a plan of calls
+//! names, in a container as a run makes them, with the world's tools
+//! named or a file that holds a list of tools. `grx-lab needle-ask
+//! <plan.json> --task <task> [<arm>]` asks a task of the plan's as a run
+//! would, in the plan's first arm unless one is named. What was asked
+//! and what came back are printed. Nothing is recorded and nothing is
+//! counted. **This calls the model the plan names.**
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use graphreact_lab::{compare, level1, ComparePlan, Plan, RejudgePlan, Rejudger, Runner};
+use graphreact_lab::calls::{CallsPlan, CallsRunner};
+use graphreact_lab::{
+    compare, level1, tool_list, ComparePlan, Plan, RejudgePlan, Rejudger, Runner, ASK, FACTS,
+};
+use graphreact_persistence::{DurableEffectAdapter, EffectId};
 
-const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>";
+const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]\n       grx-lab needle-ask <plan.json> --task <task> [<arm>]";
 
 /// Where an experiment's stores are kept when the host names no place:
 /// under the home directory, in a folder of the lab's own, by the
@@ -140,6 +164,95 @@ fn level_one(seed: &str, out: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn plan_dir(plan: &str) -> PathBuf {
+    Path::new(plan)
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_owned)
+}
+
+fn calls(plan_path: &str, out: &str, stores: Option<&str>) -> Result<(), String> {
+    let plan = CallsPlan::load(Path::new(plan_path)).map_err(|error| error.to_string())?;
+    let stores = match stores {
+        Some(dir) => PathBuf::from(dir),
+        None => default_stores(&plan.name)?,
+    };
+    println!("stores:   {}", stores.display());
+    let report = CallsRunner::new(plan, plan_dir(plan_path), out, stores)
+        .run()
+        .map_err(|error| error.to_string())?;
+    println!(
+        "sent {} tasks and judged {} runs, over {} stores",
+        report.sent,
+        report.judged,
+        report.stores.len()
+    );
+    println!("results:  {}", report.results.display());
+    println!("manifest: {}", report.manifest.display());
+    println!("replies:  {}", report.replies.display());
+    Ok(())
+}
+
+/// One request made by hand, through the adapter a run would use.
+///
+/// `first` is the words of the request, with the world's tools named
+/// after it, or a file of tools after `--tools-file`. Or it is `--task`,
+/// with a task of the plan's after it and an arm if not the first: the
+/// request is then the one a run would make.
+fn needle_ask(plan_path: &str, first: &str, rest: &[String]) -> Result<(), String> {
+    let plan = CallsPlan::load(Path::new(plan_path)).map_err(|error| error.to_string())?;
+    let first_arm = plan.arms.first().cloned().unwrap_or_default();
+    let runner = CallsRunner::new(plan, plan_dir(plan_path), ".", ".");
+    let request = match (first, rest) {
+        ("--task", [task]) => runner.asked(&first_arm, task),
+        ("--task", [task, arm]) => runner.asked(arm, task),
+        ("--task", _) => return Err(USAGE.to_owned()),
+        (words, [flag, file]) if flag == "--tools-file" => {
+            let tools =
+                std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
+            runner.asked_with(FACTS, tools.trim_end().to_owned(), words)
+        }
+        (words, tools) => {
+            let listed = if tools.is_empty() {
+                "[]".to_owned()
+            } else {
+                tool_list(tools).ok_or("one of the tools named is not a tool of the world")?
+            };
+            runner.asked_with(FACTS, listed, words)
+        }
+    }
+    .map_err(|error| error.to_string())?;
+    let (adapter, ..) = runner.adapter().map_err(|error| error.to_string())?;
+    println!(
+        "asked: {}",
+        serde_json::to_string(&request).map_err(|error| error.to_string())?
+    );
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    let report = runtime.block_on(adapter.execute(
+        &EffectId::derived("by-hand", &[&request.words]),
+        ASK,
+        &request.to_input(),
+    ));
+    match &report.result {
+        Ok(answer) => println!("reply: {answer}"),
+        Err(error) => println!(
+            "failed{}: {error}",
+            if report.final_failure {
+                " for good"
+            } else {
+                ""
+            }
+        ),
+    }
+    println!(
+        "counted: {}",
+        serde_json::to_string(&report.counters).map_err(|error| error.to_string())?
+    );
+    Ok(())
+}
+
 /// What a command was given beyond its plan and its directory: the
 /// directory after each flag it takes. `None` for a flag it does not
 /// take, a flag given twice, or a flag with no directory after it.
@@ -177,6 +290,14 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        ("calls", given) => match flags(given, &["--stores"]).as_deref() {
+            Some([stores]) => calls(plan, out, *stores),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
+        ("needle-ask", tools) => needle_ask(plan, out, tools),
         ("compare", []) => compared(plan, out),
         ("level1", []) => level_one(plan, out),
         ("compare" | "level1", _) => {

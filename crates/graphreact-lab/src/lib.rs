@@ -50,6 +50,9 @@
 //!   failed, an exact test on those counts, an interval on the
 //!   difference, and the tokens each wrote.
 //! - [`same`]: whether two stores wrote the same records, times apart.
+//! - [`calls`]: experiments of calls, in which each task is put to a
+//!   model with a list of tools in each arm, and judged by what its
+//!   calls do.
 //! - [`mobile`]: the evaluation rows of Mobile Actions as tasks of
 //!   calls, and the rule a reply to one is compared by.
 //! - [`world`]: a simulated world of sixty tools in six domains over
@@ -65,6 +68,7 @@
 //!   feature.
 
 pub mod appended;
+pub mod calls;
 pub mod chat;
 pub mod compare;
 pub mod gate;
@@ -95,6 +99,10 @@ pub mod world;
 pub mod worldjudge;
 
 pub use appended::{without_appended_tests, TakenOut, APPENDED_RULE};
+pub use calls::{
+    AskedSpec, CallsPlan, CallsReport, CallsRunner, NeedleSpec, TasksSpec, AGAIN, ANSWERS_NODE,
+    CALLER_NODE, REPLIES, REPLIES_DRAWN,
+};
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
 pub use compare::{
     compare, exact_two_sided, interval, read_arm, Arm, ArmSpec, ComparePlan, CompareReport, Judged,
