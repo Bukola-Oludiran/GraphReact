@@ -1330,15 +1330,15 @@ mod tests {
 
     /// A stream whose events are these deltas, and then its end.
     fn stream_with(deltas: &[Value]) -> Vec<u8> {
+        use std::fmt::Write as _;
         let mut text = String::new();
         for delta in deltas {
-            use std::fmt::Write as _;
             let event = json!({"choices": [{"delta": delta}]});
             let _ = write!(text, "data: {event}\n\n");
         }
         let end = json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]});
         let usage = json!({"choices": [], "usage": counted(12)});
-        text.push_str(&format!("data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n"));
+        let _ = write!(text, "data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n");
         text.into_bytes()
     }
 
