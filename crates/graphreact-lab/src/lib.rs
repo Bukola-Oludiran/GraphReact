@@ -50,6 +50,8 @@
 //!   failed, an exact test on those counts, an interval on the
 //!   difference, and the tokens each wrote.
 //! - [`same`]: whether two stores wrote the same records, times apart.
+//! - [`mobile`]: the evaluation rows of Mobile Actions as tasks of
+//!   calls, and the rule a reply to one is compared by.
 //! - [`world`]: a simulated world of sixty tools in six domains over
 //!   plain data, which carries a call out, leaves itself as it was, or
 //!   refuses.
@@ -71,6 +73,7 @@ pub mod judge;
 pub mod level1;
 mod level1_words;
 pub mod limit;
+pub mod mobile;
 pub mod model;
 pub mod needle;
 pub mod ollama;
@@ -113,6 +116,7 @@ pub use level1::{
     LEVEL1_REVISION, LEVEL1_SEED, SIZES,
 };
 pub use limit::InFlight;
+pub use mobile::{judge_row, MobileRow, MobileVerdict, MOBILE_ACTIONS, MOBILE_ARM, MOBILE_RULE};
 pub use model::{
     is_final, ModelAdapter, ANSWER_TOKENS, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT,
     DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,
