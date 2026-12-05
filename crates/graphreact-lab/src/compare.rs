@@ -415,7 +415,7 @@ pub fn exact_two_sided(one: u64, other: u64) -> f64 {
 
 /// Numbers drawn from a seed: the same seed, the same numbers.
 #[derive(Debug, Clone)]
-struct Draws {
+pub(crate) struct Draws {
     state: u64,
 }
 
@@ -424,9 +424,15 @@ impl Draws {
     /// names, so that an interval does not turn on which other arms a
     /// plan holds or in what order.
     fn for_pair(seed: u64, one: &str, other: &str) -> Self {
+        Self::named(seed, &[one, other])
+    }
+
+    /// Draws of their own for whatever `names` name, from a seed: the
+    /// same seed and names, the same numbers, whatever else is drawn.
+    pub(crate) fn named(seed: u64, names: &[&str]) -> Self {
         let mut hash = Sha256::new();
         hash.update(seed.to_be_bytes());
-        for name in [one, other] {
+        for name in names {
             hash.update(u64::try_from(name.len()).unwrap_or(u64::MAX).to_be_bytes());
             hash.update(name.as_bytes());
         }
@@ -435,6 +441,27 @@ impl Draws {
         Self {
             state: u64::from_be_bytes(first),
         }
+    }
+
+    /// One of `from`, each as likely as any other.
+    pub(crate) fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
+        let at = self.below(from.len() as u64);
+        &from[usize::try_from(at).expect("an index into a slice")]
+    }
+
+    /// Whether, as a fair coin falls.
+    pub(crate) fn coin(&mut self) -> bool {
+        self.below(2) == 1
+    }
+
+    /// `items` in an order drawn afresh: each order as likely as any
+    /// other.
+    pub(crate) fn shuffled<T>(&mut self, mut items: Vec<T>) -> Vec<T> {
+        for at in (1..items.len()).rev() {
+            let with = usize::try_from(self.below(at as u64 + 1)).expect("an index into a list");
+            items.swap(at, with);
+        }
+        items
     }
 
     /// The next sixty-four bits: SplitMix64.
@@ -447,7 +474,7 @@ impl Draws {
     }
 
     /// A number below `bound`, each as likely as any other.
-    fn below(&mut self, bound: u64) -> u64 {
+    pub(crate) fn below(&mut self, bound: u64) -> u64 {
         let halves = |wide: u128| {
             (
                 u64::try_from(wide >> 64).expect("the high half of a product of two such numbers"),

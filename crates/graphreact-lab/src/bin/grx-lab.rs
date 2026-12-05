@@ -33,13 +33,21 @@
 //! store is opened, no model is called and no checker is run.
 //! `comparison.json` is written to the directory, and the same results
 //! and plan give the same bytes.
+//!
+//! `grx-lab level1 <seed> <out-dir>`: make the level 1 tasks of the
+//! simulated world from a seed.
+//!
+//! `tasks.jsonl`, `set.json` and `thirty.md` are written to the
+//! directory: the 300 tasks, what the set is, and thirty of the tasks
+//! written out to be checked by hand. The same seed gives the same
+//! bytes. No model is called.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use graphreact_lab::{compare, ComparePlan, Plan, RejudgePlan, Rejudger, Runner};
+use graphreact_lab::{compare, level1, ComparePlan, Plan, RejudgePlan, Rejudger, Runner};
 
-const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>";
+const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>";
 
 /// Where an experiment's stores are kept when the host names no place:
 /// under the home directory, in a folder of the lab's own, by the
@@ -117,6 +125,21 @@ fn compared(plan: &str, out: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn level_one(seed: &str, out: &str) -> Result<(), String> {
+    let seed: u64 = seed
+        .parse()
+        .map_err(|_| format!("`{seed}` is not a seed: a whole number"))?;
+    let tasks = level1::write(seed, Path::new(out)).map_err(|error| error.to_string())?;
+    println!(
+        "made {} tasks from seed {seed}, and called no model",
+        tasks.len()
+    );
+    for file in [level1::TASKS_FILE, level1::SET_FILE, level1::THIRTY_FILE] {
+        println!("{}", Path::new(out).join(file).display());
+    }
+    Ok(())
+}
+
 /// What a command was given beyond its plan and its directory: the
 /// directory after each flag it takes. `None` for a flag it does not
 /// take, a flag given twice, or a flag with no directory after it.
@@ -155,7 +178,8 @@ fn main() -> ExitCode {
             }
         },
         ("compare", []) => compared(plan, out),
-        ("compare", _) => {
+        ("level1", []) => level_one(plan, out),
+        ("compare" | "level1", _) => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }

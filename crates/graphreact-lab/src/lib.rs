@@ -47,6 +47,15 @@
 //!   failed, an exact test on those counts, an interval on the
 //!   difference, and the tokens each wrote.
 //! - [`same`]: whether two stores wrote the same records, times apart.
+//! - [`world`]: a simulated world of sixty tools in six domains over
+//!   plain data, which carries a call out, leaves itself as it was, or
+//!   refuses.
+//! - [`level1`]: the tasks of level 1, made from templates by a
+//!   recorded seed: one request, one call, or none where no tool serves
+//!   the request, and the lists of tools each is asked with.
+//! - [`worldjudge`]: the world judge, which sets the world a model's
+//!   calls leave, and what they read, against what a task expects, and
+//!   does not match calls.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
@@ -56,6 +65,8 @@ pub mod compare;
 pub mod gate;
 pub mod http;
 pub mod judge;
+pub mod level1;
+mod level1_words;
 pub mod limit;
 pub mod model;
 pub mod ollama;
@@ -73,6 +84,8 @@ pub mod structures;
 #[cfg(feature = "stub")]
 pub mod stub;
 pub mod task;
+pub mod world;
+pub mod worldjudge;
 
 pub use appended::{without_appended_tests, TakenOut, APPENDED_RULE};
 pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
@@ -90,6 +103,10 @@ pub use judge::{
     create_args, marker_line, measures, named_measures, printed_marker, CodeJudge, JudgeError,
     Verdict, ANSWER_FILE, CHECKER_DIR, CONTAINER_LABEL, JUDGE_LABEL, OUT_OF_MEMORY, OWN_MEASURES,
     PASSED, TIMED_OUT, USABLE,
+};
+pub use level1::{
+    arms, domain_arm, tools_arm, Expected, WorldSet, WorldTask, DOMAIN_SIZES, LEVEL1,
+    LEVEL1_REVISION, LEVEL1_SEED, SIZES,
 };
 pub use limit::InFlight;
 pub use model::{
@@ -140,3 +157,8 @@ pub use structures::{
     SELECTING_GATE_NODE, SELECTOR_NODE, SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
 };
 pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};
+pub use world::{tool, tool_list, Call, Done, Tool, World, DOMAINS, FACTS, TOOLS, WORLD_REVISION};
+pub use worldjudge::{
+    judge as judge_world, WorldVerdict, CALL_WHEN_NONE, NONE_WHEN_ONE, WORLD_JUDGE_LABEL,
+    WRONG_ARGUMENT, WRONG_TOOL,
+};
