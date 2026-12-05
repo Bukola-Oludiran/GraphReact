@@ -103,7 +103,10 @@ pub use calls::{
     AskedSpec, CallsPlan, CallsReport, CallsRunner, NeedleSpec, TasksSpec, AGAIN, ANSWERS_NODE,
     CALLER_NODE, REPLIES, REPLIES_DRAWN,
 };
-pub use chat::{ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, Usage};
+pub use chat::{
+    ChatAnswer, ChatMessage, ChatRequest, Counted, ModelIdentity, Sampling, ToolCall, ToolList,
+    Usage,
+};
 pub use compare::{
     compare, exact_two_sided, interval, read_arm, Arm, ArmSpec, ComparePlan, CompareReport, Judged,
     StoresOf, COMPARISON, DEFAULT_RESAMPLES,

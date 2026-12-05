@@ -1,7 +1,8 @@
 //! The model adapter against the stub server, beyond the acceptance
 //! tests: which failures are tried again, the limit on a call and the
 //! wait for a place, a call that is cancelled, what the kernel is told
-//! of the deadline, what a model thought, and the context it ran with.
+//! of the deadline, what a model thought, the context it ran with, and
+//! the tools a request can carry.
 
 mod support;
 
@@ -10,11 +11,13 @@ use std::time::Duration;
 use graphreact_kernel::{Kernel, KernelConfig};
 use graphreact_lab::stub::{Fault, Stub, StubAnswer};
 use graphreact_lab::{
-    ChatAnswer, Counted, InFlight, ModelAdapter, ModelIdentity, Outcome, Sampling, SolverProps,
-    Why, ANSWER_TOKENS, COMPLETION_TOKENS, DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS,
-    QUEUED_MS, THINKING_TOKENS, WALL_MS,
+    ChatAnswer, ChatMessage, ChatRequest, Counted, InFlight, ModelAdapter, ModelIdentity, Outcome,
+    Sampling, Seeds, SolverProps, ToolCall, ToolList, Why, ANSWER_TOKENS, CHAT, COMPLETION_TOKENS,
+    DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
-use graphreact_persistence::{RunId, RunStatus, RuntimeRecordV1};
+use graphreact_persistence::{
+    DurableEffectAdapter, EffectId, EffectReport, MessageId, RunId, RunStatus, RuntimeRecordV1,
+};
 use serde_json::json;
 use support::{
     adapter, code_for, coder, components, ended, eventually, outcome, registry, requests_in,
@@ -593,4 +596,89 @@ fn an_adapter_not_told_that_its_server_is_ollama_asks_it_nothing() {
     let (_dir, kernel) = retrying(&stub, 1);
     let run = ask(&kernel, "set/unasked");
     assert!(outcome(&kernel, &run).is_usable());
+}
+
+/// Ask the adapter one request, with no kernel and no node between.
+fn ask_directly(adapter: &ModelAdapter, request: &ChatRequest) -> EffectReport {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(adapter.execute(
+        &EffectId::derived("effect", &["one"]),
+        CHAT,
+        &request.to_input(),
+    ))
+}
+
+#[test]
+fn a_request_with_tools_reaches_the_endpoint_as_functions_and_its_calls_come_back() {
+    // A stub that calls the last tool it was shown, and says so in
+    // words where it was shown none.
+    let stub = Stub::start(|request| {
+        let shown = request["tools"].as_array().and_then(|tools| tools.last());
+        match shown.and_then(|tool| tool["function"]["name"].as_str()) {
+            Some(name) => StubAnswer::tool_call(name, &json!({"room": "kitchen"})),
+            None => StubAnswer::text("no tool was shown"),
+        }
+    });
+    let adapter = adapter(&stub, &InFlight::new(1), &[small()]);
+    let seed = Seeds::with_offset(0).seed_of(&MessageId::derived("message", &["m"]));
+    let plain = ChatRequest::new(
+        small(),
+        sampling(),
+        vec![ChatMessage::user("turn on the kitchen light")],
+        seed,
+        Duration::from_secs(30),
+    );
+    let tools = concat!(
+        r#"[{"name":"start_vacuum","description":"Start the robot vacuum cleaner.","parameters":{"type":"object","properties":{}}},"#,
+        r#"{"name":"turn_on_light","description":"Turn on the light in a room.","parameters":{"type":"object","properties":{"room":{"type":"string"}},"required":["room"]}}]"#
+    );
+    let with_tools = plain.clone().with_tools(ToolList::read(tools).unwrap());
+
+    let report = ask_directly(&adapter, &with_tools);
+    let answer = ChatAnswer::from_result(&report.result.clone().unwrap()).unwrap();
+    assert_eq!(
+        answer.tool_calls,
+        [ToolCall {
+            name: "turn_on_light".to_owned(),
+            arguments: "{\"room\":\"kitchen\"}".to_owned(),
+        }]
+    );
+    assert_eq!(answer.content, "");
+    assert_eq!(answer.finish_reason, "tool_calls");
+    assert!(report.counters[PROMPT_TOKENS] > 0);
+    // What the endpoint was sent: each tool as a function, in the
+    // order of the list, and no word on whether to call one.
+    let sent = stub.requests();
+    let names: Vec<&str> = sent[0]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            assert_eq!(tool["type"], "function");
+            tool["function"]["name"].as_str().unwrap()
+        })
+        .collect();
+    assert_eq!(names, ["start_vacuum", "turn_on_light"]);
+    assert_eq!(
+        sent[0]["tools"][1]["function"]["parameters"]["required"],
+        json!(["room"])
+    );
+    assert!(sent[0].get("tool_choice").is_none());
+
+    // The same request again is answered the same way.
+    let again = ask_directly(&adapter, &with_tools);
+    assert_eq!(again.result, report.result);
+
+    // Without tools nothing of tools is sent, and the answer has no
+    // call and is written as answers were.
+    let report = ask_directly(&adapter, &plain);
+    let result = report.result.unwrap();
+    let answer = ChatAnswer::from_result(&result).unwrap();
+    assert_eq!(answer.content, "no tool was shown");
+    assert!(answer.tool_calls.is_empty());
+    assert!(result.get("tool_calls").is_none());
+    assert!(stub.requests()[2].get("tools").is_none());
 }

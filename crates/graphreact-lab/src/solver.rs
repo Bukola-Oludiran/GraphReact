@@ -968,6 +968,7 @@ mod tests {
             thinking: String::new(),
             finish_reason: finish_reason.to_owned(),
             usage: None,
+            tool_calls: Vec::new(),
         }
     }
 

@@ -109,6 +109,82 @@ impl ChatMessage {
     }
 }
 
+/// The tools a model may call, as the exact text of one JSON array.
+///
+/// Each tool of the array is an object with a `name`, and by custom a
+/// `description` and its `parameters` as a JSON Schema. The text is
+/// kept as it was given, order and all, so that the log says exactly
+/// what a model was shown, and two requests whose tools differ in
+/// anything are two inputs.
+///
+/// A text that is not such an array is no list of tools, whether it is
+/// given by a host or read back from a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct ToolList(String);
+
+impl ToolList {
+    /// Read `text` as a list of tools.
+    pub fn read(text: impl Into<String>) -> Result<Self, String> {
+        let text = text.into();
+        Self::listed(&text)?;
+        Ok(Self(text))
+    }
+
+    /// The text as it was given.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
+    fn listed(text: &str) -> Result<Vec<Value>, String> {
+        let listed: Vec<Value> = serde_json::from_str(text)
+            .map_err(|error| format!("the tools are not one JSON array: {error}"))?;
+        for (at, tool) in listed.iter().enumerate() {
+            let named = tool
+                .get("name")
+                .and_then(Value::as_str)
+                .is_some_and(|name| !name.is_empty());
+            if !tool.is_object() || !named {
+                return Err(format!(
+                    "tool {} of the list is not an object with a name",
+                    at + 1
+                ));
+            }
+        }
+        Ok(listed)
+    }
+
+    /// The tools as an OpenAI-compatible endpoint takes them: each
+    /// wrapped as a function, in the order of the list.
+    fn functions(&self) -> Vec<Value> {
+        Self::listed(&self.0)
+            .expect("the text was read as a list of tools when this was made")
+            .into_iter()
+            .map(|tool| json!({ "type": "function", "function": tool }))
+            .collect()
+    }
+}
+
+impl<'de> Deserialize<'de> for ToolList {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::read(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A call a model asks to have made.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolCall {
+    /// The tool, by the name the model gave.
+    pub name: String,
+    /// The arguments, as the text the model wrote for them. An endpoint
+    /// gives them as text that should be a JSON object, and a model can
+    /// write text that is none: it is kept as it came, and whoever
+    /// reads the call says what it holds. Where an endpoint gives a
+    /// value in place of text, this is that value written as JSON.
+    pub arguments: String,
+}
+
 /// A request for one answer from one model.
 ///
 /// It has no way to be given a seed as a number: the seed comes from
@@ -129,6 +205,11 @@ pub struct ChatRequest {
     /// same call given longer, so a call under another limit is another
     /// request, and is made afresh on a branch.
     call_limit_ms: u64,
+    /// The tools the model may call. `None` for a request with none,
+    /// which is then written as a request was before it could have any:
+    /// what was recorded of such requests is still reused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tools: Option<ToolList>,
 }
 
 impl ChatRequest {
@@ -147,7 +228,21 @@ impl ChatRequest {
             offset: seed.offset(),
             settings,
             call_limit_ms: u64::try_from(call_limit.as_millis()).unwrap_or(u64::MAX),
+            tools: None,
         }
+    }
+
+    /// The same request, with tools the model may call.
+    #[must_use]
+    pub fn with_tools(mut self, tools: ToolList) -> Self {
+        self.tools = Some(tools);
+        self
+    }
+
+    /// The tools the model may call, if it was given any.
+    #[must_use]
+    pub fn tools(&self) -> Option<&ToolList> {
+        self.tools.as_ref()
     }
 
     /// How long the call may take, from the moment it is sent.
@@ -205,9 +300,15 @@ impl ChatRequest {
     /// told from answer where the endpoint counts the two together: see
     /// [`Counted`]. How the reply is asked for is no part of the request
     /// the log holds.
+    ///
+    /// Tools, where the request has any, go as the endpoint takes them:
+    /// the list read and written again as JSON, each tool wrapped as a
+    /// function. Nothing is said of whether a tool must be called: that
+    /// is left to the model, as an endpoint leaves it when it is told
+    /// nothing.
     #[must_use]
     pub fn body(&self) -> Value {
-        json!({
+        let mut body = json!({
             "model": self.model.name,
             "messages": self.messages,
             "seed": self.seed,
@@ -220,7 +321,11 @@ impl ChatRequest {
             "reasoning_effort": self.settings.reasoning_effort,
             "stream": true,
             "stream_options": { "include_usage": true },
-        })
+        });
+        if let Some(tools) = &self.tools {
+            body["tools"] = Value::Array(tools.functions());
+        }
+        body
     }
 }
 
@@ -237,6 +342,11 @@ pub struct ChatAnswer {
     pub finish_reason: String,
     /// What the endpoint counted, if it counted.
     pub usage: Option<Usage>,
+    /// The calls the model asked to have made, in its order. Empty for
+    /// an answer with none, which is then written as an answer was
+    /// before it could have any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -387,6 +497,9 @@ impl ChatAnswer {
     /// it. Its tokens are the endpoint's own count where it gives one,
     /// `usage.completion_tokens_details.reasoning_tokens`. Where it
     /// gives none they are shared out: see [`Counted`].
+    ///
+    /// The calls the model asked for are the message's `tool_calls`, in
+    /// their order. One that names no tool is not a chat completion.
     pub fn from_completion(body: &[u8]) -> Result<Self, String> {
         let completion: Value =
             serde_json::from_slice(body).map_err(|error| format!("it is not JSON: {error}"))?;
@@ -409,11 +522,26 @@ impl ChatAnswer {
             .unwrap_or_default()
             .to_owned();
         let usage = usage_of(completion.get("usage"), &thinking, &content, None);
+        let tool_calls = match message.get("tool_calls") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(listed)) => listed
+                .iter()
+                .map(|call| {
+                    let (name, arguments) = call_piece(call);
+                    if name.is_empty() {
+                        return Err("a tool call of its message names no tool".to_owned());
+                    }
+                    Ok(ToolCall { name, arguments })
+                })
+                .collect::<Result<_, _>>()?,
+            Some(_) => return Err("its message's tool_calls is not a list".into()),
+        };
         Ok(Self {
             content,
             thinking,
             finish_reason,
             usage,
+            tool_calls,
         })
     }
 
@@ -426,14 +554,25 @@ impl ChatAnswer {
     /// for that. What the endpoint counted is in whichever event has a
     /// `usage`, which is the last where the request asked for one.
     ///
+    /// A call the model asked for can come in pieces too: its name
+    /// once, and its arguments a part at a time. A piece says which
+    /// call it is of by its `index`. One that gives no index starts a
+    /// call if it names a tool, and is more of the last call's
+    /// arguments if it names none. The calls are given in the order of
+    /// their indexes. A piece of a tool call is not counted as a piece
+    /// of the answer.
+    ///
     /// A stream that never reaches `[DONE]`, an event that is not JSON,
-    /// and an event that reports an error are not a chat completion.
+    /// an event that reports an error, and a call that never names its
+    /// tool are not a chat completion.
     pub fn from_stream(body: &[u8]) -> Result<Self, String> {
         let text = std::str::from_utf8(body).map_err(|error| format!("it is not text: {error}"))?;
         let (mut content, mut thinking) = (String::new(), String::new());
         let (mut answer_pieces, mut thinking_pieces) = (0_u64, 0_u64);
         let mut finish_reason = String::new();
         let mut usage: Option<Value> = None;
+        let mut calls: std::collections::BTreeMap<u64, ToolCall> =
+            std::collections::BTreeMap::new();
         let (mut events, mut done) = (0_usize, false);
         for line in text.lines() {
             let Some(data) = line.strip_prefix("data:") else {
@@ -477,6 +616,29 @@ impl ChatAnswer {
                 thinking_pieces += 1;
                 thinking.push_str(&thought);
             }
+            let pieces = match delta.get("tool_calls") {
+                None | Some(Value::Null) => &[][..],
+                Some(Value::Array(pieces)) => pieces.as_slice(),
+                Some(_) => return Err("its stream's tool_calls is not a list".into()),
+            };
+            for piece in pieces {
+                let (name, arguments) = call_piece(piece);
+                let last = calls.keys().next_back().copied();
+                let index = match (piece.get("index").and_then(Value::as_u64), last) {
+                    (Some(index), _) => index,
+                    (None, None) => 0,
+                    (None, Some(last)) if name.is_empty() => last,
+                    (None, Some(last)) => last + 1,
+                };
+                let call = calls.entry(index).or_insert_with(|| ToolCall {
+                    name: String::new(),
+                    arguments: String::new(),
+                });
+                if call.name.is_empty() {
+                    call.name = name;
+                }
+                call.arguments.push_str(&arguments);
+            }
         }
         if events == 0 {
             return Err("it is neither a chat completion nor a stream of one".into());
@@ -490,13 +652,37 @@ impl ChatAnswer {
             &content,
             Some((thinking_pieces, answer_pieces)),
         );
+        let tool_calls: Vec<ToolCall> = calls.into_values().collect();
+        if tool_calls.iter().any(|call| call.name.is_empty()) {
+            return Err("a tool call of its stream names no tool".into());
+        }
         Ok(Self {
             content,
             thinking,
             finish_reason,
             usage,
+            tool_calls,
         })
     }
+}
+
+/// What one entry of a `tool_calls` list holds of a call: the tool's
+/// name, empty where the entry gives none, and the arguments as text.
+/// Arguments given as text are kept as they came, and arguments given
+/// as any other value are that value written as JSON.
+fn call_piece(entry: &Value) -> (String, String) {
+    let function = entry.get("function");
+    let name = function
+        .and_then(|function| function.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned();
+    let arguments = match function.and_then(|function| function.get("arguments")) {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    };
+    (name, arguments)
 }
 
 /// A part of a message that is text: empty where it is not there or is
@@ -602,6 +788,112 @@ mod tests {
         assert_eq!(request.call_limit(), Duration::from_secs(90));
         assert_eq!(ChatRequest::from_input(&input).unwrap(), request);
         assert!(ChatRequest::from_input(&json!({"model": "small"})).is_err());
+    }
+
+    /// Two tools as the world writes them, with a key order that is not
+    /// the alphabet's.
+    const TOOLS: &str = concat!(
+        r#"[{"name":"turn_on_light","description":"Turn on the light in a room.","#,
+        r#""parameters":{"type":"object","properties":{"room":{"type":"string","enum":["kitchen","study"]}},"required":["room"]}},"#,
+        r#"{"name":"start_vacuum","description":"Start the robot vacuum cleaner.","parameters":{"type":"object","properties":{}}}]"#
+    );
+
+    #[test]
+    fn a_request_with_no_tools_is_written_as_one_was_before_it_could_have_any() {
+        let request = request(5);
+        assert_eq!(request.tools(), None);
+        let input = request.to_input();
+        let mut keys: Vec<&str> = input
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "call_limit_ms",
+                "messages",
+                "model",
+                "offset",
+                "seed",
+                "settings"
+            ]
+        );
+        assert!(request.body().get("tools").is_none());
+        // A request recorded before there were tools is read back as
+        // one with none.
+        assert_eq!(ChatRequest::from_input(&input).unwrap(), request);
+    }
+
+    #[test]
+    fn a_request_holds_its_tools_as_the_text_given_and_sends_each_as_a_function() {
+        let plain = request(5);
+        let request = plain.clone().with_tools(ToolList::read(TOOLS).unwrap());
+        assert_eq!(request.tools().unwrap().text(), TOOLS);
+        // The log holds the text, character for character.
+        let input = request.to_input();
+        assert_eq!(input["tools"], TOOLS);
+        assert_eq!(ChatRequest::from_input(&input).unwrap(), request);
+        // The endpoint is sent each tool as a function, in the order of
+        // the list, and is told nothing of whether to call one.
+        let body = request.body();
+        let listed: Vec<Value> = serde_json::from_str(TOOLS).unwrap();
+        assert_eq!(
+            body["tools"],
+            json!([
+                {"type": "function", "function": listed[0]},
+                {"type": "function", "function": listed[1]},
+            ])
+        );
+        assert_eq!(body["tools"][0]["function"]["name"], "turn_on_light");
+        assert!(body.get("tool_choice").is_none());
+        // Everything else of the body is as it is without tools.
+        let mut rest = body.clone();
+        rest.as_object_mut().unwrap().remove("tools");
+        assert_eq!(rest, plain.body());
+
+        // Tools, other tools, the same tools in another order, and the
+        // same tools written with a space more: four inputs.
+        let turned: Vec<Value> = listed.iter().rev().cloned().collect();
+        let others = [
+            ToolList::read(serde_json::to_string(&turned).unwrap()).unwrap(),
+            ToolList::read(serde_json::to_string(&listed[..1]).unwrap()).unwrap(),
+            ToolList::read(format!(" {TOOLS}")).unwrap(),
+        ];
+        assert_ne!(input, plain.to_input());
+        for other in others {
+            assert_ne!(plain.clone().with_tools(other).to_input(), input);
+        }
+    }
+
+    #[test]
+    fn what_is_not_a_list_of_tools_is_refused_where_it_is_given_and_where_it_is_read_back() {
+        for (text, why) in [
+            ("turn_on_light", "not one JSON array"),
+            (r#"{"name":"turn_on_light"}"#, "not one JSON array"),
+            (
+                r#"[{"name":"turn_on_light"},"start_vacuum"]"#,
+                "tool 2 of the list",
+            ),
+            (
+                r#"[{"description":"Turn on the light."}]"#,
+                "tool 1 of the list",
+            ),
+            (r#"[{"name":""}]"#, "tool 1 of the list"),
+        ] {
+            let error = ToolList::read(text).unwrap_err();
+            assert!(error.contains(why), "{text}: {error}");
+            let mut input = request(0).to_input();
+            input["tools"] = json!(text);
+            let error = ChatRequest::from_input(&input).unwrap_err();
+            assert!(error.contains(why), "{text}: {error}");
+        }
+        // An empty list is a list: a model shown no tool.
+        let none = request(0).with_tools(ToolList::read("[]").unwrap());
+        assert_eq!(none.body()["tools"], json!([]));
+        assert_ne!(none.to_input(), request(0).to_input());
     }
 
     #[test]
@@ -954,6 +1246,184 @@ mod tests {
             (Some(3), Some(2))
         );
         assert_eq!(usage.tokens_in_no_piece(), None);
+    }
+
+    fn call(name: &str, arguments: &str) -> ToolCall {
+        ToolCall {
+            name: name.to_owned(),
+            arguments: arguments.to_owned(),
+        }
+    }
+
+    fn whole(message: &Value) -> Result<ChatAnswer, String> {
+        let body = json!({"choices": [{"message": message, "finish_reason": "tool_calls"}]});
+        ChatAnswer::from_completion(body.to_string().as_bytes())
+    }
+
+    #[test]
+    fn the_calls_of_a_whole_reply_are_read_in_their_order_with_their_arguments_as_text() {
+        let answer = whole(
+            &json!({"role": "assistant", "content": null, "tool_calls": [
+                {"id": "a", "type": "function",
+                 "function": {"name": "turn_on_light", "arguments": "{\"room\": \"kitchen\"}"}},
+                // Arguments that are no JSON are kept as the model wrote them.
+                {"id": "b", "type": "function",
+                 "function": {"name": "start_timer", "arguments": "{\"minutes\": ten"}},
+                // Arguments given as a value, as some endpoints give them.
+                {"function": {"name": "set_wifi", "arguments": {"state": "on"}}},
+                // And none given.
+                {"function": {"name": "start_vacuum"}},
+            ]}),
+        )
+        .unwrap();
+        assert_eq!(
+            answer.tool_calls,
+            [
+                call("turn_on_light", "{\"room\": \"kitchen\"}"),
+                call("start_timer", "{\"minutes\": ten"),
+                call("set_wifi", "{\"state\":\"on\"}"),
+                call("start_vacuum", ""),
+            ]
+        );
+        assert_eq!(answer.content, "");
+        assert_eq!(answer.finish_reason, "tool_calls");
+        // They go into the log, and come back the same.
+        let result = answer.to_result();
+        assert_eq!(result["tool_calls"][0]["name"], "turn_on_light");
+        assert_eq!(ChatAnswer::from_result(&result).unwrap(), answer);
+
+        // What is no list of calls, and a call that names no tool.
+        for (calls, why) in [
+            (json!({"name": "turn_on_light"}), "tool_calls is not a list"),
+            (json!([{"function": {"arguments": "{}"}}]), "names no tool"),
+            (json!([{"function": {"name": ""}}]), "names no tool"),
+            (json!([{"name": "turn_on_light"}]), "names no tool"),
+        ] {
+            let error = whole(&json!({"content": "", "tool_calls": calls})).unwrap_err();
+            assert!(error.contains(why), "{calls}: {error}");
+        }
+    }
+
+    #[test]
+    fn an_answer_with_no_calls_is_written_as_one_was_before_it_could_have_any() {
+        for calls in [None, Some(Value::Null), Some(json!([]))] {
+            let mut message = json!({"role": "assistant", "content": "four"});
+            if let Some(calls) = calls {
+                message["tool_calls"] = calls;
+            }
+            let answer = whole(&message).unwrap();
+            assert!(answer.tool_calls.is_empty());
+            let result = answer.to_result();
+            let mut keys: Vec<&str> = result
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect();
+            keys.sort_unstable();
+            assert_eq!(keys, ["content", "finish_reason", "thinking", "usage"]);
+            // An answer recorded before there were calls is read back
+            // as one with none.
+            assert_eq!(ChatAnswer::from_result(&result).unwrap(), answer);
+        }
+    }
+
+    /// A stream whose events are these deltas, and then its end.
+    fn stream_with(deltas: &[Value]) -> Vec<u8> {
+        let mut text = String::new();
+        for delta in deltas {
+            use std::fmt::Write as _;
+            let event = json!({"choices": [{"delta": delta}]});
+            let _ = write!(text, "data: {event}\n\n");
+        }
+        let end = json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]});
+        let usage = json!({"choices": [], "usage": counted(12)});
+        text.push_str(&format!("data: {end}\n\ndata: {usage}\n\ndata: [DONE]\n\n"));
+        text.into_bytes()
+    }
+
+    #[test]
+    fn the_calls_of_a_stream_are_put_together_by_their_index() {
+        // Two calls, their pieces mixed: each names its tool once, and
+        // its arguments come a part at a time.
+        let body = stream_with(&[
+            json!({"role": "assistant", "content": ""}),
+            json!({"tool_calls": [{"index": 0, "id": "a", "type": "function",
+                "function": {"name": "create_event", "arguments": ""}}]}),
+            json!({"tool_calls": [{"index": 0, "function": {"arguments": "{\"title\": \"Lu"}}]}),
+            json!({"tool_calls": [{"index": 1, "id": "b", "type": "function",
+                "function": {"name": "start_vacuum", "arguments": "{"}}]}),
+            json!({"tool_calls": [
+                {"index": 0, "function": {"arguments": "nch\"}"}},
+                {"index": 1, "function": {"name": "start_vacuum", "arguments": "}"}},
+            ]}),
+        ]);
+        let answer = ChatAnswer::from_stream(&body).unwrap();
+        assert_eq!(
+            answer.tool_calls,
+            [
+                call("create_event", "{\"title\": \"Lunch\"}"),
+                call("start_vacuum", "{}"),
+            ]
+        );
+        assert_eq!(answer.finish_reason, "tool_calls");
+        // A piece of a call is no piece of the answer: nothing was
+        // said, and every token counted is the answer's.
+        let usage = answer.usage.unwrap();
+        assert_eq!(
+            (answer.content.as_str(), usage.answer_pieces),
+            ("", Some(0))
+        );
+        assert_eq!(
+            (
+                usage.completion_tokens,
+                usage.thinking_tokens,
+                usage.thinking_counted
+            ),
+            (12, 0, Counted::Exactly)
+        );
+        assert_eq!(ChatAnswer::from_reply(&body).unwrap(), answer);
+
+        // The order is the indexes', whichever came first.
+        let turned = stream_with(&[
+            json!({"tool_calls": [{"index": 1, "function": {"name": "start_vacuum", "arguments": "{}"}}]}),
+            json!({"tool_calls": [{"index": 0, "function": {"name": "create_event", "arguments": "{}"}}]}),
+        ]);
+        let names = |answer: ChatAnswer| -> Vec<String> {
+            answer
+                .tool_calls
+                .into_iter()
+                .map(|call| call.name)
+                .collect()
+        };
+        assert_eq!(
+            names(ChatAnswer::from_stream(&turned).unwrap()),
+            ["create_event", "start_vacuum"]
+        );
+
+        // With no index: a piece that names a tool is a call of its
+        // own, and one that names none is more of the last.
+        let bare = stream_with(&[
+            json!({"tool_calls": [{"function": {"name": "create_event", "arguments": "{\"title\":"}}]}),
+            json!({"tool_calls": [{"function": {"arguments": " \"Lunch\"}"}}]}),
+            json!({"tool_calls": [{"function": {"name": "start_vacuum", "arguments": {}}}]}),
+        ]);
+        assert_eq!(
+            ChatAnswer::from_stream(&bare).unwrap().tool_calls,
+            [
+                call("create_event", "{\"title\": \"Lunch\"}"),
+                call("start_vacuum", "{}"),
+            ]
+        );
+
+        // A call that never names its tool, and what is no list.
+        let nameless =
+            stream_with(&[json!({"tool_calls": [{"index": 0, "function": {"arguments": "{}"}}]})]);
+        let error = ChatAnswer::from_stream(&nameless).unwrap_err();
+        assert!(error.contains("names no tool"), "{error}");
+        let no_list = stream_with(&[json!({"tool_calls": "create_event"})]);
+        let error = ChatAnswer::from_stream(&no_list).unwrap_err();
+        assert!(error.contains("tool_calls is not a list"), "{error}");
     }
 
     #[test]
