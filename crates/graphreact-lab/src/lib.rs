@@ -12,6 +12,9 @@
 //! - [`ollama`]: asking an Ollama server what context it has a model
 //!   loaded with, which a request can state and cannot send, and what
 //!   the model is defined as, for the manifest.
+//! - [`needle`]: the adapter for Needle 3, which asks Cactus's engine
+//!   once in a container with no network, the request and the reply as
+//!   the log holds them, and the node that asks.
 //! - [`limit`]: the one limit on calls in flight.
 //! - [`solver`]: the solver, the collector, and prompts as versions.
 //! - [`review`]: the reviewer, which is shown a task and a draft and
@@ -69,6 +72,7 @@ pub mod level1;
 mod level1_words;
 pub mod limit;
 pub mod model;
+pub mod needle;
 pub mod ollama;
 pub mod outcome;
 pub mod pi;
@@ -113,6 +117,16 @@ pub use model::{
     is_final, ModelAdapter, ANSWER_TOKENS, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT,
     DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,
 };
+pub use needle::{
+    digest_of, file_digest, needle_caller, needle_caller_version, program_digest, read_reply,
+    without_timings, CallTask, EngineIdentity, NeedleAdapter, NeedleError, NeedleProps,
+    NeedleRequest, ReadReply, ANSWER_COUNT, ANSWER_MS, ASK, AS_SHIPPED, DECODE_TPS,
+    DEFAULT_MAX_TOKENS, DEFAULT_NEEDLE_LIMIT, DEFAULT_THREADS, DEPTH, LOAD_MS, NEEDLE, NEEDLE3,
+    NEEDLE_ANSWER, NEEDLE_CALLER, NEEDLE_CALLER_REVISION, NEEDLE_CONTAINER_LABEL, NEEDLE_FAILED,
+    NEEDLE_PROGRAM, NEEDLE_READING, PEAK_RAM_MB, PREFILL_TPS, PREFIX_TOKENS, TIMINGS, TOOLS_MS,
+};
+#[cfg(feature = "stub")]
+pub use needle::{STAND_IN_ENGINE, STAND_IN_WEIGHTS};
 pub use ollama::ContextError;
 pub use outcome::{outcomes_of, Outcome, Recorded};
 pub use pi::{

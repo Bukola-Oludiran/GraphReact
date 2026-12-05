@@ -337,7 +337,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// Let anyone read a directory and everything under it, and go into its
 /// directories: the container's user is not this machine's.
-fn open_to_read(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn open_to_read(dir: &Path) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
