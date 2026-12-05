@@ -458,6 +458,12 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
     let file = dir.path().join("dataset.jsonl");
     let note = json!({"function": {"name": "note_down", "arguments": {"title": "Milk"}}});
     let torch = json!({"function": {"name": "turn_on_torch", "arguments": {}}});
+    let made_note = json!({"name": "note_down", "arguments": {"title": "Milk"}});
+    let made_torch = json!({"name": "turn_on_torch", "arguments": {}});
+    let said = |calls: &[&Value]| {
+        let reply = json!({"function_calls": calls, "suppressed_calls": [], "confidence": 0.8});
+        format!("stand-in: say {reply}")
+    };
     let lines = [
         mobile_line("train", "turn on the torch", &json!([torch])),
         mobile_line("eval", "turn on the torch", &json!([torch])),
@@ -468,12 +474,25 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
             &json!([note, torch]),
         ),
         mobile_line("eval", "note down \"milk\"", &json!([note])),
+        // Two rows that expect two calls, to which the stand-in is told
+        // to reply with both in one reply: in the row's order, and in
+        // the other.
+        mobile_line(
+            "eval",
+            &said(&[&made_note, &made_torch]),
+            &json!([note, torch]),
+        ),
+        mobile_line(
+            "eval",
+            &said(&[&made_torch, &made_note]),
+            &json!([note, torch]),
+        ),
     ];
     std::fs::write(&file, lines.join("\n") + "\n").unwrap();
     let plan: CallsPlan = serde_json::from_value(json!({
         "name": "mobile-test",
         "caller": stand_in(dir.path()),
-        "tasks": {"mobile_actions": {"file": file, "sha256": file_digest(&file).unwrap(), "rows": 4}},
+        "tasks": {"mobile_actions": {"file": file, "sha256": file_digest(&file).unwrap(), "rows": 6}},
         "arms": ["rows"],
         "replies_seed": 3
     }))
@@ -486,7 +505,7 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
         _dir: dir,
     };
     let report = made.runner().run().unwrap();
-    assert_eq!((report.sent, report.judged), (4, 4));
+    assert_eq!((report.sent, report.judged), (6, 6));
     let results = made.results();
     assert_eq!(results["judge"], MOBILE_RULE);
     let rows = &results["stores"][0];
@@ -511,19 +530,27 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
             // The title in another case than the row's: not the row's
             // call, though loosely it is.
             ("mobile-actions/line-00005", false, &json!("wrong_argument")),
+            // One reply that holds both calls, in the row's order.
+            ("mobile-actions/line-00006", true, &Value::Null),
+            // And in the other order: not the row, though loosely it is.
+            ("mobile-actions/line-00007", false, &json!("wrong_order")),
         ]
     );
     assert_eq!(lines[3]["measures"]["passed_loosely"], true);
-    assert_eq!(rows["sum"]["passed"], 2);
+    assert_eq!(lines[4]["measures"]["calls_made"], 2.0);
+    assert_eq!(lines[4]["confidence"], 0.8);
+    assert_eq!(lines[5]["measures"]["passed_loosely"], true);
+    assert_eq!(rows["sum"]["passed"], 3);
     assert_eq!(
         rows["sum"]["by"]["expects"]["one_call"],
         json!({"finished": 3, "passed": 2})
     );
     assert_eq!(
         rows["sum"]["by"]["expects"]["several_calls"],
-        json!({"finished": 1, "passed": 0})
+        json!({"finished": 3, "passed": 1})
     );
-    assert_eq!(rows["sum"]["counted"]["passed_only_loosely"]["yes"], 1);
+    assert_eq!(rows["sum"]["counted"]["passed_only_loosely"]["yes"], 2);
+    assert_eq!(rows["sum"]["counted"]["failure"]["wrong_order"], 1);
     assert_eq!(
         lines[2]["expected"],
         json!([
@@ -541,7 +568,7 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
     let replies = std::fs::read_to_string(&report.replies).unwrap();
     assert!(replies.contains("**Facts given:** `date: 2024-09-15 Sun 17:35`"));
     assert!(replies.contains("**Tools given, in their order:** turn_on_torch, note_down"));
-    assert_eq!(replies.matches("\n## ").count(), 4);
+    assert_eq!(replies.matches("\n## ").count(), 6);
     // A set of the world's tasks is still what a world plan loads.
     assert!(WorldSet::load(&made.plan_dir).is_err());
 }
