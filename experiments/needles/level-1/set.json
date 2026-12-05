@@ -1,0 +1,25 @@
+{
+  "arms": [
+    "tools-5",
+    "tools-10",
+    "tools-20",
+    "tools-40",
+    "tools-60",
+    "domain-5",
+    "domain-10"
+  ],
+  "by_kind": {
+    "direct": 120,
+    "indirect": 60,
+    "other_words": 60,
+    "unserved_in_domain": 36,
+    "unserved_outside": 24
+  },
+  "facts": "date: 2026-12-07 Mon 09:00",
+  "name": "level-1",
+  "revision": "level-1/1",
+  "seed": 20261204,
+  "tasks": 300,
+  "tasks_sha256": "670a1e26a85daa4a830cbd62e023110aac80839fd7528e721e9187c9f51b50ec",
+  "world": "world/1"
+}
