@@ -1,0 +1,56 @@
+{
+  "name": "needles-f-needle3-compared",
+  "seed": 20261205,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Needle 3: 5 tools, drawn from all",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "tools-5"
+      ]
+    },
+    {
+      "name": "Needle 3: 10 tools, drawn from all",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "tools-10"
+      ]
+    },
+    {
+      "name": "Needle 3: 20 tools, drawn from all",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "tools-20"
+      ]
+    },
+    {
+      "name": "Needle 3: 40 tools, drawn from all",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "tools-40"
+      ]
+    },
+    {
+      "name": "Needle 3: 60 tools: every tool",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "tools-60"
+      ]
+    },
+    {
+      "name": "Needle 3: 5 tools, of the right tool's own domain",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "domain-5"
+      ]
+    },
+    {
+      "name": "Needle 3: 10 tools: the whole of the right tool's domain",
+      "results": "../f-needle3/out/results.json",
+      "stores": [
+        "domain-10"
+      ]
+    }
+  ]
+}
