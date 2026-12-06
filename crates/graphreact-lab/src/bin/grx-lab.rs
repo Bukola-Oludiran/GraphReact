@@ -25,6 +25,16 @@
 //! `setup.json` and `checks.jsonl` are written to the directory. Run
 //! again, it checks nothing that was checked.
 //!
+//! `grx-lab credit <plan.json> <out-dir>`: work out how much of what a
+//! structure passes is owed to each of its nodes.
+//!
+//! The plan is a JSON file: see `graphreact_lab::credit::CreditPlan`.
+//! It names the results of a structure for every set of its families,
+//! with the node that takes an answer and with the first answer taken
+//! in its place. They are only read: no store is opened, no model is
+//! called and no checker is run. `credit.json` is written to the
+//! directory, and the same results give the same file.
+//!
 //! `grx-lab compare <plan.json> <out-dir>`: set arms against each other
 //! over the same tasks.
 //!
@@ -67,12 +77,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use graphreact_lab::calls::{CallsPlan, CallsRunner};
+use graphreact_lab::credit::{credit, CreditPlan};
 use graphreact_lab::{
     compare, level1, tool_list, ComparePlan, Plan, RejudgePlan, Rejudger, Runner, ASK, FACTS,
 };
 use graphreact_persistence::{DurableEffectAdapter, EffectId};
 
-const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]";
+const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab credit <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]";
 
 /// Where an experiment's stores are kept when the host names no place:
 /// under the home directory, in a folder of the lab's own, by the
@@ -147,6 +158,17 @@ fn compared(plan: &str, out: &str) -> Result<(), String> {
         report.pairs
     );
     println!("comparison: {}", report.comparison.display());
+    Ok(())
+}
+
+fn credited(plan: &str, out: &str) -> Result<(), String> {
+    let plan = CreditPlan::load(Path::new(plan)).map_err(|error| error.to_string())?;
+    let report = credit(&plan, Path::new(out)).map_err(|error| error.to_string())?;
+    println!(
+        "read {} structures of {} tasks each, and called no model",
+        report.structures, report.tasks
+    );
+    println!("credit: {}", report.credit.display());
     Ok(())
 }
 
@@ -302,8 +324,9 @@ fn main() -> ExitCode {
         },
         ("needle-ask", tools) => needle_ask(plan, out, tools),
         ("compare", []) => compared(plan, out),
+        ("credit", []) => credited(plan, out),
         ("level1", []) => level_one(plan, out),
-        ("compare" | "level1", _) => {
+        ("compare" | "credit" | "level1", _) => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }

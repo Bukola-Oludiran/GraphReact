@@ -71,6 +71,7 @@ pub mod appended;
 pub mod calls;
 pub mod chat;
 pub mod compare;
+pub mod credit;
 pub mod gate;
 pub mod http;
 pub mod judge;
