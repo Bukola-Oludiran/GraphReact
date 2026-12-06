@@ -1,0 +1,112 @@
+{
+  "caller": {
+    "engine": {
+      "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+      "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+      "version": "4.2.2"
+    },
+    "model": {
+      "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+      "name": "needle3"
+    },
+    "node": "needle-caller-982e57a23726",
+    "props": {
+      "attempts": 2,
+      "call_limit_ms": 120000,
+      "depth": 20,
+      "engine": {
+        "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+        "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+        "version": "4.2.2"
+      },
+      "facts": "",
+      "gate": "as_shipped",
+      "max_tokens": 512,
+      "model": {
+        "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+        "name": "needle3"
+      },
+      "retry_wait_ms": 1000,
+      "threads": 4
+    }
+  },
+  "judge": "mobile-actions/1",
+  "name": "needles-b-mobile-actions",
+  "plan": {
+    "arms": [
+      "rows"
+    ],
+    "caller": {
+      "needle": {
+        "attempts": 2,
+        "call_limit_ms": 120000,
+        "depth": 20,
+        "engine_version": "4.2.2",
+        "gate": "as_shipped",
+        "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+        "library": "~/graphreact-lab/needle/fetched/cactus-runtime-4.2.2-7a7cdae/python/musl/libcactus.so",
+        "library_digest": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+        "max_tokens": 512,
+        "model": "needle3",
+        "retry_wait_ms": 1000,
+        "threads": 4,
+        "weights": "~/graphreact-lab/needle/fetched/needle3-d6c7d6a/needle3.cact",
+        "weights_digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38"
+      }
+    },
+    "in_flight": 1,
+    "name": "needles-b-mobile-actions",
+    "replies_seed": 20261206,
+    "tasks": {
+      "mobile_actions": {
+        "file": "~/graphreact-lab/needle/fetched/mobile-actions-e920309/dataset.jsonl",
+        "rows": 961,
+        "sha256": "sha256:91d251ee958cfd295af6c4504c236a3a1ad19517de240c3bc680bacfcbf7e7d9"
+      }
+    }
+  },
+  "reading": "needle-reply/1",
+  "setup": {
+    "caller": {
+      "engine": {
+        "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+        "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+        "version": "4.2.2"
+      },
+      "model": {
+        "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+        "name": "needle3"
+      },
+      "node": "needle-caller-982e57a23726"
+    },
+    "code": [
+      {
+        "commit": "8ef55ce888ecec7f47b327c32e0cdcb957ea109e",
+        "differs_from_it": []
+      }
+    ],
+    "image": {
+      "id": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "named": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+    },
+    "runtime": {
+      "runtime": "docker",
+      "version": "29.1.3"
+    }
+  },
+  "stores": [
+    {
+      "arm": "rows",
+      "store": "rows"
+    }
+  ],
+  "tasks": {
+    "judge": "mobile-actions/1",
+    "mobile_actions": {
+      "rows": 961,
+      "rule": "mobile-actions/1"
+    }
+  },
+  "tasks_in_the_set": 961,
+  "world": "world/1"
+}
