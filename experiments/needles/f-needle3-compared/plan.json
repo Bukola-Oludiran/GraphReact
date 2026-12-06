@@ -52,5 +52,15 @@
         "domain-10"
       ]
     }
+  ],
+  "named": [
+    [
+      "Needle 3: 5 tools, drawn from all",
+      "Needle 3: 60 tools: every tool"
+    ],
+    [
+      "Needle 3: 10 tools, drawn from all",
+      "Needle 3: 10 tools: the whole of the right tool's domain"
+    ]
   ]
 }

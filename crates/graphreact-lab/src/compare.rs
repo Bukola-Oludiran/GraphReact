@@ -136,6 +136,12 @@ pub struct ComparePlan {
     pub resamples: u32,
     /// What the draws are made from.
     pub seed: u64,
+    /// The pairs of arms named before the run as the comparisons that
+    /// matter, each as its two arms' names. Every pair is still
+    /// compared and shown: the others decide nothing. Left out, no pair
+    /// is named, and a comparison says nothing of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub named: Vec<[String; 2]>,
 }
 
 impl ComparePlan {
@@ -856,58 +862,85 @@ pub fn compare(plan: &ComparePlan, out: &Path) -> Result<CompareReport, RunError
     if plan.resamples == 0 {
         return plan_error("it asks for the tasks to be drawn again no times at all".into());
     }
+    for [one, other] in &plan.named {
+        if one == other {
+            return plan_error(format!("it names arm `{one}` against itself"));
+        }
+        for arm in [one, other] {
+            if !names.contains(arm) {
+                return plan_error(format!(
+                    "it names a pair with `{arm}`, which is not one of its arms"
+                ));
+            }
+        }
+    }
+    let is_named = |a: &str, b: &str| {
+        plan.named
+            .iter()
+            .any(|[one, other]| (one == a && other == b) || (one == b && other == a))
+    };
     let arms: Vec<Arm> = plan.arms.iter().map(read_arm).collect::<Result<_, _>>()?;
     let mut pairs = Vec::new();
     for (at, one) in arms.iter().enumerate() {
         for other in &arms[at + 1..] {
-            pairs.push(pair(one, other, plan.resamples, plan.seed));
+            let mut said = pair(one, other, plan.resamples, plan.seed);
+            // Where a plan names pairs, each pair says whether it is
+            // one of them.
+            if !plan.named.is_empty() {
+                said["named_before_the_run"] = json!(is_named(&one.name, &other.name));
+            }
+            pairs.push(said);
         }
     }
     std::fs::create_dir_all(out).map_err(io(out))?;
     let comparison = out.join(COMPARISON);
-    write_whole(
-        &comparison,
-        &json!({
-            "comparison": plan.name,
-            "arms": plan.arms.iter().zip(&arms).map(|(spec, arm)| {
-                let mut said = json!({
-                    "name": spec.name,
-                    "results": shown(&spec.results),
-                    "stores": spec.stores,
-                    "read_from": if arm.judged_again { "a judging again" } else { "a run" },
-                    "tasks_finished_in_every_store": finished_in(arm).len(),
-                });
-                // An arm of one results file, each store its own, says
-                // what it always said.
-                if !spec.and.is_empty() {
-                    said["and"] = spec.and.iter().map(|more| json!({
-                        "results": shown(&more.results),
-                        "stores": more.stores,
-                    })).collect();
-                }
-                if spec.passed_by_any {
-                    said["passed_by_any"] = json!(true);
-                    said["tasks_passed_by_any"] = json!(arm
-                        .stores
-                        .iter()
-                        .flat_map(BTreeMap::values)
-                        .filter(|judged| judged.passed)
-                        .count());
-                }
-                said
-            }).collect::<Vec<_>>(),
-            "tasks_drawn_again": {
-                "times": plan.resamples,
-                "seed": plan.seed,
-                "interval": format!(
-                    "of the differences the draws gave, put in order, from the one {LOWER} of the way along to the one {UPPER} of the way along"
-                ),
-            },
-            // Nothing is allowed for how many pairs were looked at.
-            "pairs_compared": pairs.len(),
-            "pairs": pairs,
-        }),
-    )?;
+    let mut written = json!({
+        "comparison": plan.name,
+        "arms": plan.arms.iter().zip(&arms).map(|(spec, arm)| {
+            let mut said = json!({
+                "name": spec.name,
+                "results": shown(&spec.results),
+                "stores": spec.stores,
+                "read_from": if arm.judged_again { "a judging again" } else { "a run" },
+                "tasks_finished_in_every_store": finished_in(arm).len(),
+            });
+            // An arm of one results file, each store its own, says
+            // what it always said.
+            if !spec.and.is_empty() {
+                said["and"] = spec.and.iter().map(|more| json!({
+                    "results": shown(&more.results),
+                    "stores": more.stores,
+                })).collect();
+            }
+            if spec.passed_by_any {
+                said["passed_by_any"] = json!(true);
+                said["tasks_passed_by_any"] = json!(arm
+                    .stores
+                    .iter()
+                    .flat_map(BTreeMap::values)
+                    .filter(|judged| judged.passed)
+                    .count());
+            }
+            said
+        }).collect::<Vec<_>>(),
+        "tasks_drawn_again": {
+            "times": plan.resamples,
+            "seed": plan.seed,
+            "interval": format!(
+                "of the differences the draws gave, put in order, from the one {LOWER} of the way along to the one {UPPER} of the way along"
+            ),
+        },
+        // Nothing is allowed for how many pairs were looked at.
+        "pairs_compared": pairs.len(),
+        "pairs": pairs,
+    });
+    // The pairs named before the run are the comparisons that matter.
+    // The rest are shown, and decide nothing.
+    if !plan.named.is_empty() {
+        written["named_before_the_run"] = json!(plan.named);
+        written["pairs_that_decide_nothing"] = json!(pairs.len() - plan.named.len());
+    }
+    write_whole(&comparison, &written)?;
     Ok(CompareReport {
         comparison,
         pairs: pairs.len(),

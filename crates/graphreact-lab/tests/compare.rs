@@ -83,6 +83,7 @@ fn plan(arms: Vec<ArmSpec>) -> ComparePlan {
         arms,
         resamples: 10_000,
         seed: 20_261_202,
+        named: Vec::new(),
     }
 }
 
@@ -327,6 +328,78 @@ fn three_arms_are_three_pairs_and_a_plan_is_read_with_its_results_beside_it() {
         .collect();
     assert_eq!(pairs, [("a", "b"), ("a", "c"), ("b", "c")]);
     assert_eq!(said["pairs_compared"], 3);
+    // No pair was named before the run, and the comparison says
+    // nothing of it: it is written as one was before a pair could be.
+    assert!(said.get("named_before_the_run").is_none());
+    assert!(said.get("pairs_that_decide_nothing").is_none());
+    assert!(said["pairs"][0].get("named_before_the_run").is_none());
+}
+
+#[test]
+fn the_pairs_named_before_the_run_are_marked_and_the_others_are_shown_all_the_same() {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<PathBuf> = [
+        ("a", [true, true]),
+        ("b", [true, false]),
+        ("c", [false, false]),
+    ]
+    .into_iter()
+    .map(|(name, passed)| a_run(dir.path(), name, &passed, 10, 0))
+    .collect();
+    let arms = || {
+        vec![
+            arm("a", &files[0]),
+            arm("b", &files[1]),
+            arm("c", &files[2]),
+        ]
+    };
+    let mut named = plan(arms());
+    // Named in either order of its two arms.
+    named.named = vec![["c".to_owned(), "a".to_owned()]];
+    let report = compare(&named, &dir.path().join("named")).unwrap();
+    // Every pair is still compared.
+    assert_eq!(report.pairs, 3);
+    let said = json_of(&report.comparison);
+    assert_eq!(said["named_before_the_run"], json!([["c", "a"]]));
+    assert_eq!(said["pairs_that_decide_nothing"], 2);
+    let marked: Vec<(&str, &str, bool)> = said["pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|pair| {
+            (
+                pair["a"].as_str().unwrap(),
+                pair["b"].as_str().unwrap(),
+                pair["named_before_the_run"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        marked,
+        [("a", "b", false), ("a", "c", true), ("b", "c", false)]
+    );
+    // The figures of a pair are what they are with no pair named.
+    let plain = compare(&plan(arms()), &dir.path().join("plain")).unwrap();
+    let mut pair = said["pairs"][1].clone();
+    pair.as_object_mut().unwrap().remove("named_before_the_run");
+    let plain = json_of(&plain.comparison);
+    assert_eq!(pair, plain["pairs"][1]);
+    // And a plan that names no pair says nothing of named pairs.
+    assert!(plain.get("named_before_the_run").is_none());
+    assert!(plain.get("pairs_that_decide_nothing").is_none());
+
+    // A pair of an arm the plan has not, or of an arm with itself, is
+    // refused.
+    let refused = |pair: [&str; 2]| {
+        let mut plan = plan(arms());
+        plan.named = vec![pair.map(str::to_owned)];
+        compare(&plan, &dir.path().join("refused"))
+            .unwrap_err()
+            .to_string()
+    };
+    assert!(refused(["a", "d"]).contains("`d`, which is not one of its arms"));
+    assert!(refused(["a", "a"]).contains("against itself"));
+    assert!(!dir.path().join("refused").join(COMPARISON).exists());
 }
 
 #[test]

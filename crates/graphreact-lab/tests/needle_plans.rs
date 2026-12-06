@@ -124,6 +124,26 @@ fn the_comparison_sets_fs_seven_arms_against_each_other() {
         })
         .collect();
     assert_eq!(stores, f.arms);
+    // Named before the run, on 6 December, as the two comparisons that
+    // matter: five tools against all sixty, and ten drawn from all
+    // against the ten of the right tool's own domain. The other 19 of
+    // the 21 pairs are shown and decide nothing.
+    let store_of = |name: &String| {
+        compared
+            .arms
+            .iter()
+            .find(|arm| arm.name == *name)
+            .unwrap()
+            .stores[0]
+            .as_str()
+    };
+    let named: Vec<[&str; 2]> = compared
+        .named
+        .iter()
+        .map(|[one, other]| [store_of(one), store_of(other)])
+        .collect();
+    assert_eq!(named, [["tools-5", "tools-60"], ["tools-10", "domain-10"]]);
+    assert_eq!(f.arms.len() * (f.arms.len() - 1) / 2 - named.len(), 19);
 }
 
 #[test]
