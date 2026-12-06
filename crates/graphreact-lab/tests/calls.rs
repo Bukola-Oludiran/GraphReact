@@ -781,3 +781,90 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
     // A set of the world's tasks is still what a world plan loads.
     assert!(WorldSet::load(&made.plan_dir).is_err());
 }
+
+#[test]
+fn the_rows_are_asked_a_second_way_with_each_tools_parameters_in_the_alphabets_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("dataset.jsonl");
+    let note = json!({"function": {"name": "note_down", "arguments": {"title": "Milk"}}});
+    // The stand-in is told what to reply: the row's call to one row,
+    // and another tool's to the other.
+    let said = |call: Value| {
+        let reply = json!({"function_calls": [call], "suppressed_calls": [], "confidence": 0.8});
+        format!("stand-in: say {reply}")
+    };
+    // The tool `note_down` of these lines has two parameters, `title`
+    // before `body`: an order that is not the alphabet's.
+    let lines: Vec<String> = [
+        mobile_line(
+            "eval",
+            &said(json!({"name": "note_down", "arguments": {"title": "Milk"}})),
+            &json!([note]),
+        ),
+        mobile_line(
+            "eval",
+            &said(json!({"name": "turn_on_torch", "arguments": {}})),
+            &json!([note]),
+        ),
+    ]
+    .into_iter()
+    .map(|line| {
+        line.replace(
+            r#""title": {"type": "STRING", "description": "The title."}}"#,
+            r#""title": {"type": "STRING", "description": "The title."}, "body": {"type": "STRING", "description": "What it says."}}"#,
+        )
+    })
+    .collect();
+    assert!(lines[0].contains("What it says."));
+    std::fs::write(&file, lines.join("\n") + "\n").unwrap();
+    let plan = |arms: Value| -> CallsPlan {
+        serde_json::from_value(json!({
+            "name": "mobile-alphabet-test",
+            "caller": stand_in(dir.path()),
+            "tasks": {"mobile_actions": {"file": file, "sha256": file_digest(&file).unwrap(), "rows": 2}},
+            "arms": arms,
+            "replies_seed": 3
+        }))
+        .unwrap()
+    };
+    // An arm the set has not is refused, and the two it has are named.
+    let refused = Made {
+        plan: plan(json!(["rows-backwards"])),
+        plan_dir: dir.path().to_owned(),
+        out: dir.path().join("refused"),
+        stores: dir.path().join("refused-stores"),
+        _dir: tempfile::tempdir().unwrap(),
+    };
+    let why = refused.runner().run().unwrap_err().to_string();
+    assert!(why.contains("rows, rows-alphabet"), "{why}");
+    let made = Made {
+        plan: plan(json!(["rows", "rows-alphabet"])),
+        plan_dir: dir.path().to_owned(),
+        out: dir.path().join("out"),
+        stores: dir.path().join("stores"),
+        _dir: dir,
+    };
+    let report = made.runner().run().unwrap();
+    assert_eq!(report.stores, ["rows", "rows-alphabet"]);
+    assert_eq!((report.sent, report.judged), (4, 4));
+    let results = made.results();
+    // Both arms are judged by the one rule, row for row.
+    assert_eq!(results["judge"], MOBILE_RULE);
+    for arm in ["rows", "rows-alphabet"] {
+        let rows = store(&results, arm);
+        assert_eq!(rows["arm"], arm);
+        assert_eq!(rows["sum"]["passed"], 1, "{arm}");
+        assert_eq!(rows["sum"]["counted"]["failure"], json!({"wrong_tool": 1}));
+    }
+    // What the second arm changes is written out with each of its raw
+    // replies, and with none of the first arm's.
+    let replies = std::fs::read_to_string(&report.replies).unwrap();
+    assert_eq!(replies.matches("\n## ").count(), 4);
+    assert_eq!(
+        replies
+            .matches("**Each tool's parameters, in the order given:** turn_on_torch(); note_down(body, title)")
+            .count(),
+        2
+    );
+    assert_eq!(replies.matches("in the order given").count(), 2);
+}

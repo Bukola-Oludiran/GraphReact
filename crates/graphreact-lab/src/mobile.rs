@@ -16,7 +16,9 @@
 //!   as `{"name", "description", "parameters"}`, with the two words for
 //!   a type, `OBJECT` and `STRING`, in lower case as JSON Schema has
 //!   them. The order of the tools and of each tool's parameters is the
-//!   row's own.
+//!   row's own. In a second arm, [`MOBILE_ARM_ALPHABET`], each tool's
+//!   parameters are written in the alphabet's order, and nothing else
+//!   differs.
 //! - **The date** is given as a fact in the form Cactus uses,
 //!   `date: 2024-09-15 Sun 17:35`, from the developer's line. The
 //!   seconds are left out: the form has none.
@@ -51,9 +53,17 @@ use crate::world::Call;
 pub const MOBILE_ACTIONS: &str = "mobile-actions";
 /// The rule the rows are written and compared by.
 pub const MOBILE_RULE: &str = "mobile-actions/1";
-/// The one arm the rows have: each row is asked once, with its own
-/// seven tools.
+/// The first arm the rows have: each row is asked once, with its own
+/// seven tools as the row writes them.
 pub const MOBILE_ARM: &str = "rows";
+/// The second arm, made on Bukola's word of 6 December: each row is
+/// asked once with the same seven tools in the same order, and each
+/// tool's parameters in the alphabet's order where the row has an order
+/// of its own. The names of the set's parameters are small letters and
+/// `_`, so the order of their bytes is the alphabet's. The list a tool
+/// has under `required` is left as the row has it. The rule a reply is
+/// compared by is the same.
+pub const MOBILE_ARM_ALPHABET: &str = "rows-alphabet";
 /// What the evaluation rows are marked with.
 pub const EVAL: &str = "eval";
 
@@ -93,8 +103,24 @@ pub struct MobileRow {
     pub facts: String,
     /// The row's seven tools, as the text of one JSON array.
     pub tools: String,
+    /// The same tools, with each tool's parameters in the alphabet's
+    /// order: what [`MOBILE_ARM_ALPHABET`] is asked with.
+    pub tools_in_alphabet: String,
     pub words: String,
     pub expected: Vec<Call>,
+}
+
+impl MobileRow {
+    /// The tools the row is asked with in an arm, and nothing for a
+    /// name that is no arm of the set.
+    #[must_use]
+    pub fn tools_in(&self, arm: &str) -> Option<&str> {
+        match arm {
+            MOBILE_ARM => Some(&self.tools),
+            MOBILE_ARM_ALPHABET => Some(&self.tools_in_alphabet),
+            _ => None,
+        }
+    }
 }
 
 /// An object's entries in the order the file has them.
@@ -211,13 +237,28 @@ fn kind(word: &str) -> Result<&'static str, String> {
     }
 }
 
+/// The order a tool's parameters are written in.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ParametersIn {
+    /// As the row has them.
+    TheRowsOrder,
+    /// By their names, in the alphabet's order.
+    TheAlphabetsOrder,
+}
+
 /// A row's tools as the engine takes them: one JSON array, each tool
-/// with its keys in the order `name`, `description`, `parameters`.
-fn tools_of(tools: &[ToolFile]) -> Result<String, String> {
+/// with its keys in the order `name`, `description`, `parameters`, and
+/// its parameters in the order asked for.
+fn tools_of(tools: &[ToolFile], order: ParametersIn) -> Result<String, String> {
     let mut written = Vec::new();
     for ToolFile { function } in tools {
+        let mut named: Vec<&(String, PropertyFile)> =
+            function.parameters.properties.0.iter().collect();
+        if order == ParametersIn::TheAlphabetsOrder {
+            named.sort_by(|one, other| one.0.cmp(&other.0));
+        }
         let mut properties = Vec::new();
-        for (name, property) in &function.parameters.properties.0 {
+        for (name, property) in named {
             properties.push(format!(
                 "{}:{{\"type\":{},\"description\":{}}}",
                 text(name),
@@ -322,7 +363,8 @@ fn row_of(number: usize, line: &str) -> Result<MobileRow, String> {
         line: number,
         digest: digest_of(line.as_bytes()),
         facts: facts_of(&said(developer, "developer")?)?,
-        tools: tools_of(&row.tools)?,
+        tools: tools_of(&row.tools, ParametersIn::TheRowsOrder)?,
+        tools_in_alphabet: tools_of(&row.tools, ParametersIn::TheAlphabetsOrder)?,
         words: said(user, "user")?,
         expected,
     })
@@ -573,6 +615,31 @@ mod tests {
         // What is written is JSON, and says what the row says.
         let read: Value = serde_json::from_str(&row.tools).unwrap();
         assert_eq!(read[1]["parameters"]["required"], json!(["title"]));
+        // The second arm: the same tools in the same order, and each
+        // tool's parameters by the alphabet. `body` now stands before
+        // `title`. What a tool requires is left as the row has it.
+        assert_eq!(
+            row.tools_in_alphabet,
+            concat!(
+                r#"[{"name":"turn_on_torch","description":"Turns the torch on.","parameters":{"type":"object","properties":{}}},"#,
+                r#"{"name":"note_down","description":"Writes a note.","parameters":{"type":"object","properties":{"#,
+                r#""body":{"type":"string","description":"What it says."},"title":{"type":"string","description":"The title."}},"#,
+                r#""required":["title"]}}]"#
+            )
+        );
+        // Nothing but the order differs: read as values, the two say
+        // the same.
+        assert_ne!(row.tools, row.tools_in_alphabet);
+        assert_eq!(
+            read,
+            serde_json::from_str::<Value>(&row.tools_in_alphabet).unwrap()
+        );
+        assert_eq!(row.tools_in(MOBILE_ARM), Some(row.tools.as_str()));
+        assert_eq!(
+            row.tools_in(MOBILE_ARM_ALPHABET),
+            Some(row.tools_in_alphabet.as_str())
+        );
+        assert_eq!(row.tools_in("rows-backwards"), None);
         assert_eq!(
             row.expected,
             [
@@ -723,6 +790,7 @@ mod tests {
             digest: String::new(),
             facts: String::new(),
             tools: "[]".to_owned(),
+            tools_in_alphabet: "[]".to_owned(),
             words: String::new(),
             expected: vec![event(
                 json!({"datetime": "2025-05-13T13:30:00", "title": "Team Lunch"}),

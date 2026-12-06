@@ -127,7 +127,10 @@ pub use level1::{
     LEVEL1_REVISION, LEVEL1_SEED, SIZES,
 };
 pub use limit::InFlight;
-pub use mobile::{judge_row, MobileRow, MobileVerdict, MOBILE_ACTIONS, MOBILE_ARM, MOBILE_RULE};
+pub use mobile::{
+    judge_row, MobileRow, MobileVerdict, MOBILE_ACTIONS, MOBILE_ARM, MOBILE_ARM_ALPHABET,
+    MOBILE_RULE,
+};
 pub use model::{
     is_final, ModelAdapter, ANSWER_TOKENS, CHAT, COMPLETION_TOKENS, DEFAULT_CALL_LIMIT,
     DEFAULT_DECLARED_DEADLINE, MODEL, PROMPT_TOKENS, QUEUED_MS, THINKING_TOKENS, WALL_MS,

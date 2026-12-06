@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use graphreact_lab::calls::{AskedSpec, CallsPlan, NeedleSpec, TasksSpec};
 use graphreact_lab::{
     arms, ComparePlan, TaskSet, WorldSet, AS_SHIPPED, DEFAULT_MAX_TOKENS, DEFAULT_THREADS, DEPTH,
-    LEVEL1_SEED, MOBILE_ARM, NEEDLE3,
+    LEVEL1_SEED, MOBILE_ARM, MOBILE_ARM_ALPHABET, NEEDLE3,
 };
 use serde_json::{json, Value};
 
@@ -164,6 +164,53 @@ fn the_comparison_sets_fs_seven_arms_against_each_other() {
         .collect();
     assert_eq!(named, [["tools-5", "tools-60"], ["tools-10", "domain-10"]]);
     assert_eq!(f.arms.len() * (f.arms.len() - 1) / 2 - named.len(), 19);
+}
+
+/// B again, on Bukola's word of 6 December for point 269: the same
+/// Needle, the same 961 rows and the same seed for the raw replies, with
+/// each tool's properties in the alphabet's order. Nothing else of B's
+/// plan is changed. It is set against B row for row, and that pair is
+/// the one named.
+#[test]
+fn b_again_differs_from_b_in_the_order_of_each_tools_properties_and_in_nothing_else() {
+    let (b, again) = (plan("b-mobile-actions"), plan("b-mobile-actions-alphabet"));
+    assert_eq!(again.name, "needles-b-mobile-actions-alphabet");
+    assert_eq!(again.arms, [MOBILE_ARM_ALPHABET]);
+    let mut as_b = again.clone();
+    as_b.name.clone_from(&b.name);
+    as_b.arms.clone_from(&b.arms);
+    assert_eq!(as_b, b);
+    let compared = ComparePlan::load(&needles().join("b-compared/plan.json")).unwrap();
+    let of: Vec<(&str, &str)> = compared
+        .arms
+        .iter()
+        .map(|arm| {
+            assert!(arm.and.is_empty() && !arm.passed_by_any);
+            let [store] = arm.stores.as_slice() else {
+                panic!("an arm is one store");
+            };
+            (
+                arm.results
+                    .parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str())
+                    .unwrap(),
+                store.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        of,
+        [
+            ("b-mobile-actions", MOBILE_ARM),
+            ("b-mobile-actions-alphabet", MOBILE_ARM_ALPHABET)
+        ]
+    );
+    assert_eq!(
+        compared.named,
+        [[compared.arms[0].name.clone(), compared.arms[1].name.clone()]]
+    );
 }
 
 /// B and F as they were run: each of its own plan word for word, from

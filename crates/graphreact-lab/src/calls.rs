@@ -11,9 +11,11 @@
 //!   put to the world, and what is left and what was read is compared
 //!   with what the task expects.
 //! - **Mobile Actions**: the evaluation rows of that set, read from the
-//!   file where it was fetched to. There is one arm, [`MOBILE_ARM`]:
-//!   each row is asked once with its own tools, and its reply is
-//!   compared with the calls the row expects.
+//!   file where it was fetched to. There are two arms. In
+//!   [`MOBILE_ARM`] each row is asked once with its own tools as the
+//!   row writes them. In [`MOBILE_ARM_ALPHABET`] it is asked with the
+//!   same tools, each tool's parameters in the alphabet's order. In
+//!   both, the reply is compared with the calls the row expects.
 //!
 //! Each arm has a store of its own, a kernel with one node that asks
 //! and one that collects. An arm named under `again` is made a second
@@ -48,8 +50,8 @@ use crate::judge::{CodeJudge, JudgeError, PASSED, USABLE};
 use crate::level1::{WorldSet, WorldTask};
 use crate::limit::InFlight;
 use crate::mobile::{
-    judge_row, MobileRow, CALLS_EXPECTED, CALLS_MADE, MOBILE_ACTIONS, MOBILE_ARM, MOBILE_RULE,
-    PASSED_LOOSELY,
+    judge_row, MobileRow, CALLS_EXPECTED, CALLS_MADE, MOBILE_ACTIONS, MOBILE_ARM,
+    MOBILE_ARM_ALPHABET, MOBILE_RULE, PASSED_LOOSELY,
 };
 use crate::model::{QUEUED_MS, WALL_MS};
 use crate::needle::{
@@ -220,6 +222,28 @@ impl Item {
     }
 }
 
+/// Each tool of a list with the names of its parameters in the order the
+/// list has them, as `note_down(body, title)`.
+fn parameters_in_order(tools: &str) -> Vec<String> {
+    let Ok(Value::Array(tools)) = serde_json::from_str::<Value>(tools) else {
+        return Vec::new();
+    };
+    tools
+        .iter()
+        .map(|tool| {
+            let names: Vec<&str> = tool["parameters"]["properties"]
+                .as_object()
+                .map(|properties| properties.keys().map(String::as_str).collect())
+                .unwrap_or_default();
+            format!(
+                "{}({})",
+                tool["name"].as_str().unwrap_or_default(),
+                names.join(", ")
+            )
+        })
+        .collect()
+}
+
 /// A store keeps the tasks it was asked. Where the tasks have since been
 /// given other words, other tools or other facts under the same names,
 /// the store holds answers to requests the plan no longer makes, and
@@ -339,7 +363,7 @@ impl Source {
     fn arms(&self) -> Vec<String> {
         match self {
             Self::World(_) => crate::level1::arms(),
-            Self::Mobile(_) => vec![MOBILE_ARM.to_owned()],
+            Self::Mobile(_) => vec![MOBILE_ARM.to_owned(), MOBILE_ARM_ALPHABET.to_owned()],
         }
     }
 
@@ -410,14 +434,21 @@ impl Source {
                 .collect::<Result<_, RunError>>()?,
             Self::Mobile(rows) => rows
                 .iter()
-                .map(|row| Item {
-                    name: row.name.clone(),
-                    digest: row.digest.clone(),
-                    facts: Some(row.facts.clone()),
-                    tools: row.tools.clone(),
-                    words: row.words.clone(),
+                .map(|row| {
+                    Ok(Item {
+                        name: row.name.clone(),
+                        digest: row.digest.clone(),
+                        facts: Some(row.facts.clone()),
+                        tools: row
+                            .tools_in(arm)
+                            .ok_or_else(|| {
+                                RunError::Plan(format!("Mobile Actions has no arm `{arm}`"))
+                            })?
+                            .to_owned(),
+                        words: row.words.clone(),
+                    })
                 })
-                .collect(),
+                .collect::<Result<_, RunError>>()?,
         };
         Ok(match most {
             Some(most) => items.into_iter().take(most).collect(),
@@ -664,6 +695,16 @@ impl Source {
                     .map(|call| format!("`{call}`"))
                     .collect();
                 let _ = writeln!(text, "- **Facts given:** `{}`", row.facts);
+                if arm == MOBILE_ARM_ALPHABET {
+                    // What the arm changes is written out, so that a
+                    // hand can see it: each tool's parameters in the
+                    // order they were given.
+                    let _ = writeln!(
+                        text,
+                        "- **Each tool's parameters, in the order given:** {}",
+                        parameters_in_order(&item.tools).join("; ")
+                    );
+                }
                 let _ = writeln!(text, "- **Expected:** {}", expected.join(" then "));
             }
         }
@@ -1728,5 +1769,57 @@ mod tests {
         let mut retrieval = plan;
         retrieval["retrieval"] = json!(true);
         assert!(serde_json::from_value::<CallsPlan>(retrieval).is_err());
+    }
+
+    #[test]
+    fn a_row_of_mobile_actions_is_asked_with_the_tools_of_the_arm_it_is_asked_in() {
+        // A line as the set writes one, made here, whose one tool has
+        // its parameters in an order that is not the alphabet's.
+        let line = concat!(
+            r#"{"metadata": "eval", "tools": [{"function": {"name": "note_down", "description": "Writes a note.", "#,
+            r#""parameters": {"type": "OBJECT", "properties": {"title": {"type": "STRING", "description": "The title."}, "#,
+            r#""body": {"type": "STRING", "description": "What it says."}}, "required": ["title"]}}}], "#,
+            r#""messages": [{"role": "developer", "content": "Current date and time given in YYYY-MM-DDTHH:MM:SS format: 2024-09-15T17:35:19\nDay of week is Sunday\n"}, "#,
+            r#"{"role": "user", "content": "note down \"Milk\""}, "#,
+            r#"{"role": "assistant", "tool_calls": [{"function": {"name": "note_down", "arguments": {"title": "Milk"}}}]}]}"#,
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("dataset.jsonl");
+        std::fs::write(&file, format!("{line}\n")).unwrap();
+        let source = Source::load(
+            &TasksSpec::MobileActions {
+                sha256: crate::needle::file_digest(&file).unwrap(),
+                file,
+                rows: 1,
+            },
+            dir.path(),
+        )
+        .unwrap();
+        assert_eq!(source.arms(), [MOBILE_ARM, MOBILE_ARM_ALPHABET]);
+        let asked = |arm: &str| source.items(arm, None).map(|items| items[0].tools.clone());
+        let (own, alphabet) = (
+            asked(MOBILE_ARM).unwrap(),
+            asked(MOBILE_ARM_ALPHABET).unwrap(),
+        );
+        // The row's own order in one arm, the alphabet's in the other,
+        // and the same tools in both.
+        assert_eq!(parameters_in_order(&own), ["note_down(title, body)"]);
+        assert_eq!(parameters_in_order(&alphabet), ["note_down(body, title)"]);
+        assert_eq!(
+            serde_json::from_str::<Value>(&own).unwrap(),
+            serde_json::from_str::<Value>(&alphabet).unwrap()
+        );
+        // The words, the facts and the row are the same in both.
+        let (first, second) = (
+            &source.items(MOBILE_ARM, None).unwrap()[0],
+            &source.items(MOBILE_ARM_ALPHABET, None).unwrap()[0],
+        );
+        assert_eq!(
+            (&first.name, &first.digest, &first.facts, &first.words),
+            (&second.name, &second.digest, &second.facts, &second.words)
+        );
+        // A name that is no arm of the set gives no tools.
+        assert!(source.items("rows-backwards", None).is_err());
+        assert!(parameters_in_order("not a list").is_empty());
     }
 }
