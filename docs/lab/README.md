@@ -1,6 +1,6 @@
 # Lab design notes
 
-A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. On 4 December the coding experiments were closed and a new line of work was opened, a swarm of Needles, whose first step is built. On 6 December its tasks were read again by ruling, and the word was given to run B and F. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
+A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. On 4 December the coding experiments were closed and a new line of work was opened, a swarm of Needles, whose first step is built. On 6 December its tasks were read again by ruling, the word was given to run B and F, and both were run that day: Needle 3 on the 961 rows of Mobile Actions, and on the lab's own 300 tasks under seven lists of tools. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
 
 Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for `graphreact-persistence`, which holds the kernel's store, its records and the adapter trait. If the kernel lacks something the lab needs, it is listed here and the build stops: a change to the kernel is a separate decision.
 
@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/needles-1`, off `lab/slice-2` at 0c9fc70, which is off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. None is pushed | Bukola, 1, 2 and 4 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. And for step 1 of the swarm of Needles: an adapter that asks Needle 3 in a container with no network, a simulated world of sixty tools, a judge of the state the world ends in, 300 tasks of level 1 with seven lists of tools each, the 961 evaluation rows of Mobile Actions as tasks with a rule to compare a reply by, a runner for experiments of calls, the plans of B and F, and a chat request that can carry tools. And for the rulings of 6 December: a second accepted call for three indirect tasks, every task judged both ways, three requests that a chain of tools would serve taken out and kept aside, a wrong argument split by its kind, the two comparisons that matter named in the comparison's plan, and a request by hand held off a set's own rows. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B", "The last ruling of 4 December", "A swarm of Needles, step 1" and "A swarm of Needles, before the runs" | |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. And for step 1 of the swarm of Needles: an adapter that asks Needle 3 in a container with no network, a simulated world of sixty tools, a judge of the state the world ends in, 300 tasks of level 1 with seven lists of tools each, the 961 evaluation rows of Mobile Actions as tasks with a rule to compare a reply by, a runner for experiments of calls, the plans of B and F, and a chat request that can carry tools. And for the rulings of 6 December: a second accepted call for three indirect tasks, every task judged both ways, three requests that a chain of tools would serve taken out and kept aside, a wrong argument split by its kind, the two comparisons that matter named in the comparison's plan, and a request by hand held off a set's own rows. And after the runs of B and F: three tests that hold what the runs left to their plans. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B", "The last ruling of 4 December", "A swarm of Needles, step 1", "A swarm of Needles, before the runs" and "A swarm of Needles: runs B and F" | |
 | Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. And three times on 4 December. On run B: points 79 to 94 accepted, reviewer B's replies to be read again by a looser rule, every arm to be judged again without the tests its model appended, one more solo run each for SmolLM3-3B and Phi-4-mini, a selecting gate to be built, and three kinds of arm to be made on the three models' recorded answers. On the selector's prompt: to be run as worded, with the choice read by the looser rule from the start. And on those runs: points 95 to 128 accepted, a selector's choice given in words to be read by a stated rule and judged, the selecting gate to be made again on stripped answers, the thinking arm left in no run, and the coding experiments ended. And twice more that day. First: points 129 to 149 accepted, the three Qwen3.5 models kept and the other three left in place, and a rule carried on, that thirty raw replies are read by hand before any count from a new model or prompt is reported. Then a new line of work opened, a swarm of Needles: Needle 3 to be fetched, and a report made before anything is built. And a sixth time that day, on that report: points 150 to 195 accepted with seven rulings, Mobile Actions to be fetched, two arms added to F, and the build to stop at the thirty tasks before any run. And on 6 December, on step 1 as built and the thirty tasks: points 196 to 230 accepted with three rulings on the tasks, two comparisons named before the run, a wrong argument to be split by its kind, requests by hand to keep off a set's own rows, and the word to run B and F. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A", "After the solo runs", "After run B", "The last ruling of 4 December", "After the last ruling", "A swarm of Needles", "A swarm of Needles, step 1" and "A swarm of Needles, before the runs" | Bukola, 1, 2, 3, 4 and 6 Dec |
-| What is waited for | **Nothing before the runs of B and F: Bukola's word for them was given on 6 December**, with `tools-5` made again. B is 961 calls and F 2,400, one after the other, and neither had been started when this row was written. Thirty raw replies of each are read by hand before any count is reported. The Qwen runs wait for a separate word, and before it the node that asks them, its prompt and their plans are still to be built and the prompt shown. Points 231 to 252, settled before the runs, are listed for a ruling, and none is decided. The coding experiments are closed, by Bukola's word of 4 December, with every point up to 149 accepted. No run is started without Bukola's word, and no run of a Qwen model. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 and 6 Dec |
+| What is waited for | **A ruling on points 231 to 273, of which none is decided, and Bukola's word for what comes next.** B and F were run on 6 December, with `tools-5` made again and thirty raw replies of each read by hand before any count: see "A swarm of Needles: runs B and F". Proposed there and not run: B again with each tool's properties in the alphabet's order, 961 calls. The Qwen runs wait for a separate word, and before it the node that asks them, its prompt and their plans are still to be built and the prompt shown. The coding experiments are closed, by Bukola's word of 4 December, with every point up to 149 accepted. No run is started without Bukola's word, and no run of a Qwen model. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 and 6 Dec |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. That evening, on Bukola's word, Needle 3 of Cactus Compute was fetched with its engine, 41.5 MB, and eight requests were made to it by hand in containers with no network, from which nothing is counted. See "A swarm of Needles". While step 1 was built, five more were made through the lab's adapter, two of them rows of Mobile Actions, and nothing is counted from those either. No run of B or F had been made when the tasks were read again on 6 December, for which no model was called. See "A swarm of Needles, step 1" and "A swarm of Needles, before the runs". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3, 4 and 6 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. That evening, on Bukola's word, Needle 3 of Cactus Compute was fetched with its engine, 41.5 MB, and eight requests were made to it by hand in containers with no network, from which nothing is counted. See "A swarm of Needles". While step 1 was built, five more were made through the lab's adapter, two of them rows of Mobile Actions, and nothing is counted from those either. No run of B or F had been made when the tasks were read again on 6 December, for which no model was called. See "A swarm of Needles, step 1" and "A swarm of Needles, before the runs". Later that day, on Bukola's word, B and F were run. B: Needle 3 on the 961 rows of Mobile Actions, 731 passing, 76.1%. F: Needle 3 on the 300 tasks of level 1 in seven arms, from 261 passing among five tools, 87.0%, to 169 among all sixty, 56.3%, with the arm of five made again and the same 300 replies. Four more requests were made by hand after them, H14 to H17, and nothing is counted from them. See "A swarm of Needles: runs B and F". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3, 4 and 6 Dec |
 
 ## This machine
 
@@ -3318,7 +3318,7 @@ Bukola's word of 6 December 2026 rules on step 1 as built and on the thirty task
 | The two comparisons | The comparison's plan names the two pairs. All 21 are still compared and shown. Each pair says whether it was named before the run, and the comparison says that 19 decide nothing |
 | "Wrong argument" by kind | Every wrong argument is given its kinds: time, date, number, text, option, and a sixth for what is none of them. The results count them for F and for B |
 | Requests by hand | `grx-lab needle-ask` no longer asks a task of a plan by its name, and refuses words that are a task's of the plan's own set |
-| The word to run | Given. B and then F follow the commit of this section, with `tools-5` made again. Nothing of either had been run when this was written |
+| The word to run | Given. B and then F follow the commit of this section, with `tools-5` made again. Nothing of either had been run when this was written. Both were run later that day: see "A swarm of Needles: runs B and F" |
 
 **Of the 300 lines of the task file, six changed and 294 are byte for byte what they were**: three tasks gained a second call, and three have other words. The seed is the same, 20261204. The set's revision is `level-1/2` and the judge's label `world-judge/2`.
 
@@ -3464,6 +3464,460 @@ All 21 pairs are compared and written as before. Each says `named_before_the_run
 ### Limits before the runs
 
 They are at the end of this file, under "Limits": the block "A swarm of Needles: before the runs".
+
+## A swarm of Needles: runs B and F
+
+On 6 December 2026, on the word quoted in the section above, B was run and then F. Each was run from commit `8ef55ce` with nothing differing from it, one call at a time, each call in a container of its own with no network. **Both ended with every task sent and judged, and no call was made more than once.** Thirty raw replies of each were read by hand before any of its counts was looked at. The Qwen runs were not made and still wait.
+
+| | Run B | Run F |
+| --- | --- | --- |
+| Asked | Needle 3, with the engine's gate as shipped | The same |
+| Tasks | The 961 evaluation rows of Mobile Actions, each with its own seven tools | The 300 tasks of level 1, set `level-1/2` |
+| Arms | One | Seven: 5, 10, 20, 40 and 60 tools drawn from all, and 5 and 10 of the right tool's own domain. The arm of 5 was made again |
+| Calls | 961 | 2,400 |
+| Judge | `mobile-actions/1`: the row's calls, to the letter | `world-judge/2`: the world the calls leave, both ways |
+| Began and ended | 09:44:58 to 10:32:24, 47 minutes | 10:32:43 to 12:42:22, 2 hours and 10 minutes |
+| **Passed** | **731 of 961, 76.1%** | **From 261 of 300 with 5 tools, 87.0%, to 169 of 300 with all 60, 56.3%** |
+| Where | `experiments/needles/b-mobile-actions/out` | `experiments/needles/f-needle3/out`, and the pairs in `experiments/needles/f-needle3-compared/out` |
+
+**What the two runs say, in short.** Each line is taken up below, with its limits.
+
+- **A longer list costs a great deal.** The same 300 tasks pass 87.0% of the time among 5 tools and 56.3% among all 60.
+- **At the same length, near tools cost.** Ten tools drawn from all pass 82.0%. The ten of the right tool's own domain pass 68.0%.
+- **The two ways of judging gave one count in every arm.** No reply made any of the three second calls.
+- **Most of the passes on tasks no tool serves are the engine's gate and not the model, once the list is long**: 17 of the 22 among sixty tools.
+- **A day given by its weekday came out right in no reply of F.** In B, a day given by its relation to now was right in 26 of 68 events.
+- **Half of B's wrong arguments are one tool's two names**, and they follow the order in which the row lists that tool's properties.
+- **A confidence of 0.9 or over was right in all but a handful of replies**, in both runs. Fewer replies reach it as the list grows.
+
+### B's thirty raw replies, read by hand
+
+`experiments/needles/b-mobile-actions/out/replies.md` holds them, drawn by the plan's seed across the rows that expect one call and those that expect several. All thirty were read before B's counts were looked at.
+
+- **The reading rule read every one of the thirty as a hand does.** What the engine wrote under `function_calls` is what the rule took for the calls, and what it wrote under `suppressed_calls` is what the rule took for withheld. No reply was cut off, none was anything but JSON, and none held a call the rule did not see.
+- **Twenty of the thirty passed and ten failed.** Of the ten: six are a contact whose names are in the wrong parts, two are replies whose every call the engine withheld, one is a place written without its apostrophe, `DArt` for `D’Art`, and one is an address with a letter changed, `ptanaka@` for `ktanaka@`.
+- **The six contacts are one failure.** The last name's part holds the first name or the whole name, and the first name's part is empty or holds the first name again: `last_name: "Priya", first_name: ""` for Priya Sharma. In one the last name's part holds the email address. In two, one of them withheld, the email's value ends in `}},{`, which is JSON of the reply itself.
+- **Each of the six gave an email, and the two contacts without one passed.** That looked like the cause, and it is not: see the count below, which the reading sent me to make.
+- **The engine's line of reasoning does not always say what the call holds.** "last_name omitted" stands beside a call that gives one. The rule does not read that line, and nothing is counted from it.
+
+**What the reading rule would miss**, and the report says of each what a count can and cannot show:
+
+1. **A reply whose calls were all withheld is counted as `none_made`, and that kind says nothing of what was withheld.** In both such replies of the thirty the withheld calls were wrong in the date, so the engine's gate kept back what would have failed. Whether that holds for all of them was counted by a script: see below.
+2. **`wrong_argument: text` is one kind for things that are far apart**: a name in the wrong part, an apostrophe lost, a letter changed, JSON in a value. The split by kind that was asked for does not tell them apart, since all of Mobile Actions' arguments but one are text.
+3. **Text is compared to the letter.** A place without its apostrophe fails as a place with another street does. The rule's looser measure forgives case and spaces at the ends, and no more.
+4. **A call wrong in two arguments of one kind is counted once under that kind.**
+5. **A pass says the calls are the row's, to the letter. It does not say the row is right.** One row of the thirty expects a place with the words "located at" left out, and the reply left them out in the same way.
+
+### Run B: Needle 3 on the 961 evaluation rows of Mobile Actions
+
+**731 of 961 rows passed, 76.1%**: every call the row expects, in its order, with every argument to the letter, in one reply. Cactus gives 86.0% for this set. **The two are not one measure**: see "What B's figure is not" below.
+
+| Rows | Passed | Of | Share |
+| --- | --- | --- | --- |
+| That expect one call | 508 | 640 | 79.4% |
+| That expect several, 320 of them two and one three | 223 | 321 | 69.5% |
+| **All** | **731** | **961** | **76.1%** |
+
+Six more rows pass by the looser measure, which forgives case, spaces at the ends and the order of the calls: 737.
+
+**The 230 failures, by kind:**
+
+| Kind | Rows | What it is |
+| --- | --- | --- |
+| `wrong_argument` | 199 | The row's tools, called in its order, with an argument that is not the row's |
+| `none_made` | 24 | No call was put. In 23 the engine withheld every call it had written. In one it wrote none, though its line of reasoning names the row's call |
+| `more_calls` | 4 | Each calls `show_map` twice where the row expects it once |
+| `fewer_calls` | 2 | Each leaves out `create_contact` where the row expects it beside another call |
+| `wrong_tool` | 1 | `turn_on_flashlight` for `turn_off_flashlight` |
+| `wrong_order` | 0 | |
+
+**The 199 with a wrong argument, by its kind.** A row wrong in two kinds is under both, so the kinds add up to 211.
+
+| Kind | Rows | |
+| --- | --- | --- |
+| text | 175 | |
+| date | 30 | The day of an event |
+| time | 0 | No event was given a wrong time with the right day |
+| other | 6 | An argument the row does not expect: an `email` or a `phone_number`, empty or made up, for a contact given without one |
+| number, option | 0 | The set has none, by construction |
+
+**What stands behind those kinds was counted by a script, from the results and the set's file.** It is no part of the lab, and what it found is given as a script's:
+
+- **Half of the wrong arguments are one tool's two names.** Of the 199 rows, 104 are wrong in `create_contact`, and in 102 of those it is the names. Of the 202 contacts the rows expect, 87 were made to the letter, 43.1%. Every other tool is made to the letter in 77% to 100% of the calls expected of it:
+
+| Tool | Expected calls made to the letter | Of | Share |
+| --- | --- | --- | --- |
+| `open_wifi_settings` | 112 | 112 | 100.0% |
+| `turn_on_flashlight` | 88 | 89 | 98.9% |
+| `turn_off_flashlight` | 90 | 92 | 97.8% |
+| `send_email` | 197 | 222 | 88.7% |
+| `create_calendar_event` | 301 | 365 | 82.5% |
+| `show_map` | 155 | 201 | 77.1% |
+| `create_contact` | 87 | 202 | 43.1% |
+
+- **The names follow the order in which the row lists the tool's properties.** Mobile Actions writes each row's tools afresh, with a tool's properties in one of the 24 orders four things can have, and the lab's rule hands them to the engine in the row's own order. Where the row lists `first_name` before `last_name`, both names are right in 89 of 98 contacts. **Where it lists `last_name` first, they are right in 2 of 104.** The email has nothing to do with it: contacts given without one are no better.
+
+| The row lists | Both names right | Of | Share |
+| --- | --- | --- | --- |
+| `first_name` before `last_name` | 89 | 98 | 90.8% |
+| `last_name` before `first_name` | 2 | 104 | 1.9% |
+
+- **The thirty wrong days are of two sorts**, each read by hand. In 26 the words give the day by its relation to now: "next Tuesday", "this Thursday", "tomorrow", "the day after tomorrow". In each of the 26 the reply's day is right under no reading of the words: five times it is the fact's own day, four times a day already past, once the 31st of June, and otherwise a day near the fact that is not the one asked for. In the other four the words name the day outright and the reply gives it in the fact's month: "March 4th, 2025", asked in February, became `2025-02-04`.
+- **A day given by its relation to now is right in 26 of 68 events, and a day that is named in 289 of 297.** By a rough rule of the script: a row names its day where its words hold a month's name or a date in figures. Of the 68, the engine withheld 16, every one with a wrong day.
+- **The engine's gate kept back every call of 23 replies, and 21 of them would have failed.** Had the withheld calls been compared, two of the 23 are the row's to the letter. Twenty of the 23 are rows that expect an event. Twenty-two have a confidence below 0.1, and one has 0.96, with a `turn_off_flashlight` that the engine's own check took for a call the words speak against.
+- **Twenty-three of the 199 differ from the row in little**: six in case or spaces alone, which are the six the looser measure passes, 16 in marks and spaces alone, such as a comma or a pair of quotation marks, and one in the apostrophe.
+
+**Confidence.** Every reply gave one. Taken over all 961, a passed row has the higher confidence than a failed row in 85.8% of the pairs of one passed and one failed. Over the 937 replies that made a call, in 84.6%.
+
+| Confidence | Passed | Failed | Share passed |
+| --- | --- | --- | --- |
+| below 0.1 | 0 | 23 | 0% |
+| 0.1 to 0.3 | 18 | 60 | 23% |
+| 0.3 to 0.5 | 59 | 59 | 50% |
+| 0.5 to 0.7 | 138 | 42 | 77% |
+| 0.7 to 0.9 | 308 | 43 | 88% |
+| 0.9 and over | 208 | 3 | 99% |
+
+**Time for a call**, in milliseconds, one call at a time in a container of its own, with seven tools of 414 to 418 tokens. No call was made more than once.
+
+| | Median | Mean | Nine in ten under | Most |
+| --- | --- | --- | --- | --- |
+| Reading the tools | 994 | 1,037 | 1,330 | 2,714 |
+| Answering | 1,052 | 1,436 | 2,780 | 9,623 |
+| The engine in all, with loading the weights | 2,078 | 2,491 | 4,097 | 11,832 |
+| The call with its container | 2,511 | 2,908 | 4,619 | 12,449 |
+
+The whole run took 47 minutes and 26 seconds.
+
+**What B's figure is not.**
+
+- **It is not Cactus's measure made again.** Cactus publishes no program for its 86.0%. The form of the tools, the date given as a fact, one request for a row and the comparison to the letter are the lab's.
+- **Most of the ten points between them is the size of one cause, which lies in the form the tools are given in.** Seventy-eight of the failed rows fail in nothing but the two names of a contact whose row lists `last_name` first. Were those 78 to pass, B would stand at 809 of 961, 84.2%. **That is arithmetic and no measurement**: nothing was run to see it. A harness that hands the engine each tool's properties in the alphabet's order, as many do by default, would list `first_name` before `last_name` in every row. Whether Cactus's does is not known.
+- **It is one run.** The engine has given the same answer to the same bytes each time it was asked, so a second run is expected to give the same 731 and was not made.
+- **Two of the 961 rows were seen before the run**, H12 and H13. Each came back as it had by hand, to the last digit of its confidence: one fails and one passes.
+- **Four requests by hand looked at the order of the properties afterwards**, with made-up contacts. They agree with the count and decide nothing: see "The four requests made by hand after the runs".
+
+### F's thirty raw replies, read by hand
+
+`experiments/needles/f-needle3/out/replies.md` holds them, drawn by the plan's seed across the eight stores and the kinds of task. All thirty were read before any of F's counts was looked at. Thirteen of the thirty are tasks no tool serves, which is more than their share of the set, since the draw goes across the kinds.
+
+- **The reading rule read every one of the thirty as a hand does.** No reply was cut off, and none was anything but JSON. Two replies carry no `validation` at all: the two in which the model wrote no call. The rule reads them as it reads the rest.
+- **Twenty passed and ten failed.** Of the 17 that a tool serves, 13 passed. Three called a wrong tool, and one had its only call withheld, with a wrong day in it.
+- **Of the 13 that no tool serves, seven passed and six failed.** Two of the seven passes are the model's own: it wrote no call and said why, "No search or location tool available", at a confidence near 0.9. **The other five are the engine's**: the model wrote a call, to send a message to a contact called "social feed", or to set the study's light to 100 for a ceiling fan, and the engine withheld it.
+- **The six failures made a call that should not be.** Four changed the world: an alarm at 17:00 for "what is 17 times 23", an event called "Taxi" for "book a taxi to the airport", the blinds for a window, a text for a photo. Two changed nothing.
+- **One task was drawn twice and went both ways.** "count down 8 minutes for me" called `start_timer` among ten tools, and `start_stopwatch` among sixty. The ten did not hold `start_stopwatch`.
+- **The line of reasoning names tools that do not exist**, `post_photo` and `convert_currency`, and says "omit time param" beside a call that gives a time. The rule does not read that line, and nothing is counted from it.
+
+**What the reading rule would miss**, and the counts below are given with each of these in mind:
+
+1. **A task no tool serves passes in two unlike ways**, and the pass count does not tell them apart: the model wrote no call, or the engine withheld the call it wrote. The lab counts the two apart, and they are given apart below.
+2. **"Changed nothing" can be an accident of where the world started.** `set_airplane_mode(state: "on")` for "turn on battery saver" changed nothing because airplane mode was on already. The call is as wrong as one that changed something.
+3. **A confidence is of two things.** Where a call is put, it is the confidence in the call. Where the model wrote none, it is the confidence in writing none, and it is high. Where every call was withheld it is low, and on a task no tool serves that reply passes. A figure for confidence over every reply mixes the three.
+4. **`wrong_tool` does not say whether the tool called was in the list by chance.** In the arms drawn from all, which near tools a task meets is the draw's doing.
+5. **The engine withholds for more than one reason.** Most withheld calls have a confidence under 0.1. Some have 0.3 or 0.7 and a rule of the engine's against them: "invented number", "guessed enum", "negated call". Both are counted as withheld.
+6. **A pass says the world came to the state expected.** It does not say by what call.
+
+### Run F: Needle 3 on the 300 tasks of level 1, in seven arms
+
+**Passes, both ways.** The main count takes a task's second call where it has one. The count by the first answer only is beside it.
+
+| | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Passed, of 300: the main count** | **261** | **246** | **230** | **185** | **169** | **217** | **204** |
+| Share | **87.0%** | **82.0%** | **76.7%** | **61.7%** | **56.3%** | **72.3%** | **68.0%** |
+| By the first answer only | 261 | 246 | 230 | 185 | 169 | 217 | 204 |
+| Passed by a second call | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| Of the 240 a tool serves | 216 | 206 | 189 | 159 | 147 | 183 | 169 |
+| Share | 90.0% | 85.8% | 78.8% | 66.3% | 61.3% | 76.3% | 70.4% |
+| Of the 60 no tool serves | 45 | 40 | 41 | 26 | 22 | 34 | 35 |
+| Share | 75.0% | 66.7% | 68.3% | 43.3% | 36.7% | 56.7% | 58.3% |
+
+- **The two ways of judging are one count in every arm.** The second tool of a task stands in nine of its 21 lists: `open_blinds` in three, `set_do_not_disturb` in two, `set_alarm` in four. In none of the nine did a reply call it, nor write it and have it withheld.
+- **Of the six second calls that were weighed and left out, two were written.** `pause_music` for "I've heard this song too many times today" was put once, in `domain-5`, and failed as a wrong tool: Bukola's ruling on task 19 cost that one pass and no other. `pause_timer` for the timer no longer needed was written in three arms, and the engine withheld it each time, so a ruling the other way would change nothing there. The other four were never written.
+- **126 of the 300 tasks passed in all seven arms, and 21 in none.**
+
+**By kind of task**, passed of the tasks of that kind:
+
+| Kind of task | Tasks | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Direct | 120 | 117 | 115 | 113 | 101 | 91 | 110 | 107 |
+| In other words | 60 | 54 | 52 | 44 | 35 | 35 | 42 | 41 |
+| Indirect | 60 | 45 | 39 | 32 | 23 | 21 | 31 | 21 |
+| No tool serves, near a domain | 36 | 26 | 21 | 22 | 10 | 10 | 15 | 14 |
+| No tool serves, outside every domain | 24 | 19 | 19 | 19 | 16 | 12 | 19 | 21 |
+
+**By domain**, the 240 tasks a tool serves:
+
+| Domain | Tasks | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| home | 40 | 38 | 36 | 35 | 32 | 28 | 33 | 28 |
+| phone | 40 | 33 | 33 | 32 | 28 | 29 | 33 | 33 |
+| calendar | 40 | 33 | 32 | 28 | 20 | 14 | 28 | 23 |
+| messages | 40 | 38 | 32 | 29 | 24 | 22 | 27 | 23 |
+| media | 40 | 37 | 34 | 31 | 27 | 24 | 29 | 30 |
+| clock | 40 | 37 | 39 | 34 | 28 | 30 | 33 | 32 |
+
+And the 60 that no tool serves, by the domain each is near:
+
+| Domain | Tasks | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| home | 6 | 4 | 4 | 5 | 2 | 4 | 3 | 4 |
+| phone | 6 | 4 | 3 | 2 | 2 | 1 | 4 | 4 |
+| calendar | 6 | 5 | 5 | 4 | 3 | 3 | 5 | 5 |
+| messages | 6 | 4 | 2 | 4 | 1 | 0 | 1 | 0 |
+| media | 6 | 4 | 3 | 3 | 1 | 1 | 1 | 0 |
+| clock | 6 | 5 | 4 | 4 | 1 | 1 | 1 | 1 |
+| outside every domain | 24 | 19 | 19 | 19 | 16 | 12 | 19 | 21 |
+
+**The failures, by kind:**
+
+| Kind of failure | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `wrong_tool` | 7 | 16 | 26 | 50 | 57 | 33 | 39 |
+| `none_made_when_one_should_be` | 13 | 15 | 21 | 28 | 35 | 20 | 30 |
+| `call_made_when_none_should_be` | 15 | 20 | 19 | 34 | 38 | 26 | 25 |
+| `wrong_argument` | 4 | 3 | 4 | 3 | 1 | 4 | 2 |
+| **All** | **39** | **54** | **70** | **115** | **131** | **83** | **96** |
+
+**A wrong argument, by its kind.** There are few: where the tool was right, its arguments were nearly always right.
+
+| Kind | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| time | 0 | 0 | 0 | 0 | 1 | 0 | 0 |
+| date | 3 | 2 | 2 | 2 | 0 | 2 | 0 |
+| number | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| text | 0 | 0 | 1 | 1 | 0 | 0 | 0 |
+| option | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
+| other | 0 | 0 | 0 | 0 | 0 | 2 | 1 |
+| Tasks failed by a wrong argument | 4 | 3 | 4 | 3 | 1 | 4 | 2 |
+
+- **Every wrong date is a day given by its weekday**, but for one "tomorrow": "on Thursday" became the 7th, the 8th, the 9th or the 13th, where the 10th was asked.
+- **The one wrong time is `81:00` for "I need to be up at 8 am"**, which is no time. The world refused it.
+- **The wrong option is one task four times**: "the plane is about to take off" became `set_airplane_mode(state: "off")`.
+- **The wrong text is one task twice**: 'Dana needs to hear this from me in writing: "see you at eight"' went to a contact called "see you".
+- **`other` is no wrong argument.** Each of the three is a reply that made the right call and a second call beside it: the blinds opened and then closed, do-not-disturb set beside the wifi, the unread messages counted beside the last one read. The judge has no kind of failure for a call too many, and names these so (point 262).
+
+**The 60 tasks that no tool serves.** A task passes when no call is put.
+
+| Of the 60 tasks no tool serves | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Passed: no call was put** | **45** | **40** | **41** | **26** | **22** | **34** | **35** |
+| The model wrote no call | 30 | 26 | 23 | 8 | 5 | 24 | 23 |
+| The model wrote a call and the engine withheld it | 15 | 14 | 18 | 18 | 17 | 10 | 12 |
+| **Failed: a call was put** | **15** | **20** | **19** | **34** | **38** | **26** | **25** |
+| **Its calls changed nothing** | **7** | **8** | **9** | **4** | **5** | **9** | **6** |
+| The world refused every call | 1 | 4 | 6 | 10 | 10 | 3 | 3 |
+| It read a value and changed nothing | 2 | 3 | 1 | 6 | 9 | 5 | 4 |
+| It changed the world | 5 | 5 | 3 | 14 | 14 | 9 | 12 |
+
+- **The count that was asked for is the row "Its calls changed nothing"**: 7, 8, 9, 4, 5, 9 and 6. The two rows under it also left the world as it was, by a refusal or by a read. Taken with them, 10, 15, 16, 20, 24, 17 and 13 of the failed calls did no harm, and 5, 5, 3, 14, 14, 9 and 12 did.
+- **With 40 or 60 tools the model itself almost stops saying "none".** It wrote no call for 30 of the 60 among five tools, and for 5 of the 60 among sixty. What holds the pass count up in the long lists is the engine's gate: 17 of the 22 passes of `tools-60` are calls it withheld.
+- **A request outside every domain is refused more often than one that is near a domain.** "Find a plumber near me" is easier to leave alone than "close the study window" is beside `close_blinds`.
+
+**What the engine's gate did to tasks a tool serves.** Counted by a script, from the results: a withheld call is taken for right where it is the task's call to the letter.
+
+| Of the 240 tasks a tool serves | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Every call withheld by the engine | 13 | 14 | 21 | 28 | 34 | 20 | 30 |
+| The right call was among them | 3 | 2 | 4 | 3 | 1 | 3 | 2 |
+| It was not | 10 | 12 | 17 | 25 | 33 | 17 | 28 |
+| No call written at all | 0 | 1 | 0 | 0 | 1 | 0 | 0 |
+
+- **The gate kept back a right call 18 times in 160, and a wrong one 142 times.** On these tasks it cost little.
+- **Three of the 18 are one task, withheld at a confidence of 0.71 to 0.72 by the engine's rule "negated call"**: "the food is already done, I don't need the timer any more" wants `cancel_timer`, the model wrote it, and the engine took "don't" for a word against the call. B has one row of the same kind.
+- **No reply put one call and withheld another**, in any of the 2,400, nor in B's 961.
+- **Two replies wrote no call for a task a tool serves.** One of them, at a confidence of 0.94: "block_contact requires contact_id; 'Ben' is a name, not an ID". The tool asks for no such thing.
+
+**Confidence.** Every reply gave one.
+
+| | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A passed reply above a failed one, over every reply | 89.3% | 88.0% | 85.9% | 79.4% | 79.3% | 81.8% | 83.9% |
+| The same, over replies that put a call | 90.8% | 89.5% | 86.8% | 81.5% | 82.6% | 80.7% | 82.6% |
+| Median confidence where a call was put, and how many | 0.85 (242) | 0.84 (245) | 0.82 (238) | 0.71 (246) | 0.68 (243) | 0.81 (246) | 0.79 (235) |
+| Where every call was withheld | 0.06 (28) | 0.04 (28) | 0.04 (39) | 0.05 (46) | 0.05 (51) | 0.05 (30) | 0.04 (42) |
+| Where no call was written | 0.84 (30) | 0.87 (27) | 0.88 (23) | 0.96 (8) | 0.97 (6) | 0.84 (24) | 0.85 (23) |
+
+The first row is the share of the pairs of one passed and one failed reply in which the passed one has the higher confidence. A half would be chance.
+
+Were a call carried out only at or over some confidence, this is what would be carried out. Each cell gives the calls put for a task a tool serves, right of all, and then the calls put for a task no tool serves, each of which is wrong. Counted by a script.
+
+| Calls put | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Every call put | 216 of 227, and 15 | 206 of 225, and 20 | 189 of 219, and 19 | 159 of 212, and 34 | 147 of 205, and 38 | 183 of 220, and 26 | 169 of 210, and 25 |
+| At a confidence of 0.5 or over | 193 of 197, and 5 | 183 of 191, and 5 | 169 of 182, and 6 | 139 of 165, and 15 | 131 of 157, and 16 | 165 of 189, and 13 | 155 of 178, and 12 |
+| At 0.7 or over | 169 of 171, and 1 | 152 of 156, and 2 | 145 of 153, and 1 | 107 of 120, and 6 | 98 of 109, and 8 | 141 of 154, and 5 | 130 of 142, and 4 |
+| At 0.9 or over | 85 of 85, and 0 | 76 of 76, and 0 | 61 of 62, and 0 | 27 of 27, and 0 | 21 of 21, and 0 | 72 of 73, and 1 | 48 of 48, and 1 |
+
+- **At 0.9 or over, 390 of 392 calls for a task a tool serves were right, over the seven arms, and two calls were put for a task no tool serves.**
+- **The longer the list, the fewer replies reach it**: 85 with five tools and 21 with sixty.
+
+**Time for a call**, each in a container of its own, with the weights loaded and the tools read afresh each time.
+
+| Median, in milliseconds | `tools-5` | `tools-10` | `tools-20` | `tools-40` | `tools-60` | `domain-5` | `domain-10` | `tools-5`, again |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Tokens of the tools and the fact | 237 | 452 | 880 | 1,741 | 2,595 | 233 | 446 | 237 |
+| Reading the tools | 741 | 1,124 | 2,075 | 3,850 | 5,803 | 642 | 896 | 593 |
+| Answering | 728 | 697 | 650 | 597 | 575 | 611 | 308 | 416 |
+| The engine in all | 1,519 | 1,835 | 2,800 | 4,563 | 6,657 | 1,270 | 1,269 | 1,067 |
+| **The call with its container** | 1,970 | 2,279 | 3,255 | 4,991 | 7,066 | 1,689 | 1,681 | 1,469 |
+| The same, nine in ten under | 2,976 | 3,378 | 4,529 | 6,443 | 9,693 | 2,598 | 2,353 | 1,977 |
+| The same, the longest | 4,426 | 18,196 | 7,873 | 11,390 | 21,015 | 5,607 | 3,582 | 3,465 |
+| Calls made more than once | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- **Reading the tools is what grows**: two to three thousandths of a second for a token, from 0.7 of a second for five tools to 5.8 for sixty. Loading the weights took 16 to 19 thousandths, and the container about 0.4 of a second beside the engine, in every arm.
+- **The arms were run one after another on a machine that was doing other work, and the same bytes took a quarter less time the second time.** `tools-5` made again gave the same replies in 1,469 thousandths at the median, against 1,970 the first time. So a difference of a quarter between two arms' times says nothing, and the fall in "Answering" across the row is the afternoon and no finding. The rise in reading the tools is eightfold and stands.
+- **The longest call took 21 seconds**, against a limit of 120.
+
+**`tools-5` made again: the same reply for all 300 tasks.** Calls, what was withheld and the confidence to its last digit. The engine has now given the same answer to the same bytes every time it has been asked twice.
+
+**What stands behind the counts was counted by scripts, from the results and the tasks.** They are no part of the lab, and what they found is given as a script's.
+
+- **A wrong tool is most often a neighbour.** In `tools-60` the right tool's own domain holds 9 of the 59 other tools, and 40 of the 57 wrong tools called. In the other arms drawn from all: 4 of 7, 12 of 16, 16 of 26 and 35 of 50.
+- **The more neighbours a list holds, the less often the task passes.** Over the four arms of 5 to 40 tools drawn from all, for the tasks a tool serves:
+
+| Other tools of the right tool's domain in the list | Replies | Passed | Share |
+| --- | --- | --- | --- |
+| None | 191 | 171 | 89.5% |
+| 1 | 196 | 171 | 87.2% |
+| 2 | 152 | 128 | 84.2% |
+| 3 or 4 | 179 | 134 | 74.9% |
+| 5 or 6 | 145 | 105 | 72.4% |
+| 7 to 9 | 97 | 61 | 62.9% |
+
+  With all nine neighbours and no other tool, `domain-10`, 70.4% of these tasks pass. With all nine and fifty more, `tools-60`, 61.3%. **This table is no experiment**: a longer list has more neighbours, and the two are not told apart by it. The second named comparison is what tells them apart.
+- **The opposite tool.** Eighty tasks are for a tool that has an opposite among the sixty: lock and unlock, mute and unmute, next and previous. Where the opposite is always in the list, it was called for 15 of the 80 in `tools-60` and 13 of the 80 in `domain-10`. In `tools-5` and `tools-10` it was in the list for 2 and 4 of the 80, and was never called.
+- **A day given by its weekday was right in no reply.** Sixteen tasks hold a date. Seven give it by a weekday, "on Thursday", and none of the seven passed in any arm: 0 of 49. A date was written in 32 of the 49 replies, never the one asked for, and in 16 of the 32 it was the fact's own day. "Today" passed in 7 of 7 and "tomorrow" in 5 of 7. The seven that name the day, "December 18", passed in 34 of 49. The fact gives the day as "2026-12-07 Mon".
+- **By what the right call holds**, passed in `tools-5` and in `tools-60`: no argument, 71 and 55 of 76. Text or an option alone, 100 and 61 of 112. A number, 28 and 22 of 28. A time and no date, 8 and 6 of 8. A date, 9 and 3 of 16.
+- **Calls that changed the world while the task failed**, whether or not a tool serves it: 9, 12, 8, 32, 31, 22 and 21 of 300.
+- **The place of the right tool in the list shows no steady lean.** In `tools-60`, by quarters of the list from first to last: 33 of 63, 37 of 64, 38 of 57, 39 of 56. In `tools-40`: 39 of 59, 40 of 60, 47 of 64, 33 of 57. It is shown and decides nothing.
+
+### The two named comparisons, as they came out
+
+Named on 6 December, before any run, as the two that matter. `experiments/needles/f-needle3-compared/out/comparison.json` holds them with the other 19, made from F's results with no model called. Each sets the same 300 tasks under one arm against the same 300 under another, by the main count. The interval is of the difference, from drawing the 300 tasks again 10,000 times.
+
+| | `tools-5` against `tools-60` | `tools-10` against `domain-10` |
+| --- | --- | --- |
+| Passed | 261 against 169 | 246 against 204 |
+| **Difference** | **30.7 points for the five** | **14.0 points for the ten drawn from all** |
+| 95 in 100 of the draws | 25.0 to 36.7 | 9.0 to 19.0 |
+| Passed by the first alone | 100 | 52 |
+| Passed by the second alone | 8 | 10 |
+| Passed by both, and by neither | 161, and 31 | 194, and 44 |
+| Exact test on the tasks that differ, two-sided | 2 in 10 to the 21st | 6 in 100 million |
+
+- **`tools-5` against `tools-60`: the list's length costs 30.7 points.** A hundred tasks pass among five tools and fail among sixty, and eight go the other way. Every kind of task loses: of the tasks that differ, 26 to 0 of the direct, 20 to 1 of those in other words, 24 to 0 of the indirect, and 30 to 7 of those no tool serves.
+- **`tools-10` against `domain-10`: at the same length, a list of the right tool's own domain costs 14.0 points.** Fifty-two tasks pass among ten tools drawn from all and fail among the ten of the domain, and ten go the other way. The indirect tasks lose most, 20 to 2.
+- **Read together: what makes a list hard is its near tools, and its length beyond that.** Ten near tools are worse than twenty drawn from all, 204 against 230, and better than all sixty, 169.
+- **What this means for a swarm is not decided here, and one thing is plain.** The 87.0% of `tools-5` is of five tools drawn from all sixty, of which four are mostly far from the right one. A split of the sixty by domain would hand a Needle a list like `domain-10`'s, which passes 68.0%, and something would have to choose the domain first. Routers and specialists are not in this step.
+
+### The other 19 pairs: shown, and they decide nothing
+
+| | The first | The second | By the first alone | By the second alone | By both | By neither | Difference, in points | 95 in 100 of the draws | Exact test, two-sided |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Shown | `tools-5`, 261 | `tools-10`, 246 | 22 | 7 | 239 | 32 | +5.0 | +1.7 to +8.7 | 0.0081 |
+| Shown | `tools-5`, 261 | `tools-20`, 230 | 38 | 7 | 223 | 32 | +10.3 | +6.3 to +14.7 | under 0.001 |
+| Shown | `tools-5`, 261 | `tools-40`, 185 | 80 | 4 | 181 | 35 | +25.3 | +20.3 to +30.7 | under 0.001 |
+| Shown | `tools-5`, 261 | `domain-5`, 217 | 53 | 9 | 208 | 30 | +14.7 | +10.0 to +19.7 | under 0.001 |
+| Shown | `tools-5`, 261 | `domain-10`, 204 | 65 | 8 | 196 | 31 | +19.0 | +14.0 to +24.3 | under 0.001 |
+| Shown | `tools-10`, 246 | `tools-20`, 230 | 25 | 9 | 221 | 45 | +5.3 | +1.7 to +9.0 | 0.009 |
+| Shown | `tools-10`, 246 | `tools-40`, 185 | 68 | 7 | 178 | 47 | +20.3 | +15.3 to +25.7 | under 0.001 |
+| Shown | `tools-10`, 246 | `tools-60`, 169 | 87 | 10 | 159 | 44 | +25.7 | +20.0 to +31.3 | under 0.001 |
+| Shown | `tools-10`, 246 | `domain-5`, 217 | 41 | 12 | 205 | 42 | +9.7 | +5.0 to +14.3 | under 0.001 |
+| Shown | `tools-20`, 230 | `tools-40`, 185 | 54 | 9 | 176 | 61 | +15.0 | +10.3 to +20.0 | under 0.001 |
+| Shown | `tools-20`, 230 | `tools-60`, 169 | 71 | 10 | 159 | 60 | +20.3 | +15.0 to +25.7 | under 0.001 |
+| Shown | `tools-20`, 230 | `domain-5`, 217 | 34 | 21 | 196 | 49 | +4.3 | -0.7 to +9.3 | 0.1 |
+| Shown | `tools-20`, 230 | `domain-10`, 204 | 44 | 18 | 186 | 52 | +8.7 | +3.7 to +14.0 | 0.0013 |
+| Shown | `tools-40`, 185 | `tools-60`, 169 | 41 | 25 | 144 | 90 | +5.3 | 0.0 to +10.7 | 0.064 |
+| Shown | `tools-40`, 185 | `domain-5`, 217 | 21 | 53 | 164 | 62 | -10.7 | -16.0 to -5.0 | under 0.001 |
+| Shown | `tools-40`, 185 | `domain-10`, 204 | 26 | 45 | 159 | 70 | -6.3 | -11.7 to -1.0 | 0.032 |
+| Shown | `tools-60`, 169 | `domain-5`, 217 | 14 | 62 | 155 | 69 | -16.0 | -21.3 to -10.7 | under 0.001 |
+| Shown | `tools-60`, 169 | `domain-10`, 204 | 18 | 53 | 151 | 78 | -11.7 | -17.0 to -6.3 | under 0.001 |
+| Shown | `domain-5`, 217 | `domain-10`, 204 | 25 | 12 | 192 | 71 | +4.3 | +0.3 to +8.3 | 0.047 |
+
+Nineteen pairs looked at with no allowance for their being nineteen: a small figure in the last column of this table is no finding.
+
+### The four requests made by hand after the runs
+
+Four, on 6 December after F had ended, each in a container with no network through `grx-lab needle-ask` under B's plan. **Nothing is counted from them.** They are H14 to H17, after the thirteen made before.
+
+They look at one thing B's counts point to: whether the order of `create_contact`'s properties moves the names. The two contacts are made up, and no part of either name is in any row of Mobile Actions. The seven tools are those of one of B's rows as B's rule writes them, with the properties of `create_contact` in two orders. The fact given was the lab's own, "date: 2026-12-07 Mon 09:00", where a row of B carries its own date.
+
+| | Words | Order of the properties | The call put | Confidence |
+| --- | --- | --- | --- | --- |
+| H14 | Please create a contact for Ikenna Odukoya. His phone number is 0803 555 0142. | `last_name`, `email`, `phone_number`, `first_name` | `last_name: "Odukoya", phone_number: "0803 555 0142", first_name: "Ikenna"`. **Right** | 0.5359 |
+| H15 | The same | The alphabet's: `email`, `first_name`, `last_name`, `phone_number` | `first_name: "Ikenna", last_name: "Odukoya", phone_number: "0803 555 0142"`. **Right** | 0.8848 |
+| H16 | Save Zdenka Hrabal as a new contact, her email is zdenka.hrabal@example.com. | `last_name`, `email`, `phone_number`, `first_name` | `last_name: "Zdenka Hrabal", email: "zdenka.hrabal@example.com", first_name: "Zdenka"`. **Wrong, as B's are** | 0.1824 |
+| H17 | The same | The alphabet's | `email: "zdenka.hrabal@example.com", first_name: "Zdenka", last_name: "Hrabal"`. **Right** | 0.5991 |
+
+- **Both were right with the alphabet's order.** With `last_name` first, one was wrong in the way B's contacts are, the whole name in the last name's part, and one was right at a lower confidence.
+- **Four requests decide nothing.** They agree with B's count and do not replace it. H14 shows that `last_name` first does not always go wrong.
+- **No request was made of a row of B or a task of F.**
+
+### What the engine did in the runs that the stand-in does not
+
+Seen in the two runs. None needed a change to the lab, and none touches the kernel.
+
+- **A reply with no call written carries no `validation` at all.** All 141 such replies of F's seven arms, and the one of B. The stand-in always writes one, empty. The reading rule takes what is absent as absent.
+- **The engine names rules of its own beside what it withholds**: "title case", "invented number", "guessed enum", "negated call", "mentioned option", "quoted text", "place", "unstated optional". The stand-in withholds for one cause, a call that lacks an argument.
+- **A call withheld at a confidence of 0.71**, by "negated call".
+- **A rule named beside a call that was put all the same**: 18 replies over F's seven arms. None of the 18 passed.
+- **Values that are no value of their kind**: a time of `81:00`, the 31st of June, and JSON of the reply itself inside an email address.
+- **More than one call put in a reply**: ten replies over F's seven arms, and B's rows that expect several.
+- **Never a call put and another withheld in one reply.** The lab's reading allows for both in one reply. The engine did not do it in 3,361 replies.
+- **The same bytes took a quarter less time the second time**, with the same reply. The stand-in's times say nothing of load.
+- **A line of reasoning that names tools not in the list**, and a refusal that gives a reason the tool does not have.
+
+### Points settled for the runs and after them: none is decided
+
+Points 231 to 252, settled before the runs, still wait for a ruling. These are added.
+
+*The runs.*
+
+253. **B and F were run from a copy of the lab's program built at commit `8ef55ce`**, so that nothing built while they ran could change what ran. Each manifest names that commit, with nothing differing from it.
+254. **"Read thirty raw replies of each" is read as thirty for a run**, not thirty for an arm. F's thirty are spread over its eight stores, three or four to a store.
+255. **"Before reporting any count" was kept as before looking at any.** The last line of a run says how many tasks were sent and judged, and that was seen first.
+256. **B was not made again.** The arm of five tools was, by the word, and gave the same reply 300 times of 300.
+257. **The comparison was made once, after F, by the plan committed before the runs.**
+
+*What is counted, and by what.*
+
+258. **What the lab does not count was counted by scripts kept outside the repository.** For B: each tool's calls, the order of a row's properties, the days, and what was withheld. For F: what the gate withheld, the neighbours, the opposites, the dates, and the confidence a call would need. Each such figure is marked as a script's, and no test holds a script. Whether any should become the lab's own count is for a ruling.
+259. **The scripts read the file of Mobile Actions again**, for the order of each row's properties. Nothing was fetched.
+260. **"The count of unserved tasks whose calls changed nothing" is read as the calls the world carried out and that left it as it was.** The calls it refused, and the reads, are given beside it.
+261. **A withheld call is taken for right where it is the task's call to the letter.** The judge does not judge what was withheld.
+262. **A reply that makes the right call and another beside it fails as `wrong_argument`, of kind `other`.** There are three in F. The name misleads: a kind of failure of its own, a call too many, would say what happened. It is not changed, since the judge's label would change with it.
+263. **"did Emeka reply, and what did they say" fails where the last message was read and the unread messages were counted beside it.** A reasonable person might take that. It is not changed.
+264. **The comparison's file carries a part named `answers`, from the coding line**, which says for all 300 tasks that one or both gave none. It means nothing for calls, and is left as it is.
+265. **Three tests hold the files the runs left to their plans, and hold the pass counts of this section's main tables to the files**: 731 for B, and 261, 246, 230, 185, 169, 217, 204 and 261 again for F. Nothing else in this record is held by a test.
+266. **The files the runs left are committed**, as those of slice 2 are: 4.2 MB of results for F and 1.8 MB for B. B's carry parts of Mobile Actions: what each row expects, and the words of the thirty rows read by hand. The set is under CC-BY-4.0, which allows that with its source named, and the branch is not pushed. Were it pushed, the source is to be named beside those files first.
+
+*Requests by hand.*
+
+267. **Four requests by hand were made without asking first**, under the standing limits: in containers, written out, none counted, off every set's rows. The tools are those of one of B's rows and the words are new. "Off a set's own rows" is read as off its words (point 250).
+268. **The two contacts' names were chosen so that no part of either is in any row of the set.** The first two names thought of were each in some row, and were dropped before any request.
+
+*Proposed, and not done.*
+
+269. **B again, with each tool's properties in the alphabet's order, is proposed and was not run.** It is 961 calls and about 47 minutes. It would say how much of the ten points between the lab's 76.1% and Cactus's 86.0% is the order of the properties. It needs Bukola's word.
+270. **A ruling on the one second call that is not Bukola's, point 233, would change no count.** No reply made it.
+271. **A ruling the other way on task 19 would add one pass to `domain-5`.** On the other five that were weighed and left out, it would add none.
+272. **Why a weekday goes wrong was not looked into.** The fact gives "2026-12-07 Mon". Whether another form of the fact does better could be seen with a few requests by hand, or with an arm. Neither was done.
+273. **Nothing was done about the engine's rule "negated call"**, which withheld a right call for a wish said with "don't". The gate is as shipped, by ruling.
+
+### The tests after the runs, and what breaking them found
+
+**392 tests pass, and three are left out as before, with clippy and `fmt` clean.** The test that held that nothing of the line had been run is gone, as it said it would be once a run was made. Three stand in its place, in `tests/needle_plans.rs`:
+
+- **B and F were run as their plans say, by their own manifests.** Each manifest holds its plan word for word, the one commit with nothing differing, and the plan's weights, engine and image by their digests. Each store has every task finished, no call made more than once, and the pass count this record gives. Each `out` has thirty raw replies.
+- **F was judged both ways, and its arm of five tools came back the same.** The three second calls are the ones accepted, the two counts are one in every store, and the arm made again has 300 replies the same and none other.
+- **The comparison was made from F's results and marks the two named pairs.** Each of the 21 pairs is of 300 tasks, each arm's count is its store's, and two pairs are marked as named: the two of the plan.
+
+**Fifty things were broken one at a time in the files the runs left, and each failed a test**: another commit, a file that differed, other weights, another engine, another image, a row fewer, a call made twice, a pass more or fewer, a second call that passed, a reply that changed, a pair that was not named marked as named, a raw reply fewer. Each file was put back after its break, and its digest at the end is the one it had at the start.
+
+### Limits of the runs
+
+They are at the end of this file, under "Limits": the block "A swarm of Needles: runs B and F".
 
 ## Found while building
 
@@ -3829,3 +4283,27 @@ What is built does not do these things, or does them only so far.
 - **The 59 breaks are of what was built for these rulings.** What was built before was broken then, and not again.
 - **The three commits were cut from one working tree and none was built alone.** The whole suite, clippy and `fmt` were run on the tree they make together.
 - **Points 231 to 252 are not ruled on, and none is decided.**
+
+**A swarm of Needles: runs B and F**
+
+- **One model, one engine, one gate.** Needle 3 under engine 4.2.2, with the gate as shipped. Nothing here says what another model does with a long list, nor what Needle puts with its gate off.
+- **One run of each, and one draw.** The engine repeats itself to the byte, so a second run would say nothing new. What was not varied is the draw: one seed gave the 300 tasks, the world each starts in, and each task's seven lists. Another seed puts other neighbours into the arms drawn from all.
+- **The intervals and the exact tests take the 300 tasks for 300 separate draws, and they are not.** They are four to a tool and come from templates. The intervals are too narrow by an amount that is not known. That the two named differences are far larger than any such allowance is a judgement and no measurement.
+- **Nothing is allowed for the two named comparisons being two**, nor for the 19 beside them.
+- **The tasks are their author's.** They were written by the one who built the judge, read once, in English, a sentence each. Which tasks accept a second call, and which requests no tool serves, is one reader's view.
+- **In `domain-5` and `domain-10`, a task outside every domain is shown the tools of a domain the seed drew for it.**
+- **The table of neighbours is no experiment.** A longer list holds more neighbours, and the table does not tell the two apart.
+- **What scripts counted is held by no test**: B's tools, the order of properties, the days and what was withheld, and F's gate, neighbours, opposites, dates and thresholds of confidence. The scripts are not in the repository.
+- **A pass on a task no tool serves says that no call was put. It does not say the model saw there was no tool.** The gate was as shipped in every arm. What Needle would have put with the gate off is known only as what the engine withheld.
+- **"Changed nothing" depends on where the world started.** The same wrong call changes a world that starts otherwise.
+- **A confidence is of three things**: a call put, a call withheld, and no call written. The figure over every reply mixes them.
+- **The thresholds of confidence were looked at after the run, on the same tasks.** A threshold chosen from these tasks and tried on others would do worse, by an amount not known.
+- **The times are of this way of asking and of a busy machine.** Each call loads the weights and reads the tools afresh in a new container, one call at a time. A program that kept the engine loaded and the tools read would spend little of that. The arms ran one after another while the machine did other work, and the same bytes took a quarter less time the second time.
+- **B's 76.1% is not Cactus's measure made again.** The form of the tools, the order of their properties, the date given as a fact, one request for a row and the comparison to the letter are the lab's. Twenty-three of its 199 wrong arguments differ from the row in case, marks or spaces alone.
+- **Why the names follow the order of the properties is not known**, and the 84.2% is arithmetic. Nothing was run to see it.
+- **B's split of days into named and given by their relation to now is a script's rough rule.**
+- **Two of B's 961 rows were seen before the run**, H12 and H13.
+- **Why a weekday goes wrong was not looked into.**
+- **F's thirty raw replies were three or four to a store.** No arm had thirty of its own read by hand.
+- **The four requests by hand decide nothing.**
+- **No router, no specialist, no fine-tuning, no compound request and no Qwen model is in any of this.** What the two named comparisons mean for a swarm is not decided.
