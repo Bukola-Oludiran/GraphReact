@@ -5,8 +5,9 @@
 //! file that was fetched is read. A plan here is read as the runner
 //! reads it, and no more is done with it.
 //!
-//! B and F were run on 6 December, on Bukola's word. What each left in
-//! its `out` is held here to its plan, by its own manifest.
+//! B and F were run on 6 December, on Bukola's word, and B again later
+//! that day on a second word. What each left in its `out` is held here
+//! to its plan, by its own manifest.
 
 use std::path::{Path, PathBuf};
 
@@ -19,6 +20,12 @@ use serde_json::{json, Value};
 
 /// The commit B and F were run from.
 const COMMIT_OF_THE_RUNS: &str = "8ef55ce888ecec7f47b327c32e0cdcb957ea109e";
+/// The commit B was run from again, with each tool's properties in the
+/// alphabet's order.
+const COMMIT_OF_B_AGAIN: &str = "efcaf5a665b0810911aa369b670cd2b34bb1d72d";
+/// What passed of B's 961 rows, and of the same rows asked again.
+const PASSED_BY_B: u64 = 731;
+const PASSED_BY_B_AGAIN: u64 = 793;
 
 fn needles() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/needles")
@@ -220,13 +227,29 @@ fn b_again_differs_from_b_in_the_order_of_each_tools_properties_and_in_nothing_e
 /// store is what the record reports.
 #[test]
 fn b_and_f_were_run_as_their_plans_say_by_their_own_manifests() {
-    for (name, tasks, judge, passed) in [
-        ("b-mobile-actions", 961, "mobile-actions/1", vec![731]),
+    for (name, commit, tasks, judge, passed) in [
+        (
+            "b-mobile-actions",
+            COMMIT_OF_THE_RUNS,
+            961,
+            "mobile-actions/1",
+            vec![PASSED_BY_B],
+        ),
         (
             "f-needle3",
+            COMMIT_OF_THE_RUNS,
             300,
             "world-judge/2",
             vec![261, 246, 230, 185, 169, 217, 204, 261],
+        ),
+        // B again, run from a later commit: the same rows, each tool's
+        // properties in the alphabet's order.
+        (
+            "b-mobile-actions-alphabet",
+            COMMIT_OF_B_AGAIN,
+            961,
+            "mobile-actions/1",
+            vec![PASSED_BY_B_AGAIN],
         ),
     ] {
         let plan = plan(name);
@@ -236,7 +259,7 @@ fn b_and_f_were_run_as_their_plans_say_by_their_own_manifests() {
         assert_eq!(manifest["plan"], serde_json::to_value(&plan).unwrap());
         assert_eq!(
             manifest["setup"]["code"],
-            json!([{ "commit": COMMIT_OF_THE_RUNS, "differs_from_it": [] }]),
+            json!([{ "commit": commit, "differs_from_it": [] }]),
             "{name}"
         );
         assert_eq!(
@@ -361,4 +384,51 @@ fn the_comparison_was_made_from_fs_results_and_marks_the_two_named_pairs() {
         marked += usize::from(pair["named_before_the_run"] == true);
     }
     assert_eq!(marked, 2);
+}
+
+/// B and B again were set against each other row for row, by the plan
+/// committed before B again was run: one pair, of all 961 rows, each
+/// arm's count its store's, and that pair marked as the one named.
+#[test]
+fn the_comparison_of_b_and_b_again_is_of_all_961_rows_and_marks_its_one_pair() {
+    let plan = ComparePlan::load(&needles().join("b-compared/plan.json")).unwrap();
+    let said = json_of(&needles().join("b-compared/out/comparison.json"));
+    assert_eq!(said["comparison"], plan.name.as_str());
+    assert_eq!(said["named_before_the_run"], json!(plan.named));
+    assert_eq!(said["tasks_drawn_again"]["times"], plan.resamples);
+    assert_eq!(said["tasks_drawn_again"]["seed"], plan.seed);
+    assert_eq!(said["pairs_compared"], 1);
+    let [pair] = said["pairs"].as_array().unwrap().as_slice() else {
+        panic!("one pair");
+    };
+    assert_eq!(pair["tasks_compared"], 961);
+    assert_eq!(pair["named_before_the_run"], true);
+    assert_eq!(
+        (&pair["a"], &pair["b"]),
+        (
+            &json!(plan.arms[0].name.as_str()),
+            &json!(plan.arms[1].name.as_str())
+        )
+    );
+    // Each arm's count is what its run's own results give for its store.
+    for (side, name, passed) in [
+        ("a", "b-mobile-actions", PASSED_BY_B),
+        ("b", "b-mobile-actions-alphabet", PASSED_BY_B_AGAIN),
+    ] {
+        let (_, results) = made(name);
+        assert_eq!(results["stores"][0]["sum"]["passed"], passed, "{name}");
+        assert_eq!(pair["passed"][side], passed, "{name}");
+    }
+    // The two runs are of the same rows, by their names and in one order.
+    let rows = |name: &str| -> Vec<String> {
+        made(name).1["stores"][0]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task["task"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let first = rows("b-mobile-actions");
+    assert_eq!(first.len(), 961);
+    assert_eq!(first, rows("b-mobile-actions-alphabet"));
 }

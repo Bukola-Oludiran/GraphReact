@@ -1,0 +1,864 @@
+{
+  "arms": [
+    {
+      "name": "Needle 3: each tool's properties in the row's own order",
+      "read_from": "a run",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/needles/b-compared/../b-mobile-actions/out/results.json",
+      "stores": [
+        "rows"
+      ],
+      "tasks_finished_in_every_store": 961
+    },
+    {
+      "name": "Needle 3: each tool's properties in the alphabet's order",
+      "read_from": "a run",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/needles/b-compared/../b-mobile-actions-alphabet/out/results.json",
+      "stores": [
+        "rows-alphabet"
+      ],
+      "tasks_finished_in_every_store": 961
+    }
+  ],
+  "comparison": "needles-b-compared",
+  "named_before_the_run": [
+    [
+      "Needle 3: each tool's properties in the row's own order",
+      "Needle 3: each tool's properties in the alphabet's order"
+    ]
+  ],
+  "pairs": [
+    {
+      "a": "Needle 3: each tool's properties in the row's own order",
+      "a_passed_and_b_failed": 23,
+      "agreement": {
+        "differ_in": {
+          "verdict": 108
+        },
+        "tasks": [
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08694"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08709"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08711"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08712"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08734"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08739"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08795"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08802"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08828"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08830"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08837"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08839"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08852"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08871"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08872"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08876"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08897"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08904"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08918"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08922"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08931"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08941"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08944"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08945"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08951"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08956"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08960"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08983"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-08996"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09014"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09032"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09040"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09055"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09059"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09063"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09069"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09072"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09076"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09077"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09080"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09091"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09092"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09114"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09115"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09116"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09124"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09132"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09134"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09140"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09145"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09156"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09161"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09183"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09199"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09204"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09208"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09209"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09253"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09255"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09261"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09262"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09265"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09277"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09279"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09300"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09311"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09321"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09326"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09335"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09350"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09356"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09370"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09383"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09413"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09418"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09431"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09446"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09447"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09461"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09463"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09472"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09474"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09482"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09486"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09488"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09498"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09504"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09508"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09524"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09531"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09542"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09548"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09549"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09553"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09558"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09581"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09583"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09596"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09603"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09604"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09608"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09615"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09619"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09625"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09628"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09642"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09643"
+          },
+          {
+            "in": [
+              "verdict"
+            ],
+            "task": "mobile-actions/line-09654"
+          }
+        ],
+        "tasks_that_agree": 853,
+        "tasks_that_differ": 108
+      },
+      "answers": {
+        "different": 0,
+        "one_or_both_gave_none": 961,
+        "tasks_with_different_answers": [],
+        "the_same": 0
+      },
+      "b": "Needle 3: each tool's properties in the alphabet's order",
+      "b_passed_and_a_failed": 85,
+      "difference": -0.06451612903225806,
+      "exact_test_two_sided": 1.5197882162299839e-9,
+      "interval": [
+        -0.08532778355879292,
+        -0.044745057232049947
+      ],
+      "named_before_the_run": true,
+      "pass_rate": {
+        "a": 0.7606659729448492,
+        "b": 0.8251821019771072
+      },
+      "passed": {
+        "a": 731,
+        "b": 793
+      },
+      "passed_by_both": 708,
+      "passed_by_neither": 145,
+      "reviews": {
+        "a": null,
+        "b": null
+      },
+      "tasks_a_passed_and_b_failed": [
+        "mobile-actions/line-08709",
+        "mobile-actions/line-08711",
+        "mobile-actions/line-08739",
+        "mobile-actions/line-08828",
+        "mobile-actions/line-08852",
+        "mobile-actions/line-08876",
+        "mobile-actions/line-08931",
+        "mobile-actions/line-08941",
+        "mobile-actions/line-08983",
+        "mobile-actions/line-09072",
+        "mobile-actions/line-09076",
+        "mobile-actions/line-09077",
+        "mobile-actions/line-09116",
+        "mobile-actions/line-09124",
+        "mobile-actions/line-09199",
+        "mobile-actions/line-09204",
+        "mobile-actions/line-09300",
+        "mobile-actions/line-09311",
+        "mobile-actions/line-09383",
+        "mobile-actions/line-09413",
+        "mobile-actions/line-09482",
+        "mobile-actions/line-09549",
+        "mobile-actions/line-09558"
+      ],
+      "tasks_b_passed_and_a_failed": [
+        "mobile-actions/line-08694",
+        "mobile-actions/line-08712",
+        "mobile-actions/line-08734",
+        "mobile-actions/line-08795",
+        "mobile-actions/line-08802",
+        "mobile-actions/line-08830",
+        "mobile-actions/line-08837",
+        "mobile-actions/line-08839",
+        "mobile-actions/line-08871",
+        "mobile-actions/line-08872",
+        "mobile-actions/line-08897",
+        "mobile-actions/line-08904",
+        "mobile-actions/line-08918",
+        "mobile-actions/line-08922",
+        "mobile-actions/line-08944",
+        "mobile-actions/line-08945",
+        "mobile-actions/line-08951",
+        "mobile-actions/line-08956",
+        "mobile-actions/line-08960",
+        "mobile-actions/line-08996",
+        "mobile-actions/line-09014",
+        "mobile-actions/line-09032",
+        "mobile-actions/line-09040",
+        "mobile-actions/line-09055",
+        "mobile-actions/line-09059",
+        "mobile-actions/line-09063",
+        "mobile-actions/line-09069",
+        "mobile-actions/line-09080",
+        "mobile-actions/line-09091",
+        "mobile-actions/line-09092",
+        "mobile-actions/line-09114",
+        "mobile-actions/line-09115",
+        "mobile-actions/line-09132",
+        "mobile-actions/line-09134",
+        "mobile-actions/line-09140",
+        "mobile-actions/line-09145",
+        "mobile-actions/line-09156",
+        "mobile-actions/line-09161",
+        "mobile-actions/line-09183",
+        "mobile-actions/line-09208",
+        "mobile-actions/line-09209",
+        "mobile-actions/line-09253",
+        "mobile-actions/line-09255",
+        "mobile-actions/line-09261",
+        "mobile-actions/line-09262",
+        "mobile-actions/line-09265",
+        "mobile-actions/line-09277",
+        "mobile-actions/line-09279",
+        "mobile-actions/line-09321",
+        "mobile-actions/line-09326",
+        "mobile-actions/line-09335",
+        "mobile-actions/line-09350",
+        "mobile-actions/line-09356",
+        "mobile-actions/line-09370",
+        "mobile-actions/line-09418",
+        "mobile-actions/line-09431",
+        "mobile-actions/line-09446",
+        "mobile-actions/line-09447",
+        "mobile-actions/line-09461",
+        "mobile-actions/line-09463",
+        "mobile-actions/line-09472",
+        "mobile-actions/line-09474",
+        "mobile-actions/line-09486",
+        "mobile-actions/line-09488",
+        "mobile-actions/line-09498",
+        "mobile-actions/line-09504",
+        "mobile-actions/line-09508",
+        "mobile-actions/line-09524",
+        "mobile-actions/line-09531",
+        "mobile-actions/line-09542",
+        "mobile-actions/line-09548",
+        "mobile-actions/line-09553",
+        "mobile-actions/line-09581",
+        "mobile-actions/line-09583",
+        "mobile-actions/line-09596",
+        "mobile-actions/line-09603",
+        "mobile-actions/line-09604",
+        "mobile-actions/line-09608",
+        "mobile-actions/line-09615",
+        "mobile-actions/line-09619",
+        "mobile-actions/line-09625",
+        "mobile-actions/line-09628",
+        "mobile-actions/line-09642",
+        "mobile-actions/line-09643",
+        "mobile-actions/line-09654"
+      ],
+      "tasks_compared": 961,
+      "tasks_left_out": {
+        "finished_in_a_alone": 0,
+        "finished_in_b_alone": 0,
+        "judged_by_another_checker": 0
+      },
+      "tokens_written_for_a_task": {
+        "a": {
+          "all": 0.0,
+          "answer": 0.0,
+          "calls": 0.0,
+          "tasks_with_thinking_estimated": 0,
+          "thinking": 0.0,
+          "thinking_counted_exactly": true
+        },
+        "b": {
+          "all": 0.0,
+          "answer": 0.0,
+          "calls": 0.0,
+          "tasks_with_thinking_estimated": 0,
+          "thinking": 0.0,
+          "thinking_counted_exactly": true
+        }
+      }
+    }
+  ],
+  "pairs_compared": 1,
+  "pairs_that_decide_nothing": 0,
+  "tasks_drawn_again": {
+    "interval": "of the differences the draws gave, put in order, from the one 0.025 of the way along to the one 0.975 of the way along",
+    "seed": 20261206,
+    "times": 10000
+  }
+}
