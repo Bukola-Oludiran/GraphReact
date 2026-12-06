@@ -37,10 +37,11 @@
 //! `grx-lab level1 <seed> <out-dir>`: make the level 1 tasks of the
 //! simulated world from a seed.
 //!
-//! `tasks.jsonl`, `set.json` and `thirty.md` are written to the
-//! directory: the 300 tasks, what the set is, and thirty of the tasks
-//! written out to be checked by hand. The same seed gives the same
-//! bytes. No model is called.
+//! `tasks.jsonl`, `set.json`, `thirty.md` and
+//! `kept-aside-for-level-3.jsonl` are written to the directory: the 300
+//! tasks, what the set is, thirty of the tasks written out to be checked
+//! by hand, and the tasks the seed drew that were taken out. The same
+//! seed gives the same bytes. No model is called.
 //!
 //! `grx-lab calls <plan.json> <out-dir> [--stores <dir>]`: carry out an
 //! experiment of calls, or carry on with one that was begun.
@@ -56,11 +57,11 @@
 //! `grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file
 //! <file>]`: one request made by hand to the model a plan of calls
 //! names, in a container as a run makes them, with the world's tools
-//! named or a file that holds a list of tools. `grx-lab needle-ask
-//! <plan.json> --task <task> [<arm>]` asks a task of the plan's as a run
-//! would, in the plan's first arm unless one is named. What was asked
-//! and what came back are printed. Nothing is recorded and nothing is
-//! counted. **This calls the model the plan names.**
+//! named or a file that holds a list of tools. What was asked and what
+//! came back are printed. Nothing is recorded and nothing is counted. A
+//! request whose words are a task's of the plan's own set is refused: a
+//! request by hand keeps off a set's own rows. **This calls the model
+//! the plan names.**
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -71,7 +72,7 @@ use graphreact_lab::{
 };
 use graphreact_persistence::{DurableEffectAdapter, EffectId};
 
-const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]\n       grx-lab needle-ask <plan.json> --task <task> [<arm>]";
+const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]";
 
 /// Where an experiment's stores are kept when the host names no place:
 /// under the home directory, in a folder of the lab's own, by the
@@ -158,7 +159,12 @@ fn level_one(seed: &str, out: &str) -> Result<(), String> {
         "made {} tasks from seed {seed}, and called no model",
         tasks.len()
     );
-    for file in [level1::TASKS_FILE, level1::SET_FILE, level1::THIRTY_FILE] {
+    for file in [
+        level1::TASKS_FILE,
+        level1::SET_FILE,
+        level1::THIRTY_FILE,
+        level1::ASIDE_FILE,
+    ] {
         println!("{}", Path::new(out).join(file).display());
     }
     Ok(())
@@ -195,17 +201,14 @@ fn calls(plan_path: &str, out: &str, stores: Option<&str>) -> Result<(), String>
 /// One request made by hand, through the adapter a run would use.
 ///
 /// `first` is the words of the request, with the world's tools named
-/// after it, or a file of tools after `--tools-file`. Or it is `--task`,
-/// with a task of the plan's after it and an arm if not the first: the
-/// request is then the one a run would make.
+/// after it, or a file of tools after `--tools-file`. A task of the
+/// plan's own set cannot be asked for by its name, and its words are
+/// refused.
 fn needle_ask(plan_path: &str, first: &str, rest: &[String]) -> Result<(), String> {
     let plan = CallsPlan::load(Path::new(plan_path)).map_err(|error| error.to_string())?;
-    let first_arm = plan.arms.first().cloned().unwrap_or_default();
     let runner = CallsRunner::new(plan, plan_dir(plan_path), ".", ".");
     let request = match (first, rest) {
-        ("--task", [task]) => runner.asked(&first_arm, task),
-        ("--task", [task, arm]) => runner.asked(arm, task),
-        ("--task", _) => return Err(USAGE.to_owned()),
+        (words, _) if words.starts_with("--") => return Err(USAGE.to_owned()),
         (words, [flag, file]) if flag == "--tools-file" => {
             let tools =
                 std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"))?;
@@ -320,7 +323,7 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::flags;
+    use super::{flags, needle_ask, USAGE};
 
     fn given(words: &[&str]) -> Vec<String> {
         words.iter().map(|word| (*word).to_owned()).collect()
@@ -347,5 +350,21 @@ mod tests {
             None
         );
         assert_eq!(flags(&given(&["somewhere"]), &taken), None);
+    }
+
+    /// A request by hand keeps off a set's own rows: a task cannot be
+    /// asked for by its name, and words that begin as a flag are no
+    /// words. Nothing is asked of a model here: with the refusal broken
+    /// the task's name is taken for a tool, which the world has not.
+    #[test]
+    fn a_task_of_the_set_cannot_be_asked_for_by_its_name() {
+        let plan = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../experiments/needles/f-needle3/plan.json"
+        );
+        assert_eq!(
+            needle_ask(plan, "--task", &given(&["level-1/turn_on_light/direct-1"])),
+            Err(USAGE.to_owned())
+        );
     }
 }

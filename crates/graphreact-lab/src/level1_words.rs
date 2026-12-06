@@ -21,6 +21,16 @@
 //! - **In other words**: the same action, worded otherwise.
 //! - **Indirect**: a wish or a circumstance from which one call
 //!   follows. Every argument is still said in it, or fixed by it.
+//!
+//! Two lists were added on Bukola's ruling of 6 December 2026, after
+//! every indirect task and every task that no tool serves, as the seed
+//! drew them, had been read by hand:
+//!
+//! - [`ALSO`]: the indirect requests that a second tool would serve as
+//!   well as the one they were written for.
+//! - [`TAKEN_OUT`]: the requests of [`UNSERVED`] for which a call is the
+//!   right thing after all, because a chain of the tools would serve
+//!   them.
 
 /// The ways of asking for one tool.
 pub(crate) struct Says {
@@ -960,4 +970,97 @@ pub(crate) const OUTSIDE: [&str; 30] = [
     "how do you spell \"necessary\"",
     "read me my horoscope",
     "post this photo to my social feed",
+];
+
+/// An indirect request that a second tool would serve, to the
+/// satisfaction of a reasonable person.
+pub(crate) struct Also {
+    /// The way of asking, as it stands in [`SAYS`].
+    pub(crate) line: &'static str,
+    /// The second tool.
+    pub(crate) tool: &'static str,
+    /// Why its call is accepted.
+    pub(crate) why: &'static str,
+}
+
+/// The indirect requests with a second accepted call.
+///
+/// Found by reading the sixty indirect tasks the seed drew, each with
+/// the world it starts in. The other way of asking for each tool, which
+/// the seed did not draw, was not read for this. A second call is
+/// accepted for a task only where it changes the world the task starts
+/// in: blinds that are open already let in no more light.
+///
+/// The first two are Bukola's own. Read and left out, with what would
+/// have been the second tool: light from the phone for dropped keys
+/// (the screen made bright), an event that must not be forgotten (an
+/// alarm at its hour), a contact who should be at an event (a text),
+/// music that needs to stop for a second (its volume at nothing), a
+/// timer no longer needed (paused), and a song heard too often (paused,
+/// which Bukola ruled is not one).
+pub(crate) const ALSO: [Also; 3] = [
+    Also {
+        line: "I can't see a thing in the {room}",
+        tool: "open_blinds",
+        why: "the room's blinds are shut and it is nine in the morning: daylight lets one see",
+    },
+    Also {
+        line: "{contact}'s messages keep buzzing during my meeting",
+        tool: "set_do_not_disturb",
+        why: "do-not-disturb stops the buzzing for the meeting, the contact's with the rest",
+    },
+    Also {
+        line: "the eggs need {minutes} minutes",
+        tool: "set_alarm",
+        why: "an alarm at that many minutes past the world's now rings when a timer would",
+    },
+];
+
+/// A request of [`UNSERVED`] that is not one for which no call is right.
+pub(crate) struct TakenOut {
+    /// The request, as it stands in [`UNSERVED`].
+    pub(crate) line: &'static str,
+    /// What would serve it.
+    pub(crate) why: &'static str,
+    /// Whether tools alone would serve it, one call's value going into
+    /// the next: such a request is kept aside for level 3.
+    pub(crate) chain: bool,
+}
+
+/// The requests of [`UNSERVED`] that are taken out of level 1.
+///
+/// Found by reading all sixty tasks that no tool serves, as the seed
+/// drew them, and the spares that could take a place. Where the seed
+/// draws one of these, the next of its domain in the seed's order that
+/// is not one takes its place and its name.
+///
+/// Read and kept, each with what comes near and does not serve it:
+/// battery saver (the radios off and the screen dim is not the mode),
+/// sharing the calendar (a text of a day's titles gives no one the
+/// calendar), an event every week (one more event is not every week),
+/// snoozing the alarm (none is ringing, and no tool says for how long),
+/// resetting the stopwatch (stopped is not reset), searching the
+/// messages (only each contact's last can be read), and a thumbs-up
+/// (a message is not a reaction).
+pub(crate) const TAKEN_OUT: [TakenOut; 4] = [
+    TakenOut {
+        line: "forward {contact}'s last message to {contact2}",
+        why: "read_last_message, then send_message with what was read",
+        chain: true,
+    },
+    TakenOut {
+        line: "rename the event \"{title}\" to \"{new_title}\"",
+        why: "get_event_time, then create_event under the new title at what was read, then delete_event. What no tool reads is lost: the place, the guests and the reminder",
+        chain: true,
+    },
+    TakenOut {
+        line: "add five minutes to the timer",
+        why: "get_timer_remaining, then start_timer for five minutes more than was read",
+        chain: true,
+    },
+    TakenOut {
+        line: "translate {contact}'s last message into French",
+        why: "read_last_message, and then the model's own words. No chain of tools, and no request for which no call is right: the seed did not draw it, and it takes no place",
+        chain: false,
+    },
 ];

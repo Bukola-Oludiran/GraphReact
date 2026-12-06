@@ -28,6 +28,12 @@
 //!   the same arguments as values. A looser comparison is kept beside
 //!   it: the calls in any order, and text whatever its case and the
 //!   spaces at its ends.
+//! - **A wrong argument is split by its kind**, by Bukola's ruling of 6
+//!   December. Every argument of the set is text, and one of them, the
+//!   `datetime` of an event, holds a date and a time: it is a wrong
+//!   date where what stands before its `T` differs, and a wrong time
+//!   where what stands after does. Every other argument is wrong text.
+//!   The set has no argument that is a number or one of a closed set.
 //!
 //! The file is read where it was fetched to, outside the repository,
 //! and is named by its digest. Nothing of it is kept in the repository.
@@ -363,6 +369,76 @@ pub struct MobileVerdict {
     pub passed: bool,
     pub passed_loosely: bool,
     pub failure: Option<&'static str>,
+    /// For a wrong argument, the kinds of the arguments that are wrong,
+    /// each once: of [`crate::worldjudge::ARGUMENT_KINDS`].
+    pub wrong_arguments: Vec<&'static str>,
+}
+
+/// Whether text is a date and a time as the set writes them:
+/// `YYYY-MM-DDTHH:MM:SS`.
+fn date_and_time(text: &str) -> Option<(&str, &str)> {
+    let (date, time) = text.split_once('T')?;
+    let digits = |part: &str, breaks: u8| {
+        part.bytes().enumerate().all(|(at, byte)| {
+            if matches!(at, 2 | 5) && breaks == b':' || matches!(at, 4 | 7) && breaks == b'-' {
+                byte == breaks
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
+    };
+    (date.len() == 10 && time.len() == 8 && digits(date, b'-') && digits(time, b':'))
+        .then_some((date, time))
+}
+
+/// The kinds of the arguments in which the calls of a reply differ from
+/// the calls expected, tool for tool: each once, in the order of
+/// [`crate::worldjudge::ARGUMENT_KINDS`].
+fn wrong_arguments(calls: &[Call], expected: &[Call]) -> Vec<&'static str> {
+    use crate::worldjudge::{ARGUMENT_KINDS, A_DATE, A_NUMBER, A_TEXT, A_TIME, NO_KIND};
+    let mut found = Vec::new();
+    for (call, right) in calls.iter().zip(expected) {
+        for (name, wanted) in &right.arguments {
+            let given = call.arguments.get(name);
+            if given == Some(wanted) {
+                continue;
+            }
+            match wanted {
+                Value::String(text) => match date_and_time(text) {
+                    Some((date, time)) => {
+                        // What stands before the reply's `T`, and after:
+                        // a reply that is no text, or has no `T`, is
+                        // wrong in both.
+                        let (said_date, said_time) = given
+                            .and_then(Value::as_str)
+                            .and_then(|said| said.split_once('T'))
+                            .unwrap_or_default();
+                        if said_date != date {
+                            found.push(A_DATE);
+                        }
+                        if said_time != time {
+                            found.push(A_TIME);
+                        }
+                    }
+                    None => found.push(A_TEXT),
+                },
+                Value::Number(_) => found.push(A_NUMBER),
+                _ => found.push(NO_KIND),
+            }
+        }
+        // An argument the row does not expect.
+        if call
+            .arguments
+            .keys()
+            .any(|name| !right.arguments.contains_key(name))
+        {
+            found.push(NO_KIND);
+        }
+    }
+    ARGUMENT_KINDS
+        .into_iter()
+        .filter(|kind| found.contains(kind))
+        .collect()
 }
 
 /// A value with its text folded, lower case and no spaces at its ends,
@@ -436,6 +512,11 @@ pub fn judge_row(row: &MobileRow, calls: &[Call]) -> MobileVerdict {
         passed,
         passed_loosely: loosely(calls) == loosely(&row.expected),
         failure,
+        wrong_arguments: if failure == Some(ANOTHER_ARGUMENT) {
+            wrong_arguments(calls, &row.expected)
+        } else {
+            Vec::new()
+        },
     }
 }
 
@@ -582,7 +663,8 @@ mod tests {
             MobileVerdict {
                 passed: true,
                 passed_loosely: true,
-                failure: None
+                failure: None,
+                wrong_arguments: Vec::new(),
             }
         );
         // The same calls in the other order: not the row, but loosely it.
@@ -600,8 +682,16 @@ mod tests {
             (other.passed_loosely, other.failure),
             (false, Some(ANOTHER_ARGUMENT))
         );
+        // Wrong text, as the other case was.
+        assert_eq!(other.wrong_arguments, ["text"]);
+        assert_eq!(lower.wrong_arguments, ["text"]);
+        // An argument the row does not expect is of no kind.
         let more = Call::new("note_down", json!({"title": "Milk", "body": ""}));
-        assert_eq!(verdict(&[more, torch()]).failure, Some(ANOTHER_ARGUMENT));
+        let more = verdict(&[more, torch()]);
+        assert_eq!(more.failure, Some(ANOTHER_ARGUMENT));
+        assert_eq!(more.wrong_arguments, ["other"]);
+        // Only a wrong argument has kinds.
+        assert!(turned.wrong_arguments.is_empty());
         assert_eq!(verdict(&[note("Milk")]).failure, Some(FEWER_CALLS));
         assert_eq!(
             verdict(&[note("Milk"), torch(), torch()]).failure,
@@ -622,5 +712,66 @@ mod tests {
             (none.passed, none.passed_loosely, none.failure),
             (false, false, Some(NONE_MADE))
         );
+    }
+
+    #[test]
+    fn a_wrong_date_and_time_is_split_at_its_t_and_all_else_is_text() {
+        let event = |arguments: Value| Call::new("create_calendar_event", arguments);
+        let row = MobileRow {
+            name: "mobile-actions/line-00001".to_owned(),
+            line: 1,
+            digest: String::new(),
+            facts: String::new(),
+            tools: "[]".to_owned(),
+            words: String::new(),
+            expected: vec![event(
+                json!({"datetime": "2025-05-13T13:30:00", "title": "Team Lunch"}),
+            )],
+        };
+        let kinds = |datetime: Value, title: &str| {
+            let verdict = judge_row(
+                &row,
+                &[event(json!({"datetime": datetime, "title": title}))],
+            );
+            assert_eq!(verdict.failure, Some(ANOTHER_ARGUMENT));
+            verdict.wrong_arguments
+        };
+        // The hour of the afternoon taken for the morning's: a time.
+        assert_eq!(kinds(json!("2025-05-13T01:30:00"), "Team Lunch"), ["time"]);
+        // Another day: a date.
+        assert_eq!(kinds(json!("2025-05-14T13:30:00"), "Team Lunch"), ["date"]);
+        // Both, in the order of the kinds.
+        assert_eq!(
+            kinds(json!("2025-05-14T17:00:00"), "Team Lunch"),
+            ["time", "date"]
+        );
+        // The seconds left off: what stands after the `T` is not the
+        // row's, and the rule takes values as they stand.
+        assert_eq!(kinds(json!("2025-05-13T13:30"), "Team Lunch"), ["time"]);
+        // No `T`, no text, or nothing: wrong in both.
+        assert_eq!(
+            kinds(json!("13 May at 1:30 pm"), "Team Lunch"),
+            ["time", "date"]
+        );
+        assert_eq!(kinds(json!(20_250_513), "Team Lunch"), ["time", "date"]);
+        // The title is text, and is named beside a wrong time.
+        assert_eq!(kinds(json!("2025-05-13T13:30:00"), "Lunch"), ["text"]);
+        assert_eq!(
+            kinds(json!("2025-05-13T09:00:00"), "Lunch"),
+            ["time", "text"]
+        );
+        // What is a date and a time, and what is not.
+        assert_eq!(
+            date_and_time("2025-05-13T13:30:00"),
+            Some(("2025-05-13", "13:30:00"))
+        );
+        for not in [
+            "2025-05-13 13:30:00",
+            "2025-05-13T13:30",
+            "+359 888 123 456",
+            "T",
+        ] {
+            assert_eq!(date_and_time(not), None, "{not}");
+        }
     }
 }

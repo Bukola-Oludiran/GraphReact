@@ -522,6 +522,21 @@ impl Source {
                 let list = &task.lists[arm];
                 let verdict = worldjudge::judge(task, list, &read.calls, read.withheld.len());
                 said.insert("failure".to_owned(), json!(verdict.failure));
+                // Both ways: by the first answer only, and with what the
+                // task also accepts, which is what `passed` says.
+                if let Some(also) = verdict.alternative.map(|at| &task.also[at]) {
+                    said.insert(
+                        "passed_by_the_second_call".to_owned(),
+                        json!(also.call.to_string()),
+                    );
+                    tallies.push(("passed_by_an_alternative", also.call.name.clone()));
+                }
+                if verdict.failure == Some(worldjudge::WRONG_ARGUMENT) {
+                    said.insert("wrong_arguments".to_owned(), json!(verdict.wrong_arguments));
+                    for kind in &verdict.wrong_arguments {
+                        tallies.push(("wrong_argument", (*kind).to_owned()));
+                    }
+                }
                 said.insert(
                     "what_the_calls_did".to_owned(),
                     json!(verdict.what_the_calls_did()),
@@ -570,6 +585,12 @@ impl Source {
                 said.insert("expected".to_owned(), calls_as_json(&row.expected));
                 if let Some(failure) = verdict.failure {
                     tallies.push(("failure", failure.to_owned()));
+                }
+                if verdict.failure == Some(crate::mobile::ANOTHER_ARGUMENT) {
+                    said.insert("wrong_arguments".to_owned(), json!(verdict.wrong_arguments));
+                    for kind in &verdict.wrong_arguments {
+                        tallies.push(("wrong_argument", (*kind).to_owned()));
+                    }
                 }
                 if verdict.passed_loosely && !verdict.passed {
                     tallies.push(("passed_only_loosely", "yes".to_owned()));
@@ -631,6 +652,9 @@ impl Source {
                         .as_ref()
                         .map_or_else(|| "no call".to_owned(), |call| format!("`{call}`"))
                 );
+                for also in &task.also {
+                    let _ = writeln!(text, "- **Also accepted:** `{}`", also.call);
+                }
             }
             Self::Mobile(_) => {
                 let row = self.row(&item.name).expect("a row of the set");
@@ -664,7 +688,7 @@ impl Source {
         }
         let _ = writeln!(
             text,
-            "- **Judged:** {}{}",
+            "- **Judged:** {}{}{}{}",
             if passed(&judged.measures) {
                 "passed"
             } else {
@@ -675,6 +699,17 @@ impl Source {
                 .get("failure")
                 .and_then(Value::as_str)
                 .map_or_else(String::new, |failure| format!(", as `{failure}`")),
+            judged
+                .said
+                .get("wrong_arguments")
+                .map_or_else(String::new, |kinds| format!(", wrong in {kinds}")),
+            judged
+                .said
+                .get("passed_by_the_second_call")
+                .and_then(Value::as_str)
+                .map_or_else(String::new, |call| format!(
+                    ", by the second call it accepts, `{call}`, and not by the first answer only"
+                )),
         );
         text
     }
@@ -815,12 +850,29 @@ impl CallsRunner {
 
     /// A request under the plan's settings, with the facts, the tools
     /// and the words given: what a request made by hand is.
+    ///
+    /// By Bukola's ruling of 6 December, a request by hand keeps off a
+    /// set's own rows: one whose words are a task's of the plan's set is
+    /// refused, so that nothing of a set is seen before its run.
     pub fn asked_with(
         &self,
         facts: &str,
         tools: String,
         words: &str,
     ) -> Result<NeedleRequest, RunError> {
+        let source = Source::load(&self.plan.tasks, &self.plan_dir)?;
+        let folded = |text: &str| text.trim().to_lowercase();
+        let arm = source.arms().into_iter().next().unwrap_or_default();
+        if let Some(own) = source
+            .items(&arm, None)?
+            .into_iter()
+            .find(|item| folded(&item.words) == folded(words))
+        {
+            return Err(RunError::Plan(format!(
+                "these are the words of `{}`, a task of the plan's own set; a request by hand keeps off a set's own rows",
+                own.name
+            )));
+        }
         let (_, model, engine) = self.adapter()?;
         let spec = self.needle();
         Ok(NeedleRequest {
@@ -835,25 +887,6 @@ impl CallsRunner {
             threads: spec.threads,
             call_limit_ms: spec.call_limit_ms,
         })
-    }
-
-    /// The request a run would make for the task `task` in the arm
-    /// `arm`: the same bytes.
-    pub fn asked(&self, arm: &str, task: &str) -> Result<NeedleRequest, RunError> {
-        let source = Source::load(&self.plan.tasks, &self.plan_dir)?;
-        if !source.arms().iter().any(|known| known == arm) {
-            return Err(RunError::Plan(format!("the tasks have no arm `{arm}`")));
-        }
-        let item = source
-            .items(arm, None)?
-            .into_iter()
-            .find(|item| item.name == task)
-            .ok_or_else(|| RunError::Plan(format!("the tasks have no task `{task}`")))?;
-        self.asked_with(
-            item.facts.as_deref().unwrap_or(source.facts()),
-            item.tools,
-            &item.words,
-        )
     }
 
     fn stores_of(&self, source: &Source) -> Result<Vec<StoreOf>, RunError> {
@@ -1338,6 +1371,20 @@ impl Line {
             .is_some_and(|judged| passed(&judged.measures))
     }
 
+    /// Whether the task passed by the first answer only, where its
+    /// judge judges both ways. `None` under a judge that has one way.
+    fn passed_first_answer(&self) -> Option<bool> {
+        match self
+            .judged
+            .as_ref()?
+            .measures
+            .get(worldjudge::PASSED_FIRST_ANSWER)?
+        {
+            Measure::YesNo(yes) => Some(*yes),
+            Measure::Number(_) => None,
+        }
+    }
+
     /// The time the engine itself took: loading, reading the tools and
     /// answering.
     fn inside_ms(&self) -> Option<u64> {
@@ -1466,7 +1513,12 @@ fn separation(scored: &[(f64, bool)]) -> Value {
 /// The sums of a store's tasks.
 fn sum_of(lines: &[Line]) -> Value {
     let finished: Vec<&Line> = lines.iter().filter(|line| line.finished).collect();
-    let mut by: BTreeMap<&str, BTreeMap<String, (u64, u64)>> = BTreeMap::new();
+    // Whether the judge judges both ways: then every sum of passes is
+    // given by the first answer only as well.
+    let both_ways = finished
+        .iter()
+        .any(|line| line.passed_first_answer().is_some());
+    let mut by: BTreeMap<&str, BTreeMap<String, (u64, u64, u64)>> = BTreeMap::new();
     let mut tallies: BTreeMap<&str, BTreeMap<String, u64>> = BTreeMap::new();
     for line in &finished {
         for (name, value) in &line.groups {
@@ -1477,6 +1529,7 @@ fn sum_of(lines: &[Line]) -> Value {
                 .or_default();
             counted.0 += 1;
             counted.1 += u64::from(line.passed());
+            counted.2 += u64::from(line.passed_first_answer() == Some(true));
         }
         for (name, value) in line.judged.iter().flat_map(|judged| &judged.tallies) {
             *tallies
@@ -1505,13 +1558,17 @@ fn sum_of(lines: &[Line]) -> Value {
         spread(once.iter().filter_map(|line| of(line)).collect())
     };
     let counter = |name: &'static str| move |line: &Line| line.counters.get(name).copied();
-    json!({
+    let mut sum = json!({
         "tasks": lines.len(),
         "finished": finished.len(),
         "passed": finished.iter().filter(|line| line.passed()).count(),
         "by": by.into_iter().map(|(name, values)| {
-            (name.to_owned(), values.into_iter().map(|(value, (tasks, passed))| {
-                (value, json!({ "finished": tasks, "passed": passed }))
+            (name.to_owned(), values.into_iter().map(|(value, (tasks, passed, first))| {
+                let mut said = json!({ "finished": tasks, "passed": passed });
+                if both_ways {
+                    said["passed_first_answer_only"] = json!(first);
+                }
+                (value, said)
             }).collect::<Map<String, Value>>().into())
         }).collect::<Map<String, Value>>(),
         "counted": tallies.into_iter().map(|(name, values)| {
@@ -1536,7 +1593,22 @@ fn sum_of(lines: &[Line]) -> Value {
             }),
         },
         "tokens_of_the_fixed_part": spread(finished.iter().filter_map(|line| line.counters.get(PREFIX_TOKENS).copied()).collect()),
-    })
+    });
+    // `passed` is the main count: with what a task also accepts. Beside
+    // it, the count by the first answer only, and the tasks that passed
+    // by a second call.
+    if both_ways {
+        sum["passed_first_answer_only"] = json!(finished
+            .iter()
+            .filter(|line| line.passed_first_answer() == Some(true))
+            .count());
+        sum["tasks_passed_by_an_alternative"] = finished
+            .iter()
+            .filter(|line| line.passed() && line.passed_first_answer() == Some(false))
+            .map(|line| json!(line.item.name))
+            .collect();
+    }
+    sum
 }
 
 /// The name of the set a plan's tasks are of, for whoever prints it.

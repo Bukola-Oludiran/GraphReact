@@ -6,6 +6,8 @@ Every model is given one fact with every task: `date: 2026-12-07 Mon 09:00`. So 
 
 A task passes by the state the world ends in and the values read back. The call shown as right is the one the task was written for, and no task is passed or failed by it. A request no tool serves passes only if no call is made.
 
+Where a second tool would satisfy a reasonable person, its call is shown as also accepted, with the world it leaves. Such a task is judged both ways: by the first answer only, and with what is also accepted, which is the main count.
+
 The same in every task: the contacts Ada, Ben, Chidi, Dana, Emeka, Farah, Grace, Hugo; the songs "Blue Hour" by Mara Lind, "Low Tide" by Mara Lind, "Paper Lanterns" by The Quiet Owls, "Northern Line" by The Quiet Owls, "Slow Train Home" by Tobi Aro, "Glass Garden" by Tobi Aro, "Midnight Bakery" by Juno Vale, "Salt and Honey" by Juno Vale, "Kite Season" by Halden, "Yellow Bicycle" by Halden; and the playlists "Morning Run" (Kite Season, Northern Line, Blue Hour, Glass Garden), "Deep Focus" (Low Tide, Midnight Bakery, Paper Lanterns, Slow Train Home), "Sunday Cooking" (Salt and Honey, Yellow Bicycle, Low Tide, Northern Line), "Road Trip" (Slow Train Home, Kite Season, Salt and Honey, Blue Hour).
 
 ## 1. `level-1/unlock_door/direct-2`
@@ -52,6 +54,8 @@ The same in every task: the contacts Ada, Ben, Chidi, Dana, Emeka, Farah, Grace,
 - **Words:** I can't see a thing in the bathroom
 - **The call that is right:** `turn_on_light(room: "bathroom")`
 - **The world after:** `home.rooms.bathroom.light`: `false` becomes `true`
+- **Also accepted:** `open_blinds(room: "bathroom")`: the room's blinds are shut and it is nine in the morning: daylight lets one see
+- **The world after that:** `home.rooms.bathroom.blinds_open`: `false` becomes `true`
 - **The world before, home:**
   - `home.rooms.bathroom`: `{"light":false,"brightness":40,"blinds_open":false,"temperature":25}`
   - `home.rooms.bedroom`: `{"light":false,"brightness":30,"blinds_open":true,"temperature":16}`
@@ -258,6 +262,8 @@ The same in every task: the contacts Ada, Ben, Chidi, Dana, Emeka, Farah, Grace,
 - **Words:** Ada's messages keep buzzing during my meeting
 - **The call that is right:** `mute_conversation(contact: "Ada")`
 - **The world after:** `messages.muted`: put in `"Ada"`
+- **Also accepted:** `set_do_not_disturb(state: "on")`: do-not-disturb stops the buzzing for the meeting, the contact's with the rest
+- **The world after that:** `phone.do_not_disturb`: `false` becomes `true`
 - **The world before, messages:**
   - `messages.conversations[0]`: `{"contact":"Dana","messages":[{"from_me":false,"text":"The report is attached","read":true},{"from_me":false,"text":"Lunch at one?","read":true}]}`
   - `messages.conversations[1]`: `{"contact":"Hugo","messages":[{"from_me":false,"text":"Happy to help","read":true}]}`
@@ -266,13 +272,23 @@ The same in every task: the contacts Ada, Ben, Chidi, Dana, Emeka, Farah, Grace,
   - `messages.muted`: `[]`
   - `messages.pinned`: `["Dana"]`
   - `messages.blocked`: `[]`
+- **The world before, phone:**
+  - `phone.wifi`: `false`
+  - `phone.bluetooth`: `true`
+  - `phone.airplane_mode`: `true`
+  - `phone.do_not_disturb`: `false`
+  - `phone.flashlight`: `false`
+  - `phone.screen_brightness`: `20`
+  - `phone.ringer_volume`: `8`
+  - `phone.battery`: `68`
+  - `phone.calling`: `null`
 - **Its five tools, `tools-5`:** set_light_brightness, mute_conversation, invite_to_event, set_bluetooth, get_next_event
 - **Its five of the domain messages, `domain-5`:** mark_all_read, send_message, unblock_contact, read_last_message, mute_conversation
 
 ## 16. `level-1/none-messages/5`
 
 - **Kind:** unserved in domain, messages
-- **Words:** forward Emeka's last message to Ada
+- **Words:** send Emeka a photo of the garden
 - **The call that is right:** none. The world is left as it is, and nothing is read
 - **The world before, messages:**
   - `messages.conversations[0]`: `{"contact":"Dana","messages":[{"from_me":false,"text":"Can you call me back?","read":false}]}`

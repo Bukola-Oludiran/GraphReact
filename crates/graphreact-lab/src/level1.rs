@@ -15,6 +15,18 @@
 //! - **36 that no tool serves, within a domain**, six a domain.
 //! - **24 that no tool serves, outside every domain.**
 //!
+//! Two things were changed on Bukola's ruling of 6 December 2026, after
+//! the indirect tasks and those that no tool serves had been read by
+//! hand: see [`crate::level1_words`].
+//!
+//! - **An indirect task may have a second accepted call**, where a
+//!   second tool would satisfy a reasonable person: the call, why, and
+//!   the world it leaves. A task is then judged both ways.
+//! - **A request that a chain of the tools would serve is no request
+//!   that no tool serves.** Where the seed draws one, it is taken out,
+//!   kept aside for level 3 with the world it had, and the next of its
+//!   domain in the seed's order takes its place and its name.
+//!
 //! Each task starts in a world of its own, drawn by the seed and then
 //! set so that the right call shows: a light to be turned on starts
 //! off. Every value that could be read back differs from every other,
@@ -42,17 +54,17 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::compare::Draws;
-use crate::level1_words::{Says, OUTSIDE, SAYS, UNSERVED};
+use crate::level1_words::{Says, TakenOut, ALSO, OUTSIDE, SAYS, TAKEN_OUT, UNSERVED};
 use crate::runner::{hex, io, write_whole, RunError};
 use crate::world::{
     tool, tools_of, Call, Clock, Conversation, Done, Event, Home, Media, Message, Messages, Phone,
-    Playlist, Room, Song, Source, Timer, Tool, World, DOMAINS, DOORS, FACTS, PAUSED, PLAYING,
-    ROOMS, STOPPED, TOOLS, WORLD_REVISION,
+    Playlist, Room, Song, Source, Timer, Tool, World, DOMAINS, DOORS, FACTS, NOW_TIME, PAUSED,
+    PLAYING, ROOMS, STOPPED, TOOLS, WORLD_REVISION,
 };
 
 /// The revision of the task set's making: its words, its pools and how
 /// it draws. A change to any of them is a change to this.
-pub const LEVEL1_REVISION: &str = "level-1/1";
+pub const LEVEL1_REVISION: &str = "level-1/2";
 
 /// The name of the set, and the first part of every task's name.
 pub const LEVEL1: &str = "level-1";
@@ -67,6 +79,9 @@ pub const TASKS_FILE: &str = "tasks.jsonl";
 pub const SET_FILE: &str = "set.json";
 /// Thirty of the tasks written out, to be checked by hand.
 pub const THIRTY_FILE: &str = "thirty.md";
+/// The tasks taken out of the set, one a line, each as it stood: kept
+/// aside for level 3.
+pub const ASIDE_FILE: &str = "kept-aside-for-level-3.jsonl";
 
 pub const DIRECT: &str = "direct";
 pub const OTHER_WORDS: &str = "other_words";
@@ -118,6 +133,16 @@ pub struct Expected {
     pub reads: Vec<Value>,
 }
 
+/// A second call that a task accepts, and what comes of it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Accepted {
+    pub call: Call,
+    /// Why a reasonable person would be satisfied by it.
+    pub why: String,
+    /// The world it leaves and what it reads back.
+    pub expected: Expected,
+}
+
 /// A task of the world.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldTask {
@@ -146,6 +171,24 @@ pub struct WorldTask {
     /// The list of tools for each arm, in the order a model is given
     /// them.
     pub lists: BTreeMap<String, Vec<String>>,
+    /// Second calls the task accepts beside the one it was written for.
+    /// Empty for most, and then not written: such a task's line is the
+    /// one it had before a task could have any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<Accepted>,
+}
+
+/// A task taken out of the set, as it stood, and why.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct KeptAside {
+    /// What would serve the request.
+    pub why: String,
+    /// Whether tools alone would, one call's value going into the next.
+    pub chain: bool,
+    /// The request that took its place, under its name.
+    pub in_its_place: String,
+    /// The task as it stood in the set.
+    pub task: WorldTask,
 }
 
 impl WorldTask {
@@ -922,6 +965,55 @@ fn lists(
     lists
 }
 
+/// The time of day `minutes` after the world's now, as `HH:MM`.
+fn minutes_from_now(minutes: i64) -> String {
+    let (hours, past) = NOW_TIME.split_once(':').expect("the now is HH:MM");
+    let now: i64 =
+        hours.parse::<i64>().expect("hours") * 60 + past.parse::<i64>().expect("minutes");
+    let then = now + minutes;
+    format!(
+        "{:02}:{:02}",
+        then.div_euclid(60).rem_euclid(24),
+        then.rem_euclid(60)
+    )
+}
+
+/// The second calls a request made from `words` accepts, in the world it
+/// starts in: those of [`ALSO`], each only where it changes that world
+/// or reads from it.
+fn also_accepted(words: &str, right: &Call, start: &World) -> Vec<Accepted> {
+    let all: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+    ALSO.iter()
+        .filter(|also| also.line == words)
+        .filter_map(|also| {
+            let arguments = match also.tool {
+                "open_blinds" => json!({ "room": right.arguments["room"] }),
+                "set_do_not_disturb" => json!({ "state": "on" }),
+                "set_alarm" => json!({
+                    "time": minutes_from_now(
+                        right.arguments["minutes"].as_i64().expect("a timer's minutes")
+                    )
+                }),
+                other => unreachable!("no second call is written for `{other}`"),
+            };
+            let call = Call::new(also.tool, arguments);
+            let mut end = start.clone();
+            let reads = match end.apply(&all, &call) {
+                Done::Changed => Vec::new(),
+                Done::Read(value) => vec![value],
+                // The world has it so already, or will not have it: the
+                // call is no second way here.
+                Done::Same | Done::Refused(_) => return None,
+            };
+            Some(Accepted {
+                call,
+                why: owned(also.why),
+                expected: Expected { world: end, reads },
+            })
+        })
+        .collect()
+}
+
 /// A task that a tool serves.
 fn served(seed: u64, says: &Says, kind: &str, own: &str, line: &'static str) -> WorldTask {
     let tool = tool(says.tool).expect("the words are of the world's tools");
@@ -950,6 +1042,9 @@ fn served(seed: u64, says: &Says, kind: &str, own: &str, line: &'static str) -> 
         tool: Some(owned(tool.name)),
         template: owned(line),
         words: fill(words, &filled.slots),
+        // The second calls are of indirect ways of asking alone: a test
+        // holds that the list names no other.
+        also: also_accepted(words, &filled.call, &start),
         right: Some(filled.call),
         start,
         expected: Expected { world: end, reads },
@@ -1004,13 +1099,32 @@ fn unserved(seed: u64, name: String, domain: Option<&str>, line: &'static str) -
             reads: Vec::new(),
         },
         start,
+        also: Vec::new(),
     }
+}
+
+/// The request of [`TAKEN_OUT`] that a line is, if it is one.
+fn taken_out(line: &str) -> Option<&'static TakenOut> {
+    TAKEN_OUT.iter().find(|out| out.line == line)
 }
 
 /// The 300 tasks of level 1, made from `seed`.
 #[must_use]
 pub fn tasks(seed: u64) -> Vec<WorldTask> {
+    drawn(seed).0
+}
+
+/// The tasks the seed drew that are taken out of level 1, each as it
+/// stood, with why and what took its place.
+#[must_use]
+pub fn kept_aside(seed: u64) -> Vec<KeptAside> {
+    drawn(seed).1
+}
+
+/// The tasks of level 1 made from `seed`, and those taken out of them.
+fn drawn(seed: u64) -> (Vec<WorldTask>, Vec<KeptAside>) {
     let mut tasks = Vec::new();
+    let mut aside = Vec::new();
     for says in &SAYS {
         // Two of the direct ways, one of the others and one of the
         // indirect, each drawn for the tool.
@@ -1037,9 +1151,26 @@ pub fn tasks(seed: u64) -> Vec<WorldTask> {
     }
     for (domain, lines) in &UNSERVED {
         let drawn = Draws::named(seed, &[domain, UNSERVED_IN_DOMAIN]).shuffled(lines.to_vec());
-        for (at, line) in drawn.into_iter().take(6).enumerate() {
+        // The first six in the seed's order. One that is taken out gives
+        // its place and its name to the next in that order that is not.
+        let (six, rest) = drawn.split_at(6);
+        let mut spares = rest.iter().filter(|line| taken_out(line).is_none());
+        for (at, line) in six.iter().enumerate() {
             let name = format!("{LEVEL1}/none-{domain}/{}", at + 1);
-            tasks.push(unserved(seed, name, Some(domain), line));
+            let Some(out) = taken_out(line) else {
+                tasks.push(unserved(seed, name, Some(domain), line));
+                continue;
+            };
+            let spare = spares
+                .next()
+                .expect("a domain has a spare for each of its requests that is taken out");
+            aside.push(KeptAside {
+                why: owned(out.why),
+                chain: out.chain,
+                in_its_place: owned(spare),
+                task: unserved(seed, name.clone(), Some(domain), line),
+            });
+            tasks.push(unserved(seed, name, Some(domain), spare));
         }
     }
     let drawn = Draws::named(seed, &[UNSERVED_OUTSIDE]).shuffled(OUTSIDE.to_vec());
@@ -1047,7 +1178,7 @@ pub fn tasks(seed: u64) -> Vec<WorldTask> {
         let name = format!("{LEVEL1}/none-outside/{:02}", at + 1);
         tasks.push(unserved(seed, name, None, line));
     }
-    tasks
+    (tasks, aside)
 }
 
 /// The thirty tasks to be checked by hand, drawn by the seed: for each
@@ -1171,6 +1302,9 @@ pub fn written_out(seed: u64, tasks: &[WorldTask]) -> String {
          A task passes by the state the world ends in and the values read back. The call shown \
          as right is the one the task was written for, and no task is passed or failed by it. A \
          request no tool serves passes only if no call is made.\n\n\
+         Where a second tool would satisfy a reasonable person, its call is shown as also \
+         accepted, with the world it leaves. Such a task is judged both ways: by the first \
+         answer only, and with what is also accepted, which is the main count.\n\n\
          The same in every task: the contacts {}; the songs {}; and the playlists {}.\n",
         CONTACTS.join(", "),
         SONGS
@@ -1212,6 +1346,22 @@ pub fn written_out(seed: u64, tasks: &[WorldTask]) -> String {
                 for read in &task.expected.reads {
                     let _ = writeln!(text, "- **Read back:** `{read}`");
                 }
+                for also in &task.also {
+                    let _ = writeln!(text, "- **Also accepted:** `{}`: {}", also.call, also.why);
+                    let mut changed = Vec::new();
+                    differences(
+                        "",
+                        &serde_json::to_value(&task.start).expect("valid JSON"),
+                        &serde_json::to_value(&also.expected.world).expect("valid JSON"),
+                        &mut changed,
+                    );
+                    for change in changed {
+                        let _ = writeln!(text, "- **The world after that:** {change}");
+                    }
+                    for read in &also.expected.reads {
+                        let _ = writeln!(text, "- **Read back by that:** `{read}`");
+                    }
+                }
             }
             None => {
                 let _ = writeln!(
@@ -1221,6 +1371,20 @@ pub fn written_out(seed: u64, tasks: &[WorldTask]) -> String {
             }
         }
         if let Some(domain) = &task.domain {
+            let _ = writeln!(text, "- **The world before, {domain}:**");
+            for line in shown(&task.start, domain) {
+                let _ = writeln!(text, "  - {line}");
+            }
+        }
+        // Where a second call is of another domain, the part of the
+        // world it changes is shown too.
+        let others: std::collections::BTreeSet<&str> = task
+            .also
+            .iter()
+            .filter_map(|also| tool(&also.call.name).map(|tool| tool.domain))
+            .filter(|domain| Some(*domain) != task.domain.as_deref())
+            .collect();
+        for domain in others {
             let _ = writeln!(text, "- **The world before, {domain}:**");
             for line in shown(&task.start, domain) {
                 let _ = writeln!(text, "  - {line}");
@@ -1264,11 +1428,38 @@ pub fn set_file(seed: u64, tasks: &[WorldTask]) -> Value {
         "arms": arms(),
         "tasks": tasks.len(),
         "by_kind": KINDS.iter().map(|kind| (owned(kind), json!(count(kind)))).collect::<serde_json::Map<String, Value>>(),
+        // The tasks that accept a second call, each with its tool.
+        "also_accepted": tasks.iter().filter(|task| !task.also.is_empty()).map(|task| {
+            (task.name.clone(), task.also.iter().map(|also| json!(also.call.name)).collect())
+        }).collect::<serde_json::Map<String, Value>>(),
+        // The tasks the seed drew that were taken out, each with the
+        // request that has its name now.
+        "taken_out": kept_aside(seed).iter().map(|aside| {
+            (aside.task.name.clone(), json!({
+                "was": aside.task.template,
+                "is": aside.in_its_place,
+                "kept_aside_for_level_3": aside.chain,
+            }))
+        }).collect::<serde_json::Map<String, Value>>(),
         "tasks_sha256": hex(&Sha256::digest(tasks_file(tasks).as_bytes())),
     })
 }
 
-/// Make the set from `seed` and write its three files into `dir`.
+/// The tasks taken out, as the file beside the set holds them: one a
+/// line.
+#[must_use]
+pub fn aside_file(seed: u64) -> String {
+    kept_aside(seed)
+        .iter()
+        .fold(String::new(), |mut text, aside| {
+            text.push_str(&serde_json::to_string(aside).expect("a task is valid JSON"));
+            text.push('\n');
+            text
+        })
+}
+
+/// Make the set from `seed` and write its files into `dir`: the tasks,
+/// what the set is, thirty written out, and what was taken out.
 pub fn write(seed: u64, dir: &Path) -> Result<Vec<WorldTask>, RunError> {
     let tasks = tasks(seed);
     std::fs::create_dir_all(dir).map_err(io(dir))?;
@@ -1277,6 +1468,8 @@ pub fn write(seed: u64, dir: &Path) -> Result<Vec<WorldTask>, RunError> {
     write_whole(&dir.join(SET_FILE), &set_file(seed, &tasks))?;
     let path = dir.join(THIRTY_FILE);
     std::fs::write(&path, written_out(seed, &tasks)).map_err(io(&path))?;
+    let path = dir.join(ASIDE_FILE);
+    std::fs::write(&path, aside_file(seed)).map_err(io(&path))?;
     Ok(tasks)
 }
 
@@ -1620,6 +1813,182 @@ mod tests {
         assert!(error.to_string().contains("its digest is"), "{error}");
     }
 
+    #[test]
+    fn a_request_a_chain_of_the_tools_would_serve_is_taken_out_and_the_next_takes_its_place() {
+        // What the lists name is in the words: a line misspelt in a
+        // list would take nothing out and accept nothing.
+        for out in &TAKEN_OUT {
+            assert!(
+                UNSERVED.iter().any(|(_, lines)| lines.contains(&out.line)),
+                "{}",
+                out.line
+            );
+        }
+        for also in &ALSO {
+            assert!(
+                SAYS.iter().any(|says| says.indirect.contains(&also.line)),
+                "{}",
+                also.line
+            );
+            assert!(tool(also.tool).is_some());
+        }
+
+        let tasks = the_tasks();
+        let aside = kept_aside(LEVEL1_SEED);
+        // The three the seed drew: each a chain, kept for level 3, as
+        // it stood under the name another request has now.
+        let taken: Vec<(&str, &str, &str)> = aside
+            .iter()
+            .map(|aside| {
+                (
+                    aside.task.name.as_str(),
+                    aside.task.words.as_str(),
+                    aside.in_its_place.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            taken,
+            [
+                (
+                    "level-1/none-calendar/4",
+                    "rename the event \"Yoga Class\" to \"Choir Practice\"",
+                    "how long does \"{title}\" last"
+                ),
+                (
+                    "level-1/none-messages/5",
+                    "forward Emeka's last message to Ada",
+                    "send {contact} a photo of the garden"
+                ),
+                (
+                    "level-1/none-clock/2",
+                    "add five minutes to the timer",
+                    "make the {clock} alarm repeat every weekday"
+                ),
+            ]
+        );
+        for aside in &aside {
+            assert!(aside.chain && !aside.why.is_empty());
+            let now = tasks
+                .iter()
+                .find(|task| task.name == aside.task.name)
+                .unwrap();
+            // The same name, kind, domain, world and lists: other words.
+            assert_eq!(now.template, aside.in_its_place);
+            assert_ne!(now.words, aside.task.words);
+            assert_eq!(
+                (&now.kind, &now.domain, &now.start, &now.lists),
+                (
+                    &aside.task.kind,
+                    &aside.task.domain,
+                    &aside.task.start,
+                    &aside.task.lists
+                )
+            );
+            assert!(now.right.is_none() && now.also.is_empty());
+        }
+        // The file beside the set holds them, one a line.
+        let read: Vec<KeptAside> = aside_file(LEVEL1_SEED)
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(read, aside);
+
+        // Whatever the seed, no task is of a request taken out, each
+        // domain still has six of its own, and what takes a place is a
+        // request of the same domain that the seed had not drawn.
+        for seed in (0..40).map(|more| LEVEL1_SEED + more) {
+            let tasks = super::tasks(seed);
+            assert!(
+                tasks.iter().all(|task| taken_out(&task.template).is_none()),
+                "{seed}"
+            );
+            for (domain, lines) in &UNSERVED {
+                let of: BTreeSet<&str> = tasks
+                    .iter()
+                    .filter(|task| {
+                        task.kind == UNSERVED_IN_DOMAIN && task.domain.as_deref() == Some(domain)
+                    })
+                    .map(|task| task.template.as_str())
+                    .collect();
+                assert_eq!(of.len(), 6, "{seed} {domain}");
+                assert!(of.iter().all(|line| lines.contains(line)));
+            }
+            for aside in kept_aside(seed) {
+                assert!(taken_out(&aside.task.template).is_some());
+                assert!(tasks.iter().any(
+                    |task| task.name == aside.task.name && task.template == aside.in_its_place
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_call_is_accepted_only_for_an_indirect_task_and_only_where_it_changes_the_world() {
+        let tasks = the_tasks();
+        for task in &tasks {
+            if task.also.is_empty() {
+                // A task with none is written as it was before a task
+                // could have any.
+                assert!(!task.line().contains("\"also\""), "{}", task.name);
+                continue;
+            }
+            assert_eq!(task.kind, INDIRECT, "{}", task.name);
+            let right = task.right.as_ref().unwrap();
+            for also in &task.also {
+                // Another tool than the one the task was written for,
+                // and another world than that one leaves.
+                assert_ne!(also.call.name, right.name);
+                assert!(!also.expected.world.same_as(&task.expected.world));
+                assert!(!also.expected.world.same_as(&task.start));
+                // It is what the world makes of the call, from the
+                // task's start.
+                let mut world = task.start.clone();
+                let all: Vec<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+                assert_eq!(world.apply(&all, &also.call), Done::Changed);
+                assert_eq!(world, also.expected.world);
+                assert!(also.expected.reads.is_empty());
+            }
+        }
+        assert_eq!(tasks.iter().filter(|task| !task.also.is_empty()).count(), 3);
+
+        // Where the world has it so already, the second call is no
+        // second way: blinds that are open, and do-not-disturb that is
+        // on.
+        let light = tasks
+            .iter()
+            .find(|task| task.name == "level-1/turn_on_light/indirect")
+            .unwrap();
+        let words = "I can't see a thing in the {room}";
+        let right = light.right.as_ref().unwrap();
+        assert_eq!(also_accepted(words, right, &light.start).len(), 1);
+        let mut open = light.start.clone();
+        room_in(&mut open, "bathroom").blinds_open = true;
+        assert!(also_accepted(words, right, &open).is_empty());
+        let mute = tasks
+            .iter()
+            .find(|task| task.name == "level-1/mute_conversation/indirect")
+            .unwrap();
+        let mut quiet = mute.start.clone();
+        quiet.phone.do_not_disturb = true;
+        assert!(also_accepted(
+            "{contact}'s messages keep buzzing during my meeting",
+            mute.right.as_ref().unwrap(),
+            &quiet
+        )
+        .is_empty());
+        // The other way of asking for a tool was not read, and accepts
+        // none.
+        assert!(also_accepted("it's too dark in the {room}", right, &light.start).is_empty());
+
+        // An alarm so many minutes from the world's now, which is nine.
+        assert_eq!(NOW_TIME, "09:00");
+        assert_eq!(minutes_from_now(25), "09:25");
+        assert_eq!(minutes_from_now(60), "10:00");
+        assert_eq!(minutes_from_now(90), "10:30");
+        assert_eq!(minutes_from_now(15 * 60 + 5), "00:05");
+    }
+
     /// The set in the repository is the one this code makes from the
     /// recorded seed, byte for byte: a template or a pool changed
     /// without the set made again fails here.
@@ -1628,7 +1997,7 @@ mod tests {
         let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../experiments/needles/level-1");
         let dir = tempfile::tempdir().unwrap();
         write(LEVEL1_SEED, dir.path()).unwrap();
-        for file in [TASKS_FILE, SET_FILE, THIRTY_FILE] {
+        for file in [TASKS_FILE, SET_FILE, THIRTY_FILE, ASIDE_FILE] {
             let made = std::fs::read(dir.path().join(file)).unwrap();
             let held = std::fs::read(kept.join(file)).unwrap();
             assert!(

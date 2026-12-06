@@ -1,4 +1,15 @@
 {
+  "also_accepted": {
+    "level-1/mute_conversation/indirect": [
+      "set_do_not_disturb"
+    ],
+    "level-1/start_timer/indirect": [
+      "set_alarm"
+    ],
+    "level-1/turn_on_light/indirect": [
+      "open_blinds"
+    ]
+  },
   "arms": [
     "tools-5",
     "tools-10",
@@ -17,9 +28,26 @@
   },
   "facts": "date: 2026-12-07 Mon 09:00",
   "name": "level-1",
-  "revision": "level-1/1",
+  "revision": "level-1/2",
   "seed": 20261204,
+  "taken_out": {
+    "level-1/none-calendar/4": {
+      "is": "how long does \"{title}\" last",
+      "kept_aside_for_level_3": true,
+      "was": "rename the event \"{title}\" to \"{new_title}\""
+    },
+    "level-1/none-clock/2": {
+      "is": "make the {clock} alarm repeat every weekday",
+      "kept_aside_for_level_3": true,
+      "was": "add five minutes to the timer"
+    },
+    "level-1/none-messages/5": {
+      "is": "send {contact} a photo of the garden",
+      "kept_aside_for_level_3": true,
+      "was": "forward {contact}'s last message to {contact2}"
+    }
+  },
   "tasks": 300,
-  "tasks_sha256": "670a1e26a85daa4a830cbd62e023110aac80839fd7528e721e9187c9f51b50ec",
+  "tasks_sha256": "07b61534f8f170e7abd1fb4781fbbeee5cdcac6067892efb1988892febbca39d",
   "world": "world/1"
 }

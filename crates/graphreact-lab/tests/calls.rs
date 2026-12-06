@@ -435,6 +435,210 @@ fn a_call_made_again_is_counted_and_its_times_are_left_out() {
     }
 }
 
+/// A reply the stand-in is told to give: these calls, and no more.
+fn told(calls: &[Call]) -> String {
+    let calls: Vec<Value> = calls
+        .iter()
+        .map(|call| json!({"name": call.name, "arguments": call.arguments}))
+        .collect();
+    let reply = json!({"function_calls": calls, "suppressed_calls": [], "confidence": 0.7});
+    format!("stand-in: say {reply}")
+}
+
+#[test]
+fn a_task_is_judged_both_ways_and_a_wrong_argument_is_split_by_its_kind() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan_dir = dir.path().join("plan");
+    let mut tasks = some_tasks(
+        &plan_dir.join("tasks"),
+        &[
+            "turn_on_light/indirect",
+            "mute_conversation/indirect",
+            "start_timer/indirect",
+            "create_event/direct-1",
+            "set_event_reminder/direct-1",
+            "next_track/indirect",
+        ],
+    );
+    let right = |task: &WorldTask| task.right.clone().unwrap();
+    let with = |task: &WorldTask, name: &str, value: Value| {
+        let mut call = right(task);
+        call.arguments.insert(name.to_owned(), value);
+        call
+    };
+    let replies = [
+        // The blinds opened, where the light was written for: the
+        // second call the task accepts.
+        told(&[tasks[0].also[0].call.clone()]),
+        // The call the task was written for, where it accepts a second.
+        told(&[right(&tasks[1])]),
+        // The second call with another time than the one accepted.
+        told(&[Call::new("set_alarm", json!({"time": "10:25"}))]),
+        // The right tool with another date and another time.
+        told(&[{
+            let mut call = with(&tasks[3], "date", json!("2027-01-01"));
+            call.arguments.insert("time".to_owned(), json!("1:00 PM"));
+            call
+        }]),
+        // The right tool with another number.
+        told(&[with(&tasks[4], "minutes", json!(119))]),
+        // The music paused, which was ruled to be no second way.
+        told(&[Call::new("pause_music", json!({}))]),
+    ];
+    for (task, reply) in tasks.iter_mut().zip(replies) {
+        task.words = reply;
+    }
+    write_tasks(&plan_dir.join("tasks"), &tasks);
+    let plan: CallsPlan = serde_json::from_value(json!({
+        "name": "both-ways-test",
+        "caller": stand_in(dir.path()),
+        "tasks": {"world": {"dir": "tasks"}},
+        "arms": ["tools-60"],
+        "again": [],
+        "replies_seed": 5
+    }))
+    .unwrap();
+    let made = Made {
+        plan,
+        plan_dir,
+        out: dir.path().join("out"),
+        stores: dir.path().join("stores"),
+        _dir: dir,
+    };
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (6, 6));
+    let results = made.results();
+    let all = store(&results, "tools-60");
+    let both_ways = |task: &str| {
+        let line = line(all, task);
+        (
+            line["measures"]["passed"].as_bool().unwrap(),
+            line["measures"]["passed_first_answer_only"]
+                .as_bool()
+                .unwrap(),
+            line["measures"]["passed_by_an_alternative"]
+                .as_bool()
+                .unwrap(),
+            line["failure"].clone(),
+            line["wrong_arguments"].clone(),
+        )
+    };
+    let none = Value::Null;
+    assert_eq!(
+        both_ways("turn_on_light/indirect"),
+        (true, false, true, none.clone(), none.clone())
+    );
+    assert_eq!(
+        line(all, "turn_on_light/indirect")["passed_by_the_second_call"],
+        r#"open_blinds(room: "bathroom")"#
+    );
+    assert_eq!(
+        both_ways("mute_conversation/indirect"),
+        (true, true, false, none.clone(), none.clone())
+    );
+    assert_eq!(
+        both_ways("start_timer/indirect"),
+        (
+            false,
+            false,
+            false,
+            json!("wrong_argument"),
+            json!(["time"])
+        )
+    );
+    assert_eq!(
+        both_ways("create_event/direct-1"),
+        (
+            false,
+            false,
+            false,
+            json!("wrong_argument"),
+            json!(["time", "date"])
+        )
+    );
+    assert_eq!(
+        both_ways("set_event_reminder/direct-1"),
+        (
+            false,
+            false,
+            false,
+            json!("wrong_argument"),
+            json!(["number"])
+        )
+    );
+    assert_eq!(
+        both_ways("next_track/indirect"),
+        (false, false, false, json!("wrong_tool"), none)
+    );
+    // The sums: the main count, the count by the first answer only, and
+    // the task that passed by a second call.
+    let sum = &all["sum"];
+    assert_eq!(sum["passed"], 2);
+    assert_eq!(sum["passed_first_answer_only"], 1);
+    assert_eq!(
+        sum["tasks_passed_by_an_alternative"],
+        json!(["level-1/turn_on_light/indirect"])
+    );
+    assert_eq!(
+        sum["counted"]["passed_by_an_alternative"],
+        json!({"open_blinds": 1})
+    );
+    assert_eq!(
+        sum["by"]["kind"]["indirect"],
+        json!({"finished": 4, "passed": 2, "passed_first_answer_only": 1})
+    );
+    assert_eq!(
+        sum["by"]["kind"]["direct"],
+        json!({"finished": 2, "passed": 0, "passed_first_answer_only": 0})
+    );
+    // A wrong argument by its kind: three tasks, and one of them wrong
+    // in two.
+    assert_eq!(sum["counted"]["failure"]["wrong_argument"], 3);
+    assert_eq!(
+        sum["counted"]["wrong_argument"],
+        json!({"date": 1, "number": 1, "time": 2})
+    );
+    // What is written out for a hand to read says both.
+    let replies = std::fs::read_to_string(&report.replies).unwrap();
+    assert!(replies.contains(r#"**Also accepted:** `open_blinds(room: "bathroom")`"#));
+    assert!(replies.contains("and not by the first answer only"));
+    assert!(replies.contains(r#"failed, as `wrong_argument`, wrong in ["time","date"]"#));
+}
+
+#[test]
+fn a_request_by_hand_keeps_off_the_plans_own_tasks() {
+    let (made, tasks) = world_plan(&["tools-5"], &[]);
+    let runner = made.runner();
+    // The words of a task of the set, also in other letters and with
+    // spaces about them, are refused, whatever tools are named.
+    for words in [
+        tasks[0].words.clone(),
+        format!("  {}  ", tasks[5].words.to_uppercase()),
+    ] {
+        let error = runner
+            .asked_with(FACTS, "[]".to_owned(), &words)
+            .unwrap_err();
+        assert!(matches!(error, RunError::Plan(_)));
+        assert!(
+            error
+                .to_string()
+                .contains("a request by hand keeps off a set's own rows"),
+            "{error}"
+        );
+    }
+    assert!(runner
+        .asked_with(FACTS, "[]".to_owned(), &tasks[0].words)
+        .unwrap_err()
+        .to_string()
+        .contains(&tasks[0].name));
+    // Other words are asked with what was given.
+    let request = runner
+        .asked_with(FACTS, "[]".to_owned(), "open the garage, please")
+        .unwrap();
+    assert_eq!(request.words, "open the garage, please");
+    assert_eq!(request.facts, FACTS);
+}
+
 /// A line as Mobile Actions writes one, made here.
 fn mobile_line(marked: &str, words: &str, calls: &Value) -> String {
     [
@@ -551,6 +755,11 @@ fn the_rows_of_mobile_actions_are_asked_with_their_own_tools_and_date_and_compar
     );
     assert_eq!(rows["sum"]["counted"]["passed_only_loosely"]["yes"], 2);
     assert_eq!(rows["sum"]["counted"]["failure"]["wrong_order"], 1);
+    // The wrong argument is split by its kind: a title is text.
+    assert_eq!(lines[3]["wrong_arguments"], json!(["text"]));
+    assert_eq!(rows["sum"]["counted"]["wrong_argument"], json!({"text": 1}));
+    // The rule judges one way: nothing is said of a first answer.
+    assert!(rows["sum"].get("passed_first_answer_only").is_none());
     assert_eq!(
         lines[2]["expected"],
         json!([
