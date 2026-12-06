@@ -149,6 +149,7 @@ fn the_three_recorded() -> Vec<RecordedOf> {
     .map(|(experiment, store)| RecordedOf {
         experiment: experiment.to_owned(),
         store: store.to_owned(),
+        left_out: false,
     })
     .collect()
 }
@@ -1009,6 +1010,7 @@ fn the_new_arms_are_set_against_the_best_single_model_and_against_it_with_the_co
             stores.iter().map(move |store| RecordedOf {
                 experiment: format!("slice-2-{plan}"),
                 store: store.clone(),
+                left_out: false,
             })
         })
         .collect();

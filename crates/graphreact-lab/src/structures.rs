@@ -41,7 +41,8 @@ use crate::review::{reviewer, reviewer_version, ReadsVerdict, REVIEWER};
 use crate::seed::Seeds;
 use crate::select::{desk, selector, SelectorPrompt, SelectorProps, DESK, DESK_VERSION, SELECTOR};
 use crate::selecting::{
-    recorded, selecting_gate, selecting_gate_version, RecordedProps, SelectingGateProps, RECORDED,
+    first_answer, recorded, selecting_gate, selecting_gate_version, FirstAnswerProps,
+    RecordedProps, SelectingGateProps, FIRST_ANSWER, FIRST_ANSWER_VERSION, RECORDED,
     RECORDED_VERSION, SELECTING_GATE,
 };
 use crate::solver::{
@@ -60,10 +61,14 @@ pub const REVIEWER_NODE: &str = "reviewer";
 pub const GATE_NODE: &str = "gate";
 pub const SELECTOR_NODE: &str = "selector";
 pub const SELECTING_GATE_NODE: &str = "selecting-gate";
+pub const FIRST_ANSWER_NODE: &str = "first-answer";
+/// The kind a plan gives the structure whose taker takes the first
+/// answer.
+pub const FIRST_ANSWER_KIND: &str = "first_answer";
 pub const DESK_NODE: &str = "desk";
 
 /// How many solvers a selector chooses between, and a selecting gate
-/// takes an answer from.
+/// or a node that takes the first answer takes an answer from.
 pub const SOLVERS_TO_SELECT_FROM: usize = 3;
 
 /// The room in the queue of each node on a way back: the solver and the
@@ -155,6 +160,12 @@ pub enum StructureSpec {
     SelectingGate {
         solvers: Vec<SolverSpec>,
     },
+    /// A selecting gate's structure with a node in the gate's place
+    /// that makes no check and takes the first answer, in the same
+    /// order. It is what a selecting gate is set against.
+    FirstAnswer {
+        solvers: Vec<SolverSpec>,
+    },
 }
 
 impl StructureSpec {
@@ -172,7 +183,10 @@ impl StructureSpec {
     /// the solvers' answers be handed in.
     #[must_use]
     pub fn begins_with_a_desk(&self) -> bool {
-        matches!(self, Self::Selector { .. } | Self::SelectingGate { .. })
+        matches!(
+            self,
+            Self::Selector { .. } | Self::SelectingGate { .. } | Self::FirstAnswer { .. }
+        )
     }
 
     /// Whether a draft can be handed back in it.
@@ -195,7 +209,9 @@ impl StructureSpec {
             Self::Solo { solver }
             | Self::SolverReviewer { solver, .. }
             | Self::SolverGate { solver } => vec![(SOLVER_NODE.to_owned(), solver)],
-            Self::Selector { solvers, .. } | Self::SelectingGate { solvers } => solvers
+            Self::Selector { solvers, .. }
+            | Self::SelectingGate { solvers }
+            | Self::FirstAnswer { solvers } => solvers
                 .iter()
                 .enumerate()
                 .map(|(at, solver)| (format!("{SOLVER_NODE}-{}", at + 1), solver))
@@ -229,7 +245,10 @@ impl StructureSpec {
                     selector.model.clone().unwrap_or(first),
                 );
             }
-            Self::Solo { .. } | Self::SolverGate { .. } | Self::SelectingGate { .. } => {}
+            Self::Solo { .. }
+            | Self::SolverGate { .. }
+            | Self::SelectingGate { .. }
+            | Self::FirstAnswer { .. } => {}
         }
         models
     }
@@ -243,7 +262,9 @@ impl StructureSpec {
             Self::Solo { solver }
             | Self::SolverReviewer { solver, .. }
             | Self::SolverGate { solver } => model.clone_into(&mut solver.model),
-            Self::Selector { .. } | Self::SelectingGate { .. } => return None,
+            Self::Selector { .. } | Self::SelectingGate { .. } | Self::FirstAnswer { .. } => {
+                return None
+            }
         }
         Some(changed)
     }
@@ -393,6 +414,7 @@ impl Parts {
             .register(DESK, desk())
             .register(GATE, gate())
             .register(SELECTING_GATE, selecting_gate())
+            .register(FIRST_ANSWER, first_answer())
             .register(RECORDED, recorded());
         for prompt in std::iter::once(&self.prompt).chain(&self.plan_first) {
             components = components
@@ -675,6 +697,21 @@ impl Parts {
                     &props,
                 )
                 .expect("the selecting gate is registered");
+                self.fan(&components, spec, taker, handed_in)?
+            }
+            StructureSpec::FirstAnswer { .. } => {
+                // `fan` refuses any number of solvers but three.
+                let props = FirstAnswerProps {
+                    solvers: spec.solvers().into_iter().map(|(node, _)| node).collect(),
+                };
+                let taker = role_node(
+                    &components,
+                    FIRST_ANSWER_NODE,
+                    FIRST_ANSWER,
+                    FIRST_ANSWER_VERSION,
+                    &props,
+                )
+                .expect("the node that takes the first answer is registered");
                 self.fan(&components, spec, taker, handed_in)?
             }
         })
@@ -1259,8 +1296,107 @@ mod tests {
                 store: format!("model-0-{model}"),
                 model: ModelIdentity::named(*model),
                 answers: crate::selecting::HandedInAs::AsRecorded,
+                left_out: false,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_first_answer_structure_is_a_selecting_gates_with_a_taker_that_checks_nothing() {
+        let parts = parts();
+        let spec = StructureSpec::FirstAnswer { solvers: three() };
+        assert_eq!(spec.entry(), "desk");
+        assert!(spec.begins_with_a_desk());
+        assert!(!spec.checks_by_code() && !spec.has_a_way_back());
+        // The only nodes that ask a model are its solvers.
+        assert_eq!(
+            spec.models().into_keys().collect::<Vec<_>>(),
+            ["solver-1", "solver-2", "solver-3"]
+        );
+        assert_eq!(spec.with_solver_model("plans"), None);
+        // A plan names it by its kind, and is read back as it.
+        let stated = serde_json::to_value(&spec).unwrap();
+        assert_eq!(stated["kind"], FIRST_ANSWER_KIND);
+        assert_eq!(
+            serde_json::from_value::<StructureSpec>(stated).unwrap(),
+            spec
+        );
+        let structure = parts.build(&spec, None).unwrap();
+        assert_eq!(
+            structure.nodes.keys().collect::<Vec<_>>(),
+            [
+                "answers",
+                "desk",
+                "first-answer",
+                "solver-1",
+                "solver-2",
+                "solver-3"
+            ]
+        );
+        let taker = &structure.nodes[FIRST_ANSWER_NODE];
+        assert_eq!(taker.component, FIRST_ANSWER);
+        assert_eq!(taker.version, FIRST_ANSWER_VERSION);
+        // It knows its solvers in order, and nothing else: no image and
+        // no limits, for it checks nothing.
+        assert_eq!(
+            taker.props,
+            serde_json::json!({ "solvers": ["solver-1", "solver-2", "solver-3"] })
+        );
+        // The edges of a selecting gate's structure, with the taker in
+        // the gate's place.
+        assert_eq!(
+            edges(&structure),
+            [
+                edge("desk", "solver-1", "task"),
+                edge("desk", "solver-2", "task"),
+                edge("desk", "solver-3", "task"),
+                edge("first-answer", "answers", "answer+no_answer+unusable"),
+                edge("solver-1", "first-answer", "answer+no_answer+unusable"),
+                edge("solver-2", "first-answer", "answer+no_answer+unusable"),
+                edge("solver-3", "first-answer", "answer+no_answer+unusable"),
+            ]
+        );
+        let gate = parts
+            .build(&StructureSpec::SelectingGate { solvers: three() }, None)
+            .unwrap();
+        let in_the_gates_place: Vec<(String, String, String)> = edges(&gate)
+            .into_iter()
+            .map(|(from, to, carries)| {
+                let named = |node: String| {
+                    if node == SELECTING_GATE_NODE {
+                        FIRST_ANSWER_NODE.to_owned()
+                    } else {
+                        node
+                    }
+                };
+                (named(from), named(to), carries)
+            })
+            .collect();
+        let mut sorted = in_the_gates_place;
+        sorted.sort();
+        assert_eq!(edges(&structure), sorted);
+        // Three, and no other number. It needs no image to check in.
+        let mut two = three();
+        two.pop();
+        assert_eq!(
+            parts.build(&StructureSpec::FirstAnswer { solvers: two }, None),
+            Err(ShapeError::NotThreeSolvers(2))
+        );
+        let mut imageless = parts.clone();
+        imageless.gate_image = None;
+        assert!(imageless.build(&spec, None).is_ok());
+        // Recorded answers are handed in to it as to a selecting gate,
+        // and a node whose store is left out says so in its props.
+        let mut of = handed_in();
+        of[1].left_out = true;
+        let handed = parts.build_handed_in(&spec, &of).unwrap();
+        assert_eq!(handed.nodes["solver-2"].component, RECORDED);
+        assert_eq!(handed.nodes["solver-2"].props["left_out"], true);
+        assert!(handed.nodes["solver-1"].props.get("left_out").is_none());
+        assert_eq!(
+            handed.nodes[FIRST_ANSWER_NODE],
+            structure.nodes[FIRST_ANSWER_NODE]
+        );
     }
 
     #[test]

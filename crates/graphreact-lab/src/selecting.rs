@@ -29,7 +29,16 @@
 //! solver would. It asks nothing. The host puts, in the message that
 //! sends a task in, the outcome a solver gave to that task in another
 //! store, for each such node by its name, and the node emits its own as
-//! a solver would have: with the task, as a first try.
+//! a solver would have: with the task, as a first try. A node whose
+//! store a plan leaves out is handed word that it gave no answer, and
+//! emits that: its place in the order is kept, and nothing of it is
+//! tried or taken.
+//!
+//! A node that takes the first answer, [`first_answer`], stands where a
+//! selecting gate would, and makes no check. It waits for the same
+//! outcomes, puts the answers in the same order, and takes the first.
+//! It is what a selecting gate is set against to see what its checks
+//! add.
 
 use std::collections::BTreeMap;
 
@@ -67,6 +76,17 @@ pub const RECORDED_VERSION: &str = "1";
 /// The word of a task's message under which the host puts the recorded
 /// outcomes, each by the name of the node that is to hand it in.
 pub const RECORDED_FIELD: &str = "recorded";
+/// What is said of a store a plan leaves out: the kind of the outcome
+/// its node is handed, and the word under which that outcome and what
+/// the results say of it are marked.
+pub const LEFT_OUT: &str = "left_out";
+
+/// The component a node that takes the first answer names.
+pub const FIRST_ANSWER: &str = "FirstAnswer";
+/// Its one version.
+pub const FIRST_ANSWER_VERSION: &str = "first-answer/1";
+/// What its outcome says under `took`.
+pub const THE_FIRST_SHOWN: &str = "the_first_shown";
 
 /// The version of the selecting gate: made from its revision and the
 /// gate's script.
@@ -195,8 +215,9 @@ fn check(ctx: &mut ActivationCtx<'_>, request: GateRequest) -> Result<(), Handle
 /// What the node keeps of the run in hand.
 fn kept_of(ctx: &ActivationCtx<'_>, key: &str) -> Result<Kept, HandlerError> {
     match ctx.state(key).filter(|kept| !kept.is_null()) {
-        Some(kept) => serde_json::from_value(kept.clone())
-            .map_err(|error| format!("a selecting gate's state is not its own: {error}").into()),
+        Some(kept) => serde_json::from_value(kept.clone()).map_err(|error| {
+            format!("the state of a node that takes an answer is not its own: {error}").into()
+        }),
         None => Ok(Kept::default()),
     }
 }
@@ -365,6 +386,105 @@ pub fn selecting_gate() -> Component {
     .version(selecting_gate_version())
 }
 
+/// What a node that takes the first answer is told by its props: which
+/// solvers it waits for, in the order their answers stand in before a
+/// task turns them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FirstAnswerProps {
+    pub solvers: Vec<String>,
+}
+
+/// The outcome that takes the first of `answers`, which stand in the
+/// order they are shown in. It says how far the order was turned and
+/// whose answers stood in which order, as a selecting gate's does, and
+/// that it took the first: no check was made, so it says nothing of
+/// one.
+fn taking_the_first(task: &TaskMessage, turn: usize, answers: &[(String, String)]) -> Value {
+    let solvers: Vec<&str> = answers.iter().map(|(solver, _)| solver.as_str()).collect();
+    json!({
+        "text": answers[0].1,
+        "task": task,
+        "chosen": 1,
+        "chosen_from": solvers[0],
+        "of": solvers.len(),
+        "turn": turn,
+        "shown": solvers,
+        "took": THE_FIRST_SHOWN,
+    })
+}
+
+struct FirstAnswer;
+
+impl NodeBehavior for FirstAnswer {
+    fn handle(&self, ctx: &mut ActivationCtx<'_>, message: &Incoming) -> Result<(), HandlerError> {
+        if !OUTCOMES.contains(&message.message_type.as_str()) {
+            return Err(format!(
+                "a node that takes the first answer has nothing to do with `{}`",
+                message.message_type
+            )
+            .into());
+        }
+        let key = format!("run/{}", message.run_id);
+        let props: FirstAnswerProps = props_of(ctx, "node that takes the first answer")?;
+        let mut kept = kept_of(ctx, &key)?;
+        kept.got.insert(
+            message.from.clone(),
+            Got {
+                message_type: message.message_type.clone(),
+                payload: message.payload.clone(),
+            },
+        );
+        if !props
+            .solvers
+            .iter()
+            .all(|solver| kept.got.contains_key(solver))
+        {
+            ctx.set_state(key, serde_json::to_value(kept).expect("valid JSON"));
+            return Ok(());
+        }
+        let first = props
+            .solvers
+            .first()
+            .and_then(|solver| kept.got.get(solver))
+            .ok_or("a node that takes the first answer with no solver to wait for")?;
+        let task = task_of(&first.payload)?;
+        let (turn, answers) = answers_in_turn(&props.solvers, &task.task, |solver| {
+            kept.got
+                .get(solver)
+                .and_then(|got| got.payload.get("text"))
+                .and_then(Value::as_str)
+        });
+        ctx.set_state(key, Value::Null);
+        if answers.is_empty() {
+            ctx.emit(
+                UNUSABLE,
+                json!({
+                    "why": Why::NoneUsable.as_str(),
+                    "reply": "",
+                    "finish_reason": "",
+                    "task": task,
+                }),
+            )?;
+        } else {
+            ctx.emit(ANSWER, taking_the_first(&task, turn, &answers))?;
+        }
+        Ok(())
+    }
+}
+
+/// The node that takes the first answer.
+///
+/// Register it under [`FIRST_ANSWER`]. Its version is
+/// [`FIRST_ANSWER_VERSION`]. It asks nothing and checks nothing.
+#[must_use]
+pub fn first_answer() -> Component {
+    Component::new(
+        Contract::new().accepts(OUTCOMES).emits(OUTCOMES),
+        FirstAnswer,
+    )
+    .version(FIRST_ANSWER_VERSION)
+}
+
 /// How a recorded answer is handed in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -402,7 +522,8 @@ impl HandedInAs {
 /// that gave it, and how it is handed in where that is not as the
 /// store holds it. The node asks nothing. Its props are in the
 /// structure so that the structure says whose answers it was handed,
-/// and how.
+/// and how, and whose it was not: a node whose store the plan leaves
+/// out says so.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RecordedProps {
     pub experiment: String,
@@ -410,6 +531,10 @@ pub struct RecordedProps {
     pub model: ModelIdentity,
     #[serde(default, skip_serializing_if = "HandedInAs::as_recorded")]
     pub answers: HandedInAs,
+    /// Whether the plan leaves the store out: nothing of it is handed
+    /// in, and the node says of every task that it gave no answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_out: bool,
 }
 
 /// The outcome a task's message holds for a node, as a solver that
@@ -597,6 +722,87 @@ mod tests {
             serde_json::from_value::<SelectingGateProps>(value).unwrap(),
             props()
         );
+    }
+
+    #[test]
+    fn the_first_answer_is_taken_with_no_check_and_the_outcome_says_so() {
+        let task = TaskMessage {
+            task: "set/one".into(),
+            prompt: "Write `one()`.".into(),
+            workspace: None,
+        };
+        let answers = vec![
+            ("solver-2".to_owned(), "b = 2\n".to_owned()),
+            ("solver-3".to_owned(), "c = 3\n".to_owned()),
+        ];
+        // The first of those shown, whoever gave it. It says the order
+        // as a selecting gate does, and nothing of a check.
+        assert_eq!(
+            taking_the_first(&task, 1, &answers),
+            json!({
+                "text": "b = 2\n",
+                "task": { "task": "set/one", "prompt": "Write `one()`." },
+                "chosen": 1,
+                "chosen_from": "solver-2",
+                "of": 2,
+                "turn": 1,
+                "shown": ["solver-2", "solver-3"],
+                "took": "the_first_shown",
+            })
+        );
+        let alone = taking_the_first(&task, 0, &answers[1..]);
+        assert_eq!(
+            (&alone["text"], &alone["chosen_from"], &alone["of"]),
+            (&json!("c = 3\n"), &json!("solver-3"), &json!(1))
+        );
+        assert!(alone.get("checked").is_none() && alone.get("passed_the_gate").is_none());
+        // The node has one version, and it is no selecting gate's.
+        assert_eq!(first_answer().version, FIRST_ANSWER_VERSION);
+        assert_ne!(first_answer().version, selecting_gate_version());
+        let props = FirstAnswerProps {
+            solvers: vec!["solver-1".into(), "solver-2".into(), "solver-3".into()],
+        };
+        assert_eq!(
+            serde_json::to_value(&props).unwrap(),
+            json!({ "solvers": ["solver-1", "solver-2", "solver-3"] })
+        );
+    }
+
+    #[test]
+    fn a_node_says_in_its_props_that_its_store_is_left_out_and_says_nothing_where_it_is_not() {
+        let props = |left_out: bool| RecordedProps {
+            experiment: "solo-c".into(),
+            store: "model-0-fam-c".into(),
+            model: ModelIdentity::named("fam-c"),
+            answers: HandedInAs::AsRecorded,
+            left_out,
+        };
+        let stated = serde_json::to_value(props(false)).unwrap();
+        assert!(stated.get("left_out").is_none());
+        assert_eq!(
+            serde_json::from_value::<RecordedProps>(stated).unwrap(),
+            props(false)
+        );
+        let left_out = serde_json::to_value(props(true)).unwrap();
+        assert_eq!(left_out["left_out"], true);
+        assert_eq!(
+            serde_json::from_value::<RecordedProps>(left_out).unwrap(),
+            props(true)
+        );
+        // What a node whose store is left out is handed, it emits as
+        // any outcome: word that it gave no answer.
+        let message = sent(json!({
+            "solver-3": {
+                "outcome": "no_answer",
+                "payload": { "kind": LEFT_OUT, "error": "left out", "left_out": true },
+                "left_out": true,
+            },
+        }));
+        let (what, payload) = handed_in("solver-3", &message).unwrap();
+        assert_eq!(what, "no_answer");
+        assert_eq!(payload["kind"], "left_out");
+        assert_eq!(payload["left_out"], true);
+        assert!(payload.get("text").is_none());
     }
 
     fn sent(recorded: Value) -> Value {

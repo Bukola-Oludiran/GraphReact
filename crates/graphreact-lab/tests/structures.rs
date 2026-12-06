@@ -2794,6 +2794,7 @@ fn recorded_of(third: &str) -> Experiment {
     let of = |experiment: &str, store: &str| RecordedOf {
         experiment: experiment.to_owned(),
         store: store.to_owned(),
+        left_out: false,
     };
     Experiment::RecordedAnswers {
         of: vec![
@@ -3163,6 +3164,7 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
     of.push(RecordedOf {
         experiment: "solo-c-short".to_owned(),
         store: "model-0-fam-c".to_owned(),
+        left_out: false,
     });
     let error = refused(four);
     assert!(
@@ -3202,6 +3204,7 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
     of[0] = RecordedOf {
         experiment: "handed-to-a-gate".to_owned(),
         store: "first".to_owned(),
+        left_out: false,
     };
     assert!(refused(not_solo).contains("not a solver and a collector and nothing else"));
     // One whose solver is this plan's own, under its prompt and its
@@ -3214,6 +3217,7 @@ fn recorded_answers_of_three_stores_are_handed_to_a_selecting_gate_and_to_a_sele
     of[0] = RecordedOf {
         experiment: "reviewed-a".to_owned(),
         store: "first".to_owned(),
+        left_out: false,
     };
     assert!(refused(reviewed_too).contains("not a solver and a collector and nothing else"));
     // A solver whose answers are handed in is given no more room.
@@ -3280,6 +3284,7 @@ fn recorded_answers_are_handed_in_without_the_tests_their_models_appended_where_
             .map(|(at, name)| RecordedOf {
                 experiment: "triers".to_owned(),
                 store: format!("model-{at}-{name}"),
+                left_out: false,
             })
             .collect(),
         answers,
@@ -3552,15 +3557,18 @@ fn a_plan_states_recorded_answers_and_a_selecting_gate_in_these_words() {
             of: vec![
                 RecordedOf {
                     experiment: "solo-1".into(),
-                    store: "model-0-x".into()
+                    store: "model-0-x".into(),
+                    left_out: false,
                 },
                 RecordedOf {
                     experiment: "solo-2".into(),
-                    store: "model-0-y".into()
+                    store: "model-0-y".into(),
+                    left_out: false,
                 },
                 RecordedOf {
                     experiment: "solo-2".into(),
-                    store: "model-1-z".into()
+                    store: "model-1-z".into(),
+                    left_out: false,
                 },
             ],
             answers: HandedInAs::AsRecorded,
@@ -3679,4 +3687,306 @@ fn a_selector_told_to_read_loosely_takes_a_choice_in_a_fence_or_as_answer_n_and_
     let mut loose = prompts().selector.unwrap();
     loose.choice = ReadsChoice::Loosely;
     assert_eq!(serde_json::to_value(loose).unwrap()["choice"], "loosely");
+}
+
+/// The three families' recorded stores, with those marked left out.
+fn recorded_without(left_out: [bool; 3]) -> Experiment {
+    let Experiment::RecordedAnswers { mut of, answers } = recorded_of("solo-c") else {
+        unreachable!("recorded answers");
+    };
+    for (of, left_out) in of.iter_mut().zip(left_out) {
+        of.left_out = left_out;
+    }
+    Experiment::RecordedAnswers { of, answers }
+}
+
+fn taking_the_first(solvers: [&str; 3]) -> StructureSpec {
+    StructureSpec::FirstAnswer {
+        solvers: solvers
+            .iter()
+            .map(|name| SolverSpec::plain(*name))
+            .collect(),
+    }
+}
+
+/// The last step of a task's trail: what the node that took an answer
+/// said.
+fn taken(line: &Value) -> &Value {
+    line["trail"].as_array().unwrap().last().unwrap()
+}
+
+#[test]
+fn a_family_left_out_keeps_its_place_and_hands_in_nothing_and_a_first_answer_is_taken_unchecked() {
+    let dir = tempfile::tempdir().unwrap();
+    let stub = families();
+    let (_, ab) = carry_out(alone(&stub, "solos-ab", &FAMILIES[..2]), dir.path());
+    carry_out(alone(&stub, "solo-c", &FAMILIES[2..]), dir.path());
+    let with = |name: &str, structure: StructureSpec, left_out: [bool; 3]| {
+        let mut plan = plan(&stub, name, structure, &FAMILIES);
+        plan.experiment = recorded_without(left_out);
+        plan
+    };
+    let gate_without_c = with("gate-without-c", selecting(FAMILIES), [false, false, true]);
+    let gate_only_c = with("gate-only-c", selecting(FAMILIES), [true, true, false]);
+    let first_of_all = with("first-of-all", taking_the_first(FAMILIES), [false; 3]);
+    let first_without_b = with(
+        "first-without-b",
+        taking_the_first(FAMILIES),
+        [false, true, false],
+    );
+    let first_only_c = with(
+        "first-only-c",
+        taking_the_first(FAMILIES),
+        [true, true, false],
+    );
+    let none = with("none", selecting(FAMILIES), [true; 3]);
+    // The families' server is gone: whatever asked a solver would fail.
+    drop(stub);
+    let recorded: Vec<PathBuf> = ["solos-ab", "solo-c"]
+        .iter()
+        .map(|name| dir.path().join(STORES).join(name))
+        .collect();
+    let before: Vec<_> = recorded.iter().map(|dir| every_file(dir)).collect();
+
+    // The selecting gate without the third family, whose answer to
+    // `halve` is the right one.
+    let (report, results) = carry_out(gate_without_c.clone(), dir.path());
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let root = dir.path().join(STORES).join("gate-without-c/first");
+    assert!(asked_of(&root, MODEL).is_empty());
+    let store = &results["stores"][0];
+    assert_eq!(
+        store["answers_handed_in_from"],
+        json!({
+            "solver-1": { "experiment": "solos-ab", "store": "model-0-fam-a" },
+            "solver-2": { "experiment": "solos-ab", "store": "model-1-fam-b" },
+            "solver-3": { "experiment": "solo-c", "store": "model-0-fam-c", "left_out": true },
+        })
+    );
+    let [halve, total] = lines(&results, 0);
+    // `halve` is turned one place, as it is with all three: the second
+    // family's is tried first and is under another name. The third's
+    // place is empty. The first's passes the gate and is taken, and it
+    // does what the task shows and no more: the judge fails it.
+    let last = taken(halve);
+    assert_eq!(last["shown"], json!(["solver-2", "solver-1"]));
+    assert_eq!(
+        (
+            &last["chosen"],
+            &last["chosen_from"],
+            &last["of"],
+            &last["turn"]
+        ),
+        (&json!(2), &json!("solver-1"), &json!(2), &json!(1))
+    );
+    assert_eq!(last["passed_the_gate"], true);
+    assert_eq!(halve["measures"]["passed"], false);
+    assert_eq!(checked_for(&root, "halve"), [HALVE[2], HALVE[1]]);
+    // The node in the third family's place said that it gave no
+    // answer, and is marked as left out.
+    assert_eq!(steps_of(halve)[2], "solver-3>selecting-gate:no_answer");
+    let from_the_third: Vec<&Value> = halve["trail"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|step| step["from"] == "solver-3")
+        .collect();
+    assert_eq!(from_the_third.len(), 1);
+    assert_eq!(from_the_third[0]["left_out"], true);
+    // Nothing of its store is handed in, and nothing it counted there
+    // is counted here.
+    for (at, line) in [halve, total].into_iter().enumerate() {
+        let handed_in = &line["handed_in"];
+        let third = &handed_in["by_node"]["solver-3"];
+        assert_eq!(
+            (&third["outcome"], &third["left_out"], &third["text_sha256"]),
+            (&json!("no_answer"), &json!(true), &Value::Null)
+        );
+        assert_eq!(third["from"]["store"], "model-0-fam-c");
+        assert_eq!(
+            (
+                &third["counted"]["calls"],
+                &third["counted"]["completion_tokens"]
+            ),
+            (&json!(0), &json!(0))
+        );
+        assert!(handed_in["by_node"]["solver-1"].get("left_out").is_none());
+        assert_eq!(handed_in["calls"], 2);
+        let written: u64 = [&ab["stores"][0], &ab["stores"][1]]
+            .iter()
+            .map(|store| store["tasks"][at]["completion_tokens"].as_u64().unwrap())
+            .sum();
+        assert_eq!(handed_in["completion_tokens"], written);
+    }
+    // `total`: neither of the two passes, so the first of them is taken.
+    let last = taken(total);
+    assert_eq!(last["shown"], json!(["solver-1", "solver-2"]));
+    assert_eq!(last["passed_the_gate"], false);
+    // The structure and the manifest say which store is left out.
+    let manifest = json_of(&report.manifest);
+    let made = &manifest["stores"][0];
+    assert_eq!(made["nodes"]["solver-3"]["component"], "Recorded");
+    assert_eq!(made["nodes"]["solver-3"]["props"]["left_out"], true);
+    assert!(made["nodes"]["solver-1"]["props"].get("left_out").is_none());
+    assert_eq!(made["answers_handed_in"]["from"][2]["left_out"], true);
+    assert!(made["answers_handed_in"]["from"][0]
+        .get("left_out")
+        .is_none());
+    assert_eq!(made["answers_handed_in"]["tasks_taken_up"], 2);
+    // A second run sends nothing, judges nothing, and writes the same
+    // bytes.
+    let out = dir.path().join("out/gate-without-c");
+    let written_files = every_file(&out);
+    let (again, _) = carry_out(gate_without_c, dir.path());
+    assert_eq!((again.sent, again.judged), (0, 0));
+    assert_eq!(every_file(&out), written_files);
+
+    // The selecting gate with the third family alone: one answer, so
+    // no check is made, and it is taken.
+    let (_, results) = carry_out(gate_only_c, dir.path());
+    let root = dir.path().join(STORES).join("gate-only-c/first");
+    assert!(asked_of(&root, GATE_ADAPTER).is_empty());
+    let [halve, total] = lines(&results, 0);
+    let last = taken(halve);
+    assert_eq!(last["shown"], json!(["solver-3"]));
+    assert_eq!(
+        (&last["chosen_from"], &last["of"], &last["turn"]),
+        (&json!("solver-3"), &json!(1), &json!(1))
+    );
+    assert_eq!(last["passed_the_gate"], Value::Null);
+    assert_eq!(halve["measures"]["passed"], true);
+    // To `total` it wrote no code, and the others are left out: there
+    // is no answer to take.
+    assert_eq!(total["outcome"], "unusable");
+    assert_eq!(total["measures"]["passed"], false);
+    assert_eq!(
+        results["stores"][0]["by_set"]["shown"]["by_role"]
+            ["selecting-gate.had_one_answer_and_took_it"],
+        1
+    );
+
+    // The first answer taken, of all three: no check is made, and no
+    // model is asked.
+    let (report, results) = carry_out(first_of_all, dir.path());
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let root = dir.path().join(STORES).join("first-of-all/first");
+    assert!(asked_of(&root, GATE_ADAPTER).is_empty());
+    assert!(asked_of(&root, MODEL).is_empty());
+    let store = &results["stores"][0];
+    assert_eq!(store["structure"]["kind"], "first_answer");
+    let [halve, total] = lines(&results, 0);
+    // `halve`, in the order a selecting gate tries them in: the second
+    // family's stands first, under another name. Unchecked, it is
+    // taken, and fails, where the gate went on to the third's.
+    let last = taken(halve);
+    assert_eq!(last["from"], "first-answer");
+    assert_eq!(last["shown"], json!(["solver-2", "solver-3", "solver-1"]));
+    assert_eq!(
+        (
+            &last["chosen"],
+            &last["chosen_from"],
+            &last["of"],
+            &last["turn"],
+            &last["took"]
+        ),
+        (
+            &json!(1),
+            &json!("solver-2"),
+            &json!(3),
+            &json!(1),
+            &json!("the_first_shown")
+        )
+    );
+    assert!(last.get("checked").is_none() && last.get("passed_the_gate").is_none());
+    assert_eq!(halve["measures"]["passed"], false);
+    assert_eq!(
+        halve["answer_sha256"],
+        graphreact_lab::answer_digest(HALVE[2]).as_str()
+    );
+    // No call was made for it, and the line counts none: as a selecting
+    // gate's line does where it had one answer and made no check.
+    assert_eq!(halve["calls"], Value::Null);
+    // `total`, turned by nought: the first family's, of the two there
+    // are.
+    let last = taken(total);
+    assert_eq!(last["shown"], json!(["solver-1", "solver-2"]));
+    assert_eq!(last["chosen_from"], "solver-1");
+    assert_eq!(
+        store["by_set"]["shown"]["by_role"],
+        json!({
+            "first-answer.took_the_answer_of.solver-1": 1,
+            "first-answer.took_the_answer_of.solver-2": 1,
+            "first-answer.took_the_first_shown_of_2": 1,
+            "first-answer.took_the_first_shown_of_3": 1,
+        })
+    );
+    let manifest = json_of(&report.manifest);
+    let taker = &manifest["stores"][0]["nodes"]["first-answer"];
+    assert_eq!(
+        (&taker["component"], &taker["version"]),
+        (&json!("FirstAnswer"), &json!("first-answer/1"))
+    );
+    assert_eq!(
+        taker["props"],
+        json!({ "solvers": ["solver-1", "solver-2", "solver-3"] })
+    );
+
+    // The first answer with the second family left out: for `halve`
+    // the third's now stands first, and passes.
+    let (_, results) = carry_out(first_without_b, dir.path());
+    let [halve, _] = lines(&results, 0);
+    let last = taken(halve);
+    assert_eq!(last["shown"], json!(["solver-3", "solver-1"]));
+    assert_eq!(
+        (&last["chosen_from"], &last["turn"]),
+        (&json!("solver-3"), &json!(1))
+    );
+    assert_eq!(halve["measures"]["passed"], true);
+
+    // The first answer of the third family alone: it is what the
+    // selecting gate took of it alone, and where it wrote no code
+    // there is no answer to take.
+    let (_, results) = carry_out(first_only_c, dir.path());
+    let [halve, total] = lines(&results, 0);
+    let last = taken(halve);
+    assert_eq!(
+        (&last["shown"], &last["of"], &last["took"]),
+        (&json!(["solver-3"]), &json!(1), &json!("the_first_shown"))
+    );
+    assert_eq!(halve["measures"]["passed"], true);
+    assert_eq!(
+        (&total["outcome"], &total["why"]),
+        (&json!("unusable"), &json!("none_usable"))
+    );
+    assert_eq!(total["measures"]["passed"], false);
+    assert_eq!(taken(total)["from"], "first-answer");
+
+    // A plan that leaves out every store hands in nothing, and is
+    // refused before anything is made.
+    let refused = Runner::new(none, dir.path().join("refused"))
+        .with_patience(PATIENCE)
+        .run()
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("leaves out every recorded store"),
+        "{refused}"
+    );
+    assert!(!dir.path().join("refused").exists());
+    // The recorded stores were only read.
+    let after: Vec<_> = recorded.iter().map(|dir| every_file(dir)).collect();
+    assert_eq!(after, before);
+
+    // A plan says which store is left out in these words, and says
+    // nothing of one that is not.
+    let stated = json!({ "kind": "recorded_answers", "of": [
+        { "experiment": "solo-1", "store": "model-0-x", "left_out": true },
+        { "experiment": "solo-2", "store": "model-0-y" },
+    ]});
+    let read: Experiment = serde_json::from_value(stated.clone()).unwrap();
+    let Experiment::RecordedAnswers { of, .. } = &read else {
+        panic!("recorded answers");
+    };
+    assert_eq!((of[0].left_out, of[1].left_out), (true, false));
+    assert_eq!(serde_json::to_value(&read).unwrap(), stated);
 }

@@ -1331,6 +1331,7 @@ fn handed_to(stub: &Stub, selecting: &str, choice: ReadsChoice) -> Plan {
             .map(|(at, name)| RecordedOf {
                 experiment: "solvers".to_owned(),
                 store: format!("model-{at}-{name}"),
+                left_out: false,
             })
             .collect(),
         answers: HandedInAs::AsRecorded,

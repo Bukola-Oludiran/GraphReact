@@ -172,9 +172,10 @@ pub use select::{
     SELECTOR_REVISION, WORDS_RULE,
 };
 pub use selecting::{
-    handed_in, recorded, selecting_gate, selecting_gate_version, HandedInAs, RecordedProps,
-    SelectingGateProps, RECORDED, RECORDED_FIELD, RECORDED_VERSION, SELECTING_GATE,
-    SELECTING_GATE_REVISION,
+    first_answer, handed_in, recorded, selecting_gate, selecting_gate_version, FirstAnswerProps,
+    HandedInAs, RecordedProps, SelectingGateProps, FIRST_ANSWER, FIRST_ANSWER_VERSION, LEFT_OUT,
+    RECORDED, RECORDED_FIELD, RECORDED_VERSION, SELECTING_GATE, SELECTING_GATE_REVISION,
+    THE_FIRST_SHOWN,
 };
 pub use solver::{
     carrying_version, collector, collector_node, fenced_blocks, fill, lines_outside_blocks,
@@ -185,8 +186,9 @@ pub use solver::{
 };
 pub use structures::{
     growth, CallerSpec, ModelRoom, Parts, Room, ShapeError, SolverSpec, StructureSpec,
-    COLLECTOR_NODE, DESK_NODE, GATE_NODE, MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE,
-    SELECTING_GATE_NODE, SELECTOR_NODE, SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
+    COLLECTOR_NODE, DESK_NODE, FIRST_ANSWER_KIND, FIRST_ANSWER_NODE, GATE_NODE,
+    MOST_TASKS_ON_A_WAY_BACK, REVIEWER_NODE, SELECTING_GATE_NODE, SELECTOR_NODE,
+    SOLVERS_TO_SELECT_FROM, SOLVER_NODE, WAY_BACK_ROOM,
 };
 pub use task::{dir_digest, Limits, Task, TaskError, TaskSet};
 pub use world::{tool, tool_list, Call, Done, Tool, World, DOMAINS, FACTS, TOOLS, WORLD_REVISION};

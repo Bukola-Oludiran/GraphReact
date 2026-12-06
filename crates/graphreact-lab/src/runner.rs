@@ -76,7 +76,7 @@ use crate::outcome::{outcomes_of, Outcome};
 use crate::review::{review_prompt, ReadsVerdict, UNREADABLE};
 use crate::same::first_difference;
 use crate::select::{ReadsChoice, SelectorPrompt};
-use crate::selecting::{HandedInAs, RecordedProps, RECORDED_FIELD};
+use crate::selecting::{HandedInAs, RecordedProps, LEFT_OUT, RECORDED_FIELD};
 use crate::solver::{
     Prompt, PromptError, SolverProps, COLLECTOR, DRAFT_SLOT, ERROR_SLOT, MODEL_ANSWER, OUTCOMES,
     RETURNED, TASK, TASK_SLOT,
@@ -186,7 +186,8 @@ pub enum Experiment {
     /// each solver, in the order the structure names them, the recorded
     /// store its answers are read from. No solver is asked. `answers`
     /// says how each is handed in, and left out is as its store holds
-    /// it.
+    /// it. A store marked `left_out` keeps its place, and nothing of it
+    /// is handed in: its node gives no answer to any task.
     RecordedAnswers {
         of: Vec<RecordedOf>,
         #[serde(default, skip_serializing_if = "HandedInAs::as_recorded")]
@@ -201,6 +202,10 @@ pub struct RecordedOf {
     /// The experiment, by its plan's name.
     pub experiment: String,
     pub store: String,
+    /// Whether the store is left out of the structure: it is named, it
+    /// must be what the plan says, and nothing of it is handed in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub left_out: bool,
 }
 
 /// A prompt, as a plan states it.
@@ -543,6 +548,8 @@ struct StoreTasks<'a> {
 /// hands them in, where the store is, and its run for each task.
 struct HandedIn {
     node: String,
+    /// Whether the plan leaves the store out.
+    left_out: bool,
     experiment: String,
     store: String,
     dir: PathBuf,
@@ -1000,6 +1007,11 @@ impl Runner {
                     }
                     .into());
                 }
+                if of.iter().all(|of| of.left_out) {
+                    return Err(RunError::Plan(
+                        "it leaves out every recorded store: no answer would be handed in".into(),
+                    ));
+                }
                 Ok(vec![StorePlan {
                     name: "first".to_owned(),
                     spec,
@@ -1070,6 +1082,7 @@ impl Runner {
             let runs = read.runs();
             handed_in.push(HandedIn {
                 node,
+                left_out: of.left_out,
                 experiment: of.experiment.clone(),
                 store: of.store.clone(),
                 dir,
@@ -1341,6 +1354,7 @@ impl Runner {
                         store: of.store.clone(),
                         model: self.model_spec(&solver.model)?.identity(),
                         answers: *answers,
+                        left_out: of.left_out,
                     })
                 })
                 .collect::<Result<Vec<_>, RunError>>()?;
@@ -2346,13 +2360,19 @@ impl Runner {
             if matches!(plan.experiment, Experiment::RecordedAnswers { .. }) {
                 let tasks = self.tasks_of(store, sets)?;
                 entry["answers_handed_in"] = json!({
-                    "from": self.handed_in(&store.spec)?.iter().map(|handed| json!({
-                        "node": handed.node,
-                        "experiment": handed.experiment,
-                        "store": handed.store,
-                        "kept_at": shown(&handed.dir),
-                        "records": handed.read.log.len(),
-                    })).collect::<Vec<_>>(),
+                    "from": self.handed_in(&store.spec)?.iter().map(|handed| {
+                        let mut from = json!({
+                            "node": handed.node,
+                            "experiment": handed.experiment,
+                            "store": handed.store,
+                            "kept_at": shown(&handed.dir),
+                            "records": handed.read.log.len(),
+                        });
+                        if handed.left_out {
+                            from[LEFT_OUT] = json!(true);
+                        }
+                        from
+                    }).collect::<Vec<_>>(),
                     "tasks_taken_up": tasks.asked.len(),
                     "tasks_left_out": tasks.left_out,
                 });
@@ -2693,7 +2713,7 @@ fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
     /// not be read, what a reviewer made of a draft, which try it was,
     /// what a gate found, what a selector chose and the form its
     /// choice was read in, and what a selecting gate checked and took.
-    const SAID: [&str; 14] = [
+    const SAID: [&str; 16] = [
         "why",
         "review",
         "try",
@@ -2708,6 +2728,8 @@ fn trail_of(read: &Read, run: &RunId) -> Vec<Value> {
         "checked",
         "passed_the_gate",
         "read_by",
+        "took",
+        LEFT_OUT,
     ];
     read.log
         .iter()
@@ -2799,6 +2821,13 @@ fn counted_as(step: &Value, collectors: &BTreeSet<&str>) -> Vec<String> {
             counted.push(format!("{from}.took_the_answer_of.{solver}"));
         }
     }
+    // A node that takes the first answer: of how many, and whose.
+    if let Some(took) = step["took"].as_str() {
+        counted.push(format!("{from}.took_{took}_of_{}", step["of"]));
+        if let Some(solver) = step["chosen_from"].as_str() {
+            counted.push(format!("{from}.took_the_answer_of.{solver}"));
+        }
+    }
     if collectors.contains(text("to")) && text("what") != crate::solver::ANSWER {
         match step["why"].as_str() {
             Some(why) => counted.push(format!("{from}.unusable.{why}")),
@@ -2834,6 +2863,32 @@ fn sent_with<'a>(log: &'a [RuntimeRecordV1], run: &RunId) -> Option<&'a Value> {
 /// what was taken out and whether that left another text. Only an
 /// answer's outcome holds a text, so nothing is taken out of any other.
 fn what_is_handed_in(handed: &HandedIn, run: &RunId, answers: HandedInAs) -> Value {
+    if handed.left_out {
+        // Nothing of the store is handed in, and nothing it counted is
+        // counted here: the structure is as it would be without it.
+        return json!({
+            "outcome": crate::solver::NO_ANSWER,
+            "payload": {
+                "kind": LEFT_OUT,
+                "error": "the plan leaves this store out: nothing of it is handed in",
+                LEFT_OUT: true,
+            },
+            "from": {
+                "experiment": handed.experiment,
+                "store": handed.store,
+                "run": run.as_str(),
+            },
+            "counted": {
+                PROMPT_TOKENS: 0,
+                COMPLETION_TOKENS: 0,
+                THINKING_TOKENS: 0,
+                ANSWER_TOKENS: 0,
+                "calls": 0,
+                "thinking_exact": true,
+            },
+            LEFT_OUT: true,
+        });
+    }
     let taken = final_outcome(&handed.read, run).and_then(|recorded| {
         handed
             .read
@@ -2957,6 +3012,9 @@ fn handed_in_said(recorded: &Value) -> Value {
                         // handed in as its store holds it.
                         if let Some(taken) = handed.get("taken") {
                             said["taken"] = taken.clone();
+                        }
+                        if handed[LEFT_OUT] == json!(true) {
+                            said[LEFT_OUT] = json!(true);
                         }
                         said
                     },
