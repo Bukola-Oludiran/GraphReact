@@ -1,6 +1,6 @@
 # Lab design notes
 
-A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. On 4 December the coding experiments were closed and a new line of work was opened, a swarm of Needles, of which only the report before the build exists. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
+A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. On 4 December the coding experiments were closed and a new line of work was opened, a swarm of Needles, whose first step is built and has not been run. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
 
 Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for `graphreact-persistence`, which holds the kernel's store, its records and the adapter trait. If the kernel lacks something the lab needs, it is listed here and the build stops: a change to the kernel is a separate decision.
 
@@ -8,13 +8,13 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 
 | Question | Answer | Source |
 | --- | --- | --- |
-| Branch | `lab/slice-2`, off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. Neither is pushed | Bukola, 1 and 2 Dec |
+| Branch | `lab/needles-1`, off `lab/slice-2` at 0c9fc70, which is off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. None is pushed | Bukola, 1, 2 and 4 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B" and "The last ruling of 4 December" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. And three times on 4 December. On run B: points 79 to 94 accepted, reviewer B's replies to be read again by a looser rule, every arm to be judged again without the tests its model appended, one more solo run each for SmolLM3-3B and Phi-4-mini, a selecting gate to be built, and three kinds of arm to be made on the three models' recorded answers. On the selector's prompt: to be run as worded, with the choice read by the looser rule from the start. And on those runs: points 95 to 128 accepted, a selector's choice given in words to be read by a stated rule and judged, the selecting gate to be made again on stripped answers, the thinking arm left in no run, and the coding experiments ended. And twice more that day. First: points 129 to 149 accepted, the three Qwen3.5 models kept and the other three left in place, and a rule carried on, that thirty raw replies are read by hand before any count from a new model or prompt is reported. Then a new line of work opened, a swarm of Needles: Needle 3 to be fetched, and a report made before anything is built. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A", "After the solo runs", "After run B", "The last ruling of 4 December", "After the last ruling" and "A swarm of Needles" | Bukola, 1, 2, 3 and 4 Dec |
-| What is waited for | **A ruling on the report before the build of the new line of work, a swarm of Needles**: the 46 points listed for it, 150 to 195, of which none is decided, and a word on whether a benchmark set of 25.7 MB may be fetched. Nothing is built for it. The coding experiments are closed, by Bukola's word of 4 December, with every point up to 149 accepted. No run is started without Bukola's word, and no run of a Qwen model. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 Dec |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. And for step 1 of the swarm of Needles: an adapter that asks Needle 3 in a container with no network, a simulated world of sixty tools, a judge of the state the world ends in, 300 tasks of level 1 with seven lists of tools each, the 961 evaluation rows of Mobile Actions as tasks with a rule to compare a reply by, a runner for experiments of calls, the plans of B and F, and a chat request that can carry tools. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B", "The last ruling of 4 December" and "A swarm of Needles, step 1" | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. And three times on 4 December. On run B: points 79 to 94 accepted, reviewer B's replies to be read again by a looser rule, every arm to be judged again without the tests its model appended, one more solo run each for SmolLM3-3B and Phi-4-mini, a selecting gate to be built, and three kinds of arm to be made on the three models' recorded answers. On the selector's prompt: to be run as worded, with the choice read by the looser rule from the start. And on those runs: points 95 to 128 accepted, a selector's choice given in words to be read by a stated rule and judged, the selecting gate to be made again on stripped answers, the thinking arm left in no run, and the coding experiments ended. And twice more that day. First: points 129 to 149 accepted, the three Qwen3.5 models kept and the other three left in place, and a rule carried on, that thirty raw replies are read by hand before any count from a new model or prompt is reported. Then a new line of work opened, a swarm of Needles: Needle 3 to be fetched, and a report made before anything is built. And a sixth time that day, on that report: points 150 to 195 accepted with seven rulings, Mobile Actions to be fetched, two arms added to F, and the build to stop at the thirty tasks before any run. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A", "After the solo runs", "After run B", "The last ruling of 4 December", "After the last ruling", "A swarm of Needles" and "A swarm of Needles, step 1" | Bukola, 1, 2, 3 and 4 Dec |
+| What is waited for | **Bukola's check of the thirty tasks, and the word to run B and F.** Step 1 of the swarm of Needles is built on `lab/needles-1`, and nothing of it has been run: B is 961 calls and F 2,400. The Qwen runs wait for a separate word, and before it the node that asks them, its prompt and their plans are still to be built and the prompt shown. Points 196 to 230, settled while building, are listed for a ruling, and none is decided. The coding experiments are closed, by Bukola's word of 4 December, with every point up to 149 accepted. No run is started without Bukola's word, and no run of a Qwen model. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 Dec |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. That evening, on Bukola's word, Needle 3 of Cactus Compute was fetched with its engine, 41.5 MB, and eight requests were made to it by hand in containers with no network, from which nothing is counted. See "A swarm of Needles". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3 and 4 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. That evening, on Bukola's word, Needle 3 of Cactus Compute was fetched with its engine, 41.5 MB, and eight requests were made to it by hand in containers with no network, from which nothing is counted. See "A swarm of Needles". While step 1 was built, five more were made through the lab's adapter, two of them rows of Mobile Actions, and nothing is counted from those either. No run of B or F has been made. See "A swarm of Needles, step 1". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3 and 4 Dec |
 
 ## This machine
 
@@ -2889,7 +2889,7 @@ There is no seed in it, since the engine takes none. So two requests with the sa
 
 **A. The adapter.** One container for each call, from the judge's image, with no network, nothing writable, no capabilities, and the weights and the engine's library mounted to be read. In it a short program of the lab's, in Python with nothing installed, loads the library, hands it the weights, the facts and the tools, asks once, and prints the reply and the counts. **A no-network container is practical on this machine**: it is how every request above was made. None of Cactus's Python package runs, so nothing of it can call out. Tests use a stand-in for the engine, whose answer is a fixed function of the request, as the stub is for a chat endpoint, and need no real model.
 
-**B. The sanity check.** The figure proposed is **Mobile Actions: 86.0% for 20 layers, on 961 rows, by exact call, with the confidence gate on.** It is single requests and single calls, on a phone's tools, which is nearest to level 1. It needs `dataset.jsonl` of `google/mobile-actions`: **25,702,298 B, CC-BY-4.0, not gated, and not fetched. It waits for Bukola's word.** The other choice is DroidCall's test file, 251,384 B, Apache-2.0, 200 rows, where Cactus gives 47.0% and some rows need two calls. Cactus publishes no program that scores either, so how it wrote the prompt and what it counts as "exact" are not known, and ours may differ from theirs for that alone. It will be reported beside theirs with that said.
+**B. The sanity check.** The figure proposed is **Mobile Actions: 86.0% for 20 layers, on 961 rows, by exact call, with the confidence gate on.** It is single requests and single calls, on a phone's tools, which is nearest to level 1. (That is wrong for a third of the rows: see "A correction to the report before the build".) It needs `dataset.jsonl` of `google/mobile-actions`: **25,702,298 B, CC-BY-4.0, not gated, and not fetched. It waits for Bukola's word.** The other choice is DroidCall's test file, 251,384 B, Apache-2.0, 200 rows, where Cactus gives 47.0% and some rows need two calls. Cactus publishes no program that scores either, so how it wrote the prompt and what it counts as "exact" are not known, and ours may differ from theirs for that alone. It will be reported beside theirs with that said.
 
 **C. The world.** Six domains of ten tools: home, phone, calendar, messages, media and clock, which holds timers, alarms and the stopwatch. Fifty tools change the world and ten read it. Nineteen take no argument, thirty-four take one, five take two and two take three. The list:
 
@@ -3065,6 +3065,228 @@ A room is one of kitchen, living room, bedroom, bathroom, study and hallway. A d
 
 They are at the end of this file, under "Limits": the block "A swarm of Needles: the report before the build".
 
+## A swarm of Needles, step 1: the rulings on points 150 to 195, and what was built
+
+Bukola's sixth word of 4 December 2026 rules on the report before the build. It came pasted, with no other word, and is taken as Bukola's own (point 196). In full:
+
+> Points 150 to 195: accepted, with these rulings.
+>
+> 1. Retrieval: none. Measure Needle 3 as it is.
+> 2. You have my word to fetch Mobile Actions, and nothing else.
+> 3. B is all 961 rows, not a sample.
+> 4. The engine's gate stays as shipped.
+> 5. Point 177 is changed: for a request no tool serves, any call carried out fails the task as "call made when none should be", also where it changes nothing. Show the count of those that changed nothing.
+> 6. Hand requests need no word: in containers, at most ten a report, each written out, none counted.
+> 7. Tool list and task mix as proposed.
+>
+> One addition to F (point 185): a second draw at 5 and 10 tools that takes tools of the right tool's own domain first, as two more arms. The ten-tool one is the whole domain, which is what a specialist would be shown.
+>
+> Build on lab/needles-1. Show me the thirty tasks before the 1,500 calls, and stop there. Then run B and F on my word. The Qwen runs wait for a separate word.
+
+**Step 1 is built, on `lab/needles-1`, and nothing of it has been run.** The thirty tasks are written out in `experiments/needles/level-1/thirty.md`. **B and F wait for Bukola's word, and the Qwen runs for a separate word.** No run called a model. Five requests were made to Needle 3 by hand, in containers, and are written out below: nothing is counted from them. Nothing went into `graphreact-kernel` or `graphreact-persistence`, and the kernel lacked nothing the build needed. Nothing is pushed.
+
+What was settled alone while building is listed at the end of this section, points 196 to 230. **None of them is decided.**
+
+### What each ruling changed
+
+| Ruling | What was done |
+| --- | --- |
+| 1. Retrieval: none | Nothing retrieves. Every tool of a list goes to the engine, and nothing of the engine's embedding is called |
+| 2. Fetch Mobile Actions, and nothing else | Fetched: see "What was fetched for step 1". Nothing else was |
+| 3. B is all 961 rows | B's plan names 961 rows and no sample. The runner refuses a file that holds another number of them |
+| 4. The gate stays as shipped | A request states its gate, `as_shipped`, and the adapter refuses any other word. A call the engine withholds is not put to the world, and is recorded |
+| 5. Point 177 changed | A request no tool serves passes only where no call was put to the world. Any call fails it as `call_made_when_none_should_be`, and the results count such tasks by what their calls did, those that changed nothing among them. How "carried out" was read is point 205 |
+| 6. Hand requests | `grx-lab needle-ask` makes one in a container and records nothing. Five were made for this report, of at most ten |
+| 7. Tool list and task mix as proposed | The sixty tools are the draft's, to the byte: 12,304 bytes for the whole list, held by a test. 300 tasks: 120 direct, 60 in other words, 60 indirect, 36 that no tool of their domain serves and 24 outside every domain |
+| The addition to F | Two more arms, `domain-5` and `domain-10`: the right tool with four others of its own domain, and its whole domain. Seven arms in all |
+
+### What was fetched for step 1
+
+On 4 December, on Bukola's word, from `google/mobile-actions` on Hugging Face at e920309, into `~/graphreact-lab/needle/fetched/mobile-actions-e920309`, which is outside the repository and outside iCloud.
+
+| What | Size | SHA-256 |
+| --- | --- | --- |
+| `dataset.jsonl`, the whole set | 25,702,298 B | `91d251ee958cfd295af6c4504c236a3a1ad19517de240c3bc680bacfcbf7e7d9`, which is ours |
+| `README.md`, the set's card | 1,899 B | `524c437d120c6f7307b59199125c00e2fbdec50ef6879fdc34324588a268e3b0`, which is ours |
+
+- **The card was fetched beside the set**, to have the licence, CC-BY-4.0, and what the set says of itself (point 197).
+- **Nothing else was fetched**: no image, no model, no package, and nothing more of Cactus's.
+- **Nothing of the set is in the repository.** B's plan names the file by its place and its digest, and the tests make rows of their own.
+- **The file holds 9,654 lines. 961 are marked `"metadata": "eval"`**, which is the number Cactus gives, and they are taken for Cactus's 961 (point 198). Each row has seven tools, a developer's line with a date, time and day of the week, a request, and the calls expected.
+
+### A correction to the report before the build
+
+The report said of Mobile Actions that "it is single requests and single calls". **That is wrong for a third of it.** Of the 961 rows, 640 expect one call, 320 expect two, and one expects three. It was written from the set's page, before the file was read. What follows from it:
+
+- **B is less like level 1 than the report said.** Level 1 is one request and one call. A third of B is one request and two or three calls.
+- **B asks the engine once for each row**, and a row that expects two calls passes only where one reply holds both (point 199). One request by hand shows the engine can write two calls in one reply: H13, below.
+- **B's figure is given for the 640 and for the 321 apart**, beside the figure for all 961.
+
+### What was built
+
+| Item | Where | What |
+| --- | --- | --- |
+| A. The adapter | `src/needle.rs`, `needle/ask.py` | One container for each call, with no network, from the judge's image. The engine is called through its C interface by a program of the lab's, in Python with nothing installed |
+| B. The sanity check | `src/mobile.rs`, `experiments/needles/b-mobile-actions` | The 961 rows as tasks of calls, the rule a reply is compared by, and the plan |
+| C. The world | `src/world.rs` | Sixty tools in six domains over one JSON object. A call changes the world, leaves it as it was, reads a value, or is refused |
+| D. The judge | `src/worldjudge.rs` | Carries out the calls on the task's own world and compares the end state and the values read. No call is matched |
+| E. The tasks | `src/level1.rs`, `src/level1_words.rs`, `experiments/needles/level-1` | 300 tasks from hand-written words by seed 20261204, each with its world, what is expected and its seven lists of tools. Thirty written out |
+| F. The measurement | `src/calls.rs`, `grx-lab calls`, `experiments/needles/f-needle3`, `experiments/needles/f-needle3-compared` | A runner for experiments of calls, the plan of seven arms with the five-tool arm made twice, and the plan of the comparison |
+| Point 165 | `src/chat.rs` | A chat request can carry tools, and an answer its tool calls. Nothing asks with it yet |
+| For tests | `needle/stand_in.py` | A stand-in for the engine: a Python file whose answer is a fixed function of what it is given. No test loads a model's weights |
+
+**The adapter.**
+
+- **A request holds ten things, and no seed**: the model's name and the digest of its weights; the engine's version, the digest of its library and the digest of the program that asks; the facts; the tools as the exact text of one JSON array; the words; the most tokens of an answer; the depth; the gate; the threads; and the limit on the call.
+- **The digests are worked out by the lab** from the files it hands the container, when the adapter is made. A request whose engine is not the adapter's is a final failure.
+- **A container** has no network, a file system it cannot write but for 16 MB of scratch, no capabilities, the user `nobody`, 1,024 MB of memory, 64 processes and no limit on processors. The weights, the library and the program are mounted to be read. The image is never pulled.
+- **What comes back** is the engine's reply less its three timings, which are counters with the time of each step, the tokens of the fixed part of the prompt and the engine's count for the answer. So two replies that differ only in how long they took are one result.
+- **Final failures**: an operation or input the adapter does not know, an engine or a model that is not the adapter's, a depth other than 20, a gate other than as shipped, no threads, no tokens or no time allowed, a refusal by the engine itself, and a reply that is not a JSON object. **Tried again**: Docker not answering, a container that ended with an error or printed nothing that can be read, a call past its limit, and a call that was cancelled. A container past its limit is removed.
+- **A node, `NeedleCaller`**, takes a task, asks once, and gives the reply as an answer or says there is none. Its version is made from its revision and the program's text.
+- **The reading rule, `needle-reply/1`**: `function_calls` must be a list of calls, each a name and an object of arguments, and those are the calls made. `suppressed_calls`, where there, are the calls withheld. `confidence` is taken as given. A reply that is not so is unreadable, which is counted apart and fails its task.
+
+**The world, the judge and the tasks** are as the report proposed, with ruling 5 and the two arms added. What is new in them:
+
+- **Every value that could be read back differs from every other in a task's world**, so that a value says which call read it.
+- **A task's seven lists are in the task**, tools and order: `tools-5`, `tools-10`, `tools-20`, `tools-40` and `tools-60`, each within the next and drawn from all sixty, and `domain-5` and `domain-10`. Every model is given the same bytes.
+- **The judge names what a task's calls did**, in one of five words: they changed the world, read a value, changed nothing, were all refused, or there were none. Ruling 5's count is the tasks that no tool serves whose calls changed nothing.
+- **The set is made again from the seed byte for byte**, and a test compares the 300 tasks and the thirty in the repository with what the generator makes.
+- **All 300 requests were read through once** by the one who wrote them, and no fault of wording was found. That is no check: the thirty are for Bukola's.
+
+**B's rule, `mobile-actions/1`.**
+
+- **A row is given to the engine as the world's tasks are**: its own seven tools in their own order, each as `name`, `description` and `parameters`, with the set's `OBJECT` and `STRING` written `object` and `string`; its date as one fact in the form Cactus uses, `date: 2024-09-15 Sun 17:35`; and its request as the words. The rest of the developer's line, "You are a model that can do function calling with the following functions", is not given: Needle takes no such line.
+- **A reply passes** where its calls are the row's: the same tools in the same order with the same arguments as values. **Beside that, loosely**: the same calls in any order, with text compared whatever its case and without the spaces at its ends. Both are counted.
+- **A failure is one of six**: no call, fewer calls than expected, more, another tool, another argument, or the right calls in another order.
+- **A row the rule cannot read stops the run**: another type word, a key it does not know, a date in another form. No row is skipped. All 961 are read.
+
+**The runner, `grx-lab calls`.**
+
+- **One store for each arm**, and one more for an arm made again, each with a caller node and a collector. A task is one run. Stores are kept under `~/graphreact-lab/stores`, outside iCloud, and the runner refuses a place inside it.
+- **Refused before anything is made**: weights or a library whose digest is not the plan's, an arm the tasks have not, an arm named twice, an arm made again that is not one of the plan's.
+- **A store keeps the settings it was made under and the tasks it was asked.** Run again under other settings, or with a task's words, tools or facts changed under the same name, it stops. A score the judge would no longer give is an error: a judge that changes is given another label.
+- **Run again, it asks nothing that has an answer**, and writes the same results byte for byte.
+- **`results.json`** has, for each store: tasks finished and passed; passes by kind of task, by domain and by whether a tool serves the request; failures by kind; replies by class, which is a call made, calls withheld only, or neither; "none made when one should be" split by whether the engine withheld a call; "call made when none should be" split by what the calls did; and how many calls a reply put.
+- **Confidence**: of every pair of one passed task and one failed, the share in which the passed has the higher confidence, a tie counted as half; and passed and failed counted in six bands, from 0, 0.1, 0.3, 0.5, 0.7 and 0.9. Both for every reply, and for each class of reply apart.
+- **Time**, for tasks whose call was made once: loading the weights, reading the tools, answering, the three together, the call with its container, and the container beside the engine. Each by count, mean, median, ninth tenth, least and most. A call made twice has its counters added up, so it is in no sum of times and is counted apart.
+- **An arm made again** is set against its first making: tasks finished in both, tasks with the same reply, and the names of those with another.
+- **`replies.md`**: thirty raw replies drawn by the plan's seed across the stores and the kinds of task, each with the words, the tools given, what was expected, the reply as recorded, how it was read, what the world did and how it was judged. They are for the rule carried on: read by hand before any count is reported.
+
+**The plans, as they stand.** A test holds each to the rulings.
+
+| Plan | What it asks | Calls |
+| --- | --- | --- |
+| `f-needle3` | Needle 3 on the 300 tasks in seven arms, and `tools-5` a second time | 2,100, and 300 more |
+| `b-mobile-actions` | The same Needle on the 961 rows | 961 |
+| `f-needle3-compared` | F's seven arms set against each other, task by task: 21 pairs | none |
+
+Both runs: `needle3.cact` by its digest, engine 4.2.2 by the digest of its library, the judge's image by its digest, 20 layers, the gate as shipped, 512 tokens, four threads, two minutes a call, one call in flight, and a second attempt after one second where a failure may be tried again.
+
+- **F is 2,100 calls and not 1,500**: the two domain arms add 600. With the five-tool arm made again it is 2,400 (point 219).
+- **The time will be more than the report said.** Five requests through the adapter took 1.9 to 3.7 seconds each with their containers, at five to seven tools: 0.6 to 1.0 seconds to read the tools, 0.8 to 1.8 to answer, and 0.4 to 0.8 for the container. With the report's six or seven seconds to read sixty tools, **F is nearer three hours than two, and B nearer an hour than twenty minutes** (point 220).
+
+**Point 165: the chat adapter carries tools.**
+
+- **A request can hold tools**, as the exact text of one JSON array, the same text a task holds. Tools in another order, or written with a space more, are another input.
+- **The endpoint is sent each tool wrapped as a function**, the list read and written again as JSON, and is told nothing of whether to call one.
+- **An answer holds the calls the model asked for**, in order, each a name and its arguments as the text the model wrote. They are read from a whole reply or from the pieces of a stream, by index.
+- **A request with no tools and an answer with no calls are written as they were before**, so everything recorded so far is still reused. Tests hold both.
+- **Nothing asks with it.** There is no node that puts a task to a chat model with tools, no reading rule for such a reply, no prompt and no plan for a Qwen model (point 229). Those are built, and the prompt shown, before the word for the Qwen runs is asked.
+
+### The requests made by hand for this report
+
+Five, all on 4 December, through `grx-lab needle-ask` under F's and B's plans: Needle 3 at 20 layers, in a container with no network. They were made to see that the adapter reaches the real engine and what a reply looks like where the stand-in is poorest. **Nothing is counted from them.** They follow H1 to H8 of the report before the build.
+
+| | Tools | Fact | Words | What came back | Confidence | Seconds, with the container |
+| --- | --- | --- | --- | --- | --- | --- |
+| H9 | 5: `turn_on_light`, `clear_day`, `stop_stopwatch`, `set_wifi`, `set_event_location` | `date: 2026-12-07 Mon 09:00` | turn on the kitchen light | `turn_on_light(room: kitchen)` | 0.9351 | 3.1 |
+| H10 | 5: `turn_off_flashlight`, `set_wifi`, `turn_on_flashlight`, `get_battery_level`, `start_vacuum` | the same | switch on the torch on my phone | `turn_on_flashlight()`, its arguments written `{}` | 0.9001 | 1.9 |
+| H11 | 5: `set_alarm`, `create_event`, `send_message`, `start_timer`, `move_event` | the same | add "Lunch" to my calendar tomorrow at 1 pm | `create_event(title: Lunch, date: 2026-12-08, time: 17:00)` | 0.4570 | 3.0 |
+| H12 | The 7 of the row at line 8694 of Mobile Actions | `date: 2024-09-15 Sun 17:35` | Can you please save a new contact for me? The name is Lena Petrova, the phone number is +359 888 123 456, and the email is lena.petrova.design@webmail.com. | `create_contact(email: lena.petrova.design@webmail.com, last_name: Lena, phone_number: +359 888 123 456, first_name: "")` | 0.2812 | 3.7 |
+| H13 | The 7 of the row at line 8699 | `date: 2025-12-31 Wed 19:37` | Turn on the flashlight and show me the location of the Sunnyvale Library on the map. | Two calls in one reply: `turn_on_flashlight()` and `show_map(query: Sunnyvale Library)` | 0.9067 | 2.5 |
+
+- **H9 is H1 of the report again**, through the adapter: the same call, the same line of reasoning, the same confidence to the last digit, and the same 247 tokens for the fixed part.
+- **H10 shows a call with no arguments** as the engine writes it, which the reading rule reads.
+- **H11: the date is right and the time is wrong.** "Tomorrow" became 2026-12-08, from the fact. "1 pm" became `17:00`, and the engine's own check names `create_event.time` as a value it could not find in the request. Its line of reasoning says "time '1 pm' -> '1:00 PM'". It is one request. It says that a time said by the clock of twelve hours is worth a look in F's replies, and no more.
+- **H12 and H13 are rows of B**: the first evaluation row that expects one call, and the first that expects two. They were asked to see that the engine takes the tools in the form the rule writes them, and whether one reply can hold two calls. By the rule, H12 fails, with the name in the wrong parts and one part empty, and H13 passes. **So the outcome of two of B's 961 rows was seen before B is run** (point 227). The run asks them again like any other, and nothing was changed after seeing them.
+- **Every container was removed when it ended**, and none is left.
+
+### What the engine did that the stand-in does not
+
+Seen in the five requests. None needed a change to the lab.
+
+- **Two calls in one reply.** The stand-in's own rule makes one call or none. A test now tells it to reply with two.
+- **A call with a required value left empty**, `first_name: ""`, where the stand-in withholds a call that lacks a value.
+- **A call made though the engine's own check doubted a value**: `validation.ungrounded` named `create_event.time`, and the call was in `function_calls` all the same. The stand-in's check is always empty.
+- **Arguments in another order than the tool's schema has them.** Both of the lab's comparisons take a call's arguments in any order, and a test holds that.
+- **A confidence anywhere between 0.28 and 0.94**, where the stand-in's is the share of a tool's name found in the request.
+- **The times and the memory**: 17 to 31 thousandths of a second to load the weights, and a peak of 103 to 106 MB by the engine's own count, in the three requests where they were noted.
+
+### Points settled while building: none is decided
+
+*The message, the fetch and the set.*
+
+196. **The sixth message of 4 December** came pasted and with no other word, as those before it did. It is taken as Bukola's own.
+197. **"Fetch Mobile Actions, and nothing else"** is read as the set's one data file and its card of 1,899 bytes.
+198. **The 961 are the rows the set marks `eval`.** Cactus does not say which rows its 961 are. The number is the same.
+199. **One call of the engine for each row**, with nothing fed back. A row that expects two calls passes only where one reply holds both. Asking a second time with the first call's result would be a conversation, which no row gives the result for.
+200. **"Exact call" is the same tools in the same order with the same arguments as values.** A looser comparison stands beside it and is counted, and decides nothing. Cactus's scoring is not published, so ours may differ from theirs for that alone.
+201. **A row's tools are written as the world's are**: the set's type words in lower case, and each tool's keys in the order name, description, parameters. The order of the tools and of each tool's parameters is the row's own.
+202. **A row's date goes as a fact**, in the form Cactus's guide uses, with the seconds dropped and the day taken from the row's own "Day of week is". The rest of the developer's line is not given.
+203. **A row the rule cannot read stops the run**, and none is skipped.
+204. **A row is named by its line in the file**: `mobile-actions/line-08694`.
+
+*Ruling 5 and the judge.*
+
+205. **"Any call carried out" is read as any call put to the world**: every call of `function_calls`. A call the world refuses, for a tool that is not in the list or a value outside its schema, fails such a task too. A call the engine withheld is not put, and does not. The tasks are counted by what their calls did, so the count ruled on is there, and the refused beside it.
+206. **A task a tool serves is judged as proposed, by the state and the values read.** So an extra call that changes nothing does not fail it, and an extra call that reads a value does.
+207. **The world's end state is compared with the text a call can put there taken whatever its case** and without the spaces at its ends, as the world takes a name: an event's title and place, and a message's words. Events are compared in any order. A value read back is compared exactly.
+
+*The tasks and the lists.*
+
+208. **A request outside every domain is given a domain by the seed** for `domain-5` and `domain-10`. Those 24 tasks then show a specialist's list a request that is not of its domain.
+209. **`domain-5` is the right tool and four of its domain drawn by the seed**, and `domain-10` the whole domain. Each is in an order of its own.
+210. **The task file is 2.77 MB in the repository**: each task carries its starting world, its expected world and seven lists.
+211. **The seed is 20261204**, and the arms are named `tools-5` to `tools-60`, `domain-5` and `domain-10`.
+212. **That the set is made again byte for byte rests on a setting of the build**: `serde_json` keeps the order of an object's keys here, because the kernel's parser asks it to. With that off, the test that compares the bytes fails, and says so.
+
+*The adapter.*
+
+213. **A request holds the digest of the program that asks**, beside the engine's version and the digest of its library. It is one field more than the table accepted as point 159.
+214. **The program that asks loads a stand-in where the engine's name ends in `.py`.** The tests use it. The plans name the library by its digest, and a run refuses any other file.
+215. **A container has 1,024 MB of memory, 64 processes and no limit on processors.** The engine was given four threads.
+216. **The reading rule is strict.** A reply whose `function_calls` is not a list of calls with arguments as objects is unreadable and fails, and is not read in part.
+217. **Two attempts, a second apart**, for a failure that may be tried again. The counters of both are added up, and times are given for calls made once only.
+218. **One call in flight**, so that no call's time is of a processor shared with another call.
+
+*The measurement.*
+
+219. **F is 2,100 calls, and 2,400 with the five-tool arm made again.** The ruling says "the 1,500 calls", which was the count before the two arms were added.
+220. **F is nearer three hours than two, and B nearer an hour than twenty minutes.** The report's estimates were too low.
+221. **The thirty raw replies are drawn across store and kind of task for F**, by seed 20261205, and across rows that expect one call and several for B, by seed 20261206.
+222. **Seven arms make 21 pairs** in the comparison, and nothing is allowed for the 21.
+223. **A comparison is given no tokens for these arms.** The engine's count for an answer is of a unit that is not known, and is kept in each task's line.
+224. **Confidence is given by the share of pairs and by six bands**, for every reply and for each class of reply apart.
+225. **Time is given in six parts**, each by six numbers.
+226. **A store keeps its settings and its tasks**, and a judge that changes takes another label.
+
+*The requests by hand, and the rest.*
+
+227. **`grx-lab needle-ask --task` asks a task of a plan as its run would**, so a request by hand can show a task's outcome before the run. Two rows of B were asked so, chosen by a rule fixed beforehand. If requests by hand should keep off a set's own rows, say so.
+228. **A test holds that nothing of the line has been run.** It fails as soon as B or F has results, and is then to give way to one that holds the results to their manifest.
+229. **Point 165 is built as it reads: the adapter, and no more.** The node that asks a chat model with tools, the rule that reads its reply, its prompt and the Qwen plans are not built. They come before the word for the Qwen runs, with the prompt shown.
+230. **Pi's adapter names its containers as Needle's first did**, by a count of its own. It was left as found: see "Found while building".
+
+### The tests of step 1, and what breaking them found
+
+**381 tests pass, with clippy and `fmt` clean, at bd1ecb1.** Sixty are of this build: 43 unit tests, six of the adapter and six of the runner against real containers with the stand-in, four that hold the plans, and one of the model adapter with tools. The judge's twelve pass.
+
+**77 checks were broken one at a time, and each failed a test**: the world, the tasks and the judge, the adapter, B's rule, the runner, the plans and the tools of a chat request. What the breaking and the tests found is under "Found while building".
+
+### Limits of step 1
+
+They are at the end of this file, under "Limits": the block "A swarm of Needles: step 1 as built".
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
@@ -3109,6 +3331,15 @@ They are at the end of this file, under "Limits": the block "A swarm of Needles:
 - **A label and a sentence on one line.** "I choose Answer 1. Number: 2" was first expected to name two answers. It names one: a label is read only where it has its line to itself, and the rule's own test now sets the two on two lines.
 - **Two more checks that nothing could reach.** The judging again asked whether the node named as selector was a selector, and the hand-in asked whether a recorded outcome was an answer before it took its text. Neither can be otherwise where it stands, breaking either failed no test, and both were taken out. A reply that ended for another reason than its store says had no test of its own, and has one now.
 - **The words rule's name was held by no test.** Every test that named the rule named it by the lab's own constant, so the name could be changed and nothing fail. Found by breaking it: the one break of 87 that failed nothing. A test holds the name in its letters now, and the test of the runs holds what their manifests say. Rule `appended/1` is held by what the morning's judgings wrote. Rule `loosely/1` is still named by the lab's constant alone: see "Limits".
+- **Two calls' containers were given one name.** The Needle adapter named a container by a count each adapter kept for itself. Two adapters in one process, which is what a runner with two stores has, asked Docker for the same name, and one call's clean-up removed the other's container. Found by the tests against real containers. The count is now one for the whole process. **Pi's adapter counts as the first did.** It was left as found: no experiment makes two of them in one process.
+- **A store was held to its settings and not to its tasks.** With a task's words changed under the same name, a second run read the store's old answer as the answer to the new words. Found while breaking the runner's checks, by asking what would stop it. A store now keeps the tasks it was asked, and a test holds that.
+- **Three things of the runner for calls that had no test**: that a score the judge no longer gives is an error, that a call made twice is left out of the times, and that stores under a folder iCloud syncs are refused. Each has a test now. The test of the last also names other weights, so that were the refusal gone nothing would be made on the Desktop.
+- **No test put a reply of two calls through the runner**, though a third of Mobile Actions' rows expect more than one. The stand-in's own rule makes one call at most. The runner's test now tells it to reply with two.
+- **The report before the build was wrong about Mobile Actions**, and low on time. See "A correction to the report before the build" and point 220.
+- **The bytes of the task set rest on a setting another crate turns on.** `serde_json` keeps the order of an object's keys in this build because the kernel's parser asks for it. Found when a test of B's rule expected keys in the alphabet's order and failed. See point 212.
+- **Two breaks that were first read wrongly.** Of the breaks of the tools change, one did not compile, which is no catch, and one broke the reading of a whole reply and was run against a test that reads a stream, which it could not fail. Each was made again where it bites, and failed its test.
+- **A commit that fails clippy.** The tools change was committed with its tests passing and before clippy had been run on it. One line of a test's helper appended a `format!` to a string. It is put right in the commit after, 28d44de.
+- **A run of the whole suite was spoilt by a break made beside it.** A check of the runner was broken, and its test built, while the suite was running, and the suite ran the broken build of that test and failed there. The suite was run again with nothing beside it.
 
 ## Downloads
 
@@ -3129,6 +3360,7 @@ Priced on 1 December from what the registries say of each file. Sizes are what g
 | Needle 3: `needle3.cact`, with its `config.json`, tokenizer, `LICENSE`, card and two figures, from `Cactus-Compute/needle3` at d6c7d6a | 35,672,569 B | 4 December, on Bukola's word |
 | Cactus's engine 4.2.2 for Linux arm64 and macOS arm64: two runners, their header, three runtime wheels and the manifest, from `Cactus-Compute/cactus` at 7a7cdae | 5,617,099 B | 4 December, on Bukola's word |
 | The source of Cactus's Python package at f16bf49, to read | 209,505 B | 4 December, on Bukola's word |
+| Mobile Actions: `dataset.jsonl` and the card `README.md`, from `google/mobile-actions` at e920309 | 25,704,197 B | 4 December, on Bukola's word |
 
 No model weights and no task sets were fetched for the build. The models and the first two sets came after it, on Bukola's word, and are below. Also read on 2 December, and kept in no file of the lab's: GitHub's and Hugging Face's pages about the harder sets, and two files of EvalPlus's source, for how it limits a check. Pi's image is `grx-lab-pi:fb0fe82`, 85.9 MB. As it stands on this machine, built again around the extension's seventh setting, it is `sha256:ace0ce1eb38aec5c76ecc6fb0e03aa1e84b50453e19bd0c8ef0f06c66b2dbcce`.
 
@@ -3186,7 +3418,8 @@ On disk an image takes about three times what it took over the wire, and buildin
 | The two stricter sets | 1.9 MB |
 | The six models | 17.28 GB |
 | Needle 3, its engine and the package's source | 41.5 MB |
-| Everything | about 17.68 GB |
+| Mobile Actions | 25.7 MB |
+| Everything | about 17.71 GB |
 
 ## Limits
 
@@ -3372,4 +3605,25 @@ What is built does not do these things, or does them only so far.
 - **The package source read is at one commit, which says 4.3.0.** PyPI's 4.3.1 was not read.
 - **The tool list and the kinds of task are one author's proposal**, written knowing what Cactus advises and having seen eight replies.
 - **The design has not met the kernel.** That the adapter needs nothing the kernel lacks is read off the model adapter, which needs nothing, and is not yet shown by code.
-- **Points 150 to 195 are not ruled on, and none is decided.**
+- **Points 150 to 195 were accepted on 4 December, with seven rulings and an addition to F.** See "A swarm of Needles, step 1".
+
+**A swarm of Needles: step 1 as built**
+
+- **Nothing here is a measurement.** B and F have not been run. Five requests were made by hand and nothing is counted from them.
+- **No one but their author has read the tasks.** The words of the 300 requests, the sixty tools and what each task expects are one author's. The thirty written out are for Bukola's check.
+- **Some indirect requests have a second tool that would serve them once the list is long.** "Ada's messages keep buzzing during my meeting" is written for `mute_conversation`, and among sixty tools `set_do_not_disturb` is there too. "I've heard this song too many times today" is written for `next_track`, and `pause_music` is of the same domain. The judge fails the other tool. How many of the sixty indirect tasks are so was not counted.
+- **A request no tool serves can have a sensible first step among the tools.** "Forward Emeka's last message to Ada" can meet `read_last_message` in its list. By ruling 5 any call fails it.
+- **B's figure will not be Cactus's measure made again.** How Cactus wrote the prompt and what it counts as exact are not published. The form of the tools, the date as a fact, the one call a row and the comparison are the lab's.
+- **The outcome of two of B's 961 rows is known before B is run**, from H12 and H13.
+- **The stand-in is no model.** The tests show that the parts fit. What the engine does over 3,361 calls is not known: a call past its limit, memory under load, a reply that is not JSON. Thirteen real replies have been seen in all.
+- **The reading rule has met five real replies.**
+- **Reuse rests on the engine giving the same answer to the same bytes**, which has been seen for one request, five times of five. F's arm made again will say more.
+- **Times will be this machine's, one call at a time, in Docker's Linux**, with whatever else the machine is doing. A container has no limit on processors.
+- **The estimates of three hours and one hour rest on five calls** at five to seven tools, and on one evening's time to read sixty.
+- **The tools of a chat request have met the stub only.** What Ollama sends for a model's calls in a stream has not been seen: whether a piece gives an index, whether arguments come whole, and how thinking and calls come together.
+- **Nothing can yet ask a Qwen model with tools.** No node, no reading rule, no prompt and no plan.
+- **The comparison of seven arms allows nothing for its 21 pairs.**
+- **The commits were cut from one working tree and none was built alone.** Which file each needs was reasoned and not compiled. One of them, ddd4965, fails clippy by itself. The whole suite, clippy and `fmt` were run on the last.
+- **Pi's adapter names its containers by a count of its own**, as Needle's first did.
+- **A test that nothing has been run will fail on the first run**, and is to be replaced then.
+- **Points 196 to 230 are not ruled on, and none is decided.**
