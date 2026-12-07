@@ -82,6 +82,17 @@ A plan that adds nodes is run from its own directory, and finds the recorded sto
 | `f-needle3-compared` | F's comparison, with no model called: the seven lists pair by pair. Two of the pairs were named before the run | 8ef55ce |
 | `b-mobile-actions-alphabet` | B again: the same 961 rows, with each tool's properties in the alphabet's order of their names. Arm `rows-alphabet` | efcaf5a |
 | `b-compared` | The comparison of B and B again, with no model called. Its one pair was named before B again was run | efcaf5a |
+| `g-router` | Run 1 of the team of Needles, on Bukola's word of 7 December. Needle 3 asked once for each of the 300 tasks, shown the seven router tools and nothing else. Judged by `right-route/1`: right by domain, right by service, and right by either | 38f5801 |
+| `g-router-scored` | No run. The first plan of `grx-lab team-credit`, which reads run F and `g-router` and writes `out/team-credit.json` under rule `team-credit/1`: the router's score, and what two numbers alone predict of the team. It was written before run 2, so what predicts cannot have read what it predicts | the file names no commit. It was made by the program built at 312c131 |
+| `g-specialists` | Run 2. The 301 cells of the specialists' table that no record held: each of the 60 requests that no tool serves at the five specialists run F did not show it to, and the one task that accepts a phone tool at the phone specialist. Six arms, `at-home` to `at-clock` | 4ce3f49 |
+| `g-team` | Run 3. The team: a dispatcher, the router, six specialists. A reply is taken from the records of `g-router`, `g-specialists` and `f-needle3` where the request is the same to the byte, and asked for where it is not: 386 taken and 36 asked. One task is open at a time. A first attempt, from 4ce3f49, stood still and left nothing here: its store is kept at `~/graphreact-lab/stores/needles-g-team-stalled-2026-12-07` | 2aad307 |
+| `g-credit` | No run. The second plan of `grx-lab team-credit`: the first, with the table and the team read too. It writes `out/team-credit.json`: the structures, the team against one Needle with all 60, the two games, each specialist's worth behind three routers, the blame table, and success and blame for the seven nodes that ask | the file names no commit. It was made by the program built at 2aad307 |
+
+`g-router` and `g-specialists` are experiments of calls. The team and its credit have commands of their own. `team-foresee` asks no model: it says how many requests a run of the team would take from a record and how many it would ask. `team` is a real run, and is started only on Bukola's word. `team-credit` asks no model.
+
+    cargo run -p graphreact-lab --bin grx-lab -- team-foresee experiments/needles/g-team/plan.json experiments/needles/g-team/out
+    cargo run -p graphreact-lab --bin grx-lab -- team experiments/needles/g-team/plan.json experiments/needles/g-team/out
+    cargo run -p graphreact-lab --bin grx-lab -- team-credit experiments/needles/g-credit/plan.json experiments/needles/g-credit/out
 
 `credit` holds the credit line of 6 December: how much of what run C's structure passes is owed to each of its four nodes. **No model is called by anything here.** Each of the fourteen plans is `slice-2/c-three-gate-stripped` word for word but for its name, the stores it leaves out, and for seven the kind of its structure. A test holds that.
 
