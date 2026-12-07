@@ -67,6 +67,9 @@
 //! - [`team`]: a team of Needles: a router that names a domain or
 //!   none, a dispatcher that reads the route and chooses nothing, and
 //!   a specialist for each domain with that domain's ten tools.
+//! - [`teamrun`]: carrying out a team on a set of the world's tasks,
+//!   with a recorded reply taken in place of a call where the request
+//!   is the same to the byte.
 //! - [`teamcredit`]: the credit of a team from its results: the
 //!   router's score, the blame table, each specialist's worth behind
 //!   a perfect, the real and a random router, and success and blame
@@ -105,6 +108,7 @@ pub mod stub;
 pub mod task;
 pub mod team;
 pub mod teamcredit;
+pub mod teamrun;
 pub mod world;
 pub mod worldjudge;
 
