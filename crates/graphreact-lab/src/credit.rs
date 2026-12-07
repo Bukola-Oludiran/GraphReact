@@ -79,6 +79,25 @@
 //!   of the same checks. Before any of it every structure is replayed
 //!   in the order it was run in, and one that does not come out as it
 //!   was recorded is refused.
+//!
+//! Since `credit/3` two more things, and nothing that `credit/2` said
+//! is said otherwise:
+//!
+//! - **Checks from a selecting gate's own store.** Another store a
+//!   plan names for its checks may be of a selecting gate too: the
+//!   same answers under another order, where the gate checks an answer
+//!   it never reached in the structures. Each of its tasks is replayed
+//!   by the rule in its own order first, and one that does not come
+//!   out as it was recorded refuses the whole. So does a task of any
+//!   other store that has another digest than the task of that name
+//!   has in the structures.
+//! - **An order against its first family alone.** For each order of a
+//!   structure of two families or more, with the taker: the tasks that
+//!   order passes and the family shown first passes alone, the tasks
+//!   only the one or only the other passes, and the one less the other
+//!   with an interval of its own. An order is marked where its first
+//!   family is the one that passes most alone, and where every family
+//!   stands before those that pass fewer alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -95,11 +114,11 @@ use crate::structures::{FIRST_ANSWER_KIND, GATE_NODE, SELECTING_GATE_NODE, SOLVE
 /// The file credit is written to.
 pub const CREDIT: &str = "credit.json";
 /// The rule credit is worked out by.
-pub const CREDIT_RULE: &str = "credit/2";
+pub const CREDIT_RULE: &str = "credit/3";
 /// The kind of the structure whose taker is a selecting gate: the one
 /// taker whose rule is replayed under every order.
 const SELECTING_GATE_KIND: &str = "selecting_gate";
-/// The kind of the structure of a solver and a gate: the one other
+/// The kind of the structure of a solver and a gate: the other
 /// structure whose checks are read.
 const SOLVER_GATE_KIND: &str = "solver_gate";
 /// The most rounds the second fit is given to settle in.
@@ -132,7 +151,8 @@ pub struct MadeSpec {
 }
 
 /// A store whose gate checked answers to the same tasks, as a plan
-/// names it: a structure of a solver and a gate.
+/// names it: a structure of a solver and a gate, or of a selecting
+/// gate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChecksSpec {
@@ -330,36 +350,61 @@ fn node_of(family: usize) -> String {
     format!("{SOLVER_NODE}-{}", family + 1)
 }
 
+/// One structure of a plan, read: a store whose solvers are the plan's
+/// families, with those the plan names handed in and the others left
+/// out.
 fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
+    let made = read_store(
+        &spec.results,
+        &spec.store,
+        "credit",
+        Some((families, &spec.families)),
+    )?;
+    Ok(made)
+}
+
+/// A store of a structure whose taker takes one of its solvers'
+/// recorded answers, read. `named` is the plan's families and those of
+/// them the plan says were handed in: the solvers are to be as many,
+/// and left out as the plan says. With none, the store says both.
+fn read_store(
+    path: &Path,
+    store_named: &str,
+    read_for: &str,
+    named: Option<(&[String], &[String])>,
+) -> Result<Made, RunError> {
     let refuse = |why: String| {
         RunError::Plan(format!(
-            "`{}` cannot be read for credit: {why}",
-            spec.results.display()
+            "`{}` cannot be read for {read_for}: {why}",
+            path.display()
         ))
     };
-    let bytes = std::fs::read(&spec.results).map_err(io(&spec.results))?;
+    let bytes = std::fs::read(path).map_err(io(path))?;
     let results: Value = serde_json::from_slice(&bytes)
         .map_err(|error| refuse(format!("it is not JSON: {error}")))?;
     let store = results["stores"]
         .as_array()
-        .and_then(|stores| stores.iter().find(|store| store["store"] == spec.store))
-        .ok_or_else(|| refuse(format!("it has no store `{}`", spec.store)))?;
+        .and_then(|stores| stores.iter().find(|store| store["store"] == store_named))
+        .ok_or_else(|| refuse(format!("it has no store `{store_named}`")))?;
     if store["made"] != true {
-        return Err(refuse(format!("its store `{}` was not made", spec.store)));
+        return Err(refuse(format!("its store `{store_named}` was not made")));
     }
     let kind = store["structure"]["kind"]
         .as_str()
         .ok_or_else(|| refuse("its store says nothing of a structure".to_owned()))?;
     let solvers = store["structure"]["solvers"].as_array().map_or(0, Vec::len);
-    if solvers != families.len() {
-        return Err(refuse(format!(
-            "its structure has {solvers} solvers, and the plan names {} families",
-            families.len()
-        )));
+    if let Some((families, _)) = named {
+        if solvers != families.len() {
+            return Err(refuse(format!(
+                "its structure has {solvers} solvers, and the plan names {} families",
+                families.len()
+            )));
+        }
     }
+    let families = solvers;
     let mut present = 0_usize;
     let mut from = Vec::new();
-    for (at, family) in families.iter().enumerate() {
+    for at in 0..families {
         let node = node_of(at);
         let handed = &store["answers_handed_in_from"][&node];
         if !handed.is_object() {
@@ -368,11 +413,14 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
             )));
         }
         let left_out = handed["left_out"] == true;
-        if left_out == spec.families.contains(family) {
-            return Err(refuse(format!(
-                "`{family}` is {} in it, and the plan says otherwise",
-                if left_out { "left out" } else { "handed in" }
-            )));
+        if let Some((names, handed_in)) = named {
+            let family = &names[at];
+            if left_out == handed_in.contains(family) {
+                return Err(refuse(format!(
+                    "`{family}` is {} in it, and the plan says otherwise",
+                    if left_out { "left out" } else { "handed in" }
+                )));
+            }
         }
         if !left_out {
             present |= 1_usize << at;
@@ -394,7 +442,7 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
         let digest = line["digest"]
             .as_str()
             .ok_or_else(|| of_task("has no digest"))?;
-        let texts: Vec<Option<String>> = (0..families.len())
+        let texts: Vec<Option<String>> = (0..families)
             .map(|at| {
                 line["handed_in"]["by_node"][node_of(at)]["text_sha256"]
                     .as_str()
@@ -403,7 +451,7 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
             .collect();
         let last = line["trail"].as_array().and_then(|trail| trail.last());
         let family_of = |node: &Value, why: &str| {
-            (0..families.len())
+            (0..families)
                 .find(|at| node.as_str() == Some(node_of(*at).as_str()))
                 .ok_or_else(|| of_task(why))
         };
@@ -478,9 +526,9 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
             .unwrap_or_default()
             .to_owned(),
         kind: kind.to_owned(),
-        sha256: file_digest(&spec.results).map_err(io(&spec.results))?,
-        results: spec.results.clone(),
-        store: spec.store.clone(),
+        sha256: file_digest(path).map_err(io(path))?,
+        results: path.to_owned(),
+        store: store_named.to_owned(),
         said: json!({
             "answers_handed_in_from": from,
             "answers_handed_in_as": {
@@ -788,9 +836,56 @@ fn check_said(results: &Path, store: &str, node: &str) -> Result<Value, RunError
 struct Elsewhere {
     experiment: String,
     sha256: String,
+    /// The node that made them: its props say the check.
+    node: &'static str,
+    /// For a selecting gate's store: how many of its tasks were
+    /// replayed by the rule, and came out as they were recorded.
+    replayed: Option<usize>,
     /// What the gate made of a task's text. Nothing where it passed it
     /// once and failed it once.
     checks: BTreeMap<(String, String), Option<bool>>,
+    /// The digest of each task, where its line says one: a check of a
+    /// task that has another digest here is a check of another task.
+    digests: BTreeMap<String, String>,
+}
+
+/// The checks a selecting gate made in a store of its own: of each
+/// answer it reached, in the order that store shows them. Every task
+/// is replayed by the rule first.
+fn read_checks_of_a_selecting_gate(spec: &ChecksSpec) -> Result<Elsewhere, RunError> {
+    let made = read_store(&spec.results, &spec.store, "its checks", None)?;
+    // Every task's line has a text, or none, for each solver.
+    let solvers = made
+        .lines
+        .values()
+        .next()
+        .map_or(0, |line| line.texts.len());
+    let mut checks: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
+    let mut digests = BTreeMap::new();
+    for (task, line) in &made.lines {
+        digests.insert(task.clone(), line.digest.clone());
+        as_the_rule_gives(line, solvers, true).map_err(|why| {
+            RunError::Plan(format!(
+                "`{}` cannot be read for its checks: task `{task}` of its store `{}` {why}",
+                spec.results.display(),
+                spec.store
+            ))
+        })?;
+        for (solver, passed) in &line.checked {
+            let text = line.texts[*solver]
+                .as_deref()
+                .expect("an answer that was shown");
+            put(&mut checks, (task, text), Some(*passed));
+        }
+    }
+    Ok(Elsewhere {
+        experiment: made.experiment,
+        sha256: made.sha256,
+        node: SELECTING_GATE_NODE,
+        replayed: Some(made.lines.len()),
+        checks,
+        digests,
+    })
 }
 
 fn read_checks(spec: &ChecksSpec) -> Result<Elsewhere, RunError> {
@@ -810,17 +905,24 @@ fn read_checks(spec: &ChecksSpec) -> Result<Elsewhere, RunError> {
     if store["made"] != true {
         return Err(refuse(format!("its store `{}` was not made", spec.store)));
     }
+    if store["structure"]["kind"] == SELECTING_GATE_KIND {
+        return read_checks_of_a_selecting_gate(spec);
+    }
     if store["structure"]["kind"] != SOLVER_GATE_KIND {
         return Err(refuse(format!(
-            "its store `{}` is not of a solver and a gate",
+            "its store `{}` is not of a solver and a gate, nor of a selecting gate",
             spec.store
         )));
     }
     let mut checks: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
+    let mut digests = BTreeMap::new();
     for line in store["tasks"].as_array().map_or(&[][..], Vec::as_slice) {
         let task = line["task"]
             .as_str()
             .ok_or_else(|| refuse("a task's line has no `task`".to_owned()))?;
+        if let Some(digest) = line["digest"].as_str() {
+            digests.insert(task.to_owned(), digest.to_owned());
+        }
         for step in line["trail"].as_array().map_or(&[][..], Vec::as_slice) {
             if step["from"] != GATE_NODE {
                 continue;
@@ -851,7 +953,10 @@ fn read_checks(spec: &ChecksSpec) -> Result<Elsewhere, RunError> {
             .unwrap_or_default()
             .to_owned(),
         sha256: file_digest(&spec.results).map_err(io(&spec.results))?,
+        node: GATE_NODE,
+        replayed: None,
         checks,
+        digests,
     })
 }
 
@@ -1376,6 +1481,81 @@ impl EveryOrder<'_> {
         })
     }
 
+    /// One order of a structure with the taker, set against the family
+    /// it shows first, alone, task by task. A count that hangs on a
+    /// check no record fixes is given at its two ends.
+    fn against_the_first(&self, set: usize, at: usize, order: &[usize]) -> Value {
+        let read = self.read;
+        let first = order[0];
+        // Both pass, only the structure, only the family alone, and
+        // neither: each at its lowest and its highest.
+        let mut counts = [[0_u64; 2]; 4];
+        let (mut gained, mut lost, mut not_fixed) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut lowest, mut highest) = (0_i64, 0_i64);
+        let mut lowest_by_task = Vec::with_capacity(self.tasks.len());
+        let mut highest_by_task = Vec::with_capacity(self.tasks.len());
+        for (task, replay) in self.tasks.iter().enumerate() {
+            let alone = read.passed(1_usize << first, task, true);
+            // Whether the structure passes whatever the open checks
+            // say, and whether it passes under some way of them.
+            let always = replay.taker.iter().all(|falls| falls[set][at]);
+            let ever = replay.taker.iter().any(|falls| falls[set][at]);
+            let ends = [
+                (always && alone, ever && alone),
+                (always && !alone, ever && !alone),
+                (!ever && alone, !always && alone),
+                (!ever && !alone, !always && !alone),
+            ];
+            for (count, (at_the_least, at_the_most)) in counts.iter_mut().zip(ends) {
+                count[0] += u64::from(at_the_least);
+                count[1] += u64::from(at_the_most);
+            }
+            let name = read.tasks[task].as_str();
+            if always != ever {
+                not_fixed.push(name);
+            } else if always && !alone {
+                gained.push(name);
+            } else if !always && alone {
+                lost.push(name);
+            }
+            let less = |passes: bool| i64::from(passes) - i64::from(alone);
+            lowest += less(always);
+            highest += less(ever);
+            #[allow(clippy::cast_precision_loss)]
+            {
+                lowest_by_task.push(less(always) as f64);
+                highest_by_task.push(less(ever) as f64);
+            }
+        }
+        let names: Vec<&str> = order
+            .iter()
+            .map(|family| read.plan.families[*family].as_str())
+            .collect();
+        let named = format!(
+            "every order: {} against {} alone",
+            names.join(", "),
+            names[0]
+        );
+        let ends = |count: [u64; 2]| json!({ "lowest": count[0], "highest": count[1] });
+        let end = |number: i64, by_task: &[f64]| json!({ "value": number, "interval": read.interval(by_task, &named) });
+        json!({
+            "family": names[0],
+            "the_family_alone_passes": counts[0][0] + counts[2][1],
+            "both_pass": ends(counts[0]),
+            "only_the_structure_passes": ends(counts[1]),
+            "only_the_family_alone_passes": ends(counts[2]),
+            "neither_passes": ends(counts[3]),
+            "tasks_only_the_structure_passes": gained,
+            "tasks_only_the_family_alone_passes": lost,
+            "tasks_the_records_do_not_fix": not_fixed,
+            "the_structure_less_the_family_alone": {
+                "lowest": end(lowest, &lowest_by_task),
+                "highest": end(highest, &highest_by_task),
+                "fixed_by_the_records": lowest == highest,
+            },
+        })
+    }
+
     /// One structure: what it passes in each order of its families,
     /// the mean of them, and what the taker adds to that mean.
     fn said_of_a_structure(&self, set: usize) -> Value {
@@ -1393,7 +1573,7 @@ impl EveryOrder<'_> {
                 let passes = |of: &dyn Fn(&Replayed) -> bool| {
                     self.tasks.iter().filter(|task| of(task)).count()
                 };
-                json!({
+                let mut said = json!({
                     "order": order
                         .iter()
                         .map(|family| read.plan.families[*family].as_str())
@@ -1403,7 +1583,22 @@ impl EveryOrder<'_> {
                         "lowest": passes(&|task| task.taker.iter().all(|falls| falls[set][at])),
                         "highest": passes(&|task| task.taker.iter().any(|falls| falls[set][at])),
                     },
-                })
+                });
+                if order.len() > 1 {
+                    // How many tasks each family passes alone.
+                    let alone = |family: usize| {
+                        (0..self.tasks.len())
+                            .filter(|task| read.passed(1_usize << family, *task, true))
+                            .count()
+                    };
+                    let most = order.iter().map(|family| alone(*family)).max();
+                    said["its_first_family_passes_most_alone"] =
+                        json!(Some(alone(order[0])) == most);
+                    said["every_family_stands_before_those_that_pass_fewer_alone"] =
+                        json!(order.windows(2).all(|two| alone(two[0]) >= alone(two[1])));
+                    said["against_its_first_family_alone"] = self.against_the_first(set, at, order);
+                }
+                said
             })
             .collect();
         let first: Form = vec![(set, false, Exact::whole(1))];
@@ -1514,6 +1709,61 @@ impl EveryOrder<'_> {
     }
 }
 
+/// Whether one task of a structure came out as the rule gives: its
+/// answers shown in the order of the solvers, turned as it says, each
+/// text once; with a taker that checks, the checks the rule makes of
+/// them and no others; and the answer the rule takes. An error says
+/// what does not.
+fn as_the_rule_gives(line: &Line, solvers: usize, of_the_taker: bool) -> Result<(), &'static str> {
+    let shown = match line.turn {
+        Some(turn) => {
+            let order: Vec<usize> = (0..solvers).map(|at| (turn + at) % solvers).collect();
+            shown_in(&order, &line.texts)
+        }
+        None if line.texts.iter().any(Option::is_some) => {
+            return Err("does not say how far the order of its answers was turned");
+        }
+        None => Vec::new(),
+    };
+    if shown != line.shown {
+        return Err("was not shown its answers in the order the rule gives");
+    }
+    let taken = if of_the_taker && shown.len() > 1 {
+        // The rule checks the answers in their order, and stops at
+        // the first that passes.
+        let mut checks = 0;
+        let mut passed = None;
+        for family in &shown {
+            match line.checked.get(checks) {
+                Some((of, check)) if of == family => {
+                    checks += 1;
+                    if *check {
+                        passed = Some(*family);
+                        break;
+                    }
+                }
+                _ => return Err("does not hold the checks the rule makes"),
+            }
+        }
+        if checks != line.checked.len() {
+            return Err("holds a check the rule does not make");
+        }
+        if line.passed_the_check != Some(passed.is_some()) {
+            return Err("says otherwise than its checks whether the answer taken passed");
+        }
+        passed.or(shown.first().copied())
+    } else {
+        if !line.checked.is_empty() || line.passed_the_check.is_some() {
+            return Err("holds a check where the rule makes none");
+        }
+        shown.first().copied()
+    };
+    if taken != line.taken_from {
+        return Err("did not take the answer the rule takes");
+    }
+    Ok(())
+}
+
 /// Replay every structure in the order it was run in, and see that it
 /// comes out as it was recorded: the same answers shown in the same
 /// order, the checks the rule makes and no others, and the same answer
@@ -1547,59 +1797,7 @@ fn replay_as_run(read: &Read) -> Result<usize, RunError> {
                     "was handed another answer than the structure of them all was",
                 ));
             }
-            let shown = match line.turn {
-                Some(turn) => {
-                    let order: Vec<usize> =
-                        (0..families).map(|at| (turn + at) % families).collect();
-                    shown_in(&order, &line.texts)
-                }
-                None if line.texts.iter().any(Option::is_some) => {
-                    return Err(refuse(
-                        "does not say how far the order of its answers was turned",
-                    ));
-                }
-                None => Vec::new(),
-            };
-            if shown != line.shown {
-                return Err(refuse(
-                    "was not shown its answers in the order the rule gives",
-                ));
-            }
-            let taken = if of_the_taker && shown.len() > 1 {
-                // The rule checks the answers in their order, and
-                // stops at the first that passes.
-                let mut checks = 0;
-                let mut passed = None;
-                for family in &shown {
-                    match line.checked.get(checks) {
-                        Some((of, check)) if of == family => {
-                            checks += 1;
-                            if *check {
-                                passed = Some(*family);
-                                break;
-                            }
-                        }
-                        _ => return Err(refuse("does not hold the checks the rule makes")),
-                    }
-                }
-                if checks != line.checked.len() {
-                    return Err(refuse("holds a check the rule does not make"));
-                }
-                if line.passed_the_check != Some(passed.is_some()) {
-                    return Err(refuse(
-                        "says otherwise than its checks whether the answer taken passed",
-                    ));
-                }
-                passed.or(shown.first().copied())
-            } else {
-                if !line.checked.is_empty() || line.passed_the_check.is_some() {
-                    return Err(refuse("holds a check where the rule makes none"));
-                }
-                shown.first().copied()
-            };
-            if taken != line.taken_from {
-                return Err(refuse("did not take the answer the rule takes"));
-            }
+            as_the_rule_gives(line, families, of_the_taker).map_err(refuse)?;
             replayed += 1;
         }
     }
@@ -1674,12 +1872,27 @@ fn under_every_order(read: &Read, sets: &[usize]) -> Result<Value, RunError> {
     let mut also_from = Vec::new();
     for spec in &plan.checks_also_from {
         let also = read_checks(spec)?;
-        if check_said(&spec.results, &spec.store, GATE_NODE)? != the_check {
+        if check_said(&spec.results, &spec.store, also.node)? != the_check {
             return plan_error(format!(
                 "the gate of `{}` in `{}` did not make the check that the taker made",
                 spec.store,
                 spec.results.display()
             ));
+        }
+        // A task under the same name with another digest is another
+        // task, and what its gate made of a text says nothing here.
+        for (task, digest) in &also.digests {
+            if full
+                .lines
+                .get(task)
+                .is_some_and(|line| line.digest != *digest)
+            {
+                return plan_error(format!(
+                    "task `{task}` of `{}` in `{}` is not the task the structures were given: its digest is another",
+                    spec.store,
+                    spec.results.display()
+                ));
+            }
         }
         let mut of_a_text_handed_in_here = 0;
         for ((task, text), said) in &also.checks {
@@ -1688,13 +1901,20 @@ fn under_every_order(read: &Read, sets: &[usize]) -> Result<Value, RunError> {
                 put(&mut there, (task, text), *said);
             }
         }
-        also_from.push(json!({
+        let mut read_from = json!({
             "experiment": also.experiment,
             "results": crate::runner::shown(&spec.results),
             "store": spec.store,
             "sha256": also.sha256,
             "checks_of_a_text_handed_in_here": of_a_text_handed_in_here,
-        }));
+        });
+        if let Some(replayed) = also.replayed {
+            read_from["of_a_selecting_gate"] = json!({
+                "tasks": replayed,
+                "every_one_came_out_as_it_was_recorded": true,
+            });
+        }
+        also_from.push(read_from);
     }
     let mut said: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
     let (mut texts, mut in_the_structures, mut in_both_alike, mut only_elsewhere) = (0, 0, 0, 0);

@@ -379,6 +379,68 @@ fn made_with_every_check(dir: &Path) -> CreditPlan {
     plan
 }
 
+/// The orders of one structure as they were counted: each order, what
+/// it passes with the first answer taken, and what with the taker.
+/// What an order is set against is left to the test of that.
+fn counted(made: &Value) -> Value {
+    made["orders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|order| {
+            json!({
+                "order": order["order"],
+                "with_the_first_answer": order["with_the_first_answer"],
+                "with_the_taker": order["with_the_taker"],
+            })
+        })
+        .collect()
+}
+
+/// Write, under `dir`, the results and the manifest of a store of a
+/// selecting gate that was run elsewhere on some tasks of a world, and
+/// give what names it. Its solvers are the world's families as `named`
+/// says them, the first as `solver-1`; it shows each task's answers in
+/// that order, turned by `turn`. So it checks answers that the world's
+/// own structures never came to.
+fn selecting_gate_elsewhere(
+    dir: &Path,
+    name: &str,
+    world: &[Task],
+    named: [usize; 3],
+    turn: usize,
+    tasks: &[usize],
+) -> ChecksSpec {
+    let there: Vec<Task> = world
+        .iter()
+        .map(|task| Task {
+            text_of: named.map(|family| task.text_of[family]),
+            order: [turn, (turn + 1) % 3, (turn + 2) % 3],
+            answers: named.map(|family| task.answers[family]),
+        })
+        .collect();
+    let mut results = results_of(&there, ALL, true);
+    results["experiment"] = json!(name);
+    results["stores"][0]["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|line| {
+            tasks
+                .iter()
+                .any(|task| line["task"] == format!("set/task-{task}"))
+        });
+    let path = dir.join(name).join("results.json");
+    write(&path, &results);
+    write(
+        &path.with_file_name("manifest.json"),
+        &manifest("first", "selecting-gate"),
+    );
+    ChecksSpec {
+        results: path,
+        store: "first".to_owned(),
+    }
+}
+
 fn worked_out(plan: &CreditPlan, out: &Path) -> Value {
     let report = credit(plan, out).unwrap();
     assert_eq!((report.structures, report.tasks), (14, 6));
@@ -418,7 +480,7 @@ fn each_structure_is_counted_and_what_the_taker_adds_is_its_passes_less_the_firs
     // The rule by its name: the file says it, and it is the lab's.
     assert_eq!(
         (credit["rule"].as_str(), CREDIT_RULE),
-        (Some("credit/2"), "credit/2")
+        (Some("credit/3"), "credit/3")
     );
     assert_eq!(credit["tasks"], 6);
     assert_eq!(credit["families"], json!(FAMILIES));
@@ -1299,7 +1361,7 @@ fn under_every_order_a_structure_is_worth_the_mean_of_what_it_passes_in_each() {
     // Each order by itself, and beside them what the structure passed
     // in the one order it was run in.
     assert_eq!(
-        structures[3]["orders"],
+        counted(&structures[3]),
         json!([order(&["A", "B"], 3, 4), order(&["B", "A"], 2, 3)])
     );
     assert_eq!(
@@ -1307,11 +1369,11 @@ fn under_every_order_a_structure_is_worth_the_mean_of_what_it_passes_in_each() {
         json!({ "with_the_first_answer": 2, "with_the_taker": 4 })
     );
     assert_eq!(
-        structures[4]["orders"],
+        counted(&structures[4]),
         json!([order(&["A", "C"], 3, 3), order(&["C", "A"], 2, 2)])
     );
     assert_eq!(
-        structures[6]["orders"],
+        counted(&structures[6]),
         json!([
             order(&["A", "B", "C"], 3, 4),
             order(&["A", "C", "B"], 3, 4),
@@ -1507,7 +1569,7 @@ fn a_check_no_record_fixes_is_tried_both_ways_and_a_number_is_given_at_its_two_e
     );
     let structures = every["structures"].as_array().unwrap();
     assert_eq!(
-        structures[4]["orders"][1],
+        counted(&structures[4])[1],
         json!({
             "order": ["C", "A"],
             "with_the_first_answer": 2,
@@ -1887,10 +1949,12 @@ fn a_store_of_checks_that_is_not_what_it_should_be_is_refused() {
         results["stores"][0]["made"] = json!(false);
     })
     .contains("its store `model-C` was not made"));
+    // A store of a selecting gate is read too, by its own rule. Any
+    // other kind is not.
     assert!(broken(&results, &|results| {
-        results["stores"][0]["structure"]["kind"] = json!("selecting_gate");
+        results["stores"][0]["structure"]["kind"] = json!("first_answer");
     })
-    .contains("its store `model-C` is not of a solver and a gate"));
+    .contains("its store `model-C` is not of a solver and a gate, nor of a selecting gate"));
     assert!(broken(&results, &|results| {
         results["stores"][0]["tasks"][0]
             .as_object_mut()
@@ -2366,5 +2430,521 @@ fn where_the_two_fits_rank_the_families_otherwise_each_has_a_rank_of_its_own() {
             &ranks["the_second_fit_ranks_the_families_as_what_is_lost_does"],
         ),
         (&json!(true), &json!(false), &json!(false), &json!(false))
+    );
+}
+
+/// A store a plan names for its checks may be of a selecting gate that
+/// was run on the same answers with its solvers named in another
+/// order. Here C is named first and the order is not turned, so the
+/// gate comes to C's answer to task 1 before any other, which no
+/// structure of the world did.
+#[test]
+fn checks_are_read_from_a_selecting_gate_that_was_shown_the_answers_in_another_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = made(dir.path());
+    // Task 1: C fails the check and A passes it. Task 2: C passes, and
+    // the gate goes no further.
+    let also = selecting_gate_elsewhere(dir.path(), "gate-cab", &world(), [2, 0, 1], 0, &[1, 2]);
+    plan.checks_also_from = vec![also.clone()];
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let every = &credit["under_every_order"];
+    let checks = &every["checks"];
+    assert_eq!(
+        (
+            &checks["texts"],
+            &checks["checked_in_the_structures"],
+            &checks["of_them_checked_elsewhere_too_and_alike"],
+            &checks["checked_only_elsewhere"],
+            &checks["checked_two_ways"],
+            &checks["never_checked"],
+        ),
+        (
+            &json!(17),
+            &json!(16),
+            &json!(2),
+            &json!(1),
+            &json!([]),
+            &json!([])
+        )
+    );
+    let read = &checks["read_also_from"][0];
+    assert!(read["results"]
+        .as_str()
+        .unwrap()
+        .ends_with("gate-cab/results.json"));
+    assert_eq!(
+        (
+            &read["experiment"],
+            &read["store"],
+            &read["sha256"],
+            &read["checks_of_a_text_handed_in_here"],
+            &read["of_a_selecting_gate"],
+        ),
+        (
+            &json!("gate-cab"),
+            &json!("first"),
+            &json!(graphreact_lab::needle::file_digest(&also.results).unwrap()),
+            &json!(3),
+            &json!({ "tasks": 2, "every_one_came_out_as_it_was_recorded": true }),
+        )
+    );
+    // Everything is what it is where a solver and a gate say the same
+    // of C's answer: nothing is left open.
+    let other = tempfile::tempdir().unwrap();
+    let with_a_gate = worked_out(
+        &made_with_every_check(other.path()),
+        &other.path().join("out"),
+    );
+    let said_there = &with_a_gate["under_every_order"];
+    assert_eq!(every["structures"], said_there["structures"]);
+    assert_eq!(every["shares"], said_there["shares"]);
+    assert_eq!(every["tasks_the_records_do_not_fix"], json!([]));
+    // A store of a solver and a gate says nothing of a replay.
+    assert!(said_there["checks"]["read_also_from"][0]
+        .get("of_a_selecting_gate")
+        .is_none());
+
+    // A check there that the structures made otherwise fixes nothing.
+    // Where A's answer to task 1 fails the gate elsewhere, it goes on
+    // to B's; the takers here passed A's.
+    let mut otherwise = world();
+    otherwise[0].answers[0] = answer(true, false);
+    plan.checks_also_from = vec![selecting_gate_elsewhere(
+        dir.path(),
+        "gate-cab-otherwise",
+        &otherwise,
+        [2, 0, 1],
+        0,
+        &[1],
+    )];
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let checks = &credit["under_every_order"]["checks"];
+    assert_eq!(
+        checks["read_also_from"][0]["checks_of_a_text_handed_in_here"],
+        3
+    );
+    assert_eq!(
+        checks["checked_two_ways"],
+        json!([{ "task": "set/task-1", "the_answer_of": ["A"] }])
+    );
+    assert_eq!(checks["checked_only_elsewhere"], 1);
+}
+
+/// A selecting gate's store is replayed by the rule before a check of
+/// it is read, in its own order. One that does not come out as it was
+/// recorded is refused, each for its reason. So is a check of a task
+/// that is another task under the same name.
+#[test]
+fn a_selecting_gate_elsewhere_that_does_not_replay_or_is_of_another_task_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    let fresh = || {
+        let mut plan = made(dir.path());
+        plan.checks_also_from = vec![selecting_gate_elsewhere(
+            dir.path(),
+            "gate-cab",
+            &world(),
+            [2, 0, 1],
+            0,
+            &[1, 2],
+        )];
+        plan
+    };
+    let plan = fresh();
+    let results = plan.checks_also_from[0].results.clone();
+    let manifest_at = results.with_file_name("manifest.json");
+    let broken = |path: &Path, change_it: &dyn Fn(&mut Value)| {
+        let plan = fresh();
+        let mut value: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        change_it(&mut value);
+        write(path, &value);
+        refused(&plan, &out)
+    };
+    // As it is, it is read.
+    worked_out(&plan, &dir.path().join("read"));
+    // Task 1 there: C's answer failed the check, A's passed and was
+    // taken. Each change is to its line, or to its one step.
+    let of_task_1 = |change_it: &dyn Fn(&mut Value), why: &str| {
+        let said = broken(&results, &|results| {
+            change_it(&mut results["stores"][0]["tasks"][0]);
+        });
+        assert!(
+            said.contains(&format!(
+                "cannot be read for its checks: task `set/task-1` of its store `first` {why}"
+            )),
+            "{why}: {said}"
+        );
+    };
+    of_task_1(
+        &|line| {
+            line["trail"][0]["checked"].as_array_mut().unwrap().pop();
+        },
+        "does not hold the checks the rule makes",
+    );
+    of_task_1(
+        &|line| {
+            line["trail"][0]["checked"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({ "answer": 3, "from": "solver-3", "passed": true }));
+        },
+        "holds a check the rule does not make",
+    );
+    of_task_1(
+        &|line| line["trail"][0]["passed_the_gate"] = json!(false),
+        "says otherwise than its checks whether the answer taken passed",
+    );
+    of_task_1(
+        &|line| {
+            line["trail"][0]["chosen_from"] = json!("solver-1");
+            line["answer_sha256"] = json!("text-1-C");
+        },
+        "did not take the answer the rule takes",
+    );
+    of_task_1(
+        &|line| line["trail"][0]["turn"] = json!(1),
+        "was not shown its answers in the order the rule gives",
+    );
+    of_task_1(
+        &|line| {
+            line["trail"][0].as_object_mut().unwrap().remove("turn");
+        },
+        "does not say how far the order of its answers was turned",
+    );
+    // What the store itself must say is asked of it as of a structure.
+    assert!(broken(&results, &|results| {
+        results["stores"][0]["tasks"][0]["finished"] = json!(false);
+    })
+    .contains("cannot be read for its checks: task `set/task-1` is not finished in it"));
+    // Another task under the same name.
+    let said = broken(&results, &|results| {
+        results["stores"][0]["tasks"][1]["digest"] = json!("sha256:another");
+    });
+    assert!(
+        said.contains("task `set/task-2` of `first` in")
+            && said.contains("is not the task the structures were given: its digest is another"),
+        "{said}"
+    );
+    // Its check is the one its selecting gate made: the manifest says
+    // it of that node, and of no other.
+    let why = broken(&manifest_at, &|manifest| {
+        manifest["stores"][0]["nodes"]["selecting-gate"]["props"]["image"] = json!("image-2");
+    });
+    assert!(
+        why.contains("the gate of `first`")
+            && why.contains("did not make the check that the taker made"),
+        "{why}"
+    );
+    assert!(broken(&manifest_at, &|manifest| {
+        let nodes = manifest["stores"][0]["nodes"].as_object_mut().unwrap();
+        let props = nodes.remove("selecting-gate").unwrap();
+        nodes.insert("gate".to_owned(), props);
+    })
+    .contains(
+        "does not say the script, the image and the limits of the check `selecting-gate` made in `first`"
+    ));
+    assert!(!out.exists());
+
+    // A store of a solver and a gate whose line says a digest: the
+    // task's own is read, and another is refused.
+    let mut plan = made(dir.path());
+    let also = gate_elsewhere(dir.path(), "gate-of-c", &[(1, "text-1-C", false)]);
+    plan.checks_also_from = vec![also.clone()];
+    let with_digest = |digest: &str| {
+        let mut value: Value =
+            serde_json::from_slice(&std::fs::read(&also.results).unwrap()).unwrap();
+        value["stores"][0]["tasks"][0]["digest"] = json!(digest);
+        write(&also.results, &value);
+    };
+    with_digest("sha256:task-1");
+    let credit = worked_out(&plan, &dir.path().join("read"));
+    assert_eq!(
+        credit["under_every_order"]["checks"]["checked_only_elsewhere"],
+        1
+    );
+    with_digest("sha256:another");
+    assert!(refused(&plan, &out).contains("task `set/task-1` of `model-C` in"));
+}
+
+/// What one order of a structure is set against: the family it shows
+/// first, alone. Without the intervals, which have a test of their
+/// own.
+fn against_the_first(order: &Value) -> Value {
+    let mut said = order["against_its_first_family_alone"].clone();
+    for end in ["lowest", "highest"] {
+        said["the_structure_less_the_family_alone"][end]
+            .as_object_mut()
+            .unwrap()
+            .remove("interval")
+            .expect("an interval at each end");
+    }
+    json!({
+        "order": order["order"],
+        "its_first_family_passes_most_alone": order["its_first_family_passes_most_alone"],
+        "every_family_stands_before_those_that_pass_fewer_alone":
+            order["every_family_stands_before_those_that_pass_fewer_alone"],
+        "against_its_first_family_alone": said,
+    })
+}
+
+/// The tasks of the world by their numbers, as the file names them.
+fn tasks_named(tasks: &[usize]) -> Vec<String> {
+    tasks
+        .iter()
+        .map(|task| format!("set/task-{task}"))
+        .collect()
+}
+
+/// One order that the records fix, against its first family alone:
+/// how many tasks that family passes alone, the tasks only the
+/// structure passes and the tasks only the family alone does, and the
+/// two words said of where the order's families stand.
+fn set_against(
+    order: &[&str],
+    alone: usize,
+    only_the_structure: &[usize],
+    only_alone: &[usize],
+    most_first: bool,
+    by_what_they_pass: bool,
+) -> Value {
+    let both = alone - only_alone.len();
+    let neither = 6 - alone - only_the_structure.len();
+    let same = |count: usize| json!({ "lowest": count, "highest": count });
+    let count = |tasks: &[usize]| i64::try_from(tasks.len()).unwrap();
+    let less = count(only_the_structure) - count(only_alone);
+    json!({
+        "order": order,
+        "its_first_family_passes_most_alone": most_first,
+        "every_family_stands_before_those_that_pass_fewer_alone": by_what_they_pass,
+        "against_its_first_family_alone": {
+            "family": order[0],
+            "the_family_alone_passes": alone,
+            "both_pass": same(both),
+            "only_the_structure_passes": same(only_the_structure.len()),
+            "only_the_family_alone_passes": same(only_alone.len()),
+            "neither_passes": same(neither),
+            "tasks_only_the_structure_passes": tasks_named(only_the_structure),
+            "tasks_only_the_family_alone_passes": tasks_named(only_alone),
+            "tasks_the_records_do_not_fix": [],
+            "the_structure_less_the_family_alone": {
+                "lowest": { "value": less },
+                "highest": { "value": less },
+                "fixed_by_the_records": true,
+            },
+        },
+    })
+}
+
+/// Each order of a structure of two families or more is set against
+/// the family it shows first, alone, task by task.
+///
+/// Worked out on paper. Alone A passes tasks 1, 2 and 5, B passes 3
+/// and 5, and C passes 6. With the taker, A before B and C passes 1,
+/// 2, 3 and 5: task 3 more than A alone, where the check turns A's
+/// answer down and B's is right. C before A and B passes 1, 3 and 5
+/// and loses 6: there C alone is right, fails the check, and a wrong
+/// answer that passes it is taken.
+#[test]
+fn under_every_order_each_order_is_set_against_the_family_it_shows_first_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = made_with_every_check(dir.path());
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let structures = credit["under_every_order"]["structures"]
+        .as_array()
+        .unwrap();
+    let said = |at: usize| -> Vec<Value> {
+        structures[at]["orders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(against_the_first)
+            .collect()
+    };
+    // One family has one order, and nothing to be set against.
+    for alone in &structures[..3] {
+        let orders = alone["orders"].as_array().unwrap();
+        assert_eq!(orders.len(), 1);
+        for key in [
+            "its_first_family_passes_most_alone",
+            "every_family_stands_before_those_that_pass_fewer_alone",
+            "against_its_first_family_alone",
+        ] {
+            assert!(orders[0].get(key).is_none(), "{key}");
+        }
+    }
+    assert_eq!(
+        said(3),
+        [
+            set_against(&["A", "B"], 3, &[3], &[], true, true),
+            set_against(&["B", "A"], 2, &[2], &[], false, false),
+        ]
+    );
+    assert_eq!(
+        said(4),
+        [
+            set_against(&["A", "C"], 3, &[], &[], true, true),
+            set_against(&["C", "A"], 1, &[1, 5], &[6], false, false),
+        ]
+    );
+    assert_eq!(
+        said(5),
+        [
+            set_against(&["B", "C"], 2, &[], &[], true, true),
+            set_against(&["C", "B"], 1, &[3, 5], &[6], false, false),
+        ]
+    );
+    // With all three, A stands first in two orders, and in one of them
+    // C stands before B, which passes more alone.
+    assert_eq!(
+        said(6),
+        [
+            set_against(&["A", "B", "C"], 3, &[3], &[], true, true),
+            set_against(&["A", "C", "B"], 3, &[3], &[], true, false),
+            set_against(&["B", "A", "C"], 2, &[2], &[], false, false),
+            set_against(&["B", "C", "A"], 2, &[], &[], false, false),
+            set_against(&["C", "A", "B"], 1, &[1, 3, 5], &[6], false, false),
+            set_against(&["C", "B", "A"], 1, &[3, 5], &[6], false, false),
+        ]
+    );
+}
+
+/// Where no record fixes a check, an order that hangs on it is set
+/// against its first family at two ends. Whether C's answer to task 1
+/// passes the check is on no record here: C before A takes C's answer
+/// if it does, which is wrong, and A's if it does not, which is right.
+#[test]
+fn an_order_that_hangs_on_an_open_check_is_set_against_its_first_family_at_two_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = made(dir.path());
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let structures = credit["under_every_order"]["structures"]
+        .as_array()
+        .unwrap();
+    let open = |order: &[&str],
+                only_the_structure: [usize; 2],
+                neither: [usize; 2],
+                fixed_tasks: &[usize],
+                less: [i64; 2]| {
+        json!({
+            "order": order,
+            "its_first_family_passes_most_alone": false,
+            "every_family_stands_before_those_that_pass_fewer_alone": false,
+            "against_its_first_family_alone": {
+                "family": "C",
+                "the_family_alone_passes": 1,
+                "both_pass": { "lowest": 0, "highest": 0 },
+                "only_the_structure_passes": {
+                    "lowest": only_the_structure[0], "highest": only_the_structure[1],
+                },
+                "only_the_family_alone_passes": { "lowest": 1, "highest": 1 },
+                "neither_passes": { "lowest": neither[0], "highest": neither[1] },
+                "tasks_only_the_structure_passes": tasks_named(fixed_tasks),
+                "tasks_only_the_family_alone_passes": tasks_named(&[6]),
+                "tasks_the_records_do_not_fix": tasks_named(&[1]),
+                "the_structure_less_the_family_alone": {
+                    "lowest": { "value": less[0] },
+                    "highest": { "value": less[1] },
+                    "fixed_by_the_records": false,
+                },
+            },
+        })
+    };
+    // C before A: task 5 either way, and task 1 where C's answer fails.
+    assert_eq!(
+        against_the_first(&structures[4]["orders"][1]),
+        open(&["C", "A"], [1, 2], [3, 4], &[5], [0, 1])
+    );
+    // C, A, B: tasks 3 and 5 either way, and task 1 where it fails.
+    assert_eq!(
+        against_the_first(&structures[6]["orders"][4]),
+        open(&["C", "A", "B"], [2, 3], [2, 3], &[3, 5], [1, 2])
+    );
+    // C, B, A passes nothing in task 1 whatever the check makes of C's
+    // answer: B's passes the check and is wrong. So it is fixed.
+    assert_eq!(
+        against_the_first(&structures[6]["orders"][5]),
+        set_against(&["C", "B", "A"], 1, &[3, 5], &[6], false, false)
+    );
+    // And so is every order in which C does not stand first.
+    for order in structures[6]["orders"].as_array().unwrap().iter().take(4) {
+        let said = &order["against_its_first_family_alone"];
+        assert_eq!(
+            said["the_structure_less_the_family_alone"]["fixed_by_the_records"],
+            true
+        );
+        assert_eq!(said["tasks_the_records_do_not_fix"], json!([]));
+    }
+}
+
+/// The interval on an order less its first family alone is drawn from
+/// what each task adds, under a name of its own: the plan's name,
+/// `every order`, the order and the family. Two orders that add the
+/// same in every task are still drawn apart.
+#[test]
+fn an_order_less_its_first_family_alone_has_an_interval_under_a_name_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = made(dir.path());
+    plan.resamples = 1;
+    // A, B, C and A, C, B add task 3 to A alone. C, A, B adds 3 and 5,
+    // loses 6, and adds 1 at the highest.
+    let a_first = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+    let c_first_lowest = [0.0, 0.0, 1.0, 0.0, 1.0, -1.0];
+    let c_first_highest = [1.0, 0.0, 1.0, 0.0, 1.0, -1.0];
+    let mut drawn: Vec<[Value; 4]> = Vec::new();
+    for seed in 1..=12 {
+        plan.seed = seed;
+        let credit = worked_out(&plan, &dir.path().join("out"));
+        let of = |by_task: &[f64], label: &str| {
+            let (lower, _) = interval(by_task, 1, seed, ("credit-test", label)).unwrap();
+            lower * 6.0
+        };
+        let close = |said: &Value, wanted: f64| {
+            assert!(
+                (said[0].as_f64().unwrap() - wanted).abs() < 1e-6 && said[0] == said[1],
+                "seed {seed}: {said} is not {wanted}"
+            );
+        };
+        let orders = &credit["under_every_order"]["structures"][6]["orders"];
+        let less = |at: usize, end: &str| {
+            orders[at]["against_its_first_family_alone"]["the_structure_less_the_family_alone"][end]
+                ["interval"]
+                .clone()
+        };
+        let said = [
+            less(0, "lowest"),
+            less(1, "lowest"),
+            less(4, "lowest"),
+            less(4, "highest"),
+        ];
+        assert_eq!(less(0, "lowest"), less(0, "highest"));
+        close(
+            &said[0],
+            of(&a_first, "every order: A, B, C against A alone"),
+        );
+        close(
+            &said[1],
+            of(&a_first, "every order: A, C, B against A alone"),
+        );
+        close(
+            &said[2],
+            of(&c_first_lowest, "every order: C, A, B against C alone"),
+        );
+        close(
+            &said[3],
+            of(&c_first_highest, "every order: C, A, B against C alone"),
+        );
+        drawn.push(said);
+    }
+    for which in 0..4 {
+        assert!(
+            drawn.iter().any(|said| said[which] != drawn[0][which]),
+            "every seed gave the same draw"
+        );
+    }
+    // The two orders with A first add the same in every task, and are
+    // drawn under two names.
+    assert!(
+        drawn.iter().any(|said| said[0] != said[1]),
+        "two orders were drawn under one name"
     );
 }

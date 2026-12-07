@@ -1,0 +1,127 @@
+{
+  "name": "credit-c-stripped",
+  "families": [
+    "Qwen3.5 2B",
+    "SmolLM3-3B",
+    "Phi-4-mini"
+  ],
+  "taker": "the selecting gate",
+  "with_the_taker": [
+    {
+      "families": [
+        "Qwen3.5 2B"
+      ],
+      "results": "../gate-q/out/results.json"
+    },
+    {
+      "families": [
+        "SmolLM3-3B"
+      ],
+      "results": "../gate-s/out/results.json"
+    },
+    {
+      "families": [
+        "Phi-4-mini"
+      ],
+      "results": "../gate-p/out/results.json"
+    },
+    {
+      "families": [
+        "Qwen3.5 2B",
+        "SmolLM3-3B"
+      ],
+      "results": "../gate-qs/out/results.json"
+    },
+    {
+      "families": [
+        "Qwen3.5 2B",
+        "Phi-4-mini"
+      ],
+      "results": "../gate-qp/out/results.json"
+    },
+    {
+      "families": [
+        "SmolLM3-3B",
+        "Phi-4-mini"
+      ],
+      "results": "../gate-sp/out/results.json"
+    },
+    {
+      "families": [
+        "Qwen3.5 2B",
+        "SmolLM3-3B",
+        "Phi-4-mini"
+      ],
+      "results": "../gate-qsp/out/results.json"
+    }
+  ],
+  "with_the_first_answer": [
+    {
+      "families": [
+        "Qwen3.5 2B"
+      ],
+      "results": "../first-q/out/results.json"
+    },
+    {
+      "families": [
+        "SmolLM3-3B"
+      ],
+      "results": "../first-s/out/results.json"
+    },
+    {
+      "families": [
+        "Phi-4-mini"
+      ],
+      "results": "../first-p/out/results.json"
+    },
+    {
+      "families": [
+        "Qwen3.5 2B",
+        "SmolLM3-3B"
+      ],
+      "results": "../first-qs/out/results.json"
+    },
+    {
+      "families": [
+        "Qwen3.5 2B",
+        "Phi-4-mini"
+      ],
+      "results": "../first-qp/out/results.json"
+    },
+    {
+      "families": [
+        "SmolLM3-3B",
+        "Phi-4-mini"
+      ],
+      "results": "../first-sp/out/results.json"
+    },
+    {
+      "families": [
+        "Qwen3.5 2B",
+        "SmolLM3-3B",
+        "Phi-4-mini"
+      ],
+      "results": "../first-qsp/out/results.json"
+    }
+  ],
+  "resamples": 10000,
+  "seed": 20261206,
+  "checks_also_from": [
+    {
+      "results": "../../slice-2/b-gate-qwen/out/results.json",
+      "store": "model-0-qwen3.5-2b-q4-K-M"
+    },
+    {
+      "results": "../../slice-2/b-gate/out/results.json",
+      "store": "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+    },
+    {
+      "results": "../../slice-2/b-gate/out/results.json",
+      "store": "model-1-phi4-mini-3.8b-q4-K-M"
+    },
+    {
+      "results": "../checks-pqs/out/results.json",
+      "store": "first"
+    }
+  ]
+}

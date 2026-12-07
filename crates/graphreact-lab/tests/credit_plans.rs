@@ -494,6 +494,45 @@ fn the_second_credit_plan_is_the_first_and_names_the_gate_added_to_each_familys_
     }
 }
 
+/// The third plan of the shares, after Bukola's word of 7 December:
+/// "you have my word to make the 29 missing gate checks. Then give the
+/// figures as single numbers." It is the second plan word for word,
+/// its name too, so that what was drawn for the first two is drawn
+/// again. And it names one store more to read checks from: the one
+/// the plan of the missing checks made.
+#[test]
+fn the_third_credit_plan_is_the_second_and_names_the_store_of_the_checks_that_were_missing() {
+    let second = written(&experiments().join("credit/shares-2/plan.json"));
+    let mut third = written(&experiments().join("credit/shares-3/plan.json"));
+    let added = third["checks_also_from"].as_array_mut().unwrap().pop();
+    assert_eq!(third, second);
+    assert_eq!(
+        added,
+        Some(json!({ "results": "../checks-pqs/out/results.json", "store": "first" }))
+    );
+    let read = CreditPlan::load(&experiments().join("credit/shares-3/plan.json")).unwrap();
+    assert_eq!(read.checks_also_from.len(), 4);
+    let named = &read.checks_also_from[3];
+    assert_eq!(
+        std::fs::canonicalize(&named.results).unwrap(),
+        std::fs::canonicalize(experiments().join("credit/checks-pqs/out/results.json")).unwrap()
+    );
+    // It is what the plan of the missing checks left: its one store,
+    // made, of a selecting gate.
+    let left_there = left("checks-pqs", "results.json");
+    assert_eq!(left_there["experiment"], "credit-checks-pqs");
+    let stores = left_there["stores"].as_array().unwrap();
+    assert_eq!(stores.len(), 1);
+    assert_eq!(
+        (
+            &stores[0]["store"],
+            &stores[0]["made"],
+            &stores[0]["structure"]["kind"]
+        ),
+        (&json!(named.store), &json!(true), &json!("selecting_gate"))
+    );
+}
+
 /// With one family the selecting gate has one answer and makes no
 /// check, so it takes what the first-answer node takes: the two
 /// structures of each family alone are one, task for task.
@@ -842,22 +881,54 @@ fn the_shares_the_weights_and_the_counts_of_success_and_blame_are_what_the_recor
     );
 }
 
-/// What `grx-lab credit` wrote from the second plan is what it writes
-/// from it now, and each store of checks it read is the file that
-/// stands in the repository, by its digest. And it is the first
-/// credit and more: nothing the first said is said otherwise.
+/// The three things `credit/3` says of an order of two families or
+/// more, which `credit/2` did not.
+const SAID_OF_AN_ORDER_SINCE: [&str; 3] = [
+    "its_first_family_passes_most_alone",
+    "every_family_stands_before_those_that_pass_fewer_alone",
+    "against_its_first_family_alone",
+];
+
+/// What `grx-lab credit` wrote from the second plan on 6 December,
+/// under `credit/2`, it writes from it now: the rule has changed its
+/// name, it says three things more of each order of two families or
+/// more, and nothing that was said is said otherwise. Each store of
+/// checks it read is the file that stands in the repository, by its
+/// digest. And it is the first credit and more: nothing the first
+/// said is said otherwise.
 #[test]
-fn the_second_credit_that_was_written_is_what_the_records_give() {
+fn everything_the_second_credit_said_is_said_the_same_now() {
     let plan = CreditPlan::load(&experiments().join("credit/shares-2/plan.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let report = credit(&plan, dir.path()).unwrap();
     assert_eq!((report.structures, report.tasks), (14, 331));
     let stands = json_of(&experiments().join("credit/shares-2/out/credit.json"));
-    assert_eq!(stands["rule"], CREDIT_RULE);
-    assert_eq!(
-        without_places(json_of(&report.credit)),
-        without_places(stands.clone())
-    );
+    let mut said_then = without_places(stands.clone());
+    let mut said_now = without_places(json_of(&report.credit));
+    assert_eq!(said_then["rule"], "credit/2");
+    assert_eq!(said_now["rule"], CREDIT_RULE);
+    said_then.as_object_mut().unwrap().remove("rule");
+    said_now.as_object_mut().unwrap().remove("rule");
+    let mut found = Vec::new();
+    not_said_the_same(&said_then, &said_now, "", &mut found);
+    assert_eq!(found, Vec::<String>::new());
+    // What is said now and was not then: the three things, of each of
+    // the twelve orders of the four structures of two families or
+    // more, and nothing else.
+    not_said_the_same(&said_now, &said_then, "", &mut found);
+    let mut more = Vec::new();
+    for (structure, orders) in [(3, 2), (4, 2), (5, 2), (6, 6)] {
+        for order in 0..orders {
+            for word in SAID_OF_AN_ORDER_SINCE {
+                more.push(format!(
+                    "/under_every_order/structures[{structure}]/orders[{order}]/{word} is not said"
+                ));
+            }
+        }
+    }
+    found.sort();
+    more.sort();
+    assert_eq!(found, more);
     let read = stands["under_every_order"]["checks"]["read_also_from"]
         .as_array()
         .unwrap();
