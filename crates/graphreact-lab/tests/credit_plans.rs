@@ -775,3 +775,643 @@ fn the_shares_the_weights_and_the_counts_of_success_and_blame_are_what_the_recor
         (&json!(false), &json!(true), &json!(false))
     );
 }
+
+/// What `grx-lab credit` wrote from the second plan is what it writes
+/// from it now, and each store of checks it read is the file that
+/// stands in the repository, by its digest. And it is the first
+/// credit and more: nothing the first said is said otherwise.
+#[test]
+fn the_second_credit_that_was_written_is_what_the_records_give() {
+    let plan = CreditPlan::load(&experiments().join("credit/shares-2/plan.json")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let report = credit(&plan, dir.path()).unwrap();
+    assert_eq!((report.structures, report.tasks), (14, 331));
+    let stands = json_of(&experiments().join("credit/shares-2/out/credit.json"));
+    assert_eq!(stands["rule"], CREDIT_RULE);
+    assert_eq!(
+        without_places(json_of(&report.credit)),
+        without_places(stands.clone())
+    );
+    let read = stands["under_every_order"]["checks"]["read_also_from"]
+        .as_array()
+        .unwrap();
+    assert_eq!(read.len(), 3);
+    for (read, ((results, store), (experiment, checks))) in
+        read.iter().zip(CHECKS_ALSO_FROM.into_iter().zip([
+            ("slice-2-b-gate-qwen", 299),
+            ("slice-2-b-gate", 319),
+            ("slice-2-b-gate", 166),
+        ]))
+    {
+        assert_eq!(
+            read["sha256"],
+            digest_of(&std::fs::read(experiments().join(results)).unwrap()),
+            "{store}"
+        );
+        assert!(
+            read["results"].as_str().unwrap().ends_with(results),
+            "{store}"
+        );
+        assert_eq!(
+            (
+                &read["experiment"],
+                &read["store"],
+                &read["checks_of_a_text_handed_in_here"]
+            ),
+            (&json!(experiment), &json!(store), &json!(checks))
+        );
+    }
+    let mut first = without_places(json_of(
+        &experiments().join("credit/shares/out/credit.json"),
+    ));
+    first.as_object_mut().unwrap().remove("rule");
+    let mut found = Vec::new();
+    not_said_the_same(&first, &without_places(stands), "", &mut found);
+    assert_eq!(found, Vec::<String>::new());
+}
+
+/// A number's two ends, each as it is said exactly.
+fn two_ends(said: &Value) -> (&str, &str) {
+    (
+        said["lowest"]["exactly"].as_str().unwrap(),
+        said["highest"]["exactly"].as_str().unwrap(),
+    )
+}
+
+/// The two intervals of a number's two ends.
+fn two_intervals(said: &Value) -> (Vec<f64>, Vec<f64>) {
+    let of = |end: &str| -> Vec<f64> {
+        said[end]["interval"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|one| one.as_f64().unwrap())
+            .collect()
+    };
+    (of("lowest"), of("highest"))
+}
+
+/// One structure under every order, as the record reports it: its
+/// letters, what it passed as it was run with the first answer and
+/// with the gate, the mean of the orders with the first answer, the two
+/// ends of the mean with the gate, the two ends of what the gate adds,
+/// their two intervals, and how many tasks the records do not fix.
+type Line<'a> = (
+    &'a str,
+    u64,
+    u64,
+    &'a str,
+    (&'a str, &'a str),
+    (&'a str, &'a str),
+    ([f64; 2], [f64; 2]),
+    u64,
+);
+
+/// One node under every order: its name, the two ends of what is lost
+/// without it, the two ends of its Shapley value, and the intervals of
+/// those two ends.
+type Owed<'a> = (
+    &'a str,
+    (&'a str, &'a str),
+    (&'a str, &'a str),
+    ([f64; 2], [f64; 2]),
+);
+
+/// Two families as the structures were run: the one, the other, the
+/// one's Shapley value less the other's, and its interval.
+type Two<'a> = (&'a str, &'a str, &'a str, [f64; 2]);
+
+/// Two families under every order: the one, the other, the two ends
+/// of the one's Shapley value less the other's, and their intervals.
+type Ends<'a> = (&'a str, &'a str, (&'a str, &'a str), ([f64; 2], [f64; 2]));
+
+/// The figures the record reports for point 282, as `grx-lab credit`
+/// wrote them from the second plan: what the recorded checks cover,
+/// each structure under every order of its families, and the gate's
+/// figures on that baseline.
+#[test]
+fn under_every_order_the_checks_the_means_and_the_gates_figures_are_what_the_record_reports() {
+    let credit = json_of(&experiments().join("credit/shares-2/out/credit.json"));
+    let every = &credit["under_every_order"];
+    // The checks on record: 907 of the 936 texts, and 29 that no gate
+    // was ever shown, each a text that stripping changed.
+    let checks = &every["checks"];
+    assert_eq!(
+        (
+            &checks["texts"],
+            &checks["checked_in_the_structures"],
+            &checks["of_them_checked_elsewhere_too_and_alike"],
+            &checks["checked_only_elsewhere"],
+            &checks["checked_two_ways"],
+        ),
+        (
+            &json!(936),
+            &json!(721),
+            &json!(561),
+            &json!(186),
+            &json!([])
+        )
+    );
+    let never = checks["never_checked"].as_array().unwrap();
+    assert_eq!(never.len(), 29);
+    let of = |family: &str| {
+        never
+            .iter()
+            .filter(|one| one["the_answer_of"] == json!([family]))
+            .count()
+    };
+    assert_eq!(
+        (of("Qwen3.5 2B"), of("SmolLM3-3B"), of("Phi-4-mini")),
+        (3, 0, 26)
+    );
+    let whole = left("gate-qsp", "results.json");
+    for one in never {
+        let line = tasks_of(&whole)
+            .iter()
+            .find(|line| line["task"] == one["task"])
+            .unwrap();
+        let (_, family) = FAMILIES
+            .iter()
+            .enumerate()
+            .find(|(_, (_, name))| one["the_answer_of"] == json!([name]))
+            .unwrap();
+        let node = format!(
+            "solver-{}",
+            FAMILIES.iter().position(|f| f == family).unwrap() + 1
+        );
+        assert_eq!(
+            line["handed_in"]["by_node"][&node]["taken"]["changed"], true,
+            "{one}"
+        );
+    }
+    assert_eq!(
+        checks["the_check"],
+        json!({
+            "script_sha256": "69df8553675efa60571911714f43aab34f60c018c7ff6b1fa13d6366685bc0e3",
+            "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+            "limits": { "cpus": 1.0, "memory_mb": 256, "pids": 64, "time_ms": 10_000 },
+        })
+    );
+    // Every one of the fourteen replays as it was run: 14 times 331.
+    assert_eq!(
+        every["replayed_as_it_was_run"],
+        json!({
+            "structures": 14,
+            "tasks_over_them_all": 4634,
+            "every_one_came_out_as_it_was_recorded": true,
+        })
+    );
+    // Each structure: as it was run with the first answer and with the
+    // gate, the mean of the orders with the first answer, the two ends
+    // of the mean with the gate and of what the gate adds, the two
+    // intervals, and how many tasks the records do not fix.
+    let wanted: [Line; 7] = [
+        (
+            "q",
+            158,
+            158,
+            "158",
+            ("158", "158"),
+            ("0", "0"),
+            ([0.0, 0.0], [0.0, 0.0]),
+            0,
+        ),
+        (
+            "s",
+            191,
+            191,
+            "191",
+            ("191", "191"),
+            ("0", "0"),
+            ([0.0, 0.0], [0.0, 0.0]),
+            0,
+        ),
+        (
+            "p",
+            221,
+            221,
+            "221",
+            ("221", "221"),
+            ("0", "0"),
+            ([0.0, 0.0], [0.0, 0.0]),
+            0,
+        ),
+        (
+            "qs",
+            177,
+            198,
+            "175",
+            ("397/2", "399/2"),
+            ("47/2", "49/2"),
+            ([17.5, 29.5], [18.5, 31.0]),
+            2,
+        ),
+        (
+            "qp",
+            203,
+            233,
+            "192",
+            ("447/2", "455/2"),
+            ("63/2", "71/2"),
+            ([24.0, 39.0], [28.5, 43.0]),
+            8,
+        ),
+        (
+            "sp",
+            204,
+            228,
+            "209",
+            ("455/2", "459/2"),
+            ("37/2", "41/2"),
+            ([12.5, 24.5], [14.5, 26.5]),
+            4,
+        ),
+        (
+            "qsp",
+            196,
+            228,
+            "577/3",
+            ("1351/6", "455/2"),
+            ("197/6", "211/6"),
+            ([26.0, 40.0], [28.5, 42.5]),
+            9,
+        ),
+    ];
+    let structures = every["structures"].as_array().unwrap();
+    assert_eq!(structures.len(), 7);
+    for (made, (set, first, gate, mean_first, mean_gate, adds, intervals, not_fixed)) in
+        structures.iter().zip(wanted)
+    {
+        let families: Vec<&str> = FAMILIES
+            .iter()
+            .filter(|(letter, _)| set.contains(*letter))
+            .map(|(_, name)| *name)
+            .collect();
+        assert_eq!(made["families"], json!(families));
+        assert_eq!(
+            made["as_it_was_run"],
+            json!({ "with_the_first_answer": first, "with_the_taker": gate }),
+            "{set}"
+        );
+        let mean = &made["mean_of_the_orders"];
+        assert_eq!(
+            mean["with_the_first_answer"]["exactly"], mean_first,
+            "{set}"
+        );
+        assert_eq!(two_ends(&mean["with_the_taker"]), mean_gate, "{set}");
+        assert_eq!(two_ends(&made["the_taker_adds"]), adds, "{set}");
+        assert_eq!(
+            two_intervals(&made["the_taker_adds"]),
+            (intervals.0.to_vec(), intervals.1.to_vec()),
+            "{set}"
+        );
+        assert_eq!(made["tasks_the_records_do_not_fix"], not_fixed, "{set}");
+        assert_eq!(
+            made["the_taker_adds"]["fixed_by_the_records"],
+            not_fixed == 0,
+            "{set}"
+        );
+    }
+    // Each order by itself: the families' letters in their order, what
+    // the first answer passes, and the two ends of what the gate does.
+    let orders = |at: usize| -> Vec<(String, u64, u64, u64)> {
+        structures[at]["orders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|order| {
+                (
+                    order["order"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|name| {
+                            FAMILIES
+                                .iter()
+                                .find(|(_, family)| name == family)
+                                .unwrap()
+                                .0
+                        })
+                        .collect(),
+                    order["with_the_first_answer"].as_u64().unwrap(),
+                    order["with_the_taker"]["lowest"].as_u64().unwrap(),
+                    order["with_the_taker"]["highest"].as_u64().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let order =
+        |of: &str, first: u64, lowest: u64, highest: u64| (of.to_owned(), first, lowest, highest);
+    assert_eq!(
+        orders(3),
+        [order("qs", 159, 194, 196), order("sq", 191, 203, 203)]
+    );
+    assert_eq!(
+        orders(4),
+        [order("qp", 161, 215, 217), order("pq", 223, 232, 238)]
+    );
+    assert_eq!(
+        orders(5),
+        [order("sp", 196, 220, 220), order("ps", 222, 235, 239)]
+    );
+    assert_eq!(
+        orders(6),
+        [
+            order("qsp", 160, 212, 214),
+            order("qps", 161, 220, 222),
+            order("sqp", 192, 221, 221),
+            order("spq", 196, 223, 223),
+            order("pqs", 223, 237, 243),
+            order("psq", 222, 238, 242),
+        ]
+    );
+    // The nine tasks the records do not fix, each by the one family
+    // whose answer no gate was shown.
+    let not_fixed: Vec<(&str, &str)> = every["tasks_the_records_do_not_fix"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| {
+            let of = one["no_record_fixes_the_check_of"].as_array().unwrap();
+            assert_eq!(of.len(), 1);
+            (one["task"].as_str().unwrap(), of[0].as_str().unwrap())
+        })
+        .collect();
+    assert_eq!(
+        not_fixed,
+        [
+            ("humaneval-plus/077", "Phi-4-mini"),
+            ("humaneval-plus/087", "Phi-4-mini"),
+            ("humaneval-plus/099", "Phi-4-mini"),
+            ("humaneval-plus/144", "Phi-4-mini"),
+            ("mbpp-plus/0142", "Qwen3.5 2B"),
+            ("mbpp-plus/0172", "Qwen3.5 2B"),
+            ("mbpp-plus/0262", "Phi-4-mini"),
+            ("mbpp-plus/0629", "Phi-4-mini"),
+            ("mbpp-plus/0751", "Phi-4-mini"),
+        ]
+    );
+
+    // The shares on that baseline. For each node: the two ends of what
+    // is lost without it and of its Shapley value, and the intervals
+    // of the value's two ends.
+    let owed = |game: &str, wanted: &[Owed]| {
+        let said = every["shares"][game]["by_node"].as_array().unwrap();
+        assert_eq!(said.len(), wanted.len());
+        for (said, (node, lost, shapley, intervals)) in said.iter().zip(wanted) {
+            assert_eq!(said["node"], *node);
+            assert_eq!(
+                two_ends(&said["lost_when_left_out"]["lost"]),
+                *lost,
+                "{node}"
+            );
+            assert_eq!(two_ends(&said["shapley"]), *shapley, "{node}");
+            assert_eq!(
+                two_intervals(&said["shapley"]),
+                (intervals.0.to_vec(), intervals.1.to_vec()),
+                "{node}"
+            );
+        }
+        assert_eq!(
+            two_ends(&every["shares"][game]["all_together"]),
+            ("1351/6", "455/2")
+        );
+    };
+    owed(
+        "of_every_node_with_the_first_answer_taken_where_the_taker_is_not",
+        &[
+            (
+                "Qwen3.5 2B",
+                ("-19/6", "-7/6"),
+                ("1717/36", "1741/36"),
+                ([38.805_556, 56.694_444], [39.555_556, 57.222_222]),
+            ),
+            (
+                "SmolLM3-3B",
+                ("-1/6", "11/6"),
+                ("2455/36", "2467/36"),
+                ([59.222_222, 77.25], [59.5, 77.583_333]),
+            ),
+            (
+                "Phi-4-mini",
+                ("79/3", "85/3"),
+                ("1703/18", "859/9"),
+                ([84.75, 104.25], [85.666_667, 105.055_556]),
+            ),
+            // The gate, on the mean of the orders: 14.33 to 15.5,
+            // where it was 14.25 as the structures were run.
+            (
+                "the selecting gate",
+                ("197/6", "211/6"),
+                ("43/3", "31/2"),
+                ([11.5, 17.25], [12.75, 18.416_667]),
+            ),
+        ],
+    );
+    owed(
+        "of_the_families_with_the_taker_in_every_structure",
+        &[
+            (
+                "Qwen3.5 2B",
+                ("-19/6", "-7/6"),
+                ("481/9", "983/18"),
+                ([44.694_444, 62.194_444], [46.0, 63.25]),
+            ),
+            (
+                "SmolLM3-3B",
+                ("-1/6", "11/6"),
+                ("1291/18", "217/3"),
+                ([62.777_778, 80.833_333], [63.305_556, 81.5]),
+            ),
+            (
+                "Phi-4-mini",
+                ("79/3", "85/3"),
+                ("896/9", "101"),
+                ([89.166_667, 110.0], [90.805_556, 111.388_889]),
+            ),
+        ],
+    );
+    // What is lost without the gate is what it adds to all three, and
+    // its interval is drawn under a name of its own.
+    let gate = &every["shares"]["of_every_node_with_the_first_answer_taken_where_the_taker_is_not"]
+        ["by_node"][3];
+    assert_eq!(
+        two_intervals(&gate["lost_when_left_out"]["lost"]),
+        (vec![26.166_667, 40.166_667], vec![28.5, 42.333_333])
+    );
+    assert_eq!(
+        two_ends(&gate["lost_when_left_out"]["without_it"]),
+        ("577/3", "577/3")
+    );
+}
+
+/// The figures the record reports for the two things asked after
+/// point 282: what is between two families' Shapley values, and the
+/// second fit.
+#[test]
+fn between_two_families_and_the_second_fit_are_what_the_record_reports() {
+    let credit = json_of(&experiments().join("credit/shares-2/out/credit.json"));
+    // As the structures were run. Each pair: the one, the other, the
+    // one's value less the other's, and its interval.
+    let between = |game: &str, wanted: [Two; 3]| {
+        let said = credit["shares"][game]["between_two_families"]
+            .as_array()
+            .unwrap();
+        assert_eq!(said.len(), 3);
+        for (said, (one, other, less, interval)) in said.iter().zip(wanted) {
+            let of = &said["shapley_of_one_less_that_of_the_other"];
+            assert_eq!(
+                (
+                    &said["one"],
+                    &said["other"],
+                    &of["exactly"],
+                    &of["interval"]
+                ),
+                (&json!(one), &json!(other), &json!(less), &json!(interval)),
+                "{game}"
+            );
+        }
+    };
+    // SmolLM3-3B's value is 14 over Qwen3.5 2B's, and the interval on
+    // the 14 does not hold nought: 1.5 to 26.
+    between(
+        "of_the_families_with_the_taker_in_every_structure",
+        [
+            ("Qwen3.5 2B", "SmolLM3-3B", "-14", [-26.0, -1.5]),
+            ("Qwen3.5 2B", "Phi-4-mini", "-93/2", [-62.0, -31.0]),
+            ("SmolLM3-3B", "Phi-4-mini", "-65/2", [-48.5, -17.0]),
+        ],
+    );
+    between(
+        "of_every_node_with_the_first_answer_taken_where_the_taker_is_not",
+        [
+            ("Qwen3.5 2B", "SmolLM3-3B", "-15", [-27.5, -2.5]),
+            ("Qwen3.5 2B", "Phi-4-mini", "-46", [-61.666_667, -30.5]),
+            ("SmolLM3-3B", "Phi-4-mini", "-31", [-46.333_333, -15.5]),
+        ],
+    );
+    // Under every order, at the two ends.
+    let between = |game: &str, wanted: [Ends; 3]| {
+        let said = credit["under_every_order"]["shares"][game]["between_two_families"]
+            .as_array()
+            .unwrap();
+        assert_eq!(said.len(), 3);
+        for (said, (one, other, less, intervals)) in said.iter().zip(wanted) {
+            let of = &said["shapley_of_one_less_that_of_the_other"];
+            assert_eq!((&said["one"], &said["other"]), (&json!(one), &json!(other)));
+            assert_eq!(two_ends(of), less, "{game}");
+            assert_eq!(
+                two_intervals(of),
+                (intervals.0.to_vec(), intervals.1.to_vec()),
+                "{game}"
+            );
+        }
+    };
+    between(
+        "of_the_families_with_the_taker_in_every_structure",
+        [
+            (
+                "Qwen3.5 2B",
+                "SmolLM3-3B",
+                ("-75/4", "-69/4"),
+                ([-31.0, -6.5], [-29.5, -5.25]),
+            ),
+            (
+                "Qwen3.5 2B",
+                "Phi-4-mini",
+                ("-47", "-91/2"),
+                ([-61.75, -32.25], [-60.25, -30.75]),
+            ),
+            (
+                "SmolLM3-3B",
+                "Phi-4-mini",
+                ("-29", "-55/2"),
+                ([-44.0, -14.25], [-42.5, -12.75]),
+            ),
+        ],
+    );
+    between(
+        "of_every_node_with_the_first_answer_taken_where_the_taker_is_not",
+        [
+            (
+                "Qwen3.5 2B",
+                "SmolLM3-3B",
+                ("-125/6", "-119/6"),
+                ([-33.5, -8.5], [-32.333_333, -7.666_667]),
+            ),
+            (
+                "Qwen3.5 2B",
+                "Phi-4-mini",
+                ("-95/2", "-93/2"),
+                ([-62.25, -32.833_333], [-61.416_667, -31.75]),
+            ),
+            (
+                "SmolLM3-3B",
+                "Phi-4-mini",
+                ("-163/6", "-157/6"),
+                ([-41.333_333, -12.833_333], [-40.416_667, -11.833_333]),
+            ),
+        ],
+    );
+
+    // The second fit, to the six structures of one family and of two.
+    let fit = &credit["second_fit"];
+    assert_eq!(
+        fit["weights"],
+        json!([
+            { "family": "Qwen3.5 2B", "weight": 0.407_256 },
+            { "family": "SmolLM3-3B", "weight": 0.481_147 },
+            { "family": "Phi-4-mini", "weight": 0.587_007 },
+        ])
+    );
+    let fitted: Vec<(u64, f64, f64)> = fit["fitted_to"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["passed"].as_u64().unwrap(),
+                row["fitted"].as_f64().unwrap(),
+                row["left_over"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fitted,
+        [
+            (158, 134.801_697, 23.198_303),
+            (191, 159.259_584, 31.740_416),
+            (221, 194.299_359, 26.700_641),
+            (198, 229.201_879, -31.201_879),
+            (233, 249.971_499, -16.971_499),
+            (228, 260.072_432, -32.072_432),
+        ]
+    );
+    // It says all three pass 289 where they passed 228: over by 61,
+    // where the first fit was over by 149.6.
+    assert_eq!(
+        fit["all_together"],
+        json!({
+            "predicted_share": 0.872_985,
+            "predicted": 288.958_101,
+            "really_passed": 228,
+            "predicted_over_by": 60.958_101,
+        })
+    );
+    assert_eq!(
+        (&fit["squares_left_over"], &fit["rounds"]),
+        (&json!(0.041_518), &json!(10))
+    );
+    let ranks = &credit["ranks"];
+    assert_eq!(
+        ranks["families_by_weight_of_the_second_fit"],
+        json!([["Phi-4-mini"], ["SmolLM3-3B"], ["Qwen3.5 2B"]])
+    );
+    assert_eq!(
+        (
+            &ranks["the_second_fit_ranks_the_families_as_what_is_lost_does"],
+            &ranks["the_second_fit_ranks_the_families_as_shapley_values_do"],
+        ),
+        (&json!(false), &json!(true))
+    );
+}
