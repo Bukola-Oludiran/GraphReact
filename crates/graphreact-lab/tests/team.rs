@@ -899,6 +899,24 @@ fn a_reply_of_the_router_that_the_rule_does_not_read_is_no_route() {
     assert_eq!(counted["failure"], json!({"unreadable": 2}));
     assert_eq!(store["sum"]["passed"], 0);
 
+    // In an arm of the table such a reply is a specialist's: it is not
+    // scored as a route, and is counted with no route. The request no
+    // tool serves is asked at the five domains it was not shown in.
+    let table: Vec<String> = DOMAINS.iter().map(|domain| at_arm(domain)).collect();
+    let report = calls_of(&made, "table", json!({"team": {"dir": "tasks"}}), &table)
+        .run()
+        .unwrap();
+    assert_eq!((report.sent, report.judged), (5, 5));
+    let results: Value = serde_json::from_slice(&std::fs::read(&report.results).unwrap()).unwrap();
+    for store in results["stores"].as_array().unwrap() {
+        for line in store["tasks"].as_array().unwrap() {
+            assert_eq!(line["failure"], "unreadable");
+            assert!(line.get("route").is_none() && line.get("right").is_none());
+        }
+        assert!(store["sum"]["counted"].get("route").is_none());
+        assert!(store["sum"]["counted"].get("right_by_domain").is_none());
+    }
+
     // In the team the dispatcher reads no route in it: no specialist is
     // asked, and the team makes no call. That fails the request a tool
     // serves, and passes the one that no tool serves.

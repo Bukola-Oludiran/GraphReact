@@ -2096,4 +2096,122 @@ mod tests {
         assert!(source.items("rows-backwards", None).is_err());
         assert!(parameters_in_order("not a list").is_empty());
     }
+
+    /// A router's reply is scored from the reply alone: the route, the
+    /// two keys, the place of each right tool in the task's order, and
+    /// the arguments given to a tool that takes none.
+    #[test]
+    fn a_route_is_scored_by_each_key_with_the_place_of_its_right_tool() {
+        use crate::level1::{tasks, LEVEL1_SEED};
+        let tasks = tasks(LEVEL1_SEED);
+        // A request that no tool of its domain serves: by domain its
+        // right route is home, and by service none.
+        let task = tasks
+            .iter()
+            .find(|task| task.name == "level-1/none-home/5")
+            .unwrap();
+        let order = router_order(LEVEL1_SEED, &task.name);
+        let place = |tool: &str| order.iter().position(|name| name == tool).unwrap() + 1;
+        let call = |name: &str, arguments: Value| Call {
+            name: name.to_owned(),
+            arguments: arguments.as_object().unwrap().clone(),
+        };
+        let counted = |judged: &Judged, name: &str| -> Vec<String> {
+            judged
+                .tallies
+                .iter()
+                .filter(|(of, _)| *of == name)
+                .map(|(_, value)| value.clone())
+                .collect()
+        };
+        let right = |judged: &Judged| {
+            let yes = |name: &str| judged.measures[name] == Measure::YesNo(true);
+            (yes(PASSED), yes(RIGHT_BY_DOMAIN), yes(RIGHT_BY_SERVICE))
+        };
+
+        // Sent to home, with an argument the tool does not take, and two
+        // calls withheld, of which one has an argument too.
+        let read = ReadReply {
+            calls: vec![call("route_to_home", json!({"why": "a light"}))],
+            withheld: vec![
+                call("route_to_phone", json!({})),
+                call("no_domain_serves_this", json!({"why": "no tool"})),
+            ],
+            confidence: Some(0.4),
+        };
+        let judged = judged_as_a_route(LEVEL1_SEED, task, &json!({}), &read);
+        assert_eq!(judged.said["route"], "home");
+        assert_eq!(
+            judged.said["place_of_the_right_tool_by_domain"],
+            place("route_to_home")
+        );
+        assert_eq!(
+            judged.said["place_of_the_right_tool_by_service"],
+            place("no_domain_serves_this")
+        );
+        assert_eq!(judged.said["tools_in_order"], json!(order));
+        assert_eq!(judged.said["calls_with_arguments"], 2);
+        assert_eq!(counted(&judged, "calls_with_arguments"), ["some"]);
+        assert_eq!(counted(&judged, "route"), ["home"]);
+        assert_eq!(counted(&judged, RIGHT_BY_DOMAIN), ["right"]);
+        assert_eq!(counted(&judged, RIGHT_BY_SERVICE), ["wrong"]);
+        assert_eq!(
+            counted(&judged, "route_given_by_right_route_by_domain"),
+            ["home: home"]
+        );
+        assert_eq!(right(&judged), (true, true, false));
+        assert_eq!(judged.measures[CALLS_MADE], Measure::Number(1.0));
+        assert_eq!(
+            judged.measures[worldjudge::CALLS_WITHHELD],
+            Measure::Number(2.0)
+        );
+        assert_eq!(judged.confidence, Some(0.4));
+
+        // Declined, with no argument: right by service and not by
+        // domain, and so right.
+        let read = ReadReply {
+            calls: vec![call("no_domain_serves_this", json!({}))],
+            withheld: Vec::new(),
+            confidence: None,
+        };
+        let judged = judged_as_a_route(LEVEL1_SEED, task, &json!({}), &read);
+        assert_eq!(judged.said["route"], "none");
+        assert_eq!(judged.said["calls_with_arguments"], 0);
+        assert!(counted(&judged, "calls_with_arguments").is_empty());
+        assert_eq!(counted(&judged, RIGHT_BY_DOMAIN), ["wrong"]);
+        assert_eq!(counted(&judged, RIGHT_BY_SERVICE), ["right"]);
+        assert_eq!(
+            counted(&judged, "route_given_by_right_route_by_domain"),
+            ["home: none"]
+        );
+        assert_eq!(right(&judged), (true, false, true));
+
+        // Sent to another domain: wrong by both keys, and not passed.
+        let read = ReadReply {
+            calls: vec![call("route_to_clock", json!({}))],
+            withheld: Vec::new(),
+            confidence: None,
+        };
+        let judged = judged_as_a_route(LEVEL1_SEED, task, &json!({}), &read);
+        assert_eq!(right(&judged), (false, false, false));
+        assert_eq!(
+            counted(&judged, "route_given_by_right_route_by_domain"),
+            ["home: clock"]
+        );
+        // The places are counted from one, the two right tools are two
+        // tools, and a route that is the call of no tool has no place.
+        assert_ne!(place("route_to_home"), place("no_domain_serves_this"));
+        assert_eq!(
+            place_in(&order, Route::None),
+            Some(place("no_domain_serves_this"))
+        );
+        assert_eq!(
+            place_in(&order, Route::Domain("home")),
+            Some(place("route_to_home"))
+        );
+        assert_eq!(place_in(&order, Route::MoreThanOne), None);
+        let mut places: Vec<usize> = order.iter().map(|tool| place(tool)).collect();
+        places.sort_unstable();
+        assert_eq!(places, [1, 2, 3, 4, 5, 6, 7]);
+    }
 }

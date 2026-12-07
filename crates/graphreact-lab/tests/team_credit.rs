@@ -356,6 +356,9 @@ fn the_structures_of_the_hand_made_world_pass_what_was_worked_out_by_hand() {
     let passes = |name: &str| exactly(&credit["structures"][name]["passes"]).to_owned();
     // No call passes the six requests that no tool serves.
     assert_eq!(passes("no_call_ever"), "6");
+    let never = &credit["structures"]["no_call_ever"]["by_kind"];
+    assert_eq!(exactly(&never["direct"]["passes"]), "0");
+    assert_eq!(exactly(&never["unserved_outside"]["passes"]), "3");
     assert_eq!(passes("one_needle_with_all_60"), "7");
     // The right specialist passes A, C, F and H, and the three outside
     // every domain need none. By service the router declines G, H and
@@ -676,6 +679,8 @@ fn the_blame_of_the_hand_made_world_is_what_was_worked_out_by_hand() {
         (&phone["tasks_it_was_asked"], &phone["of_them_passed"]),
         (&json!(3), &json!(1))
     );
+    // The router's blame in all: three alone and one with another.
+    assert_eq!(credit["blame"]["either"]["by_node"][0]["blame"], 4);
     assert_eq!(credit["blame"]["either"]["ranked_by_blame"][0], "router");
     assert_eq!(credit["blame"]["either"]["ranked_by_success"][0], "router");
 }
@@ -959,6 +964,79 @@ fn a_withheld_route_is_said_apart_and_a_cell_the_team_asked_is_its_verdict() {
     );
 }
 
+/// One Needle with every tool is read as a router by the domains of
+/// the tools it called.
+#[test]
+fn one_needle_is_read_as_a_router_by_the_domains_of_its_calls() {
+    let with = |at: usize, calls: &[&str]| {
+        let made = world_with(&|name, value| {
+            if name == "f.json" {
+                value["stores"][0]["tasks"][at]["calls"] = calls
+                    .iter()
+                    .map(|name| json!({ "name": name, "arguments": {} }))
+                    .collect();
+            }
+        });
+        let credit = made.credit();
+        let right = |key: &str| {
+            credit["the_router"]["bars"][key]["one_needle_with_all_60_read_as_a_router"]["right"]
+                .as_u64()
+                .unwrap()
+        };
+        (right("by_domain"), right("by_service"), right("either"))
+    };
+    // As the world stands: A called a home tool, and its route is home.
+    assert_eq!(with(0, &["turn_on_light"]), (9, 8, 10));
+    // Two calls of tools of one domain are one route.
+    assert_eq!(
+        with(0, &["turn_on_light", "set_light_brightness"]),
+        (9, 8, 10)
+    );
+    // Calls of tools of two domains are no route.
+    assert_eq!(with(0, &["turn_on_light", "set_wifi"]), (8, 7, 9));
+    // A call of a tool the world has not is not read.
+    assert_eq!(with(0, &["fly_to_the_moon"]), (8, 7, 9));
+    // No call is read as none: wrong for a request that a tool serves,
+    // and right for L, which is outside every domain and called a tool.
+    assert_eq!(with(0, &[]), (8, 7, 9));
+    assert_eq!(with(11, &[]), (10, 9, 11));
+}
+
+/// A confidence at the lower end of a band is in that band, and a
+/// reply with no confidence is in none.
+#[test]
+fn a_confidence_is_in_the_band_that_starts_at_it() {
+    let made = world_with(&|name, value| {
+        if name == "router.json" {
+            let lines = &mut value["stores"][0]["tasks"];
+            // A, right, at 0.9; K, wrong, at 0.1; and D with none.
+            lines[0]["confidence"] = json!(0.9);
+            lines[10]["confidence"] = json!(0.1);
+            lines[3]["confidence"] = Value::Null;
+        }
+    });
+    let credit = made.credit();
+    let bands = credit["the_router"]["by_confidence"]["either"]
+        .as_array()
+        .unwrap();
+    let band = |at: usize| {
+        (
+            bands[at]["from"].as_f64().unwrap(),
+            bands[at]["right"].as_u64().unwrap(),
+            bands[at]["wrong"].as_u64().unwrap(),
+        )
+    };
+    // L alone is under 0.1. K has joined F from 0.1. E and I are from
+    // 0.3, C from 0.5 with D gone, and the five right are from 0.9.
+    assert_eq!(band(0), (0.0, 0, 1));
+    assert_eq!(band(1), (0.1, 0, 2));
+    assert_eq!(band(2), (0.3, 0, 2));
+    assert_eq!(band(3), (0.5, 0, 1));
+    assert_eq!(band(4), (0.7, 0, 0));
+    assert_eq!(band(5), (0.9, 5, 0));
+    assert_eq!(credit["the_router"]["without_a_confidence"], 1);
+}
+
 #[test]
 fn the_score_of_the_router_needs_no_table_and_no_team() {
     let mut made = world();
@@ -1028,6 +1106,13 @@ fn records_that_are_not_of_the_set_or_do_not_agree_are_refused() {
         }
     });
     assert!(made.refused().contains("has no task"));
+    // A task that does not say whether it passed.
+    let made = world_with(&|name, value| {
+        if name == "f.json" {
+            value["stores"][0]["tasks"][4]["measures"] = json!({});
+        }
+    });
+    assert!(made.refused().contains("does not say whether it passed"));
     // A cell the table should not hold: a request a tool serves, at a
     // domain that is not its own.
     let made = world_with(&|name, value| {
