@@ -5,12 +5,16 @@
 //! No model is called, no container is run, no store is opened, and no
 //! file that was fetched is read. A plan here is read as its runner
 //! reads it, and no more is done with it.
+//!
+//! The three runs of 7 December and the two files of the credit are
+//! held too: each run to its plan by its own manifest, and each file of
+//! the credit to what the records give when it is worked out again.
 
 use std::path::{Path, PathBuf};
 
 use graphreact_lab::calls::{CallsPlan, TasksSpec};
 use graphreact_lab::team::{at_arm, cell, team_arms, Cell, ROUTER_ARM};
-use graphreact_lab::teamcredit::TeamCreditPlan;
+use graphreact_lab::teamcredit::{team_credit, TeamCreditPlan, TEAM_CREDIT_RULE};
 use graphreact_lab::teamrun::{RecordedSpec, TeamPlan};
 use graphreact_lab::{domain_arm, tools_arm, WorldSet, DOMAINS};
 use serde_json::{json, Value};
@@ -243,4 +247,366 @@ fn the_credit_reads_run_f_the_router_and_then_the_table_and_the_team() {
     assert!(parts.remove("table").is_some() && parts.remove("team").is_some());
     parts.insert("name".to_owned(), json!(scored.name));
     assert_eq!(as_scored, written("g-router-scored"));
+}
+
+/// The commit each run was made from. Run 3 is the run that was made
+/// again: its first attempt, from run 2's commit, stood still and left
+/// nothing here.
+const COMMIT_OF_RUN_1: &str = "38f58014656ff120622fd0d9f5a1b53ec16bea65";
+const COMMIT_OF_RUN_2: &str = "4ce3f492260376f885ce638e508bd8b3066f920a";
+const COMMIT_OF_RUN_3: &str = "2aad307c0686026c84c3b4a16e7cb3d424de3dfb";
+
+fn json_of(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// What a run left: its manifest and its results.
+fn made(name: &str) -> (Value, Value) {
+    let out = needles().join(name).join("out");
+    (
+        json_of(&out.join("manifest.json")),
+        json_of(&out.join("results.json")),
+    )
+}
+
+/// The thirty raw replies of a run, which were read by hand before any
+/// count of it.
+fn replies_drawn(name: &str) -> usize {
+    let replies = std::fs::read_to_string(needles().join(name).join("out/replies.md")).unwrap();
+    replies
+        .lines()
+        .filter(|line| line.starts_with("## "))
+        .count()
+}
+
+/// What a manifest says of the code, the model, the engine and the
+/// image a run was made with, held to the plan's caller and to run F's.
+fn made_with(manifest: &Value, commit: &str, name: &str) {
+    assert_eq!(
+        manifest["setup"]["code"],
+        json!([{ "commit": commit, "differs_from_it": [] }]),
+        "{name}"
+    );
+    let (f, _) = made("f-needle3");
+    for part in ["model", "engine", "node", "props"] {
+        assert_eq!(
+            manifest["caller"][part], f["caller"][part],
+            "{name}: {part}"
+        );
+    }
+    assert_eq!(manifest["setup"]["image"], f["setup"]["image"], "{name}");
+    assert_eq!(manifest["tasks"]["world"], f["tasks"]["world"], "{name}");
+    assert_eq!(manifest["tasks_in_the_set"], 300, "{name}");
+    assert_eq!(manifest["reading"], "needle-reply/1", "{name}");
+}
+
+/// Runs 1 and 2 were made as their plans say, by their own manifests:
+/// the router alone, right on 82 of 300 by either key, and the 301
+/// cells of the table, of which 254 pass.
+#[test]
+fn runs_1_and_2_were_made_as_their_plans_say_by_their_own_manifests() {
+    for (name, commit, judge, passed) in [
+        ("g-router", COMMIT_OF_RUN_1, "right-route/1", vec![82]),
+        (
+            "g-specialists",
+            COMMIT_OF_RUN_2,
+            "world-judge/2",
+            vec![49, 36, 46, 48, 37, 38],
+        ),
+    ] {
+        let plan = calls_plan(name);
+        let (manifest, results) = made(name);
+        assert_eq!(manifest["name"], plan.name.as_str(), "{name}");
+        assert_eq!(manifest["plan"], serde_json::to_value(&plan).unwrap());
+        made_with(&manifest, commit, name);
+        assert_eq!(
+            (&manifest["judge"], &results["judge"]),
+            (&json!(judge), &json!(judge))
+        );
+        assert_eq!(results["reading"], manifest["reading"], "{name}");
+        assert_eq!(results["name"], plan.name.as_str(), "{name}");
+        // A store for each arm in the plan's order, and none made again.
+        let stores: Vec<Value> = plan
+            .arms
+            .iter()
+            .map(|arm| json!({ "store": arm, "arm": arm }))
+            .collect();
+        assert_eq!(manifest["stores"], json!(stores), "{name}");
+        assert_eq!(results["made_again"], json!([]), "{name}");
+        let written = results["stores"].as_array().unwrap();
+        assert_eq!((written.len(), passed.len()), (stores.len(), stores.len()));
+        let mut asked = 0;
+        for ((store, of), passed) in written.iter().zip(&stores).zip(&passed) {
+            let at = format!("{name}: {}", of["store"]);
+            assert_eq!((&store["store"], &store["arm"]), (&of["store"], &of["arm"]));
+            let sum = &store["sum"];
+            let tasks = store["tasks"].as_array().unwrap().len();
+            assert_eq!(
+                (&sum["tasks"], &sum["finished"]),
+                (&json!(tasks), &json!(tasks)),
+                "{at}"
+            );
+            // Every call was made once.
+            assert_eq!(sum["time_ms"]["calls_made_once"], tasks, "{at}");
+            assert_eq!(sum["time_ms"]["calls_made_more_than_once"], 0, "{at}");
+            assert_eq!(sum["passed"], *passed, "{at}");
+            asked += tasks;
+        }
+        assert_eq!(asked, if name == "g-router" { 300 } else { 301 }, "{name}");
+        assert_eq!(
+            passed.iter().sum::<u64>(),
+            if name == "g-router" { 82 } else { 254 }
+        );
+        assert_eq!(replies_drawn(name), 30, "{name}");
+    }
+    // The router's 82 are right by either key: 75 by domain, 76 by
+    // service.
+    let (_, router) = made("g-router");
+    let lines = router["stores"][0]["tasks"].as_array().unwrap();
+    let right = |key: &str| {
+        lines
+            .iter()
+            .filter(|line| line["measures"][key] == true)
+            .count()
+    };
+    assert_eq!(
+        (
+            right("right_by_domain"),
+            right("right_by_service"),
+            right("passed")
+        ),
+        (75, 76, 82)
+    );
+}
+
+/// Run 3 was made as its plan says, by its own manifest: every reply
+/// that was on record was taken from it, 36 requests were asked of the
+/// model, and the team passes 104 of 300.
+#[test]
+fn run_3_was_made_as_its_plan_says_by_its_own_manifest() {
+    let plan = team_plan();
+    let (manifest, results) = made("g-team");
+    assert_eq!(manifest["name"], plan.name.as_str());
+    assert_eq!(manifest["plan"], serde_json::to_value(&plan).unwrap());
+    // One task open at a time.
+    assert_eq!(manifest["plan"]["in_flight"], 1);
+    made_with(&manifest, COMMIT_OF_RUN_3, "g-team");
+    assert_eq!(
+        (&manifest["judge"], &results["judge"]),
+        (&json!("world-judge/2"), &json!("world-judge/2"))
+    );
+    assert_eq!(
+        (&manifest["router_reading"], &results["router_reading"]),
+        (&json!("router-reply/1"), &json!("router-reply/1"))
+    );
+    assert_eq!(results["name"], plan.name.as_str());
+    // What it would ask was worked out before it was made, and is what
+    // it asked.
+    assert_eq!(
+        manifest["foreseen"],
+        json!({
+            "asks_at_most": 240,
+            "requests_on_record": 386,
+            "requests_to_ask": 36,
+            "tasks_whose_route_is_not_known": 0,
+        })
+    );
+    let recorded: Vec<Value> = plan
+        .recorded
+        .iter()
+        .map(|record| json!(record.stores.join(&record.store)))
+        .collect();
+    let said: Vec<Value> = manifest["recorded"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|record| record["record"].clone())
+        .collect();
+    assert_eq!(said, recorded);
+
+    let sum = &results["sum"];
+    assert_eq!(
+        (&sum["tasks"], &sum["finished"], &sum["passed"]),
+        (&json!(300), &json!(300), &json!(104))
+    );
+    assert_eq!(results["tasks"].as_array().unwrap().len(), 300);
+    assert_eq!(
+        (
+            &sum["by"]["served"]["served"]["passed"],
+            &sum["by"]["served"]["unserved"]["passed"]
+        ),
+        (&json!(51), &json!(53))
+    );
+    // The routes are run 1's: every reply of the router was taken from
+    // its record.
+    assert_eq!(
+        sum["routes"],
+        json!({
+            "home": 27, "phone": 16, "calendar": 9, "messages": 14, "media": 43, "clock": 13,
+            "none": 70, "no_route_nothing_made": 86, "no_route_withheld": 22,
+        })
+    );
+    let (mut made_in_all, mut taken, mut asked) = (0, 0, 0);
+    for (node, requests) in sum["requests"].as_object().unwrap() {
+        let of = |part: &str| requests[part].as_u64().unwrap();
+        assert_eq!(
+            of("made"),
+            of("taken_from_a_record") + of("asked_for"),
+            "{node}"
+        );
+        if node == "router" {
+            assert_eq!((of("made"), of("asked_for")), (300, 0));
+        } else {
+            // A specialist was asked each task that was routed to it.
+            let domain = node.strip_prefix("specialist-").unwrap();
+            assert_eq!(json!(of("made")), sum["routes"][domain], "{node}");
+        }
+        made_in_all += of("made");
+        taken += of("taken_from_a_record");
+        asked += of("asked_for");
+    }
+    assert_eq!((made_in_all, taken, asked), (422, 386, 36));
+    let taken_from: u64 = sum["taken_from"]
+        .as_object()
+        .unwrap()
+        .values()
+        .map(|count| count.as_u64().unwrap())
+        .sum();
+    assert_eq!(taken_from, 386);
+    assert_eq!(replies_drawn("g-team"), 30);
+}
+
+/// A file of the credit without the places it read its records from,
+/// which are of the directory it was worked out in.
+fn without_places(mut said: Value) -> Value {
+    for read in said["read"].as_object_mut().unwrap().values_mut() {
+        // The first file read no table and no team.
+        if let Some(read) = read.as_object_mut() {
+            read.remove("results");
+        }
+    }
+    said
+}
+
+/// The two files of the credit that stand in the repository are what
+/// the records give now, and the figures the record states are theirs.
+#[test]
+fn the_two_credits_that_were_written_are_what_the_records_give() {
+    let files = [("g-router-scored", false), ("g-credit", true)];
+    let stands = files.map(|(name, with_the_team)| {
+        // A plan is read beside itself, so it is worked out again from
+        // a copy beside the experiments, with only where it writes
+        // changed.
+        let plan = credit_plan(name);
+        let dir = tempfile::tempdir().unwrap();
+        let report = team_credit(&plan, dir.path()).unwrap();
+        assert_eq!(report.tasks, 300, "{name}");
+        assert_eq!(
+            (report.with_the_table, report.with_the_team),
+            (with_the_team, with_the_team),
+            "{name}"
+        );
+        let stands = json_of(&needles().join(name).join("out/team-credit.json"));
+        assert_eq!(stands["rule"], TEAM_CREDIT_RULE, "{name}");
+        assert_eq!(
+            without_places(json_of(&report.credit)),
+            without_places(stands.clone()),
+            "{name}"
+        );
+        // Each file it read is the file that stands in the repository.
+        for (part, read) in stands["read"].as_object().unwrap() {
+            if read.is_null() {
+                continue;
+            }
+            let of = read["results"].as_str().unwrap();
+            let run = ["f-needle3", "g-router", "g-specialists", "g-team"]
+                .into_iter()
+                .find(|run| of.ends_with(&format!("{run}/out/results.json")))
+                .unwrap_or_else(|| panic!("{name}: {part} was read from {of}"));
+            let file = needles().join(run).join("out/results.json");
+            assert_eq!(
+                read["sha256"],
+                graphreact_lab::file_digest(&file).unwrap(),
+                "{name}: {part}"
+            );
+        }
+        stands
+    });
+    let [scored, credit] = stands;
+
+    // The prediction was written from the router and run F alone, and
+    // the second file says it again to the letter.
+    assert_eq!(
+        (&scored["read"]["table"], &scored["read"]["team"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(scored["read"].as_object().unwrap().len(), 5);
+    assert!(credit["read"]
+        .as_object()
+        .unwrap()
+        .values()
+        .all(Value::is_object));
+    assert_eq!(
+        credit["predicted_from_two_numbers"],
+        scored["predicted_from_two_numbers"]
+    );
+    let predicted = &scored["predicted_from_two_numbers"][0];
+    assert_eq!(
+        (
+            &predicted["the_router_is_right_on"],
+            &predicted["the_specialists_pass_with_the_right_list"],
+            &predicted["predicted_passes"]["exactly"],
+        ),
+        (&json!(82), &json!(207), &json!("2829/50"))
+    );
+    assert_eq!(scored.get("blame"), None);
+
+    // The real figure beside it, and what stands round it.
+    let passes = |structure: &str| credit["structures"][structure]["passes"]["exactly"].clone();
+    assert_eq!(passes("the_real_team"), "104");
+    assert_eq!(passes("no_call_ever"), "60");
+    assert_eq!(passes("a_random_router"), "74");
+    assert_eq!(passes("one_needle_with_all_60"), "169");
+    assert_eq!(passes("a_perfect_router_by_domain"), "207");
+    assert_eq!(passes("a_perfect_router_by_service"), "229");
+    assert_eq!(
+        credit["structures"]["the_real_team"]["interval"],
+        json!([88.0, 120.0])
+    );
+
+    // The headline: the team against one Needle with all 60.
+    let headline = &credit["the_team_against_one_needle_with_all_60"];
+    assert_eq!(headline["difference"]["exactly"], "-65");
+    assert_eq!(headline["interval"], json!([-89.0, -41.0]));
+    assert_eq!(
+        (
+            &headline["both_pass"],
+            &headline["only_the_first_passes"],
+            &headline["only_the_second_passes"],
+            &headline["neither_passes"],
+        ),
+        (&json!(58), &json!(46), &json!(111), &json!(85))
+    );
+
+    // The blame table by either key: five rows that are the 300 tasks,
+    // of which the first and the fourth are the team's 104.
+    let rows = &credit["blame"]["either"]["rows"];
+    let row = |name: &str| rows[name]["tasks"].as_u64().unwrap();
+    assert_eq!(
+        [
+            row("routed_right_and_passed"),
+            row("routed_right_and_the_specialist_was_wrong_with_the_right_list"),
+            row("routed_wrong_and_the_router_alone_lost_it"),
+            row("routed_wrong_and_lost_either_way"),
+            row("routed_wrong_and_passed_all_the_same"),
+        ],
+        [60, 22, 120, 54, 44]
+    );
+    assert_eq!(rows.as_object().unwrap().len(), 5);
+    // The 36 cells the team asked were taken as failed by the reasoning
+    // of point 337, and each did fail.
+    assert_eq!(
+        credit["the_specialists_table"]["by_where_a_cell_is_known_from"]["asked_by_the_team"],
+        json!({ "cells": 36, "pass": 0 })
+    );
 }

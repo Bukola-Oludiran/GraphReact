@@ -1,0 +1,151 @@
+{
+  "tasks": 300,
+  "requests_on_record": 386,
+  "to_ask": [
+    {
+      "task": "level-1/turn_on_light/other-words",
+      "node": "specialist-calendar"
+    },
+    {
+      "task": "level-1/set_thermostat/other-words",
+      "node": "specialist-clock"
+    },
+    {
+      "task": "level-1/set_thermostat/indirect",
+      "node": "specialist-clock"
+    },
+    {
+      "task": "level-1/open_blinds/direct-1",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/start_vacuum/direct-1",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/start_vacuum/indirect",
+      "node": "specialist-phone"
+    },
+    {
+      "task": "level-1/get_room_temperature/direct-1",
+      "node": "specialist-calendar"
+    },
+    {
+      "task": "level-1/set_wifi/direct-2",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/set_wifi/indirect",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/set_airplane_mode/direct-2",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/create_event/other-words",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/delete_event/other-words",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/move_event/indirect",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/set_event_location/direct-2",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/set_event_location/other-words",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/set_event_location/indirect",
+      "node": "specialist-messages"
+    },
+    {
+      "task": "level-1/invite_to_event/indirect",
+      "node": "specialist-messages"
+    },
+    {
+      "task": "level-1/get_next_event/other-words",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/get_next_event/indirect",
+      "node": "specialist-messages"
+    },
+    {
+      "task": "level-1/get_event_time/direct-2",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/get_event_time/indirect",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/block_contact/direct-1",
+      "node": "specialist-phone"
+    },
+    {
+      "task": "level-1/pin_conversation/indirect",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/play_artist/indirect",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/resume_music/indirect",
+      "node": "specialist-phone"
+    },
+    {
+      "task": "level-1/previous_track/indirect",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/cancel_timer/direct-2",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/cancel_timer/indirect",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/pause_timer/indirect",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/resume_timer/direct-2",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/resume_timer/indirect",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/get_timer_remaining/direct-1",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/get_timer_remaining/direct-2",
+      "node": "specialist-home"
+    },
+    {
+      "task": "level-1/get_alarms/indirect",
+      "node": "specialist-phone"
+    },
+    {
+      "task": "level-1/start_stopwatch/indirect",
+      "node": "specialist-media"
+    },
+    {
+      "task": "level-1/stop_stopwatch/direct-2",
+      "node": "specialist-media"
+    }
+  ],
+  "tasks_whose_route_is_not_known": 0
+}

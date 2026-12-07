@@ -1,0 +1,233 @@
+{
+  "caller": {
+    "engine": {
+      "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+      "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+      "version": "4.2.2"
+    },
+    "model": {
+      "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+      "name": "needle3"
+    },
+    "node": "needle-caller-982e57a23726",
+    "props": {
+      "attempts": 2,
+      "call_limit_ms": 120000,
+      "depth": 20,
+      "engine": {
+        "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+        "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+        "version": "4.2.2"
+      },
+      "facts": "date: 2026-12-07 Mon 09:00",
+      "gate": "as_shipped",
+      "max_tokens": 512,
+      "model": {
+        "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+        "name": "needle3"
+      },
+      "retry_wait_ms": 1000,
+      "threads": 4
+    }
+  },
+  "dispatcher": "dispatcher-04df5c8f6de8",
+  "foreseen": {
+    "asks_at_most": 240,
+    "requests_on_record": 386,
+    "requests_to_ask": 36,
+    "tasks_whose_route_is_not_known": 0
+  },
+  "judge": "world-judge/2",
+  "name": "needles-g-team",
+  "nodes_that_ask": [
+    "router",
+    "specialist-home",
+    "specialist-phone",
+    "specialist-calendar",
+    "specialist-messages",
+    "specialist-media",
+    "specialist-clock"
+  ],
+  "plan": {
+    "asks_at_most": 240,
+    "caller": {
+      "needle": {
+        "attempts": 2,
+        "call_limit_ms": 120000,
+        "depth": 20,
+        "engine_version": "4.2.2",
+        "gate": "as_shipped",
+        "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+        "library": "~/graphreact-lab/needle/fetched/cactus-runtime-4.2.2-7a7cdae/python/musl/libcactus.so",
+        "library_digest": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+        "max_tokens": 512,
+        "model": "needle3",
+        "retry_wait_ms": 1000,
+        "threads": 4,
+        "weights": "~/graphreact-lab/needle/fetched/needle3-d6c7d6a/needle3.cact",
+        "weights_digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38"
+      }
+    },
+    "in_flight": 1,
+    "name": "needles-g-team",
+    "recorded": [
+      {
+        "store": "router-7",
+        "stores": "~/graphreact-lab/stores/needles-g-router"
+      },
+      {
+        "store": "at-home",
+        "stores": "~/graphreact-lab/stores/needles-g-specialists"
+      },
+      {
+        "store": "at-phone",
+        "stores": "~/graphreact-lab/stores/needles-g-specialists"
+      },
+      {
+        "store": "at-calendar",
+        "stores": "~/graphreact-lab/stores/needles-g-specialists"
+      },
+      {
+        "store": "at-messages",
+        "stores": "~/graphreact-lab/stores/needles-g-specialists"
+      },
+      {
+        "store": "at-media",
+        "stores": "~/graphreact-lab/stores/needles-g-specialists"
+      },
+      {
+        "store": "at-clock",
+        "stores": "~/graphreact-lab/stores/needles-g-specialists"
+      },
+      {
+        "store": "domain-10",
+        "stores": "~/graphreact-lab/stores/needles-f-needle3"
+      }
+    ],
+    "replies_seed": 20261207,
+    "tasks": "../level-1"
+  },
+  "reading": "needle-reply/1",
+  "recorded": [
+    {
+      "record": "~/graphreact-lab/stores/needles-g-router/router-7",
+      "requests": 300
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-g-specialists/at-home",
+      "requests": 50
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-g-specialists/at-phone",
+      "requests": 47
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-g-specialists/at-calendar",
+      "requests": 51
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-g-specialists/at-messages",
+      "requests": 52
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-g-specialists/at-media",
+      "requests": 51
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-g-specialists/at-clock",
+      "requests": 50
+    },
+    {
+      "record": "~/graphreact-lab/stores/needles-f-needle3/domain-10",
+      "requests": 300
+    }
+  ],
+  "router_reading": "router-reply/1",
+  "setup": {
+    "caller": {
+      "engine": {
+        "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+        "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+        "version": "4.2.2"
+      },
+      "model": {
+        "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+        "name": "needle3"
+      },
+      "node": "needle-caller-982e57a23726"
+    },
+    "code": [
+      {
+        "commit": "2aad307c0686026c84c3b4a16e7cb3d424de3dfb",
+        "differs_from_it": []
+      }
+    ],
+    "image": {
+      "id": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "named": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+    },
+    "runtime": {
+      "runtime": "docker",
+      "version": "29.1.3"
+    }
+  },
+  "store": "team",
+  "tasks": {
+    "judge": "world-judge/2",
+    "world": {
+      "also_accepted": {
+        "level-1/mute_conversation/indirect": [
+          "set_do_not_disturb"
+        ],
+        "level-1/start_timer/indirect": [
+          "set_alarm"
+        ],
+        "level-1/turn_on_light/indirect": [
+          "open_blinds"
+        ]
+      },
+      "arms": [
+        "tools-5",
+        "tools-10",
+        "tools-20",
+        "tools-40",
+        "tools-60",
+        "domain-5",
+        "domain-10"
+      ],
+      "by_kind": {
+        "direct": 120,
+        "indirect": 60,
+        "other_words": 60,
+        "unserved_in_domain": 36,
+        "unserved_outside": 24
+      },
+      "facts": "date: 2026-12-07 Mon 09:00",
+      "name": "level-1",
+      "revision": "level-1/2",
+      "seed": 20261204,
+      "taken_out": {
+        "level-1/none-calendar/4": {
+          "is": "how long does \"{title}\" last",
+          "kept_aside_for_level_3": true,
+          "was": "rename the event \"{title}\" to \"{new_title}\""
+        },
+        "level-1/none-clock/2": {
+          "is": "make the {clock} alarm repeat every weekday",
+          "kept_aside_for_level_3": true,
+          "was": "add five minutes to the timer"
+        },
+        "level-1/none-messages/5": {
+          "is": "send {contact} a photo of the garden",
+          "kept_aside_for_level_3": true,
+          "was": "forward {contact}'s last message to {contact2}"
+        }
+      },
+      "tasks": 300,
+      "tasks_sha256": "07b61534f8f170e7abd1fb4781fbbeee5cdcac6067892efb1988892febbca39d",
+      "world": "world/1"
+    }
+  },
+  "tasks_in_the_set": 300,
+  "world": "world/1"
+}
