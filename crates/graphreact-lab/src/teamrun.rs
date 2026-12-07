@@ -801,6 +801,39 @@ fn judge(seed: u64, task: &WorldTask, logged: &Logged) -> Judged {
     }
 }
 
+/// The line of a task that has ended and has a score in the store. It
+/// is refused where the store does not stand as the rules read it now:
+/// the score is to be the one the judge gives now, and the route the
+/// one the rule reads now in the router's reply.
+fn line_as_stored<'a>(
+    seed: u64,
+    task: &'a WorldTask,
+    logged: Logged,
+    scored: &BTreeMap<String, Measure>,
+) -> Result<Line<'a>, RunError> {
+    let judged = judge(seed, task, &logged);
+    // What the store was scored as is what the judge gives now, or the
+    // judge has changed under its label.
+    if judged.measures != *scored {
+        return Err(RunError::Plan(format!(
+            "store `{TEAM_STORE}` holds a score for `{}` under `{WORLD_JUDGE_LABEL}` that the judge does not give now; a judge that has changed is given another label",
+            task.name
+        )));
+    }
+    if !route_stands(&logged) {
+        return Err(RunError::Plan(format!(
+            "store `{TEAM_STORE}` holds a route for `{}` that `{ROUTER_READING}` does not read in the router's reply now; a rule that has changed is given another name",
+            task.name
+        )));
+    }
+    Ok(Line {
+        task,
+        finished: true,
+        logged,
+        judged: Some(judged),
+    })
+}
+
 /// Carries out a team's run.
 pub struct TeamRunner {
     plan: TeamPlan,
@@ -1149,33 +1182,15 @@ impl TeamRunner {
                 let Some(run) = runs.get(&task.name) else {
                     return Ok(not_begun(task));
                 };
-                let ended = read.model.run_status(run).is_some_and(RunStatus::is_terminal);
+                let ended = read
+                    .model
+                    .run_status(run)
+                    .is_some_and(RunStatus::is_terminal);
                 let score = score_under(read.model.scores(), run, WORLD_JUDGE_LABEL);
                 let (Some(score), true) = (score, ended) else {
                     return Ok(not_begun(task));
                 };
-                let logged = Logged::of(&read.log, run);
-                let judged = judge(seed, task, &logged);
-                // What the store was scored as is what the judge gives
-                // now, or the judge has changed under its label.
-                if judged.measures != score.measures {
-                    return Err(RunError::Plan(format!(
-                        "store `{TEAM_STORE}` holds a score for `{}` under `{WORLD_JUDGE_LABEL}` that the judge does not give now; a judge that has changed is given another label",
-                        task.name
-                    )));
-                }
-                if !route_stands(&logged) {
-                    return Err(RunError::Plan(format!(
-                        "store `{TEAM_STORE}` holds a route for `{}` that `{ROUTER_READING}` does not read in the router's reply now; a rule that has changed is given another name",
-                        task.name
-                    )));
-                }
-                Ok(Line {
-                    task,
-                    finished: true,
-                    logged,
-                    judged: Some(judged),
-                })
+                line_as_stored(seed, task, Logged::of(&read.log, run), &score.measures)
             })
             .collect()
     }
@@ -1454,5 +1469,50 @@ mod tests {
         assert!(!stands(Some(home), Some("home"), &[ROUTER_NODE, &to_phone]));
         assert!(!stands(Some(home), Some("home"), &[ROUTER_NODE]));
         assert!(!stands(Some(none), Some("none"), &[ROUTER_NODE, &to_home]));
+    }
+
+    /// A task that ended in a store is read back only as the rules give
+    /// it now: its score is the judge's, and its route the reading
+    /// rule's.
+    #[test]
+    fn a_stored_task_is_refused_where_its_score_or_its_route_does_not_stand() {
+        use crate::level1::{tasks, LEVEL1_SEED};
+        let tasks = tasks(LEVEL1_SEED);
+        // A request outside every domain, which the router declined:
+        // no specialist was asked, and no call passes it.
+        let task = tasks
+            .iter()
+            .find(|task| task.name == "level-1/none-outside/18")
+            .unwrap();
+        let none = r#"{"function_calls":[{"name":"no_domain_serves_this","arguments":{}}]}"#;
+        let logged = held(Some(none), Some("none"), &[ROUTER_NODE]);
+        let scored = judge(LEVEL1_SEED, task, &logged).measures;
+        assert_eq!(scored[PASSED], Measure::YesNo(true));
+        let line = line_as_stored(LEVEL1_SEED, task, logged.clone(), &scored).unwrap();
+        assert!(line.finished && line.passed());
+        assert_eq!(line.logged, logged);
+
+        // Scored as failed in the store: the judge does not give that.
+        let mut other = scored.clone();
+        other.insert(PASSED.to_owned(), Measure::YesNo(false));
+        let refused = |logged: &Logged, scored: &BTreeMap<String, Measure>| match line_as_stored(
+            LEVEL1_SEED,
+            task,
+            logged.clone(),
+            scored,
+        ) {
+            Err(RunError::Plan(why)) => why,
+            _ => panic!("the line was not refused"),
+        };
+        assert!(refused(&logged, &other).contains(
+            "holds a score for `level-1/none-outside/18` under `world-judge/2` that the judge does not give now"
+        ));
+        // Routed to home in the store by the same reply: the rule does
+        // not read that. The score is still the judge's: no specialist
+        // was asked.
+        let routed_to_home = held(Some(none), Some("home"), &[ROUTER_NODE]);
+        assert!(refused(&routed_to_home, &scored).contains(
+            "holds a route for `level-1/none-outside/18` that `router-reply/1` does not read in the router's reply now"
+        ));
     }
 }
