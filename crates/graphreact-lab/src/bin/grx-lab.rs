@@ -31,9 +31,11 @@
 //! The plan is a JSON file: see `graphreact_lab::credit::CreditPlan`.
 //! It names the results of a structure for every set of its families,
 //! with the node that takes an answer and with the first answer taken
-//! in its place. They are only read: no store is opened, no model is
-//! called and no checker is run. `credit.json` is written to the
-//! directory, and the same results give the same file.
+//! in its place. It may name other stores whose gate made the taker's
+//! check, to read what that check made of the same answers. They are
+//! only read, with the manifest beside each: no store is opened, no
+//! model is called and no checker is run. `credit.json` is written to
+//! the directory, and the same results give the same file.
 //!
 //! `grx-lab compare <plan.json> <out-dir>`: set arms against each other
 //! over the same tasks.

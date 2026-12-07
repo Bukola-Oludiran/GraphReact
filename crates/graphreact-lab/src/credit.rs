@@ -50,6 +50,35 @@
 //!
 //! The numbers are exact: a Shapley value and a weight are written as
 //! a fraction in its lowest terms beside its value.
+//!
+//! Since `credit/2` three more things are worked out, and nothing that
+//! `credit/1` said is said otherwise:
+//!
+//! - **Between two families.** The Shapley value of one family less
+//!   that of another, in each game, with an interval of its own. The
+//!   two values are of the same tasks, so the interval on what is
+//!   between them cannot be read off their two intervals.
+//! - **A second fit.** One weight for a family, from nought to one. A
+//!   structure is taken to pass a share of the tasks: 1 less the
+//!   product, over its families, of 1 less the family's weight. It is
+//!   fitted by least squares on the shares to the structures the first
+//!   fit is fitted to, and set against the same whole.
+//! - **Under every order.** A taker that is a selecting gate takes the
+//!   first answer its check passes, so what a structure passes hangs
+//!   on the order its answers stand in, and each structure was run in
+//!   one order a task. Here the taker's rule, and the first answer
+//!   taken, are replayed on every order of a structure's families,
+//!   from what the records say: each answer's verdict, and what the
+//!   check made of each text. What a structure is worth is the mean
+//!   over its orders. The checks are read from the structures and,
+//!   where a plan names them, from other stores whose gate made the
+//!   same check of the same texts. Where no record says what the
+//!   check makes of a text, both are tried, and a number is given at
+//!   its two ends: the lowest and the highest it can be. The two ends
+//!   of one number are its own: the ends of two numbers need not come
+//!   of the same checks. Before any of it every structure is replayed
+//!   in the order it was run in, and one that does not come out as it
+//!   was recorded is refused.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -59,13 +88,22 @@ use serde_json::{json, Value};
 
 use crate::compare::{interval, DEFAULT_RESAMPLES, LOWER, UPPER};
 use crate::needle::file_digest;
-use crate::runner::{io, RunError};
-use crate::structures::{FIRST_ANSWER_KIND, SOLVER_NODE};
+use crate::runner::{io, RunError, MANIFEST};
+use crate::solver::RETURNED;
+use crate::structures::{FIRST_ANSWER_KIND, GATE_NODE, SELECTING_GATE_NODE, SOLVER_NODE};
 
 /// The file credit is written to.
 pub const CREDIT: &str = "credit.json";
 /// The rule credit is worked out by.
-pub const CREDIT_RULE: &str = "credit/1";
+pub const CREDIT_RULE: &str = "credit/2";
+/// The kind of the structure whose taker is a selecting gate: the one
+/// taker whose rule is replayed under every order.
+const SELECTING_GATE_KIND: &str = "selecting_gate";
+/// The kind of the structure of a solver and a gate: the one other
+/// structure whose checks are read.
+const SOLVER_GATE_KIND: &str = "solver_gate";
+/// The most rounds the second fit is given to settle in.
+const MOST_ROUNDS: u32 = 100_000;
 /// The most families a plan may name: every set of them is a structure
 /// that was run twice.
 pub const MOST_FAMILIES: usize = 6;
@@ -93,6 +131,18 @@ pub struct MadeSpec {
     pub store: String,
 }
 
+/// A store whose gate checked answers to the same tasks, as a plan
+/// names it: a structure of a solver and a gate.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChecksSpec {
+    /// The results of the run. A path that does not start at the root
+    /// is beside the plan. The run's manifest is beside its results.
+    pub results: PathBuf,
+    /// The store of those results.
+    pub store: String,
+}
+
 /// A plan for credit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,6 +164,10 @@ pub struct CreditPlan {
     pub resamples: u32,
     /// What the draws are made from.
     pub seed: u64,
+    /// Other stores whose gate made the taker's check: what it said of
+    /// a text that was handed in here is read from them too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_also_from: Vec<ChecksSpec>,
 }
 
 impl CreditPlan {
@@ -135,6 +189,11 @@ impl CreditPlan {
         {
             if made.results.is_relative() {
                 made.results = beside.join(&made.results);
+            }
+        }
+        for also in &mut plan.checks_also_from {
+            if also.results.is_relative() {
+                also.results = beside.join(&also.results);
             }
         }
         Ok(plan)
@@ -237,6 +296,14 @@ struct Line {
     /// The digest of each family's answer as it was handed in. Nothing
     /// for a family that was left out or gave no answer.
     texts: Vec<Option<String>>,
+    /// How far the order of the answers was turned, where the results
+    /// say.
+    turn: Option<usize>,
+    /// The families whose answers stood to be taken, in their order.
+    shown: Vec<usize>,
+    /// The checks the taker made, in their order: the family whose
+    /// answer it was, and whether it passed.
+    checked: Vec<(usize, bool)>,
 }
 
 /// A structure that was run, read.
@@ -248,6 +315,9 @@ struct Made {
     experiment: String,
     kind: String,
     sha256: String,
+    /// Where it was read from: its manifest is beside its results.
+    results: PathBuf,
+    store: String,
     /// What the results say alike in every structure of a plan: where
     /// each family's answers are from, how they were handed in, and
     /// the judge.
@@ -332,14 +402,42 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
             })
             .collect();
         let last = line["trail"].as_array().and_then(|trail| trail.last());
-        let taken_from = match last.and_then(|step| step["chosen_from"].as_str()) {
-            Some(node) => Some(
-                (0..families.len())
-                    .find(|at| node_of(*at) == node)
-                    .ok_or_else(|| of_task("took the answer of a node that is no family's"))?,
-            ),
-            None => None,
+        let family_of = |node: &Value, why: &str| {
+            (0..families.len())
+                .find(|at| node.as_str() == Some(node_of(*at).as_str()))
+                .ok_or_else(|| of_task(why))
         };
+        let taken_from = match last.map(|step| &step["chosen_from"]) {
+            Some(node) if node.is_string() => Some(family_of(
+                node,
+                "took the answer of a node that is no family's",
+            )?),
+            _ => None,
+        };
+        let listed = |under: &str| {
+            last.and_then(|step| step[under].as_array())
+                .map_or(&[][..], Vec::as_slice)
+        };
+        let shown = listed("shown")
+            .iter()
+            .map(|node| family_of(node, "was shown the answer of a node that is no family's"))
+            .collect::<Result<Vec<usize>, RunError>>()?;
+        let checked = listed("checked")
+            .iter()
+            .map(|check| {
+                let family = family_of(
+                    &check["from"],
+                    "had a check made of the answer of a node that is no family's",
+                )?;
+                let passed = check["passed"]
+                    .as_bool()
+                    .ok_or_else(|| of_task("has a check that does not say whether it passed"))?;
+                Ok((family, passed))
+            })
+            .collect::<Result<Vec<(usize, bool)>, RunError>>()?;
+        let turn = last
+            .and_then(|step| step["turn"].as_u64())
+            .and_then(|turn| usize::try_from(turn).ok());
         if let Some(family) = taken_from {
             if present & (1_usize << family) == 0 {
                 return Err(of_task("took the answer of a family that was left out"));
@@ -365,6 +463,9 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
             taken_from,
             passed_the_check: last.and_then(|step| step["passed_the_gate"].as_bool()),
             texts,
+            turn,
+            shown,
+            checked,
         };
         if lines.insert(task.to_owned(), line).is_some() {
             return Err(refuse(format!("it has task `{task}` twice")));
@@ -378,6 +479,8 @@ fn read_made(spec: &MadeSpec, families: &[String]) -> Result<Made, RunError> {
             .to_owned(),
         kind: kind.to_owned(),
         sha256: file_digest(&spec.results).map_err(io(&spec.results))?,
+        results: spec.results.clone(),
+        store: spec.store.clone(),
         said: json!({
             "answers_handed_in_from": from,
             "answers_handed_in_as": {
@@ -583,6 +686,382 @@ fn fitted(families: usize, rows: &[(usize, i64)]) -> Option<Vec<Exact>> {
     Some(table.into_iter().map(|row| row[families]).collect())
 }
 
+/// The second fit: one weight for a family, from nought to one, where
+/// a structure is taken to pass the share of the tasks that is 1 less
+/// the product, over its families, of 1 less the family's weight. Each
+/// row is the set of the families in a structure and the share of the
+/// tasks the structure passed. The weights are those that leave the
+/// least sum of squares between the shares and what the weights say.
+///
+/// It is found one weight at a time. With the others held, the sum of
+/// squares is a square in what is left of one weight, 1 less it, and
+/// its least is at one place, which is taken, or the nearest end of
+/// nought to one. The rounds go on until no weight moves. With the
+/// weights, the rounds made: `None` where they did not settle.
+fn fitted_as_chances(families: usize, rows: &[(usize, f64)]) -> Option<(Vec<f64>, u32)> {
+    // What is left of each weight. It starts at what the family fails
+    // alone, where a row says, and at a half where none does.
+    let mut left: Vec<f64> = (0..families)
+        .map(|family| {
+            rows.iter()
+                .find(|(set, _)| *set == 1_usize << family)
+                .map_or(0.5, |(_, share)| 1.0 - share)
+        })
+        .collect();
+    for round in 1..=MOST_ROUNDS {
+        let mut moved: f64 = 0.0;
+        for family in 0..families {
+            let own = 1_usize << family;
+            let (mut over, mut under) = (0.0, 0.0);
+            for (set, share) in rows.iter().filter(|(set, _)| set & own != 0) {
+                let of_the_others: f64 = (0..families)
+                    .filter(|other| *other != family && set & (1_usize << other) != 0)
+                    .map(|other| left[other])
+                    .product();
+                over += (1.0 - share) * of_the_others;
+                under += of_the_others * of_the_others;
+            }
+            if under > 0.0 {
+                let next = (over / under).clamp(0.0, 1.0);
+                moved = moved.max((next - left[family]).abs());
+                left[family] = next;
+            }
+        }
+        if moved < 1e-13 {
+            return Some((left.iter().map(|left| 1.0 - left).collect(), round));
+        }
+    }
+    None
+}
+
+/// The share of the tasks the second fit says a set of families
+/// passes.
+fn chance_of(set: usize, weights: &[f64]) -> f64 {
+    1.0 - weights
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| set & (1_usize << *at) != 0)
+        .map(|(_, weight)| 1.0 - weight)
+        .product::<f64>()
+}
+
+/// A number with a point as a fraction, to its sixth place: what it is
+/// ranked by.
+#[allow(clippy::cast_possible_truncation)]
+fn to_the_sixth_place(number: f64) -> Exact {
+    Exact::new((number * 1e6).round() as i64, 1_000_000)
+}
+
+/// What the manifest beside a results file says of the check a node of
+/// one of its stores made: the script, the image it ran in, and its
+/// limits. Two nodes that say the same made the same check.
+fn check_said(results: &Path, store: &str, node: &str) -> Result<Value, RunError> {
+    let path = results.parent().unwrap_or(Path::new(".")).join(MANIFEST);
+    let refuse = |why: String| {
+        RunError::Plan(format!(
+            "`{}` cannot be read for the check that was made: {why}",
+            path.display()
+        ))
+    };
+    let bytes = std::fs::read(&path).map_err(io(&path))?;
+    let manifest: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| refuse(format!("it is not JSON: {error}")))?;
+    let props = manifest["stores"]
+        .as_array()
+        .and_then(|stores| stores.iter().find(|one| one["store"] == store))
+        .map(|one| &one["nodes"][node]["props"])
+        .ok_or_else(|| refuse(format!("it has no store `{store}`")))?;
+    let script = &manifest["gate"]["script_sha256"];
+    if script.is_null() || props["image"].is_null() || props["limits"].is_null() {
+        return Err(refuse(format!(
+            "it does not say the script, the image and the limits of the check `{node}` made in `{store}`"
+        )));
+    }
+    Ok(json!({
+        "script_sha256": script,
+        "image": props["image"],
+        "limits": props["limits"],
+    }))
+}
+
+/// The checks a gate made in another store, read.
+struct Elsewhere {
+    experiment: String,
+    sha256: String,
+    /// What the gate made of a task's text. Nothing where it passed it
+    /// once and failed it once.
+    checks: BTreeMap<(String, String), Option<bool>>,
+}
+
+fn read_checks(spec: &ChecksSpec) -> Result<Elsewhere, RunError> {
+    let refuse = |why: String| {
+        RunError::Plan(format!(
+            "`{}` cannot be read for its checks: {why}",
+            spec.results.display()
+        ))
+    };
+    let bytes = std::fs::read(&spec.results).map_err(io(&spec.results))?;
+    let results: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| refuse(format!("it is not JSON: {error}")))?;
+    let store = results["stores"]
+        .as_array()
+        .and_then(|stores| stores.iter().find(|store| store["store"] == spec.store))
+        .ok_or_else(|| refuse(format!("it has no store `{}`", spec.store)))?;
+    if store["made"] != true {
+        return Err(refuse(format!("its store `{}` was not made", spec.store)));
+    }
+    if store["structure"]["kind"] != SOLVER_GATE_KIND {
+        return Err(refuse(format!(
+            "its store `{}` is not of a solver and a gate",
+            spec.store
+        )));
+    }
+    let mut checks: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
+    for line in store["tasks"].as_array().map_or(&[][..], Vec::as_slice) {
+        let task = line["task"]
+            .as_str()
+            .ok_or_else(|| refuse("a task's line has no `task`".to_owned()))?;
+        for step in line["trail"].as_array().map_or(&[][..], Vec::as_slice) {
+            if step["from"] != GATE_NODE {
+                continue;
+            }
+            // A draft sent back failed the check. A draft handed on
+            // says what the check made of it.
+            let passed = if step["what"] == RETURNED {
+                Some(false)
+            } else {
+                step["gate"]["passed"].as_bool()
+            };
+            let (Some(text), Some(passed)) = (step["text_sha256"].as_str(), passed) else {
+                continue;
+            };
+            checks
+                .entry((task.to_owned(), text.to_owned()))
+                .and_modify(|said| {
+                    if *said != Some(passed) {
+                        *said = None;
+                    }
+                })
+                .or_insert(Some(passed));
+        }
+    }
+    Ok(Elsewhere {
+        experiment: results["experiment"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        sha256: file_digest(&spec.results).map_err(io(&spec.results))?,
+        checks,
+    })
+}
+
+/// The families whose answers stand to be taken, of those in `order`:
+/// each text once, as the first in the order to give it.
+fn shown_in(order: &[usize], texts: &[Option<String>]) -> Vec<usize> {
+    let mut shown: Vec<usize> = Vec::new();
+    for family in order {
+        let Some(text) = &texts[*family] else {
+            continue;
+        };
+        if !shown
+            .iter()
+            .any(|before| texts[*before].as_ref() == Some(text))
+        {
+            shown.push(*family);
+        }
+    }
+    shown
+}
+
+/// The family whose answer a selecting gate takes of those shown: the
+/// one there is, or the first its check passes, or the first of all.
+fn taken_by_the_gate(shown: &[usize], passes: &dyn Fn(usize) -> bool) -> Option<usize> {
+    match shown {
+        [] => None,
+        [one] => Some(*one),
+        [first, ..] => Some(
+            shown
+                .iter()
+                .copied()
+                .find(|family| passes(*family))
+                .unwrap_or(*first),
+        ),
+    }
+}
+
+/// Every order the families of a set can stand in.
+fn orders_of(set: usize, families: usize) -> Vec<Vec<usize>> {
+    fn grow(left: &mut Vec<usize>, so_far: &mut Vec<usize>, all: &mut Vec<Vec<usize>>) {
+        if left.is_empty() {
+            all.push(so_far.clone());
+            return;
+        }
+        for at in 0..left.len() {
+            let family = left.remove(at);
+            so_far.push(family);
+            grow(left, so_far, all);
+            so_far.pop();
+            left.insert(at, family);
+        }
+    }
+    let mut left: Vec<usize> = (0..families)
+        .filter(|family| set & (1_usize << family) != 0)
+        .collect();
+    let mut all = Vec::new();
+    if !left.is_empty() {
+        grow(&mut left, &mut Vec::new(), &mut all);
+    }
+    all
+}
+
+/// One task, replayed under every order of every set of the families.
+struct Replayed {
+    /// Whether the first answer passes: by set, then by order.
+    first: Vec<Vec<bool>>,
+    /// Whether the answer the taker takes passes: by what the checks
+    /// no record fixes are taken to say, then by set, then by order.
+    taker: Vec<Vec<Vec<bool>>>,
+}
+
+/// Replay one task. `verdict` is whether the judge passes each
+/// family's answer, and `check` what the records say the taker's check
+/// makes of it: nothing where they do not say. Every way the checks
+/// they do not fix can fall is tried.
+fn replayed(
+    texts: &[Option<String>],
+    verdict: &[bool],
+    check: &[Option<bool>],
+    orders: &[Vec<Vec<usize>>],
+) -> Replayed {
+    // The texts whose check no record fixes, each once.
+    let mut open: Vec<&String> = Vec::new();
+    for (family, text) in texts.iter().enumerate() {
+        if let Some(text) = text {
+            if check[family].is_none() && !open.contains(&text) {
+                open.push(text);
+            }
+        }
+    }
+    let first = orders
+        .iter()
+        .map(|of_a_set| {
+            of_a_set
+                .iter()
+                .map(|order| {
+                    shown_in(order, texts)
+                        .first()
+                        .is_some_and(|family| verdict[*family])
+                })
+                .collect()
+        })
+        .collect();
+    let taker = (0..1_usize << open.len())
+        .map(|falls| {
+            let passes = |family: usize| {
+                check[family].unwrap_or_else(|| {
+                    let at = open
+                        .iter()
+                        .position(|text| texts[family].as_ref() == Some(*text))
+                        .expect("a text whose check is not fixed");
+                    falls & (1_usize << at) != 0
+                })
+            };
+            orders
+                .iter()
+                .map(|of_a_set| {
+                    of_a_set
+                        .iter()
+                        .map(|order| {
+                            taken_by_the_gate(&shown_in(order, texts), &passes)
+                                .is_some_and(|family| verdict[family])
+                        })
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
+    Replayed { first, taker }
+}
+
+/// A sum of what structures are worth, each times a number: the set of
+/// the families in a structure, whether it has the taker, and the
+/// number.
+type Form = Vec<(usize, bool, Exact)>;
+
+fn times(form: &Form, by: Exact) -> Form {
+    form.iter()
+        .map(|(set, with_the_taker, number)| (*set, *with_the_taker, number.times(by)))
+        .collect()
+}
+
+/// One sum less another.
+fn form_less(one: &Form, other: &Form) -> Form {
+    let mut less = one.clone();
+    less.extend(times(other, Exact::whole(-1)));
+    less
+}
+
+/// A number at its two ends: the lowest and the highest it can be,
+/// whatever the checks no record fixes would say. With each, what
+/// every task adds to it.
+struct Ends {
+    lowest: Exact,
+    highest: Exact,
+    lowest_by_task: Vec<f64>,
+    highest_by_task: Vec<f64>,
+}
+
+/// What is owed to one player of a game under every order, as sums of
+/// what structures are worth.
+struct OwedForms {
+    all: Form,
+    without: Form,
+    shapley: Form,
+    /// Every set the player can join: the set, what it is worth before
+    /// and after, and the weight of that set.
+    working: Vec<(usize, Form, Form, Exact)>,
+}
+
+/// The sums that are owed to the players of a game. `structure_of`
+/// gives the structure a set of players is: nothing for a set that
+/// passes nothing.
+fn owed_forms(
+    players: usize,
+    structure_of: &dyn Fn(usize) -> Option<(usize, bool)>,
+) -> Vec<OwedForms> {
+    let every = (1_usize << players) - 1;
+    let worth = |set: usize| -> Form {
+        structure_of(set).map_or_else(Vec::new, |(families, with_the_taker)| {
+            vec![(families, with_the_taker, Exact::whole(1))]
+        })
+    };
+    (0..players)
+        .map(|player| {
+            let own = 1_usize << player;
+            let mut sets: Vec<usize> = (0..=every).filter(|set| set & own == 0).collect();
+            sets.sort_by_key(|set| (members(*set), *set));
+            let mut shapley = Form::new();
+            let mut working = Vec::new();
+            for set in sets {
+                let before = members(set);
+                let weight = Exact::new(
+                    factorial(before) * factorial(players - before - 1),
+                    factorial(players),
+                );
+                let (was, is) = (worth(set), worth(set | own));
+                shapley.extend(times(&form_less(&is, &was), weight));
+                working.push((set, was, is, weight));
+            }
+            OwedForms {
+                all: worth(every),
+                without: worth(every & !own),
+                shapley,
+                working,
+            }
+        })
+        .collect()
+}
+
 /// Names in the order of what each is given, the most first. Names
 /// given the same stand together.
 fn ranked(names: &[&str], values: &[Exact]) -> Vec<Vec<String>> {
@@ -615,6 +1094,18 @@ fn ranked(names: &[&str], values: &[Exact]) -> Vec<Vec<String>> {
 /// A number with a point, less the noise of its last places.
 fn rounded(number: f64) -> f64 {
     (number * 1e6).round() / 1e6
+}
+
+/// A count of tasks as a number with a point.
+#[allow(clippy::cast_precision_loss)]
+fn count_of(tasks: usize) -> f64 {
+    tasks as f64
+}
+
+/// The share of the tasks that some of them are.
+#[allow(clippy::cast_precision_loss)]
+fn share_of(passed: i64, tasks: usize) -> f64 {
+    passed as f64 / count_of(tasks)
 }
 
 /// What a run of credit did.
@@ -742,15 +1233,589 @@ impl Read<'_> {
         let sum = owed
             .iter()
             .fold(Exact::whole(0), |sum, share| sum.plus(share.shapley));
+        let between: Vec<Value> = pairs(self.families())
+            .into_iter()
+            .map(|(one, other)| {
+                let less = owed[one].shapley.less(owed[other].shapley);
+                let by_task: Vec<f64> = owed[one]
+                    .shapley_by_task
+                    .iter()
+                    .zip(&owed[other].shapley_by_task)
+                    .map(|(of_one, of_the_other)| of_one - of_the_other)
+                    .collect();
+                json!({
+                    "one": players[one],
+                    "other": players[other],
+                    "shapley_of_one_less_that_of_the_other": {
+                        "value": rounded(less.value()),
+                        "exactly": less.written(),
+                        "interval": self.interval(
+                            &by_task,
+                            &between_named(game, players[one], players[other]),
+                        ),
+                    },
+                })
+            })
+            .collect();
         (
             json!({
                 "all_together": owed.first().map_or(0, |share| share.all),
                 "by_node": by,
                 "the_values_add_up_to": sum.written(),
+                "between_two_families": between,
             }),
             owed,
         )
     }
+}
+
+/// Every two of the families: the earlier in the plan first.
+fn pairs(families: usize) -> Vec<(usize, usize)> {
+    (0..families)
+        .flat_map(|one| ((one + 1)..families).map(move |other| (one, other)))
+        .collect()
+}
+
+/// What the draws for the interval between two families' Shapley
+/// values are named by.
+fn between_named(game: &str, one: &str, other: &str) -> String {
+    format!("{game}: Shapley value of {one} less that of {other}")
+}
+
+/// A number as it is written: its value, and exactly.
+fn written(number: Exact) -> Value {
+    json!({ "value": rounded(number.value()), "exactly": number.written() })
+}
+
+/// The structures of a plan, replayed under every order.
+struct EveryOrder<'a> {
+    read: &'a Read<'a>,
+    /// Every order of each set of the families, by the set.
+    of_each_set: Vec<Vec<Vec<usize>>>,
+    /// Each task, replayed.
+    tasks: Vec<Replayed>,
+}
+
+impl EveryOrder<'_> {
+    /// What a structure is worth in one task: the share of its orders
+    /// in which it passes, with the checks no record fixes falling one
+    /// way.
+    fn worth(task: &Replayed, falls: usize, set: usize, with_the_taker: bool) -> Exact {
+        let passed = if with_the_taker {
+            &task.taker[falls][set]
+        } else {
+            &task.first[set]
+        };
+        if passed.is_empty() {
+            return Exact::whole(0);
+        }
+        let count = |number: usize| i64::try_from(number).expect("a count of orders");
+        Exact::new(
+            count(passed.iter().filter(|passed| **passed).count()),
+            count(passed.len()),
+        )
+    }
+
+    /// A sum at its two ends. The tasks do not hang on one another, so
+    /// the lowest the sum can be is each task's lowest, added up.
+    fn ends(&self, form: &Form) -> Ends {
+        let mut ends = Ends {
+            lowest: Exact::whole(0),
+            highest: Exact::whole(0),
+            lowest_by_task: Vec::with_capacity(self.tasks.len()),
+            highest_by_task: Vec::with_capacity(self.tasks.len()),
+        };
+        for task in &self.tasks {
+            let of = |falls: usize| {
+                form.iter()
+                    .fold(Exact::whole(0), |sum, (set, with_the_taker, number)| {
+                        sum.plus(number.times(Self::worth(task, falls, *set, *with_the_taker)))
+                    })
+            };
+            let (mut lowest, mut highest) = (of(0), of(0));
+            for falls in 1..task.taker.len() {
+                let sum = of(falls);
+                if lowest.is_over(sum) {
+                    lowest = sum;
+                }
+                if sum.is_over(highest) {
+                    highest = sum;
+                }
+            }
+            ends.lowest = ends.lowest.plus(lowest);
+            ends.highest = ends.highest.plus(highest);
+            ends.lowest_by_task.push(lowest.value());
+            ends.highest_by_task.push(highest.value());
+        }
+        ends
+    }
+
+    /// A sum at its two ends, as it is written.
+    fn plain(&self, form: &Form) -> Value {
+        let ends = self.ends(form);
+        json!({ "lowest": written(ends.lowest), "highest": written(ends.highest) })
+    }
+
+    /// A sum at its two ends, each with its interval. The two ends are
+    /// drawn alike, under one name: where the records fix the sum the
+    /// two are one.
+    fn said_of(&self, form: &Form, of: &str) -> Value {
+        let ends = self.ends(form);
+        let named = format!("every order: {of}");
+        let end = |number: Exact, by_task: &[f64]| {
+            json!({
+                "value": rounded(number.value()),
+                "exactly": number.written(),
+                "interval": self.read.interval(by_task, &named),
+            })
+        };
+        json!({
+            "lowest": end(ends.lowest, &ends.lowest_by_task),
+            "highest": end(ends.highest, &ends.highest_by_task),
+            "fixed_by_the_records": ends.lowest == ends.highest,
+        })
+    }
+
+    /// One structure: what it passes in each order of its families,
+    /// the mean of them, and what the taker adds to that mean.
+    fn said_of_a_structure(&self, set: usize) -> Value {
+        let read = self.read;
+        let names = names_of(set, &read.plan.families);
+        let as_run = |with_the_taker: bool| {
+            (0..self.tasks.len())
+                .filter(|task| read.passed(set, *task, with_the_taker))
+                .count()
+        };
+        let orders: Vec<Value> = self.of_each_set[set]
+            .iter()
+            .enumerate()
+            .map(|(at, order)| {
+                let passes = |of: &dyn Fn(&Replayed) -> bool| {
+                    self.tasks.iter().filter(|task| of(task)).count()
+                };
+                json!({
+                    "order": order
+                        .iter()
+                        .map(|family| read.plan.families[*family].as_str())
+                        .collect::<Vec<_>>(),
+                    "with_the_first_answer": passes(&|task| task.first[set][at]),
+                    "with_the_taker": {
+                        "lowest": passes(&|task| task.taker.iter().all(|falls| falls[set][at])),
+                        "highest": passes(&|task| task.taker.iter().any(|falls| falls[set][at])),
+                    },
+                })
+            })
+            .collect();
+        let first: Form = vec![(set, false, Exact::whole(1))];
+        let taker: Form = vec![(set, true, Exact::whole(1))];
+        let not_fixed = self
+            .tasks
+            .iter()
+            .filter(|task| {
+                task.taker
+                    .iter()
+                    .any(|falls| falls[set] != task.taker[0][set])
+            })
+            .count();
+        json!({
+            "families": names,
+            "as_it_was_run": {
+                "with_the_first_answer": as_run(false),
+                "with_the_taker": as_run(true),
+            },
+            "orders": orders,
+            "mean_of_the_orders": {
+                "with_the_first_answer": written(self.ends(&first).lowest),
+                "with_the_taker": self.plain(&taker),
+            },
+            "the_taker_adds": self.said_of(
+                &form_less(&taker, &first),
+                &format!("the taker adds to {}", names.join(", ")),
+            ),
+            "tasks_the_records_do_not_fix": not_fixed,
+        })
+    }
+
+    /// The shares of a game, each structure worth the mean of its
+    /// orders. With the taker as a player, a set without it takes the
+    /// first answer; otherwise the taker is in every set.
+    fn said_of_a_game(&self, with_the_taker_as_one: bool) -> Value {
+        let families = self.read.families();
+        let players = self.read.players(with_the_taker_as_one);
+        let all: Vec<String> = players.iter().map(|name| (*name).to_owned()).collect();
+        let taker = 1_usize << families;
+        let (game, owed) = if with_the_taker_as_one {
+            (
+                "every node",
+                owed_forms(families + 1, &|set| {
+                    let of = set & !taker;
+                    (of != 0).then_some((of, set & taker != 0))
+                }),
+            )
+        } else {
+            (
+                "the families",
+                owed_forms(families, &|set| (set != 0).then_some((set, true))),
+            )
+        };
+        let by: Vec<Value> = players
+            .iter()
+            .zip(&owed)
+            .map(|(player, share)| {
+                let mut shapley = self.said_of(
+                    &share.shapley,
+                    &format!("{game}: Shapley value of {player}"),
+                );
+                shapley["working"] = share
+                    .working
+                    .iter()
+                    .map(|(joins, was, is, weight)| {
+                        json!({
+                            "joins": names_of(*joins, &all),
+                            "passes_before": self.plain(was),
+                            "passes_after": self.plain(is),
+                            "adds": self.plain(&form_less(is, was)),
+                            "weight": weight.written(),
+                        })
+                    })
+                    .collect();
+                json!({
+                    "node": player,
+                    "lost_when_left_out": {
+                        "all_together": self.plain(&share.all),
+                        "without_it": self.plain(&share.without),
+                        "lost": self.said_of(
+                            &form_less(&share.all, &share.without),
+                            &format!("{game}: lost without {player}"),
+                        ),
+                    },
+                    "shapley": shapley,
+                })
+            })
+            .collect();
+        let between: Vec<Value> = pairs(families)
+            .into_iter()
+            .map(|(one, other)| {
+                json!({
+                    "one": players[one],
+                    "other": players[other],
+                    "shapley_of_one_less_that_of_the_other": self.said_of(
+                        &form_less(&owed[one].shapley, &owed[other].shapley),
+                        &between_named(game, players[one], players[other]),
+                    ),
+                })
+            })
+            .collect();
+        json!({
+            "all_together": owed.first().map_or(Value::Null, |share| self.plain(&share.all)),
+            "by_node": by,
+            "between_two_families": between,
+        })
+    }
+}
+
+/// Replay every structure in the order it was run in, and see that it
+/// comes out as it was recorded: the same answers shown in the same
+/// order, the checks the rule makes and no others, and the same answer
+/// taken. How many tasks were replayed, over all the structures.
+fn replay_as_run(read: &Read) -> Result<usize, RunError> {
+    let families = read.families();
+    let full = &read.with[&((1_usize << families) - 1)];
+    let mut replayed = 0;
+    for (which, made, of_the_taker) in read
+        .with
+        .values()
+        .map(|made| ("with_the_taker", made, true))
+        .chain(
+            read.first
+                .values()
+                .map(|made| ("with_the_first_answer", made, false)),
+        )
+    {
+        for (task, line) in &made.lines {
+            let refuse = |why: &str| {
+                RunError::Plan(format!(
+                    "task `{task}` of the structure of {} in `{which}` {why}",
+                    names_of(made.present, &read.plan.families).join(", ")
+                ))
+            };
+            let whole = &full.lines[task];
+            if (0..families).any(|family| {
+                made.present & (1_usize << family) != 0 && line.texts[family] != whole.texts[family]
+            }) {
+                return Err(refuse(
+                    "was handed another answer than the structure of them all was",
+                ));
+            }
+            let shown = match line.turn {
+                Some(turn) => {
+                    let order: Vec<usize> =
+                        (0..families).map(|at| (turn + at) % families).collect();
+                    shown_in(&order, &line.texts)
+                }
+                None if line.texts.iter().any(Option::is_some) => {
+                    return Err(refuse(
+                        "does not say how far the order of its answers was turned",
+                    ));
+                }
+                None => Vec::new(),
+            };
+            if shown != line.shown {
+                return Err(refuse(
+                    "was not shown its answers in the order the rule gives",
+                ));
+            }
+            let taken = if of_the_taker && shown.len() > 1 {
+                // The rule checks the answers in their order, and
+                // stops at the first that passes.
+                let mut checks = 0;
+                let mut passed = None;
+                for family in &shown {
+                    match line.checked.get(checks) {
+                        Some((of, check)) if of == family => {
+                            checks += 1;
+                            if *check {
+                                passed = Some(*family);
+                                break;
+                            }
+                        }
+                        _ => return Err(refuse("does not hold the checks the rule makes")),
+                    }
+                }
+                if checks != line.checked.len() {
+                    return Err(refuse("holds a check the rule does not make"));
+                }
+                if line.passed_the_check != Some(passed.is_some()) {
+                    return Err(refuse(
+                        "says otherwise than its checks whether the answer taken passed",
+                    ));
+                }
+                passed.or(shown.first().copied())
+            } else {
+                if !line.checked.is_empty() || line.passed_the_check.is_some() {
+                    return Err(refuse("holds a check where the rule makes none"));
+                }
+                shown.first().copied()
+            };
+            if taken != line.taken_from {
+                return Err(refuse("did not take the answer the rule takes"));
+            }
+            replayed += 1;
+        }
+    }
+    Ok(replayed)
+}
+
+/// What one record or more makes of a text, put with what another
+/// does: nothing once two have said otherwise.
+fn put(
+    checks: &mut BTreeMap<(String, String), Option<bool>>,
+    of: (&str, &str),
+    said: Option<bool>,
+) {
+    checks
+        .entry((of.0.to_owned(), of.1.to_owned()))
+        .and_modify(|before| {
+            if *before != said {
+                *before = None;
+            }
+        })
+        .or_insert(said);
+}
+
+/// The structures replayed under every order of their families, from
+/// what the records say of each answer's verdict and of the taker's
+/// check. `sets` is every set of the families, smallest first.
+fn under_every_order(read: &Read, sets: &[usize]) -> Result<Value, RunError> {
+    let plan = read.plan;
+    let families = read.families();
+    let every = (1_usize << families) - 1;
+    let full = &read.with[&every];
+    if full.kind != SELECTING_GATE_KIND {
+        return Ok(json!({
+            "not_worked_out": format!(
+                "the taker is that of a `{}`, and only a selecting gate's rule is replayed",
+                full.kind
+            ),
+        }));
+    }
+    // Every structure's taker made one check: the same script, in the
+    // same image, under the same limits.
+    let the_check = check_said(&full.results, &full.store, SELECTING_GATE_NODE)?;
+    for made in read.with.values() {
+        if check_said(&made.results, &made.store, SELECTING_GATE_NODE)? != the_check {
+            return plan_error(format!(
+                "the taker of the structure of {} did not make the check that the taker of them all made",
+                names_of(made.present, &plan.families).join(", ")
+            ));
+        }
+    }
+    let lines = replay_as_run(read)?;
+
+    // What the check made of each text: in the structures, and in the
+    // other stores the plan names.
+    let mut here: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
+    for made in read.with.values() {
+        for (task, line) in &made.lines {
+            for (family, passed) in &line.checked {
+                let text = line.texts[*family]
+                    .as_deref()
+                    .expect("an answer that was shown");
+                put(&mut here, (task, text), Some(*passed));
+            }
+        }
+    }
+    let handed_in = |task: &str, text: &str| {
+        full.lines
+            .get(task)
+            .is_some_and(|line| line.texts.iter().any(|own| own.as_deref() == Some(text)))
+    };
+    let mut there: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
+    let mut also_from = Vec::new();
+    for spec in &plan.checks_also_from {
+        let also = read_checks(spec)?;
+        if check_said(&spec.results, &spec.store, GATE_NODE)? != the_check {
+            return plan_error(format!(
+                "the gate of `{}` in `{}` did not make the check that the taker made",
+                spec.store,
+                spec.results.display()
+            ));
+        }
+        let mut of_a_text_handed_in_here = 0;
+        for ((task, text), said) in &also.checks {
+            if handed_in(task, text) {
+                of_a_text_handed_in_here += 1;
+                put(&mut there, (task, text), *said);
+            }
+        }
+        also_from.push(json!({
+            "experiment": also.experiment,
+            "results": crate::runner::shown(&spec.results),
+            "store": spec.store,
+            "sha256": also.sha256,
+            "checks_of_a_text_handed_in_here": of_a_text_handed_in_here,
+        }));
+    }
+    let mut said: BTreeMap<(String, String), Option<bool>> = BTreeMap::new();
+    let (mut texts, mut in_the_structures, mut in_both_alike, mut only_elsewhere) = (0, 0, 0, 0);
+    let (mut two_ways, mut never) = (Vec::new(), Vec::new());
+    for task in &read.tasks {
+        let line = &full.lines[task];
+        for (family, text) in line.texts.iter().enumerate() {
+            let Some(text) = text else {
+                continue;
+            };
+            // Each text once, under the first family to give it.
+            if line.texts[..family]
+                .iter()
+                .any(|before| before.as_ref() == Some(text))
+            {
+                continue;
+            }
+            texts += 1;
+            let key = (task.clone(), text.clone());
+            let of: Vec<&str> = (0..families)
+                .filter(|other| line.texts[*other].as_ref() == Some(text))
+                .map(|other| plan.families[other].as_str())
+                .collect();
+            let fixed = match (here.get(&key), there.get(&key)) {
+                (Some(Some(in_a_structure)), None) => {
+                    in_the_structures += 1;
+                    Some(*in_a_structure)
+                }
+                (Some(Some(in_a_structure)), Some(Some(elsewhere)))
+                    if in_a_structure == elsewhere =>
+                {
+                    in_the_structures += 1;
+                    in_both_alike += 1;
+                    Some(*in_a_structure)
+                }
+                (None, Some(Some(elsewhere))) => {
+                    only_elsewhere += 1;
+                    Some(*elsewhere)
+                }
+                (None, None) => {
+                    never.push(json!({ "task": task, "the_answer_of": of }));
+                    None
+                }
+                _ => {
+                    two_ways.push(json!({ "task": task, "the_answer_of": of }));
+                    None
+                }
+            };
+            said.insert(key, fixed);
+        }
+    }
+
+    let check_of = |task: &String, text: &Option<String>| {
+        text.as_ref()
+            .and_then(|text| said[&(task.clone(), text.clone())])
+    };
+    let of_each_set: Vec<Vec<Vec<usize>>> =
+        (0..=every).map(|set| orders_of(set, families)).collect();
+    let tasks: Vec<Replayed> = read
+        .tasks
+        .iter()
+        .enumerate()
+        .map(|(at, task)| {
+            let texts = &full.lines[task].texts;
+            let verdict: Vec<bool> = (0..families)
+                .map(|family| texts[family].is_some() && read.passed(1_usize << family, at, true))
+                .collect();
+            let check: Vec<Option<bool>> = texts.iter().map(|text| check_of(task, text)).collect();
+            replayed(texts, &verdict, &check, &of_each_set)
+        })
+        .collect();
+    let orders = EveryOrder {
+        read,
+        of_each_set,
+        tasks,
+    };
+    let not_fixed: Vec<Value> = orders
+        .tasks
+        .iter()
+        .zip(&read.tasks)
+        .filter(|(replay, _)| replay.taker.iter().any(|falls| *falls != replay.taker[0]))
+        .map(|(_, task)| {
+            let texts = &full.lines[task].texts;
+            json!({
+                "task": task,
+                "no_record_fixes_the_check_of": (0..families)
+                    .filter(|family| {
+                        texts[*family].is_some() && check_of(task, &texts[*family]).is_none()
+                    })
+                    .map(|family| plan.families[family].as_str())
+                    .collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "checks": {
+            "the_check": the_check,
+            "read_also_from": also_from,
+            "texts": texts,
+            "checked_in_the_structures": in_the_structures,
+            "of_them_checked_elsewhere_too_and_alike": in_both_alike,
+            "checked_only_elsewhere": only_elsewhere,
+            "checked_two_ways": two_ways,
+            "never_checked": never,
+        },
+        "replayed_as_it_was_run": {
+            "structures": read.with.len() + read.first.len(),
+            "tasks_over_them_all": lines,
+            "every_one_came_out_as_it_was_recorded": true,
+        },
+        "structures": sets
+            .iter()
+            .map(|set| orders.said_of_a_structure(*set))
+            .collect::<Vec<_>>(),
+        "shares": {
+            "of_the_families_with_the_taker_in_every_structure": orders.said_of_a_game(false),
+            "of_every_node_with_the_first_answer_taken_where_the_taker_is_not":
+                orders.said_of_a_game(true),
+        },
+        "tasks_the_records_do_not_fix": not_fixed,
+    }))
 }
 
 /// Work out credit as a plan says and write it to `out`.
@@ -925,6 +1990,15 @@ pub fn credit(plan: &CreditPlan, out: &Path) -> Result<CreditReport, RunError> {
     let predicted = fit_of(every);
     let really = count(every, true);
 
+    // The second fit: to the same structures, as shares of the tasks.
+    let shares_passed: Vec<(usize, f64)> = rows
+        .iter()
+        .map(|(set, passed)| (*set, share_of(*passed, tasks)))
+        .collect();
+    let (chances, rounds) = fitted_as_chances(families, &shares_passed)
+        .ok_or_else(|| RunError::Plan("the second fit did not settle".to_owned()))?;
+    let predicted_share = chance_of(every, &chances);
+
     // 4. Success and blame.
     let mut success = vec![0_i64; families + 1];
     let mut blame = vec![0_i64; families + 1];
@@ -1036,6 +2110,14 @@ pub fn credit(plan: &CreditPlan, out: &Path) -> Result<CreditReport, RunError> {
     let by_lost = ranked(&family_names, &lost);
     let by_shapley = ranked(&family_names, &values);
     let by_weight = ranked(&family_names, &weights);
+    let by_chance = ranked(
+        &family_names,
+        &chances
+            .iter()
+            .map(|weight| to_the_sixth_place(*weight))
+            .collect::<Vec<_>>(),
+    );
+    let every_order = under_every_order(&read, &sets)?;
     let by_success = ranked(&nodes, &whole(&success));
     let by_blame = ranked(&nodes, &whole(&blame));
 
@@ -1105,6 +2187,37 @@ pub fn credit(plan: &CreditPlan, out: &Path) -> Result<CreditReport, RunError> {
                 "predicted_over_by": rounded(predicted.less(Exact::whole(really)).value()),
             },
         },
+        "second_fit": {
+            "fitted_to": shares_passed.iter().zip(&rows).map(|((set, share), (_, passed))| {
+                let fitted = chance_of(*set, &chances);
+                json!({
+                    "families": names_of(*set, &plan.families),
+                    "passed": passed,
+                    "share": rounded(*share),
+                    "fitted_share": rounded(fitted),
+                    "fitted": rounded(fitted * count_of(tasks)),
+                    "left_over": rounded(count_of(tasks) * (share - fitted)),
+                })
+            }).collect::<Vec<_>>(),
+            "weights": family_names.iter().zip(&chances).map(|(family, weight)| json!({
+                "family": family,
+                "weight": rounded(*weight),
+            })).collect::<Vec<_>>(),
+            "all_together": {
+                "predicted_share": rounded(predicted_share),
+                "predicted": rounded(predicted_share * count_of(tasks)),
+                "really_passed": really,
+                "predicted_over_by": rounded(count_of(tasks) * (predicted_share - share_of(really, tasks))),
+            },
+            "squares_left_over": rounded(
+                shares_passed
+                    .iter()
+                    .map(|(set, share)| (share - chance_of(*set, &chances)).powi(2))
+                    .sum(),
+            ),
+            "rounds": rounds,
+        },
+        "under_every_order": every_order,
         "success_and_blame": {
             "read_from": {
                 "families": names_of(every, &plan.families),
@@ -1127,6 +2240,9 @@ pub fn credit(plan: &CreditPlan, out: &Path) -> Result<CreditReport, RunError> {
             "nodes_by_blame": by_blame,
             "fitted_weights_rank_the_families_as_what_is_lost_does": by_weight == by_lost,
             "fitted_weights_rank_the_families_as_shapley_values_do": by_weight == by_shapley,
+            "families_by_weight_of_the_second_fit": by_chance,
+            "the_second_fit_ranks_the_families_as_what_is_lost_does": by_chance == by_lost,
+            "the_second_fit_ranks_the_families_as_shapley_values_do": by_chance == by_shapley,
             "success_and_blame_rank_the_nodes_alike": by_success == by_blame,
         },
     });
@@ -1138,4 +2254,110 @@ pub fn credit(plan: &CreditPlan, out: &Path) -> Result<CreditReport, RunError> {
         structures: read.with.len() + read.first.len(),
         tasks,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(one: &[f64], other: &[f64]) -> bool {
+        one.len() == other.len()
+            && one
+                .iter()
+                .zip(other)
+                .all(|(one, other)| (one - other).abs() < 1e-9)
+    }
+
+    /// Where each family fails by a chance of its own, and no more is
+    /// in it, the second fit finds the chances.
+    #[test]
+    fn the_second_fit_finds_the_weights_that_made_the_rows() {
+        // A passes a half and B a quarter: both fail 3/8 of the tasks.
+        let rows = [(0b01, 0.5), (0b10, 0.25), (0b11, 0.625)];
+        let (weights, rounds) = fitted_as_chances(2, &rows).unwrap();
+        assert!(close(&weights, &[0.5, 0.25]), "{weights:?}");
+        // It starts where each family stands alone, and nothing moves.
+        assert_eq!(rounds, 1);
+        assert!((chance_of(0b11, &weights) - 0.625).abs() < 1e-9);
+        assert!((chance_of(0b01, &weights) - 0.5).abs() < 1e-9);
+        assert!(chance_of(0, &weights).abs() < 1e-12);
+        // Three families, and no row of C alone: C starts at a half
+        // and is found from the two pairs it is in.
+        let rows = [
+            (0b001, 0.5),
+            (0b010, 0.25),
+            (0b011, 0.625),
+            (0b101, 0.9),
+            (0b110, 0.85),
+        ];
+        let (weights, rounds) = fitted_as_chances(3, &rows).unwrap();
+        assert!(close(&weights, &[0.5, 0.25, 0.8]), "{weights:?}");
+        assert!(rounds > 1);
+    }
+
+    /// A weight is kept from nought to one: where the least sum of
+    /// squares is past an end, the end is taken.
+    #[test]
+    fn the_second_fit_keeps_a_weight_from_nought_to_one() {
+        // With B, A passes less than B does alone: the least is at a
+        // weight under nought for A.
+        let rows = [(0b01, 0.0), (0b10, 0.5), (0b11, 0.2)];
+        let (weights, _) = fitted_as_chances(2, &rows).unwrap();
+        assert!(weights[0].abs() < 1e-12, "{weights:?}");
+        assert!((0.0..=1.0).contains(&weights[1]));
+        // A passes every task alone, and with B more than there are.
+        let rows = [(0b01, 1.0), (0b10, 0.5), (0b11, 1.5)];
+        let (weights, _) = fitted_as_chances(2, &rows).unwrap();
+        assert!((weights[0] - 1.0).abs() < 1e-12, "{weights:?}");
+        // No rows: nothing to fit, and every weight is left at a half.
+        let (weights, rounds) = fitted_as_chances(2, &[]).unwrap();
+        assert!(close(&weights, &[0.5, 0.5]));
+        assert_eq!(rounds, 1);
+    }
+
+    #[test]
+    fn every_order_of_a_set_is_each_way_its_families_can_stand() {
+        assert_eq!(orders_of(0, 3), Vec::<Vec<usize>>::new());
+        assert_eq!(orders_of(0b010, 3), [[1]]);
+        assert_eq!(orders_of(0b101, 3), [[0, 2], [2, 0]]);
+        assert_eq!(
+            orders_of(0b111, 3),
+            [
+                [0, 1, 2],
+                [0, 2, 1],
+                [1, 0, 2],
+                [1, 2, 0],
+                [2, 0, 1],
+                [2, 1, 0]
+            ]
+        );
+        let of_four = orders_of(0b1111, 4);
+        assert_eq!(of_four.len(), 24);
+        let distinct: BTreeSet<&Vec<usize>> = of_four.iter().collect();
+        assert_eq!(distinct.len(), 24);
+        // A family outside the plan's is in no order.
+        assert_eq!(orders_of(0b1111, 2), [[0, 1], [1, 0]]);
+    }
+
+    #[test]
+    fn a_text_is_shown_once_as_the_first_in_the_order_to_give_it() {
+        let text = |of: &str| Some(of.to_owned());
+        let texts = [text("x"), None, text("x"), text("y")];
+        assert_eq!(shown_in(&[0, 1, 2, 3], &texts), [0, 3]);
+        assert_eq!(shown_in(&[2, 3, 0, 1], &texts), [2, 3]);
+        assert_eq!(shown_in(&[3, 2], &texts), [3, 2]);
+        assert_eq!(shown_in(&[1], &texts), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn the_gate_takes_the_one_answer_or_the_first_that_passes_or_the_first() {
+        let passes = |family: usize| family == 2;
+        assert_eq!(taken_by_the_gate(&[], &passes), None);
+        // One answer is taken, though it would fail the check.
+        assert_eq!(taken_by_the_gate(&[1], &passes), Some(1));
+        assert_eq!(taken_by_the_gate(&[1, 2, 0], &passes), Some(2));
+        assert_eq!(taken_by_the_gate(&[1, 0], &passes), Some(1));
+        let all = |_: usize| true;
+        assert_eq!(taken_by_the_gate(&[1, 2, 0], &all), Some(1));
+    }
 }

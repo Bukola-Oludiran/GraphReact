@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use graphreact_lab::credit::{credit, CreditPlan};
+use graphreact_lab::credit::{credit, CreditPlan, CREDIT_RULE};
 use graphreact_lab::needle::digest_of;
 use graphreact_lab::{Experiment, Plan, StructureSpec, FIRST_ANSWER_KIND};
 use serde_json::{json, Value};
@@ -374,29 +374,99 @@ fn with_one_family_the_gate_and_the_first_answer_take_and_pass_the_same() {
     }
 }
 
-/// What `grx-lab credit` wrote from the fourteen is what it writes from
-/// them now, and each file it read is the file that stands in the
-/// repository, by its digest.
+/// What is said in `one` and not said the same in `other`, which may
+/// say more: a word `other` has not, a list of another length, or
+/// another value. Each is named by where it stands.
+fn not_said_the_same(one: &Value, other: &Value, at: &str, found: &mut Vec<String>) {
+    match (one, other) {
+        (Value::Object(one), Value::Object(other)) => {
+            for (word, said) in one {
+                match other.get(word) {
+                    Some(too) => not_said_the_same(said, too, &format!("{at}/{word}"), found),
+                    None => found.push(format!("{at}/{word} is not said")),
+                }
+            }
+        }
+        (Value::Array(one), Value::Array(other)) => {
+            if one.len() != other.len() {
+                found.push(format!(
+                    "{at}: a list of {} is now one of {}",
+                    one.len(),
+                    other.len()
+                ));
+                return;
+            }
+            for (place, (said, too)) in one.iter().zip(other).enumerate() {
+                not_said_the_same(said, too, &format!("{at}[{place}]"), found);
+            }
+        }
+        _ if one == other => {}
+        _ => found.push(format!("{at}: {one} is now {other}")),
+    }
+}
+
+/// A file read is named by where it is on the machine that read it,
+/// which is no part of what was worked out.
+fn without_places(mut said: Value) -> Value {
+    for which in ["with_the_taker", "with_the_first_answer"] {
+        for read in said["read"][which].as_array_mut().unwrap() {
+            read.as_object_mut().unwrap().remove("results");
+        }
+    }
+    // A file of `credit/1` says nothing under every order, and is not
+    // made to.
+    if let Some(also) = said
+        .pointer_mut("/under_every_order/checks/read_also_from")
+        .and_then(Value::as_array_mut)
+    {
+        for read in also {
+            read.as_object_mut().unwrap().remove("results");
+        }
+    }
+    said
+}
+
+/// What `grx-lab credit` wrote from the fourteen on 6 December, under
+/// `credit/1`, it writes from them now: the rule has changed its name
+/// and says more, and nothing that was said is said otherwise. Each
+/// file it read is the file that stands in the repository, by its
+/// digest.
 #[test]
-fn the_credit_that_was_written_is_what_the_fourteen_results_give() {
+fn everything_the_first_credit_said_of_the_fourteen_is_said_the_same_now() {
     let plan = CreditPlan::load(&experiments().join("credit/shares/plan.json")).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let report = credit(&plan, dir.path()).unwrap();
     assert_eq!((report.structures, report.tasks), (14, 331));
     let stands = json_of(&experiments().join("credit/shares/out/credit.json"));
-    // A file read is named by where it is on the machine that read it,
-    // which is no part of what was worked out.
-    let without_places = |mut said: Value| {
-        for which in ["with_the_taker", "with_the_first_answer"] {
-            for read in said["read"][which].as_array_mut().unwrap() {
-                read.as_object_mut().unwrap().remove("results");
-            }
-        }
-        said
-    };
+    let mut said_then = without_places(stands.clone());
+    let said_now = without_places(json_of(&report.credit));
+    assert_eq!(said_then["rule"], "credit/1");
+    assert_eq!(said_now["rule"], CREDIT_RULE);
+    said_then.as_object_mut().unwrap().remove("rule");
+    let mut found = Vec::new();
+    not_said_the_same(&said_then, &said_now, "", &mut found);
+    assert_eq!(found, Vec::<String>::new());
+    // The comparison does find what is not the same.
+    let mut other = said_now.clone();
+    other["shares"]["of_the_families_with_the_taker_in_every_structure"]["by_node"][1]["shapley"]
+        ["exactly"] = json!("70");
+    other["fitted_weights"]
+        .as_object_mut()
+        .unwrap()
+        .remove("weights");
+    other["success_and_blame"]["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    not_said_the_same(&said_then, &other, "", &mut found);
+    found.sort();
     assert_eq!(
-        without_places(json_of(&report.credit)),
-        without_places(stands.clone())
+        found,
+        [
+            "/fitted_weights/weights is not said",
+            "/shares/of_the_families_with_the_taker_in_every_structure/by_node[1]/shapley/exactly: \"419/6\" is now \"70\"",
+            "/success_and_blame/tasks: a list of 331 is now one of 330",
+        ]
     );
     for (which, taker) in [
         ("with_the_taker", "gate"),
