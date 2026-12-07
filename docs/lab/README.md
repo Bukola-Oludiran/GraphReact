@@ -5534,6 +5534,74 @@ Run F's `domain-10` arm passes 204 and not 207, since it sent the 24 requests ou
 - **The product takes the router's slips and the specialists' slips to fall on tasks apart from one another.** Nothing says they do.
 - **By a rough count, about 97.** The team makes no call on 42 requests that no tool serves, and those pass. It routes 68 requests right that a tool serves, and with the right list the specialists pass 169 of the 240 such requests in run F: 68 × 169 / 240 is 48. Of the 18 requests that no tool serves and that go to a specialist, about 7 pass if a specialist declines as often as it does with its own list, 14 times of 36. That is 42 and 48 and 7. The count uses more than two numbers, so it is not the prediction asked for. It is made from run 1's table and from shares of run F that this record already gives. No file of the team was read for it, since none exists yet, and the replies of run F were not looked up task by task.
 
+### Run 2: the specialists' table
+
+Run 2 was made on 7 December 2026, from 12:39:28 to 12:49:31, after the prediction was committed. It is plan `experiments/needles/g-specialists`: the 301 cells of the specialists' table that no record holds. Each of the 60 requests that no tool serves was put to the five specialists that run F did not show it to, and the one task that accepts a phone tool was put to the phone specialist. It was run from commit `4ce3f49`, which is the commit that holds the prediction, with nothing differing from it. One call was in flight at a time, each in a container of its own with no network. All 301 calls were made once. The twelve tests of the judge passed before it was started, and nothing else ran beside it: the middle call took 1.8 seconds with its container.
+
+#### Run 2's thirty raw replies, read by hand
+
+`experiments/needles/g-specialists/out/replies.md` holds them, drawn by seed 20261207 across the six stores and the kinds of task. A specialist's request has the form of run F's `domain-10` requests, so the prompt is not new. The thirty were read all the same, before any count of run 2 was looked at.
+
+- **The reading rule read every one of the thirty as a hand does.** Each is a JSON object and none was cut off.
+- **29 of the thirty are requests no tool serves, at a domain that is not theirs. 26 of them passed and three failed.**
+- **Eighteen of the 26 passes are the model's own**: it wrote no call and said why. "No tool for paying or sending money. The available tools are calendar, event, and event management only."
+- **Eight of the 26 are the engine's.** The model wrote a call and the engine withheld it, each at a confidence under 0.1: to unmute a contact called "burglar alarm" for "arm the burglar alarm", to set an alarm at 00:00 for the same words at the clock, to read the last message of a contact called "horoscope", to play a playlist called "table" for "book a table for two tonight".
+- **The three failures made a call that should not be**: `delete_event(title: "Study window")` for "close the study window", `set_shuffle(state: "on")` for "turn on the mobile hotspot", and `turn_on_flashlight` for "make the bedroom light blue".
+- **The thirtieth is the one served task of the table**, "Ada's messages keep buzzing during my meeting" at the phone. The model wrote `set_ringer_volume(level: 10)`, and the engine withheld it as an invented number. The task also accepts `set_do_not_disturb`, which the model did not write. It failed.
+
+**What the reading rule would miss**: what run F's reading said, and nothing new. A request no tool serves passes in two unlike ways, the model's own decline and the engine's withholding, and the two are counted apart below. A pass says the world was left as it was, and not why.
+
+#### What run 2 says
+
+Passes of the cells asked. No tool serves any of them but the one at the phone.
+
+| Specialist | Cells asked | Passed | The model wrote no call | The engine withheld every call | A call was made, and failed |
+| --- | --- | --- | --- | --- | --- |
+| `specialist-home` | 50 | 49 | 36 | 13 | 1 |
+| `specialist-phone` | 47 | 36 | 27 | 10, of which one is the served task and failed | 10 |
+| `specialist-calendar` | 51 | 46 | 36 | 10 | 5 |
+| `specialist-messages` | 52 | 48 | 26 | 22 | 4 |
+| `specialist-media` | 51 | 37 | 32 | 5 | 14 |
+| `specialist-clock` | 50 | 38 | 35 | 3 | 12 |
+| **All** | **301** | **254** | **192** | **63** | **46** |
+
+- **A specialist handed a request that no tool serves, from outside its domain, declines 254 times of 300.** That is 85%. 192 times the model wrote no call, and 62 times the engine withheld the call it wrote.
+- **With its own domain's ten, a specialist declines such a request 14 times of 36**, by run F. So a specialist tells a request from far off from its tools much better than a near one. That is as one would expect, and it is what makes a wrong route cheap for a request that no tool serves.
+- **The home specialist declines 49 of 50, and the media specialist 37 of 51.** The clock and the phone specialists are near the media specialist.
+- **The one task that accepts a phone tool fails at the phone.** So no request that a tool serves passes at a domain that is not its own, in the table as it was asked.
+- **The random router is now a fixed figure.** It is given with the structures below.
+
+### Run 3, first attempt: the team stood still, and nothing of it is counted
+
+Run 3 was first started on 7 December 2026 at 12:50:36, from commit `4ce3f49`, by plan `experiments/needles/g-team`. It did not finish. I stopped it a few minutes after 13:01. **No figure in this record comes from it.**
+
+**What happened.** The runner sent the 300 tasks to the dispatcher as fast as the dispatcher took them. A team has a way round: the dispatcher sends a task to the router, and the router sends its answer back to the dispatcher. Each node has one seat and a queue of 100. The router's queue filled. The dispatcher then held a task it could not pass on, and kept its seat. The dispatcher's own queue was full of tasks from the host. The router then held an answer that it could not hand back. Neither node could move.
+
+**What the store holds**, read by the lab's own reader:
+
+| | |
+| --- | --- |
+| Tasks the host's sends put at the dispatcher | 237 |
+| Tasks the dispatcher passed to the router | 165 |
+| Answers of the router | 63 |
+| Tasks the dispatcher routed | 34 |
+| Requests of a specialist | 13 |
+| Requests answered | 76, of which 71 from a record and **5 asked of Needle 3** |
+| Sends the kernel gave up | 1 |
+
+**The kernel parted the two nodes after ten minutes, and lost a message doing it.** A send that waits for room has a deadline, 600 seconds unless a structure says otherwise. At 13:00:41 the kernel gave up one send from the dispatcher to the router, after 600.007 seconds, and ended that task's run as failed. The team then moved a little and stood still again. This is the kernel doing what its own text says it does. No change to the kernel is needed, and none was made.
+
+**What the lab's runner did wrong, and what was changed.** Two things, both in the lab.
+
+1. **The runner sent a burst.** A team's plan has a number `in_flight`. It was the limit on calls in flight at the engine, and nothing limited the tasks open in the team. Now a task is sent only when fewer than `in_flight` of the tasks sent before it are still open. A plan that asks for more than 100 open is refused, since 100 is what a queue holds: with no more open than that, no queue on the way round is full while a node waits to send to it.
+2. **The runner would have judged the lost task.** A run that the kernel ends as failed has ended. The runner took such a task for finished, and would have judged it from a log with no route in it. That is also what a team leaves that answers nothing. So a request that no tool serves would have passed, with nothing asked. Now a store in which a task's run ended otherwise than well gives no scores and no results.
+
+Left alone, the first attempt would have gone on at about one given-up send each ten minutes, and each lost task would have been judged so. This is reasoned from the code as it was, and was not seen: I stopped the run after the first.
+
+**Why no test had found it.** The team's tests with the stand-in engine send 13 tasks at the most. No queue fills with 13. This is a thing the real run did that the tests did not: see "Anything the real runtime does that the stub did not".
+
+**What is kept.** The store of the first attempt is at `~/graphreact-lab/stores/needles-g-team-stalled-2026-12-07`. The plan was not changed. Run 3 was made again from the start, in a new store, by the program built at the commit that holds the two changes. The five requests the first attempt asked were asked again.
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
