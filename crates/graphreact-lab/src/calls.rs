@@ -1,7 +1,7 @@
 //! Experiments of calls: tasks that ask for a call, put to a model with
 //! a list of tools, and judged by what its calls do.
 //!
-//! A plan names who is asked, the tasks, and the arms. Two kinds of
+//! A plan names who is asked, the tasks, and the arms. Three kinds of
 //! tasks are known:
 //!
 //! - **The world's**: the tasks of a set made by [`crate::level1`]. An
@@ -16,6 +16,15 @@
 //!   row writes them. In [`MOBILE_ARM_ALPHABET`] it is asked with the
 //!   same tools, each tool's parameters in the alphabet's order. In
 //!   both, the reply is compared with the calls the row expects.
+//! - **A team's**: the same set of the world's tasks, asked as the
+//!   nodes of a team of [`crate::team`] are asked. In the arm
+//!   [`ROUTER_ARM`] every task is put to the router alone, with its
+//!   seven tools, and the route of the reply is scored against the
+//!   task's right routes: nothing of it is put to the world. In the
+//!   arm `at-<domain>` the tasks of the specialists' table that are
+//!   asked at that domain are put with that domain's ten tools, and
+//!   judged by the world judge. A plan names arms of one of the two
+//!   kinds: the router is asked alone.
 //!
 //! Each arm has a store of its own, a kernel with one node that asks
 //! and one that collects. An arm named under `again` is made a second
@@ -65,6 +74,11 @@ use crate::runner::{
     RESULTS, SETUP,
 };
 use crate::solver::{collector, collector_node, outcomes_edge, role_node, COLLECTOR, TASK};
+use crate::team::{
+    cell, domain_of_arm, read_route, router_list, router_order, router_tools, scored, seed_of,
+    specialist_list, team_arms, Cell, RightRoutes, Route, ROUTER_ARM, ROUTER_READING,
+    ROUTE_JUDGE_LABEL,
+};
 use crate::world::{tool_list, Call, FACTS, WORLD_REVISION};
 use crate::worldjudge::{self, WORLD_JUDGE_LABEL};
 
@@ -95,6 +109,11 @@ pub const NO_CALL: &str = "no_call";
 /// The bands confidence is counted in: each from its lower end up to
 /// the next, the last to one.
 pub const BANDS: [f64; 6] = [0.0, 0.1, 0.3, 0.5, 0.7, 0.9];
+
+/// Whether a router's route is the right one by the key by domain.
+pub const RIGHT_BY_DOMAIN: &str = "right_by_domain";
+/// Whether a router's route is the right one by the key by service.
+pub const RIGHT_BY_SERVICE: &str = "right_by_service";
 
 fn one_place() -> usize {
     1
@@ -151,6 +170,9 @@ pub enum TasksSpec {
         sha256: String,
         rows: usize,
     },
+    /// A set of the world's tasks, asked as the nodes of a team are:
+    /// its directory, beside the plan unless it says otherwise.
+    Team { dir: PathBuf },
 }
 
 /// An experiment of calls.
@@ -265,23 +287,29 @@ fn asked_as_now(read: &Read, items: &[Item], store: &str) -> Result<(), RunError
 }
 
 /// What the judge made of one task's outcome.
-struct Judged {
-    measures: BTreeMap<String, Measure>,
+pub(crate) struct Judged {
+    pub(crate) measures: BTreeMap<String, Measure>,
     /// What the task's line says beside its measures.
-    said: Map<String, Value>,
+    pub(crate) said: Map<String, Value>,
     /// The class of the reply, for confidence: a call made, withheld
     /// only, or none. `None` where there was no reply to read.
-    class: Option<&'static str>,
-    confidence: Option<f64>,
+    pub(crate) class: Option<&'static str>,
+    pub(crate) confidence: Option<f64>,
     /// What is counted over the tasks: a name, and what this task adds
     /// one to under it.
-    tallies: Vec<(&'static str, String)>,
+    pub(crate) tallies: Vec<(&'static str, String)>,
 }
 
 /// The tasks of a plan, with their judge.
 enum Source {
     World(WorldSet),
     Mobile(Vec<MobileRow>),
+    /// A set of the world's tasks asked as a team's nodes are, with
+    /// the seed its orders are drawn by.
+    Team {
+        set: WorldSet,
+        seed: u64,
+    },
 }
 
 fn passed(measures: &BTreeMap<String, Measure>) -> bool {
@@ -305,13 +333,13 @@ fn calls_as_json(calls: &[Call]) -> Value {
 
 /// What an outcome holds to judge: the reply read by the rule, or why
 /// there is none.
-enum Reply {
+pub(crate) enum Reply {
     Read(Value, ReadReply),
     Unreadable(Value, String),
     None { kind: String, error: String },
 }
 
-fn reply_of(outcome: &Outcome) -> Reply {
+pub(crate) fn reply_of(outcome: &Outcome) -> Reply {
     match outcome {
         Outcome::Answer { text } => match serde_json::from_str::<Value>(text) {
             Ok(reply) => match read_reply(&reply) {
@@ -341,6 +369,256 @@ fn class_of(read: &ReadReply) -> &'static str {
     }
 }
 
+/// What a task with no reply is judged as: the call failed for good.
+pub(crate) fn no_reply_judged(kind: &str, error: &str) -> Judged {
+    Judged {
+        measures: no_reply(),
+        said: [
+            ("failure".to_owned(), json!(NO_REPLY)),
+            (
+                "no_answer".to_owned(),
+                json!({ "kind": kind, "error": error }),
+            ),
+        ]
+        .into_iter()
+        .collect(),
+        class: None,
+        confidence: None,
+        tallies: vec![("failure", NO_REPLY.to_owned())],
+    }
+}
+
+/// What a task is judged as whose reply the reading rule does not read.
+pub(crate) fn unreadable_judged(reply: Value, why: String) -> Judged {
+    Judged {
+        measures: no_reply(),
+        said: [
+            ("failure".to_owned(), json!(UNREADABLE)),
+            ("unreadable".to_owned(), json!(why)),
+            ("reply".to_owned(), reply),
+        ]
+        .into_iter()
+        .collect(),
+        class: None,
+        confidence: None,
+        tallies: vec![("failure", UNREADABLE.to_owned())],
+    }
+}
+
+/// What a reply that was read says beside how it is judged, with its
+/// class and what it is counted under for that.
+fn read_said(
+    reply: &Value,
+    read: &ReadReply,
+) -> (
+    Map<String, Value>,
+    &'static str,
+    Vec<(&'static str, String)>,
+) {
+    let mut said = Map::new();
+    said.insert("calls".to_owned(), calls_as_json(&read.calls));
+    said.insert("withheld".to_owned(), calls_as_json(&read.withheld));
+    said.insert("confidence".to_owned(), json!(read.confidence));
+    said.insert("reasoning".to_owned(), reply["reasoning"].clone());
+    said.insert("validation".to_owned(), reply["validation"].clone());
+    let class = class_of(read);
+    said.insert("reply_class".to_owned(), json!(class));
+    (said, class, vec![("reply_class", class.to_owned())])
+}
+
+/// Judge a reply to a task of the world: its calls are put to the
+/// task's world with the tools of `list` offered, and what came of
+/// them is set against what the task expects.
+pub(crate) fn judged_by_the_world(
+    task: &WorldTask,
+    list: &[String],
+    reply: &Value,
+    read: &ReadReply,
+) -> Judged {
+    let (mut said, class, mut tallies) = read_said(reply, read);
+    let verdict = worldjudge::judge(task, list, &read.calls, read.withheld.len());
+    said.insert("failure".to_owned(), json!(verdict.failure));
+    // Both ways: by the first answer only, and with what the
+    // task also accepts, which is what `passed` says.
+    if let Some(also) = verdict.alternative.map(|at| &task.also[at]) {
+        said.insert(
+            "passed_by_the_second_call".to_owned(),
+            json!(also.call.to_string()),
+        );
+        tallies.push(("passed_by_an_alternative", also.call.name.clone()));
+    }
+    if verdict.failure == Some(worldjudge::WRONG_ARGUMENT) {
+        said.insert("wrong_arguments".to_owned(), json!(verdict.wrong_arguments));
+        for kind in &verdict.wrong_arguments {
+            tallies.push(("wrong_argument", (*kind).to_owned()));
+        }
+    }
+    said.insert(
+        "what_the_calls_did".to_owned(),
+        json!(verdict.what_the_calls_did()),
+    );
+    said.insert("calls_done".to_owned(), verdict.calls());
+    if let Some(failure) = verdict.failure {
+        tallies.push(("failure", failure.to_owned()));
+        if failure == worldjudge::NONE_WHEN_ONE {
+            tallies.push((
+                "none_made_when_one_should_be",
+                if read.withheld.is_empty() {
+                    "no_call_at_all"
+                } else {
+                    "withheld_by_the_engine"
+                }
+                .to_owned(),
+            ));
+        }
+        if failure == worldjudge::CALL_WHEN_NONE {
+            tallies.push((
+                "call_made_when_none_should_be",
+                verdict.what_the_calls_did().to_owned(),
+            ));
+        }
+    }
+    if !task.is_served() && read.calls.is_empty() && !read.withheld.is_empty() {
+        tallies.push(("unserved_and_no_call", "withheld_by_the_engine".to_owned()));
+    } else if !task.is_served() && read.calls.is_empty() {
+        tallies.push(("unserved_and_no_call", "no_call_at_all".to_owned()));
+    }
+    tallies.push((
+        "calls_put",
+        match read.calls.len() {
+            0 => "none",
+            1 => "one",
+            _ => "more_than_one",
+        }
+        .to_owned(),
+    ));
+    Judged {
+        measures: verdict.measures(),
+        said,
+        class: Some(class),
+        confidence: read.confidence,
+        tallies,
+    }
+}
+
+/// Judge a reply to a row of Mobile Actions: its calls are compared
+/// with the calls the row expects.
+fn judged_as_a_row(row: &MobileRow, reply: &Value, read: &ReadReply) -> Judged {
+    let (mut said, class, mut tallies) = read_said(reply, read);
+    let verdict = judge_row(row, &read.calls);
+    said.insert("failure".to_owned(), json!(verdict.failure));
+    said.insert("expected".to_owned(), calls_as_json(&row.expected));
+    if let Some(failure) = verdict.failure {
+        tallies.push(("failure", failure.to_owned()));
+    }
+    if verdict.failure == Some(crate::mobile::ANOTHER_ARGUMENT) {
+        said.insert("wrong_arguments".to_owned(), json!(verdict.wrong_arguments));
+        for kind in &verdict.wrong_arguments {
+            tallies.push(("wrong_argument", (*kind).to_owned()));
+        }
+    }
+    if verdict.passed_loosely && !verdict.passed {
+        tallies.push(("passed_only_loosely", "yes".to_owned()));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let number = |count: usize| Measure::Number(count as f64);
+    let measures = [
+        (USABLE, Measure::YesNo(true)),
+        (PASSED, Measure::YesNo(verdict.passed)),
+        (PASSED_LOOSELY, Measure::YesNo(verdict.passed_loosely)),
+        (CALLS_MADE, number(read.calls.len())),
+        (CALLS_EXPECTED, number(row.expected.len())),
+        (worldjudge::CALLS_WITHHELD, number(read.withheld.len())),
+    ]
+    .into_iter()
+    .map(|(name, measure)| (name.to_owned(), measure))
+    .collect();
+    Judged {
+        measures,
+        said,
+        class: Some(class),
+        confidence: read.confidence,
+        tallies,
+    }
+}
+
+/// The place the tool of a route has in an order, counted from one.
+fn place_in(order: &[String], route: Route) -> Option<usize> {
+    let tool = route.tool()?;
+    order.iter().position(|name| *name == tool).map(|at| at + 1)
+}
+
+/// What a router's route to a task is counted under: the route, whether
+/// it is right by each key, and the route beside the right one. A reply
+/// that is not read is counted here too, as a route that is wrong.
+fn route_tallies(task: &WorldTask, route: Route) -> Vec<(&'static str, String)> {
+    let right = RightRoutes::of(task);
+    let word = |right: bool| if right { "right" } else { "wrong" }.to_owned();
+    vec![
+        ("route", route.as_str().to_owned()),
+        (RIGHT_BY_DOMAIN, word(route == right.by_domain)),
+        (RIGHT_BY_SERVICE, word(route == right.by_service)),
+        (
+            "route_given_by_right_route_by_domain",
+            format!("{}: {}", right.by_domain.as_str(), route.as_str()),
+        ),
+    ]
+}
+
+/// Score a router's reply to a task: its route, read by
+/// [`ROUTER_READING`], is set against the task's right routes. Nothing
+/// of it is put to the world. `passed` says that the route is right by
+/// either key, which is Bukola's ruling of 7 December.
+fn judged_as_a_route(seed: u64, task: &WorldTask, reply: &Value, read: &ReadReply) -> Judged {
+    let (mut said, class, mut tallies) = read_said(reply, read);
+    let route = read_route(read);
+    let right = RightRoutes::of(task);
+    said.extend(scored(task, route));
+    let order = router_order(seed, &task.name);
+    said.insert(
+        "place_of_the_right_tool_by_domain".to_owned(),
+        json!(place_in(&order, right.by_domain)),
+    );
+    said.insert(
+        "place_of_the_right_tool_by_service".to_owned(),
+        json!(place_in(&order, right.by_service)),
+    );
+    said.insert("tools_in_order".to_owned(), json!(order));
+    // Arguments given to a tool that takes none are counted and not
+    // used.
+    let with_arguments = read
+        .calls
+        .iter()
+        .chain(&read.withheld)
+        .filter(|call| !call.arguments.is_empty())
+        .count();
+    said.insert("calls_with_arguments".to_owned(), json!(with_arguments));
+    tallies.extend(route_tallies(task, route));
+    if with_arguments > 0 {
+        tallies.push(("calls_with_arguments", "some".to_owned()));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let number = |count: usize| Measure::Number(count as f64);
+    let measures = [
+        (USABLE, Measure::YesNo(true)),
+        (PASSED, Measure::YesNo(right.has(route))),
+        (RIGHT_BY_DOMAIN, Measure::YesNo(route == right.by_domain)),
+        (RIGHT_BY_SERVICE, Measure::YesNo(route == right.by_service)),
+        (CALLS_MADE, number(read.calls.len())),
+        (worldjudge::CALLS_WITHHELD, number(read.withheld.len())),
+    ]
+    .into_iter()
+    .map(|(name, measure)| (name.to_owned(), measure))
+    .collect();
+    Judged {
+        measures,
+        said,
+        class: Some(class),
+        confidence: read.confidence,
+        tallies,
+    }
+}
+
 impl Source {
     fn load(spec: &TasksSpec, plan_dir: &Path) -> Result<Self, RunError> {
         match spec {
@@ -348,14 +626,20 @@ impl Source {
             TasksSpec::MobileActions { file, sha256, rows } => Ok(Self::Mobile(
                 crate::mobile::load(&placed(file, plan_dir), sha256, *rows)?,
             )),
+            TasksSpec::Team { dir } => {
+                let set = WorldSet::load(&placed(dir, plan_dir))?;
+                let seed = seed_of(&set)?;
+                Ok(Self::Team { set, seed })
+            }
         }
     }
 
-    /// The label its scores are recorded under.
-    fn label(&self) -> &'static str {
+    /// The label the scores of an arm are recorded under.
+    fn label(&self, arm: &str) -> &'static str {
         match self {
-            Self::World(_) => WORLD_JUDGE_LABEL,
             Self::Mobile(_) => MOBILE_RULE,
+            Self::Team { .. } if arm == ROUTER_ARM => ROUTE_JUDGE_LABEL,
+            Self::World(_) | Self::Team { .. } => WORLD_JUDGE_LABEL,
         }
     }
 
@@ -364,20 +648,21 @@ impl Source {
         match self {
             Self::World(_) => crate::level1::arms(),
             Self::Mobile(_) => vec![MOBILE_ARM.to_owned(), MOBILE_ARM_ALPHABET.to_owned()],
+            Self::Team { .. } => team_arms(),
         }
     }
 
     /// The facts every task is given unless it brings its own.
     fn facts(&self) -> &'static str {
         match self {
-            Self::World(_) => FACTS,
+            Self::World(_) | Self::Team { .. } => FACTS,
             Self::Mobile(_) => "",
         }
     }
 
     fn len(&self) -> usize {
         match self {
-            Self::World(set) => set.tasks.len(),
+            Self::World(set) | Self::Team { set, .. } => set.tasks.len(),
             Self::Mobile(rows) => rows.len(),
         }
     }
@@ -390,19 +675,37 @@ impl Source {
                 "mobile_actions": { "rows": rows.len(), "rule": MOBILE_RULE },
                 "judge": MOBILE_RULE,
             }),
+            Self::Team { set, seed } => {
+                let seven = router_list(&router_tools()).expect("the seven are router tools");
+                json!({
+                    "world": set.said,
+                    "team": {
+                        "router_reading": ROUTER_READING,
+                        "the_router_is_scored_under": ROUTE_JUDGE_LABEL,
+                        "a_specialist_is_judged_under": WORLD_JUDGE_LABEL,
+                        "the_seven_router_tools_in_the_order_of_the_domains": {
+                            "bytes": seven.len(),
+                            "sha256": crate::needle::digest_of(seven.as_bytes()),
+                        },
+                        "orders_are_drawn_by_the_seed": seed,
+                    },
+                })
+            }
         }
     }
 
     fn world_task(&self, name: &str) -> Option<&WorldTask> {
         match self {
-            Self::World(set) => set.tasks.iter().find(|task| task.name == name),
+            Self::World(set) | Self::Team { set, .. } => {
+                set.tasks.iter().find(|task| task.name == name)
+            }
             Self::Mobile(_) => None,
         }
     }
 
     fn row(&self, name: &str) -> Option<&MobileRow> {
         match self {
-            Self::World(_) => None,
+            Self::World(_) | Self::Team { .. } => None,
             Self::Mobile(rows) => rows.iter().find(|row| row.name == name),
         }
     }
@@ -449,6 +752,52 @@ impl Source {
                     })
                 })
                 .collect::<Result<_, RunError>>()?,
+            Self::Team { set, seed } => {
+                let asked = |task: &WorldTask, tools: String| Item {
+                    name: task.name.clone(),
+                    digest: task.digest(),
+                    facts: None,
+                    tools,
+                    words: task.words.clone(),
+                };
+                match domain_of_arm(arm) {
+                    // The router alone: every task, with the seven in
+                    // the task's own order.
+                    None if arm == ROUTER_ARM => set
+                        .tasks
+                        .iter()
+                        .map(|task| {
+                            let order = router_order(*seed, &task.name);
+                            asked(
+                                task,
+                                router_list(&order).expect("the seven are router tools"),
+                            )
+                        })
+                        .collect(),
+                    None => {
+                        return Err(RunError::Plan(format!("a team has no arm `{arm}`")));
+                    }
+                    // The table at a domain: the tasks that are asked
+                    // there, with that domain's ten.
+                    Some(domain) => set
+                        .tasks
+                        .iter()
+                        .filter(|task| cell(task, domain) == Cell::Asked)
+                        .map(|task| {
+                            let list = specialist_list(*seed, task, domain);
+                            Ok(asked(
+                                task,
+                                tool_list(&list).ok_or_else(|| {
+                                    RunError::Plan(format!(
+                                        "the list of `{domain}` for task `{}` names a tool the world has not",
+                                        task.name
+                                    ))
+                                })?,
+                            ))
+                        })
+                        .collect::<Result<_, RunError>>()?,
+                }
+            }
         };
         Ok(match most {
             Some(most) => items.into_iter().take(most).collect(),
@@ -460,7 +809,7 @@ impl Source {
     /// value under it.
     fn groups(&self, name: &str) -> Vec<(&'static str, String)> {
         match self {
-            Self::World(_) => {
+            Self::World(_) | Self::Team { .. } => {
                 let Some(task) = self.world_task(name) else {
                     return Vec::new();
                 };
@@ -500,153 +849,41 @@ impl Source {
 
     /// Judge what came of a task in an arm.
     fn judge(&self, arm: &str, name: &str, outcome: &Outcome) -> Judged {
-        let reply = reply_of(outcome);
-        let (read, mut said) = match reply {
-            Reply::None { kind, error } => {
-                return Judged {
-                    measures: no_reply(),
-                    said: [
-                        ("failure".to_owned(), json!(NO_REPLY)),
-                        (
-                            "no_answer".to_owned(),
-                            json!({ "kind": kind, "error": error }),
-                        ),
-                    ]
-                    .into_iter()
-                    .collect(),
-                    class: None,
-                    confidence: None,
-                    tallies: vec![("failure", NO_REPLY.to_owned())],
-                };
-            }
+        // A router's reply that is not read is no route: it is scored
+        // as a wrong one, and counted apart.
+        let of_a_router = matches!(self, Self::Team { .. }) && arm == ROUTER_ARM;
+        let (reply, read) = match reply_of(outcome) {
+            Reply::None { kind, error } => return no_reply_judged(&kind, &error),
             Reply::Unreadable(reply, why) => {
-                return Judged {
-                    measures: no_reply(),
-                    said: [
-                        ("failure".to_owned(), json!(UNREADABLE)),
-                        ("unreadable".to_owned(), json!(why)),
-                        ("reply".to_owned(), reply),
-                    ]
-                    .into_iter()
-                    .collect(),
-                    class: None,
-                    confidence: None,
-                    tallies: vec![("failure", UNREADABLE.to_owned())],
-                };
+                let mut judged = unreadable_judged(reply, why);
+                if let (true, Some(task)) = (of_a_router, self.world_task(name)) {
+                    judged.said.extend(scored(task, Route::NotRead));
+                    judged.tallies.extend(route_tallies(task, Route::NotRead));
+                }
+                return judged;
             }
-            Reply::Read(reply, read) => {
-                let mut said = Map::new();
-                said.insert("calls".to_owned(), calls_as_json(&read.calls));
-                said.insert("withheld".to_owned(), calls_as_json(&read.withheld));
-                said.insert("confidence".to_owned(), json!(read.confidence));
-                said.insert("reasoning".to_owned(), reply["reasoning"].clone());
-                said.insert("validation".to_owned(), reply["validation"].clone());
-                (read, said)
-            }
+            Reply::Read(reply, read) => (reply, read),
         };
-        let class = class_of(&read);
-        said.insert("reply_class".to_owned(), json!(class));
-        let mut tallies = vec![("reply_class", class.to_owned())];
-        let measures = match self {
+        match self {
             Self::World(_) => {
                 let task = self.world_task(name).expect("a task of the set");
-                let list = &task.lists[arm];
-                let verdict = worldjudge::judge(task, list, &read.calls, read.withheld.len());
-                said.insert("failure".to_owned(), json!(verdict.failure));
-                // Both ways: by the first answer only, and with what the
-                // task also accepts, which is what `passed` says.
-                if let Some(also) = verdict.alternative.map(|at| &task.also[at]) {
-                    said.insert(
-                        "passed_by_the_second_call".to_owned(),
-                        json!(also.call.to_string()),
-                    );
-                    tallies.push(("passed_by_an_alternative", also.call.name.clone()));
-                }
-                if verdict.failure == Some(worldjudge::WRONG_ARGUMENT) {
-                    said.insert("wrong_arguments".to_owned(), json!(verdict.wrong_arguments));
-                    for kind in &verdict.wrong_arguments {
-                        tallies.push(("wrong_argument", (*kind).to_owned()));
-                    }
-                }
-                said.insert(
-                    "what_the_calls_did".to_owned(),
-                    json!(verdict.what_the_calls_did()),
-                );
-                said.insert("calls_done".to_owned(), verdict.calls());
-                if let Some(failure) = verdict.failure {
-                    tallies.push(("failure", failure.to_owned()));
-                    if failure == worldjudge::NONE_WHEN_ONE {
-                        tallies.push((
-                            "none_made_when_one_should_be",
-                            if read.withheld.is_empty() {
-                                "no_call_at_all"
-                            } else {
-                                "withheld_by_the_engine"
-                            }
-                            .to_owned(),
-                        ));
-                    }
-                    if failure == worldjudge::CALL_WHEN_NONE {
-                        tallies.push((
-                            "call_made_when_none_should_be",
-                            verdict.what_the_calls_did().to_owned(),
-                        ));
-                    }
-                }
-                if !task.is_served() && read.calls.is_empty() && !read.withheld.is_empty() {
-                    tallies.push(("unserved_and_no_call", "withheld_by_the_engine".to_owned()));
-                } else if !task.is_served() && read.calls.is_empty() {
-                    tallies.push(("unserved_and_no_call", "no_call_at_all".to_owned()));
-                }
-                tallies.push((
-                    "calls_put",
-                    match read.calls.len() {
-                        0 => "none",
-                        1 => "one",
-                        _ => "more_than_one",
-                    }
-                    .to_owned(),
-                ));
-                verdict.measures()
+                judged_by_the_world(task, &task.lists[arm], &reply, &read)
             }
             Self::Mobile(_) => {
-                let row = self.row(name).expect("a row of the set");
-                let verdict = judge_row(row, &read.calls);
-                said.insert("failure".to_owned(), json!(verdict.failure));
-                said.insert("expected".to_owned(), calls_as_json(&row.expected));
-                if let Some(failure) = verdict.failure {
-                    tallies.push(("failure", failure.to_owned()));
-                }
-                if verdict.failure == Some(crate::mobile::ANOTHER_ARGUMENT) {
-                    said.insert("wrong_arguments".to_owned(), json!(verdict.wrong_arguments));
-                    for kind in &verdict.wrong_arguments {
-                        tallies.push(("wrong_argument", (*kind).to_owned()));
-                    }
-                }
-                if verdict.passed_loosely && !verdict.passed {
-                    tallies.push(("passed_only_loosely", "yes".to_owned()));
-                }
-                #[allow(clippy::cast_precision_loss)]
-                let number = |count: usize| Measure::Number(count as f64);
-                [
-                    (USABLE, Measure::YesNo(true)),
-                    (PASSED, Measure::YesNo(verdict.passed)),
-                    (PASSED_LOOSELY, Measure::YesNo(verdict.passed_loosely)),
-                    (CALLS_MADE, number(read.calls.len())),
-                    (CALLS_EXPECTED, number(row.expected.len())),
-                    (worldjudge::CALLS_WITHHELD, number(read.withheld.len())),
-                ]
-                .into_iter()
-                .map(|(name, measure)| (name.to_owned(), measure))
-                .collect()
+                judged_as_a_row(self.row(name).expect("a row of the set"), &reply, &read)
             }
-        };
-        Judged {
-            measures,
-            said,
-            class: Some(class),
-            confidence: read.confidence,
-            tallies,
+            Self::Team { seed, .. } => {
+                let task = self.world_task(name).expect("a task of the set");
+                match domain_of_arm(arm) {
+                    Some(domain) => judged_by_the_world(
+                        task,
+                        &specialist_list(*seed, task, domain),
+                        &reply,
+                        &read,
+                    ),
+                    None => judged_as_a_route(*seed, task, &reply, &read),
+                }
+            }
         }
     }
 
@@ -674,7 +911,17 @@ impl Source {
             names.join(", ")
         );
         match self {
-            Self::World(_) => {
+            Self::Team { .. } if arm == ROUTER_ARM => {
+                let task = self.world_task(&item.name).expect("a task of the set");
+                let right = RightRoutes::of(task);
+                let _ = writeln!(
+                    text,
+                    "- **The right route:** by domain `{}`, by service `{}`",
+                    right.by_domain.as_str(),
+                    right.by_service.as_str()
+                );
+            }
+            Self::World(_) | Self::Team { .. } => {
                 let task = self.world_task(&item.name).expect("a task of the set");
                 let _ = writeln!(
                     text,
@@ -727,6 +974,12 @@ impl Source {
         if let Some(done) = judged.said.get("calls_done") {
             let _ = writeln!(text, "- **What the world did:** {done}");
         }
+        if let Some(route) = judged.said.get("route").and_then(Value::as_str) {
+            let _ = writeln!(
+                text,
+                "- **The route read by `{ROUTER_READING}`:** `{route}`"
+            );
+        }
         let _ = writeln!(
             text,
             "- **Judged:** {}{}{}{}",
@@ -758,7 +1011,7 @@ impl Source {
 
 /// A path of a plan: `~/` is the home directory, and one that does not
 /// say where it starts is beside the plan.
-fn placed(path: &Path, plan_dir: &Path) -> PathBuf {
+pub(crate) fn placed(path: &Path, plan_dir: &Path) -> PathBuf {
     if let Ok(rest) = path.strip_prefix("~") {
         if let Some(home) = std::env::var_os("HOME") {
             return Path::new(&home).join(rest);
@@ -781,18 +1034,18 @@ struct StoreOf {
 /// What was found on the machine before anything ran, each time the
 /// experiment was run.
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct Setup {
+pub(crate) struct Setup {
     /// The lab's code, each time it was other than the time before.
-    code: Vec<Value>,
+    pub(crate) code: Vec<Value>,
     /// The container runtime.
     #[serde(default)]
-    runtime: Option<Value>,
+    pub(crate) runtime: Option<Value>,
     /// The image the calls ran in, as the runtime has it.
     #[serde(default)]
-    image: Option<Value>,
+    pub(crate) image: Option<Value>,
     /// Who was asked.
     #[serde(default)]
-    caller: Option<Value>,
+    pub(crate) caller: Option<Value>,
 }
 
 /// Carries out an experiment of calls.
@@ -874,11 +1127,22 @@ impl CallsRunner {
 
     /// What the node that asks is told.
     fn props(&self, source: &Source, model: ModelIdentity, engine: EngineIdentity) -> NeedleProps {
+        self.props_with(source.facts(), model, engine)
+    }
+
+    /// What a node that asks is told, with the facts given: every
+    /// setting is the plan's.
+    pub(crate) fn props_with(
+        &self,
+        facts: &str,
+        model: ModelIdentity,
+        engine: EngineIdentity,
+    ) -> NeedleProps {
         let spec = self.needle();
         NeedleProps {
             model,
             engine,
-            facts: source.facts().to_owned(),
+            facts: facts.to_owned(),
             max_tokens: spec.max_tokens,
             depth: spec.depth,
             gate: spec.gate.clone(),
@@ -948,6 +1212,16 @@ impl CallsRunner {
                     "the plan names the arm `{arm}` twice"
                 )));
             }
+        }
+        // One judge to a plan: the router is asked alone, and scored
+        // by another rule than a specialist is judged by.
+        let judges: BTreeSet<&str> = self.plan.arms.iter().map(|arm| source.label(arm)).collect();
+        if judges.len() > 1 {
+            return Err(RunError::Plan(format!(
+                "the plan names arms of {} judges, {}; the router is asked alone",
+                judges.len(),
+                judges.into_iter().collect::<Vec<_>>().join(" and ")
+            )));
         }
         let mut stores: Vec<StoreOf> = self
             .plan
@@ -1054,7 +1328,7 @@ impl CallsRunner {
                 "tasks": source.said(),
                 "tasks_in_the_set": source.len(),
                 "reading": NEEDLE_READING,
-                "judge": source.label(),
+                "judge": source.label(&stores[0].arm),
                 "world": WORLD_REVISION,
                 "caller": { "model": model, "engine": engine, "node": needle_caller_version(), "props": props },
                 "stores": stores.iter().map(|store| json!({ "store": store.name, "arm": store.arm })).collect::<Vec<_>>(),
@@ -1168,14 +1442,14 @@ impl CallsRunner {
             let Some(run) = runs.get(&item.name) else {
                 continue;
             };
-            if score_under(&kernel.scores(), run, source.label()).is_some() {
+            if score_under(&kernel.scores(), run, source.label(&store.arm)).is_some() {
                 continue;
             }
             let verdict = source.judge(&store.arm, &item.name, &outcome_of(&read, run));
             kernel
                 .score(
                     ScoreSubject::Run(run.clone()),
-                    source.label(),
+                    source.label(&store.arm),
                     verdict.measures,
                 )
                 .map_err(JudgeError::from)?;
@@ -1202,7 +1476,7 @@ impl CallsRunner {
                     return Ok(Line::not_begun(item));
                 };
                 let ended = read.model.run_status(run).is_some_and(RunStatus::is_terminal);
-                let score = score_under(read.model.scores(), run, source.label());
+                let score = score_under(read.model.scores(), run, source.label(&store.arm));
                 let (Some(score), true) = (score, ended) else {
                     return Ok(Line::not_begun(item));
                 };
@@ -1215,7 +1489,7 @@ impl CallsRunner {
                         "store `{}` holds a score for `{}` under `{}` that the judge does not give now; a judge that has changed is given another label",
                         store.name,
                         item.name,
-                        source.label()
+                        source.label(&store.arm)
                     )));
                 }
                 let meter = read.model.run_meter(run);
@@ -1295,7 +1569,7 @@ impl CallsRunner {
         }
         Ok(json!({
             "name": self.plan.name,
-            "judge": source.label(),
+            "judge": source.label(&stores[0].arm),
             "reading": NEEDLE_READING,
             "stores": written,
             "made_again": again,
@@ -1358,7 +1632,7 @@ impl CallsRunner {
              They are to be read before any count is reported, and the report says what the reading misses.\n",
             self.plan.name,
             drawn.len(),
-            source.label(),
+            source.label(&stores[0].arm),
         );
         for (number, (store, arm, line)) in drawn.iter().enumerate() {
             let _ = writeln!(text, "## {}. `{}`\n", number + 1, line.item.name);
@@ -1374,7 +1648,7 @@ impl CallsRunner {
 }
 
 /// The score a judge of `label` gave a run, if it gave one.
-fn score_under<'a>(scores: &'a [Score], run: &RunId, label: &str) -> Option<&'a Score> {
+pub(crate) fn score_under<'a>(scores: &'a [Score], run: &RunId, label: &str) -> Option<&'a Score> {
     scores.iter().find(|score| {
         score.subject == ScoreSubject::Run(run.clone())
             && matches!(&score.judge, Judge::Host { label: own } if own == label)
@@ -1656,7 +1930,7 @@ fn sum_of(lines: &[Line]) -> Value {
 #[must_use]
 pub fn tasks_named(spec: &TasksSpec) -> &'static str {
     match spec {
-        TasksSpec::World { .. } => crate::level1::LEVEL1,
+        TasksSpec::World { .. } | TasksSpec::Team { .. } => crate::level1::LEVEL1,
         TasksSpec::MobileActions { .. } => MOBILE_ACTIONS,
     }
 }
