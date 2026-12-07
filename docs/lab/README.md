@@ -1,6 +1,6 @@
 # Lab design notes
 
-A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. On 4 December the coding experiments were closed and a new line of work was opened, a swarm of Needles, whose first step is built. On 6 December its tasks were read again by ruling, the word was given to run B and F, and both were run that day: Needle 3 on the 961 rows of Mobile Actions, and on the lab's own 300 tasks under seven lists of tools. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
+A lab for running experiments with real models, on top of the kernel. Begun on 1 December 2026 from the design Bukola gave that day, and taken further on 2 December by a second design, slice 2, which has a section of its own. On 4 December the coding experiments were closed and a new line of work was opened, a swarm of Needles, whose first step is built. On 6 December its tasks were read again by ruling, the word was given to run B and F, and both were run that day: Needle 3 on the 961 rows of Mobile Actions, and on the lab's own 300 tasks under seven lists of tools. Later that day points 231 to 273 were accepted, B was run again with each tool's properties in the alphabet's order, and the direction changed: Step 2 of the swarm is held, and the next work is credit assignment on recorded data. For it fourteen structures were run on run C's recorded answers, with no model called. This file is the record: the design as given, how it sits on the kernel, where it contradicts the kernel or itself, what it does not state, what is built, and the limits.
 
 Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for `graphreact-persistence`, which holds the kernel's store, its records and the adapter trait. If the kernel lacks something the lab needs, it is listed here and the build stops: a change to the kernel is a separate decision.
 
@@ -10,11 +10,11 @@ Nothing of the lab goes into `graphreact-kernel`. The same is taken to hold for 
 | --- | --- | --- |
 | Branch | `lab/needles-1`, off `lab/slice-2` at 0c9fc70, which is off `lab/slice-1` at 266daf5, which is off `kernel/slice-7` at 6218af7. None is pushed | Bukola, 1, 2 and 4 Dec |
 | Crate | `graphreact-lab`, with Pi's source under `vendor/pi` | Bukola, 1 Dec |
-| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. And for step 1 of the swarm of Needles: an adapter that asks Needle 3 in a container with no network, a simulated world of sixty tools, a judge of the state the world ends in, 300 tasks of level 1 with seven lists of tools each, the 961 evaluation rows of Mobile Actions as tasks with a rule to compare a reply by, a runner for experiments of calls, the plans of B and F, and a chat request that can carry tools. And for the rulings of 6 December: a second accepted call for three indirect tasks, every task judged both ways, three requests that a chain of tools would serve taken out and kept aside, a wrong argument split by its kind, the two comparisons that matter named in the comparison's plan, and a request by hand held off a set's own rows. And after the runs of B and F: three tests that hold what the runs left to their plans. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B", "The last ruling of 4 December", "A swarm of Needles, step 1", "A swarm of Needles, before the runs" and "A swarm of Needles: runs B and F" | |
-| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. And three times on 4 December. On run B: points 79 to 94 accepted, reviewer B's replies to be read again by a looser rule, every arm to be judged again without the tests its model appended, one more solo run each for SmolLM3-3B and Phi-4-mini, a selecting gate to be built, and three kinds of arm to be made on the three models' recorded answers. On the selector's prompt: to be run as worded, with the choice read by the looser rule from the start. And on those runs: points 95 to 128 accepted, a selector's choice given in words to be read by a stated rule and judged, the selecting gate to be made again on stripped answers, the thinking arm left in no run, and the coding experiments ended. And twice more that day. First: points 129 to 149 accepted, the three Qwen3.5 models kept and the other three left in place, and a rule carried on, that thirty raw replies are read by hand before any count from a new model or prompt is reported. Then a new line of work opened, a swarm of Needles: Needle 3 to be fetched, and a report made before anything is built. And a sixth time that day, on that report: points 150 to 195 accepted with seven rulings, Mobile Actions to be fetched, two arms added to F, and the build to stop at the thirty tasks before any run. And on 6 December, on step 1 as built and the thirty tasks: points 196 to 230 accepted with three rulings on the tasks, two comparisons named before the run, a wrong argument to be split by its kind, requests by hand to keep off a set's own rows, and the word to run B and F. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A", "After the solo runs", "After run B", "The last ruling of 4 December", "After the last ruling", "A swarm of Needles", "A swarm of Needles, step 1" and "A swarm of Needles, before the runs" | Bukola, 1, 2, 3, 4 and 6 Dec |
-| What is waited for | **A ruling on points 231 to 273, of which none is decided, and Bukola's word for what comes next.** B and F were run on 6 December, with `tools-5` made again and thirty raw replies of each read by hand before any count: see "A swarm of Needles: runs B and F". Proposed there and not run: B again with each tool's properties in the alphabet's order, 961 calls. The Qwen runs wait for a separate word, and before it the node that asks them, its prompt and their plans are still to be built and the prompt shown. The coding experiments are closed, by Bukola's word of 4 December, with every point up to 149 accepted. No run is started without Bukola's word, and no run of a Qwen model. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 and 6 Dec |
+| What is built | All seven steps and the ten acceptance tests, every ruling since, the two task sets and the same two under EvalPlus's stricter tests, stages 1 and 2 of experiment 0, and judging a store's answers again under another set's checkers. And slice 2: a reviewer, a selector and a gate, four structures with a model named for each node, a solver with more room, nodes added to a recorded store by replay, one plan under several offsets, an analysis that sets two arms against each other, and the adapter reading a streamed reply. Its five acceptance tests pass. And for the rulings on slice 2: a reviewer in two versions, a review that cannot be read falling back to the draft, a selector that reasons and whose order turns by task, plan-then-code and thinking as two kinds of room, the gate reading claims in prose, a plan that names its tasks, the plans of runs A and B with the comparisons they are read from, and a comparison's count of the tasks on which two makings of one structure agree. And for the rulings of 4 December: taking out the tests a model appended, a looser reading of a review and of a selector's choice, judging again with the answers taken another way, the selecting gate, recorded answers handed in to a structure of three solvers, the ceiling as an arm of a comparison, a rule that reads a selector's choice given in words, and recorded answers handed in without their appended tests. And for step 1 of the swarm of Needles: an adapter that asks Needle 3 in a container with no network, a simulated world of sixty tools, a judge of the state the world ends in, 300 tasks of level 1 with seven lists of tools each, the 961 evaluation rows of Mobile Actions as tasks with a rule to compare a reply by, a runner for experiments of calls, the plans of B and F, and a chat request that can carry tools. And for the rulings of 6 December: a second accepted call for three indirect tasks, every task judged both ways, three requests that a chain of tools would serve taken out and kept aside, a wrong argument split by its kind, the two comparisons that matter named in the comparison's plan, and a request by hand held off a set's own rows. And after the runs of B and F: three tests that hold what the runs left to their plans. And for the rulings that followed the runs: a second arm of Mobile Actions' rows with each tool's properties in the alphabet's order, a recorded store that can be left out of a structure, a node that takes the first answer, and `grx-lab credit`, which works out from the results of structures what is owed to each node. See "What is built", "Experiment 0", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run B", "The last ruling of 4 December", "A swarm of Needles, step 1", "A swarm of Needles, before the runs", "A swarm of Needles: runs B and F" and "After runs B and F" | |
+| Rulings | Bukola ruled on 1 December on the 24 points before the build, the 22 settled while building, the 16 read into those rulings, and the four things proposed after stage 1; and on 2 December on the 18 settled after that, the context, the place for stores, and stage 2; and again that day, after stage 2, on the 13 settled before it, the harder sets, and judging again. And a third time that day: the 17 settled after stage 2 accepted, set 2 held, the eight answers that ran past sixty seconds to be checked again, and slice 2 asked for. And a fourth time that day, on slice 2 as built: the 55 points accepted but for those the rulings change, the prompts ruled on, and two real runs asked for, A and then B. And on 3 December: the judge counts as left behind only a container Docker will show. And on 3 December after run A: the eight drafts to be traced by two solo runs from scratch, no run to start under another version of the server than its plan names, the two solo runs to be the solo baseline if they agree, reviewer A's words kept and reviewer B's accepted with one change, points 56 to 78 accepted, and run B to be made by replay on the solo baseline. And again that day, after the two solo runs: SmolLM3-3B and Phi-4-mini to be run solo again, and their replay arms to rest on those runs. And three times on 4 December. On run B: points 79 to 94 accepted, reviewer B's replies to be read again by a looser rule, every arm to be judged again without the tests its model appended, one more solo run each for SmolLM3-3B and Phi-4-mini, a selecting gate to be built, and three kinds of arm to be made on the three models' recorded answers. On the selector's prompt: to be run as worded, with the choice read by the looser rule from the start. And on those runs: points 95 to 128 accepted, a selector's choice given in words to be read by a stated rule and judged, the selecting gate to be made again on stripped answers, the thinking arm left in no run, and the coding experiments ended. And twice more that day. First: points 129 to 149 accepted, the three Qwen3.5 models kept and the other three left in place, and a rule carried on, that thirty raw replies are read by hand before any count from a new model or prompt is reported. Then a new line of work opened, a swarm of Needles: Needle 3 to be fetched, and a report made before anything is built. And a sixth time that day, on that report: points 150 to 195 accepted with seven rulings, Mobile Actions to be fetched, two arms added to F, and the build to stop at the thirty tasks before any run. And on 6 December, on step 1 as built and the thirty tasks: points 196 to 230 accepted with three rulings on the tasks, two comparisons named before the run, a wrong argument to be split by its kind, requests by hand to keep off a set's own rows, and the word to run B and F. And later on 6 December, on those runs: points 231 to 273 accepted, point 233 to stand, the kind of point 262 to be renamed when the judge next changes and not before, the word for B again, Step 2 held, and credit assignment asked for on recorded data, with no model called. See "Rulings", "Settled while building", "Read into the two rulings", "After stage 1", "After stage 1 again", "After stage 2", "Slice 2", "After slice 2", "After run A", "After the solo runs", "After run B", "The last ruling of 4 December", "After the last ruling", "A swarm of Needles", "A swarm of Needles, step 1", "A swarm of Needles, before the runs" and "After runs B and F" | Bukola, 1, 2, 3, 4 and 6 Dec |
+| What is waited for | **A ruling on points 274 to 304, of which none is decided, and Bukola's word for what comes next.** B again and the credit work were done on 6 December, and the report on them is made: see "After runs B and F". Step 2 of the swarm as it was described is held, by Bukola's word, and nothing of it is built. The kind of point 262 is to be renamed "extra call" when the judge next changes, and the judge has not changed. The Qwen runs wait for a separate word, and before it the node that asks them, its prompt and their plans are still to be built and the prompt shown. The coding experiments are closed, by Bukola's word of 4 December. Their recorded answers were taken up again on 6 December for replay only: no model wrote a new answer. No run is started without Bukola's word, and no run of a Qwen model. The thinking arm is in no run. Set 2 is held and nothing of it is fetched. Nothing is pushed | Bukola, 4 and 6 Dec |
 | Decided, not built | The digest of Pi's image in a manifest: no experiment runs a Pi node yet, so no manifest has cause to name it. See "Limits" | Ruling 22 |
-| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. That evening, on Bukola's word, Needle 3 of Cactus Compute was fetched with its engine, 41.5 MB, and eight requests were made to it by hand in containers with no network, from which nothing is counted. See "A swarm of Needles". While step 1 was built, five more were made through the lab's adapter, two of them rows of Mobile Actions, and nothing is counted from those either. No run of B or F had been made when the tasks were read again on 6 December, for which no model was called. See "A swarm of Needles, step 1" and "A swarm of Needles, before the runs". Later that day, on Bukola's word, B and F were run. B: Needle 3 on the 961 rows of Mobile Actions, 731 passing, 76.1%. F: Needle 3 on the 300 tasks of level 1 in seven arms, from 261 passing among five tools, 87.0%, to 169 among all sixty, 56.3%, with the arm of five made again and the same 300 replies. Four more requests were made by hand after them, H14 to H17, and nothing is counted from them. See "A swarm of Needles: runs B and F". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3, 4 and 6 Dec |
+| Real models | Six downloaded, 17.28 GB. Two runs. Stage 1: Qwen3.5 2B on ten tasks, twice, every answer cut off. Stage 1 again, with thinking off: all six on ten tasks, twice, 58 of 60 answers usable and 51 passing. Stage 2, the screening, on 2 December: all six on the 364 tasks of the two sets, once, 2,120 of 2,184 answers usable and 1,314 passing, from 30.8% for Qwen3.5 0.8B to 81.3% for Gemma 4 E4B. See "Stage 2, the screening". The same answers under EvalPlus's stricter tests, with no model called: from 29.0% to 80.1% of 331 tasks, each model four to seven points lower, and Qwen3.5 2B, SmolLM3-3B and Phi-4-mini between a third and two thirds. See "Stage 2 under the stricter tests" One request was made by hand, to Qwen3.5 2B on 2 December, to see how Ollama streams thinking. See "The one request made by hand". Run A of slice 2, on 3 December: reviewer A added to Qwen3.5 2B's recorded store by replay, and the same structure from scratch, over the 331 tasks. The replay made no solver call. The two agree on 323 tasks and differ on eight, each in the solver's draft. Each passes the 158 tasks solo passes. See "Run A: the replay check". Solo from scratch on 3 December, under Ollama 0.40.19: Qwen3.5 2B twice, the two runs agreeing on all 331 tasks to the last character, and SmolLM3-3B and Phi-4-mini once each. Against stage 2's record three drafts differ for Qwen3.5 2B, two for SmolLM3-3B and none for Phi-4-mini, and no verdict changed. These runs are the solo baseline. See "Solo from scratch, twice" and "The other two, solo from scratch". Run B, that day: for each of the three, reviewer A, reviewer B and the gate added by replay to its solo run, and plan-then-code from scratch, over the 331 tasks. Solo passes 158, 191 and 206. The gate passes 166, 195 and 208 and lost no task. Plan-then-code passes 150, 179 and 212. Reviewer A passes 158, 192 and 204, and reviewer B 158, 191 and 212. Only the gate for Qwen3.5 2B is told from solo. See "Run B". The one thing done with real answers was to set the six models against each other from what stage 2 recorded. See "The analysis on what is recorded". On 4 December: SmolLM3-3B and Phi-4-mini solo a second time, Phi-4-mini writing the same 331 replies and SmolLM3-3B differing in two, with no verdict moved. Then, on the three models' recorded solo answers: a selector with each model selecting, 326 calls each, which pass 185, 64 and 196, and Phi-4-mini reviewing the other two models' drafts, 321 and 322 calls, which pass 164 and 195. With no model called: the selecting gate, 227, and the ceiling, 258, where Phi-4-mini alone passes 206. Later that day, again with no model called: SmolLM3-3B's selecting arm with its worded choices read, 189, and the selecting gate made again on answers without their appended tests, 228, where Phi-4-mini alone so judged passes 221 and the ceiling is 260. See "On recorded answers" and "The last ruling of 4 December". **The coding experiments ended there, by Bukola's word.** "Runs A to C: a short summary, with every limit" gathers them. That evening, on Bukola's word, Needle 3 of Cactus Compute was fetched with its engine, 41.5 MB, and eight requests were made to it by hand in containers with no network, from which nothing is counted. See "A swarm of Needles". While step 1 was built, five more were made through the lab's adapter, two of them rows of Mobile Actions, and nothing is counted from those either. No run of B or F had been made when the tasks were read again on 6 December, for which no model was called. See "A swarm of Needles, step 1" and "A swarm of Needles, before the runs". Later that day, on Bukola's word, B and F were run. B: Needle 3 on the 961 rows of Mobile Actions, 731 passing, 76.1%. F: Needle 3 on the 300 tasks of level 1 in seven arms, from 261 passing among five tools, 87.0%, to 169 among all sixty, 56.3%, with the arm of five made again and the same 300 replies. Four more requests were made by hand after them, H14 to H17, and nothing is counted from them. See "A swarm of Needles: runs B and F". Later that day, on Bukola's word for point 269, B again: Needle 3 on the same 961 rows with each tool's properties in the alphabet's order, 793 passing, 82.5%, where B passed 731. Then the credit line, with no model called: the selecting gate, and the first answer taken in its place, each on the seven sets of the recorded answers of Qwen3.5 2B, SmolLM3-3B and Phi-4-mini. With the gate the seven pass 158, 191, 221, 198, 233, 228 and 228 of 331, and with the first answer taken 158, 191, 221, 177, 203, 204 and 196. See "After runs B and F". **Ollama is now 0.40.19, where stages 1 and 2 ran under 0.40.16** | Bukola, 1, 2, 3, 4 and 6 Dec |
 
 ## This machine
 
@@ -3919,6 +3919,618 @@ Points 231 to 252, settled before the runs, still wait for a ruling. These are a
 
 They are at the end of this file, under "Limits": the block "A swarm of Needles: runs B and F".
 
+## After runs B and F: the rulings on points 231 to 273, B again, and credit on recorded answers
+
+On 6 December 2026, after the report on runs B and F, Bukola sent two messages together. The first:
+
+> Points 231 to 273: accepted. Point 233 stands. Point 262: rename the kind to "extra call" when the judge next changes, not before.
+>
+> You have my word for point 269: B again with each tool's properties in alphabet order.
+
+The second:
+
+> A change of direction. Step 2 as I described it is held. The next work is credit assignment, on recorded data first. No model calls.
+>
+> On run C's recorded stripped answers, with four nodes: the three families and the selecting gate.
+>
+> 1. Replay without a node. Run the selecting gate on every subset of the three families (seven subsets) and judge each. Passes of 331 for each. For the gate: each subset with the first answer taken in its place.
+> 2. Shares. For each family, what is lost when it is left out, and its Shapley value, with the working. Resample the 331 tasks for an interval on each.
+> 3. Fitted weights. Fit one weight per family to the scores of the three single-family and three two-family structures. Predict the three-family score from them and compare with what it really scored. Then say whether the weights rank the families as part 2 does.
+> 4. Success and blame, from the stores. For each passed task, which family's answer was taken. For each failed task where some family had a passing answer: whose failing answer was taken, and that the gate passed it. Give each node a success count and a blame count, and say whether the two rankings differ.
+>
+> Settle open points the narrowest way and list them. Stop after the report.
+
+### What each ruling changed
+
+| Ruling | What it changed |
+| --- | --- |
+| Points 231 to 273 accepted | Nothing in the code. They are no longer waited on |
+| Point 233 stands | Nothing. "The eggs need 25 minutes" still accepts `set_alarm(time: "09:25")`, the one second call that is not Bukola's own |
+| Point 262: rename the kind to "extra call" when the judge next changes, not before | Nothing yet. The judge is `world-judge/2` and has not changed, so a right call with another beside it still fails as `wrong_argument` of kind `other`. The name is owed at the judge's next change |
+| The word for point 269 | B was run again with each tool's properties in the alphabet's order: 961 calls of Needle 3. See "B again" below |
+| Step 2 as described is held | Nothing of it is built: no router, no specialist, no fine-tuning, no compound request |
+| Credit assignment, on recorded data, with no model call | A store can be left out of a structure, a node takes the first answer, and `grx-lab credit` works out the four things asked for. Fourteen structures were run on run C's stripped answers and judged, with no model called. See "Credit on recorded answers" below |
+
+
+### B again: each tool's properties in the alphabet's order
+
+On Bukola's word for point 269, B was run a second time on 6 December 2026, from 13:51:57 to 14:33:32. It is B in everything but one thing: **each tool's properties are handed to the engine in the alphabet's order of their names**, where B handed them in the row's own order. The run was made from commit `efcaf5a` with nothing differing from it, one call at a time, each call in a container of its own with no network. **All 961 rows were sent and judged, and no call was made more than once.** Thirty raw replies were read by hand before any count was looked at.
+
+| | B | B again |
+| --- | --- | --- |
+| Asked | Needle 3, with the engine's gate as shipped | The same |
+| Tasks | The 961 evaluation rows of Mobile Actions | The same 961 |
+| A tool's properties | In the row's own order | In the alphabet's order of their names |
+| Arm | `rows` | `rows-alphabet` |
+| Judge | `mobile-actions/1` | The same |
+| Time | 47 minutes and 26 seconds | 41 minutes and 35 seconds |
+| **Passed** | **731 of 961, 76.1%** | **793 of 961, 82.5%** |
+| Where | `experiments/needles/b-mobile-actions/out` | `experiments/needles/b-mobile-actions-alphabet/out`, and the pair in `experiments/needles/b-compared/out` |
+
+**What it says, in short.**
+
+- **The order of a tool's properties is worth 62 rows of 961, 6.5 points.** The interval is 4.5 to 8.5 points.
+- **The cause B's report named is confirmed, and it is smaller than the arithmetic said.** A contact's two names are now right where the row lists `last_name` first: 98 of 104, where B had 2. The arithmetic said 809. The run gives 793.
+- **The alphabet's order has a cost of its own.** It puts `email` first for a contact and `to` last for an email. Twenty-three rows that B passed now fail, and twelve of them fail in one of those two.
+- **B again is still 3.5 points under the 86.0% that Cactus gives.**
+
+#### What was built for it
+
+An arm of the set, `rows-alphabet`. A plan of calls names the arm, and the rule then sorts each tool's properties by name before the tools are handed to the engine. Nothing else moves: the seven tools stand in the row's order, each tool's list of required properties is as the row has it, the fact of the date is the same, and the rule that compares a reply is the same. The raw replies of this arm carry one line more, each tool's parameters in the order given.
+
+- **959 of the 961 rows changed.** In those rows one tool or more lists its properties in another order than the alphabet's: 2,227 of the 6,727 tools.
+- **The comparison was planned before the run.** Plan `b-compared` names one pair, B against B again, with seed 20261206. It was committed with the arm, and the run was made from that commit.
+- **Eighteen ways of breaking the arm were tried, and its tests caught all eighteen.**
+
+#### The thirty raw replies, read by hand
+
+`experiments/needles/b-mobile-actions-alphabet/out/replies.md` holds them, drawn by the plan's seed across the rows that expect one call and those that expect several. All thirty were read before the counts were looked at.
+
+- **The reading rule read every one of the thirty as a hand does.** No reply was cut off, none was anything but JSON, and none held a call the rule did not see. None of the thirty held a withheld call.
+- **Twenty-eight of the thirty passed and two failed.**
+  - `line-09509` calls `show_map(query: "Parque Fundidora in Monterrey, Mexico")`. The row has `"Parque Fundidora"`. The words of the request hold the fuller place. Two other rows of the thirty expect the fuller place, "in Paris" and "in Barcelona", and passed. So the set does not treat a place's city in one way.
+  - `line-08939` gives `first_name: "Dr. Lena"` where the row has `"Lena"`.
+- **The engine now writes a call's arguments in the alphabet's order.** The rule compares them as a set, so this changes no verdict.
+- **The engine's line of reasoning does not always say what the call holds**, as in B. One reply's reasoning names "email" twice beside a right call, with a confidence of 0.1976. The reasoning of `line-09509` names the row's own value, and the call holds another. The rule does not read that line.
+
+**What the reading rule would miss:**
+
+1. **The thirty do not speak to what B again was run for.** They hold two rows with a contact and no withheld call. The counts below are a script's and the rule's, and the hand did not see those rows.
+2. **`wrong_argument: text` is one kind for things that are far apart**: a fuller place, a title kept in a name, and B's name in the wrong part.
+3. **Text is compared to the letter.**
+4. **A pass says the calls are the row's, to the letter. It does not say the row is right.** See the place with its city above.
+5. **`none_made` says nothing of what was withheld.**
+
+#### The counts, beside B's
+
+**793 of 961 rows passed, 82.5%.** B passed 731, 76.1%.
+
+| Rows | B passed | B again passed | Of | B again's share |
+| --- | --- | --- | --- | --- |
+| That expect one call | 508 | 555 | 640 | 86.7% |
+| That expect several | 223 | 238 | 321 | 74.1% |
+| **All** | **731** | **793** | **961** | **82.5%** |
+
+Nine more rows pass by the looser measure, which forgives case, spaces at the ends and the order of the calls: 802. In B it was six more.
+
+**The failures, by kind:**
+
+| Kind | B | B again |
+| --- | --- | --- |
+| `wrong_argument` | 199 | 138 |
+| `none_made` | 24 | 23 |
+| `more_calls` | 4 | 4 |
+| `fewer_calls` | 2 | 2 |
+| `wrong_tool` | 1 | 1 |
+| `wrong_order` | 0 | 0 |
+| **All** | **230** | **168** |
+
+Of B again's 23 with no call made, the engine withheld every call it had written in 22, and wrote none in one.
+
+**A wrong argument, by its kind.** A row wrong in two kinds is under both.
+
+| Kind | B | B again | |
+| --- | --- | --- | --- |
+| text | 175 | 95 | |
+| date | 30 | 31 | The day of an event |
+| time | 0 | 2 | |
+| other | 6 | 17 | An argument the row does not expect. In B again it is mostly an `email` for a contact given without one: see below |
+
+**By tool: the expected calls that were made to the letter.**
+
+| Tool | Of | B | B again | B again's share |
+| --- | --- | --- | --- | --- |
+| `open_wifi_settings` | 112 | 112 | 111 | 99.1% |
+| `turn_on_flashlight` | 89 | 88 | 89 | 100.0% |
+| `turn_off_flashlight` | 92 | 90 | 89 | 96.7% |
+| `send_email` | 222 | 197 | 194 | 87.4% |
+| `create_calendar_event` | 365 | 301 | 298 | 81.6% |
+| `show_map` | 201 | 155 | 155 | 77.1% |
+| `create_contact` | 202 | 87 | 159 | 78.7% |
+
+**A contact's two names**, by the order in which the row lists them. In B again the engine is handed `first_name` before `last_name` in every row.
+
+| The row lists | Of | Both names right in B | In B again |
+| --- | --- | --- | --- |
+| `first_name` before `last_name` | 98 | 89 | 95 |
+| `last_name` before `first_name` | 104 | 2 | 98 |
+
+**What the arithmetic of B's report said, and what was measured.** B's report said: 78 rows fail in nothing but the two names of a contact whose row lists `last_name` first, and were those to pass, B would stand at 809. **Sixty-six of the 78 pass in B again. Twelve do not**: six are wrong in other text, five hold an argument the row does not expect, and in one no call was made. And 23 rows that B passed now fail. So the measured figure is 793 and not 809.
+
+**The cost of the alphabet's order.** These counts are a script's, from the results and the set's file.
+
+- **`email` now comes first among a contact's properties, and the engine fills it in.** The rows expect 28 contacts with no email. In B again 17 of them were given an `email` that is the contact's whole name. In B it was one. Seven of the 28 are made to the letter, where B made ten.
+- **`to` now comes last among an email's properties.** It is wrong in 12 rows of B again. Seven of the 23 rows that B passed and B again fails are wrong in `to` and in nothing else.
+
+**Row for row.**
+
+| | Rows |
+| --- | --- |
+| Passed in both | 708 |
+| Passed only in B again | 85 |
+| Passed only in B | 23 |
+| Passed in neither | 145 |
+| The same calls and the same withheld calls in both | 800 |
+
+- **The 85 that passed only in B again**, by what was wrong in B: both names of a contact in 39, the last name in 29, the email and the last name in three, `send_email.to` in three, no call made in three, and eight more rows of seven other kinds. In 83 of the 85 the order of a tool the row expects had changed.
+- **The 23 that passed only in B**, by what is wrong in B again: `send_email.to` in seven, an `email` the row does not expect in five, no call made in three, an event's title in two, and six others one each. In 16 of the 23 the order of a tool the row expects had changed. **In seven it had not.** Each tool those seven rows expect was handed in as B handed it, and what changed is the order of the properties of `create_contact`, `send_email` or `create_calendar_event` elsewhere in the same list. So the order of one tool's properties can move the call of another.
+
+**The comparison named before the run**, of the 961 rows as pairs:
+
+| | |
+| --- | --- |
+| B again less B | 62 rows, 6.45 points |
+| The interval, 10,000 draws of the rows, 2.5% to 97.5% | 4.47 to 8.53 points |
+| The exact test on the 108 rows that differ, 85 against 23 | 1.52e-9 |
+| Rows with the same verdict | 853 of 961 |
+
+**Other counts.**
+
+- **Of the 22 replies whose calls were all withheld, two are the row's to the letter.** Twenty-one have a confidence below 0.1, and one has 0.9644.
+- **Small differences among the 138 wrong arguments**: nine differ from the row in case or spaces alone, 18 in marks and spaces alone, and one in a letter that is not ASCII.
+- **The 138 by the call that is wrong**: an event in 44, a map in 34, a contact in 33, an email in 25, and an event and a map in two.
+
+**Confidence.** A passed row has the higher confidence than a failed row in 82.0% of the pairs of one passed and one failed. Over the replies that made a call, in 80.4%. In B the two figures were 85.8% and 84.6%.
+
+| Confidence | Passed | Failed | Share passed |
+| --- | --- | --- | --- |
+| below 0.1 | 0 | 21 | 0% |
+| 0.1 to 0.3 | 16 | 33 | 33% |
+| 0.3 to 0.5 | 94 | 48 | 66% |
+| 0.5 to 0.7 | 194 | 37 | 84% |
+| 0.7 to 0.9 | 322 | 26 | 93% |
+| 0.9 and over | 167 | 3 | 98% |
+
+**Time for a call**, in milliseconds, one call at a time in a container of its own.
+
+| | Median | Mean | Nine in ten under | Most |
+| --- | --- | --- | --- | --- |
+| Reading the tools | 926 | 959 | 1,274 | 1,836 |
+| Answering | 882 | 1,140 | 2,123 | 6,967 |
+| The engine in all, with loading the weights | 1,869 | 2,117 | 3,262 | 7,975 |
+| The call with its container | 2,305 | 2,542 | 3,703 | 8,511 |
+
+#### Limits of B again
+
+- **It is one run of one order.** The alphabet's order is one of the 24 a contact's four properties can have. It was chosen because many harnesses use it by default, and no other order was run. A better one may exist: this one puts `email` first, and that costs.
+- **It is not B with `create_contact` put right and nothing else changed.** Every tool whose order was not the alphabet's changed, in 959 of the 961 rows. Seven of the 23 rows lost are rows whose own tools did not change, so one tool's order can move another tool's call.
+- **It is not Cactus's measure made again.** Cactus publishes no program for its 86.0%. Whether its harness sorts the properties is still not known. B again is 3.5 points under it.
+- **The thirty read by hand hold two contacts.** What is said of names and emails is a script's count over the rule's own records.
+- **The interval is of these 961 rows.** It says how far the figure would move with other rows drawn like these. It says nothing of another set.
+- **The engine gave the same answer to the same bytes each time it was asked**, so a second run of this arm is expected to give the same 793 and was not made.
+
+
+### Credit on recorded answers: what was built
+
+Three things, and nothing in the kernel. A real model is in none of them.
+
+**1. A recorded store can be left out of a structure.** A plan of recorded answers names a store for each solver's place. It may now mark a store `"left_out": true`. The store is still named and must be what the plan says. Nothing of it is handed in: the node in its place says of every task that it gave no answer, and counts no token and no call. Its place in the order is kept. The results, the manifest, the node's props and the trail each mark it. A plan that leaves out every store is refused before anything is made.
+
+- **This is how a subset is made.** The lab refuses a selecting gate of any number of solvers but three, and that rule is not changed. The structure of "Qwen3.5 2B and Phi-4-mini" is the structure of all three with SmolLM3-3B's store left out.
+- **The order of the answers is that of the three.** A task turns the three solvers by the same amount in every structure, the amount it turned them by in run C, and an absent solver is passed over. So two answers that both structures show stand in the same order in both.
+
+**2. A node that takes the first answer.** `first-answer`, component `FirstAnswer`, version `first-answer/1`, in a structure of kind `first_answer`. It stands where the selecting gate stands. It waits for the same three outcomes, puts the answers in the same order by the same rule, counts two answers of one text as one, and takes the first. It makes no check and asks nothing. Its outcome says `"took": "the_first_shown"` and says nothing of a check. With no answer to take it says so, as the gate does.
+
+**3. `grx-lab credit <plan.json> <out-dir>`**, rule `credit/1`. It reads the results of structures that were run and judged, and works out the four things asked for. It opens no store, runs no container and calls no model. Its plan names the families in the order of the solvers' places, what the taker is called, and for every set of the families that is not empty the results of that set with the taker and with the first answer taken.
+
+It refuses results that do not fit together. Each must be made, of the plan's number of solvers, with the families left out that the plan says and no others. Every structure must be of the same tasks by their digests, handed the same recorded stores in the same way, and judged by the same judge. A task must be finished, and judged on the answer that was taken. No answer of a family left out may have been handed in or taken.
+
+What it works out:
+
+- **Replay without a node.** The passes of each structure, and for each set of families what the taker adds: its passes less the first answer's, with the tasks that only one of the two passes.
+- **Shares.** What is lost when a node is left out, and its Shapley value with the working. The Shapley value of a node is what it adds to the passes of the nodes already there, as a mean over every order in which the nodes can join. It is given in two games, described below.
+- **Fitted weights.** One weight for a family, by least squares, with what the fit leaves over for each structure and what it says of the structure it was not fitted to.
+- **Success and blame**, task by task from the structure of all the families with the taker.
+- **The ranks**, each the most first, with nodes that are given the same standing together, and whether one rank is another.
+- **Any answer judged one way in one structure and another way in another.** The same answer is judged in several structures, so this says whether the judge repeated itself.
+
+Numbers that are fractions are kept as fractions. A Shapley value is written as `1097/6` beside 182.83, so nothing is rounded before it is added up.
+
+**An interval** is made for what is lost, for each Shapley value and for what the taker adds. Each of those is a sum over the tasks of what one task adds to it. The 331 tasks are drawn again with replacement 10,000 times, the sum is made each time, and the ends are the values 2.5% and 97.5% of the way along. It is the comparison's own function, and each quantity has draws of its own from the plan's seed, 20261206.
+
+**The fourteen plans** are in `experiments/credit`. Each is run C's plan, `c-three-gate-stripped`, word for word but for three things: its name, which stores are left out, and for seven of them the kind of the structure. A test holds that. `gate-qsp` is run C's plan under another name. The plan for credit is `experiments/credit/shares/plan.json`.
+
+
+### Credit: the fourteen replays
+
+The fourteen structures were run on 6 December 2026, from 15:58:55 to 18:25:12, one after another and one check at a time, from commit `76fce68` with nothing differing from it. **Each took up all 331 tasks and finished them. No model was called**: each manifest holds `runtime: null` for every model, which is what the runner writes when it asked no server anything, and the nodes in the solvers' places made no call. The stores are kept in `~/graphreact-lab/stores/credit-<name>`.
+
+Containers were run: 4,590 for the judge and 1,565 for the gate's checks. The code in them is what the three models wrote on 3 December.
+
+| Run | Began | Ended | The gate's checks | Answers judged |
+| --- | --- | --- | --- | --- |
+| `gate-qsp` | 15:58:55 | 16:16:27 | 440 | 331 |
+| `gate-q` | 16:16:27 | 16:23:39 | 0 | 321 |
+| `gate-s` | 16:23:39 | 16:31:20 | 0 | 322 |
+| `gate-p` | 16:31:20 | 16:40:52 | 0 | 329 |
+| `first-q` | 16:40:52 | 16:47:52 | 0 | 321 |
+| `first-s` | 16:47:52 | 16:55:37 | 0 | 322 |
+| `first-p` | 16:55:37 | 17:05:01 | 0 | 329 |
+| `gate-qs` | 17:05:01 | 17:19:29 | 379 | 330 |
+| `gate-qp` | 17:19:29 | 17:37:05 | 381 | 331 |
+| `gate-sp` | 17:37:05 | 17:53:28 | 365 | 331 |
+| `first-qs` | 17:53:28 | 17:59:47 | 0 | 330 |
+| `first-qp` | 17:59:47 | 18:09:18 | 0 | 331 |
+| `first-sp` | 18:09:18 | 18:17:17 | 0 | 331 |
+| `first-qsp` | 18:17:17 | 18:25:12 | 0 | 331 |
+
+A task with no answer judged is one where no family that was handed in gave a usable answer: ten for Qwen3.5 2B alone, nine for SmolLM3-3B alone, two for Phi-4-mini alone, and one for the first two together.
+
+**What the replays were set against, before any share was worked out.**
+
+- **The structure of all three with the gate is run C, task for task.** `gate-qsp` against run C's record of 4 December: on each of the 331 tasks the same answers in the same order, the same checks with the same verdicts, the same answer taken and the same verdict of the judge. Both pass 228.
+- **Each family alone is its solo answers as they were judged again without appended tests.** Every answer and every verdict is the same: 158, 191 and 221. With one family the gate and the first answer are one, task for task, and the gate made no check.
+- **A forecast made before the replays held on every line it made.** A script worked out, from run C's record and the three solo judgings, whose answer each structure would take on each task and whether it would pass. It could say this for 4,385 of the 4,634 lines: all of eleven structures, and for the three structures of two families with the gate those tasks on which run C had made every check that was needed. All 4,385 came out as foretold. The other 249 lines needed a check that had never been made.
+- **No answer was judged two ways.** The same answer is judged in several structures: 936 different pairs of a task and an answer were judged, in 4,590 judgings, and each pair has one verdict throughout.
+
+### Credit, part 1: replay without a node
+
+**Passes of 331, for each set of the families, with the selecting gate and with the first answer taken in its place.**
+
+| Families handed in | With the selecting gate | With the first answer taken | The gate adds | Interval | Any of them alone |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 158, 47.7% | 158, 47.7% | 0 | | 158 |
+| SmolLM3-3B | 191, 57.7% | 191, 57.7% | 0 | | 191 |
+| Phi-4-mini | 221, 66.8% | 221, 66.8% | 0 | | 221 |
+| Qwen3.5 2B, SmolLM3-3B | 198, 59.8% | 177, 53.5% | +21 | +13 to +30 | 215 |
+| Qwen3.5 2B, Phi-4-mini | **233, 70.4%** | 203, 61.3% | +30 | +20 to +40 | 248 |
+| SmolLM3-3B, Phi-4-mini | 228, 68.9% | 204, 61.6% | +24 | +15 to +34 | 250 |
+| All three | 228, 68.9% | 196, 59.2% | +32 | +22 to +43 | 260 |
+
+"Any of them alone" is the count of tasks that one or more of the families passes alone. No way of taking one answer can pass more.
+
+- **Qwen3.5 2B and Phi-4-mini with the gate pass 233, five more than all three.** Adding SmolLM3-3B to those two loses five tasks. See part 2 for the interval on that five, which holds nought.
+- **SmolLM3-3B and Phi-4-mini with the gate pass 228, as all three do.** Adding Qwen3.5 2B to those two changes the count by nothing.
+- **With the first answer taken, every set of two or three passes fewer than Phi-4-mini alone**: 177, 203, 204 and 196 against 221. The first answer is one family's on one task and another's on the next, so a structure without the gate passes a count that lies between its families' own.
+- **Which family is first depends on the order, and with a family left out the two that are left are not first equally often.** The order is that of the three, turned by the task, with the absent family passed over. So the family that stands after the absent one is first on two tasks of three. This follows from point 282, and it was seen only after the runs.
+
+| Families handed in | Shown first, by tasks |
+| --- | --- |
+| Qwen3.5 2B, SmolLM3-3B | Qwen3.5 2B 209, SmolLM3-3B 121 |
+| Qwen3.5 2B, Phi-4-mini | Qwen3.5 2B 105, Phi-4-mini 226 |
+| SmolLM3-3B, Phi-4-mini | SmolLM3-3B 218, Phi-4-mini 113 |
+| All three | Qwen3.5 2B 103, SmolLM3-3B 118, Phi-4-mini 110 |
+
+- **So "the first answer taken" is one baseline of several, and what the gate adds is measured from it.** A script counted, from the single-family results, what the first answer would pass were one family always first. Nothing was run for it. The pair of Qwen3.5 2B and Phi-4-mini would pass 161 with Qwen3.5 2B always first and 223 with Phi-4-mini always first, where the order as run gives 203. The other pairs: 159 to 191, as run 177, and 196 to 222, as run 204. All three: 160 to 223, as run 196. **Against Phi-4-mini alone, 221, all three with the gate add seven tasks, and the best pair adds twelve.**
+- **The gate lost no task.** In each of the four structures with a choice, every task that passes with the first answer passes with the gate too. What the gate adds is all gain: 21, 30, 24 and 32 tasks.
+- **With one family the gate adds nothing**, since it checks only where it has a choice.
+
+**What the gate's check is worth, in the four structures where it made one.**
+
+| Families handed in | Tasks with one answer, no check | It passed the answer it took | Of those, the judge passes | It passed none, and took the first | Of those, the judge passes |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B, SmolLM3-3B | 27 | 258 | 186 | 45 | 2 |
+| Qwen3.5 2B, Phi-4-mini | 21 | 275 | 219 | 35 | 2 |
+| SmolLM3-3B, Phi-4-mini | 32 | 266 | 201 | 33 | 2 |
+| All three | 5 | 294 | 221 | 32 | 2 |
+
+**About a quarter of the answers the gate passes fail the judge**: 73 of 294 with all three. Where it passes none, the first answer is nearly always wrong.
+
+### Credit, part 2: shares
+
+**The game of the three families, with the gate in every structure.** This is what part 2 asks for.
+
+| Family | All three | Without it | Lost when it is left out | Interval | Shapley value | Exactly | Interval |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 228 | 228 | 0 | −7 to +7 | 55.83 | 335/6 | 47.17 to 64.33 |
+| SmolLM3-3B | 228 | 233 | **−5** | −14 to +4 | 69.83 | 419/6 | 60.00 to 79.67 |
+| Phi-4-mini | 228 | 198 | **+30** | +18 to +42 | 102.33 | 307/3 | 90.83 to 113.83 |
+
+The three values add up to 228, which is what all three pass.
+
+- **Only Phi-4-mini is told from nought by what is lost.** Leaving it out loses 30 tasks, and the interval is 18 to 42. For Qwen3.5 2B the count is nought and for SmolLM3-3B it is five the other way, and both intervals hold nought.
+- **The tasks behind each count are those on which the three took that family's answer.**
+
+| Left out | Tasks that pass only with all three | Tasks that pass only without it | Lost |
+| --- | --- | --- | --- |
+| Qwen3.5 2B | 6 | 6 | 0 |
+| SmolLM3-3B | 9 | 14 | −5 |
+| Phi-4-mini | 36 | 6 | +30 |
+
+  On 14 tasks the three took SmolLM3-3B's answer, which was wrong and had passed the gate's check, where the other two without it pass. On nine its answer was right where the other two without it fail.
+- **The two measures order Qwen3.5 2B and SmolLM3-3B the other way round.** By what is lost: Phi-4-mini, Qwen3.5 2B, SmolLM3-3B. By the Shapley value: Phi-4-mini, SmolLM3-3B, Qwen3.5 2B. The Shapley value gives SmolLM3-3B what it passes alone and what it adds to Qwen3.5 2B. What is lost looks only at the last place, where Phi-4-mini is already there.
+
+**The working.** A family's Shapley value is what it adds to the passes of the families already there, as a mean over the six orders in which three can join. Joining nobody, or joining both others, each happens in two of the six orders: weight 1/3. Joining one given other happens in one: weight 1/6.
+
+Qwen3.5 2B:
+
+| It joins | Passes before | Passes after | It adds | Weight | Weighted |
+| --- | --- | --- | --- | --- | --- |
+| nobody | 0 | 158 | +158 | 1/3 | 158/3 |
+| SmolLM3-3B | 191 | 198 | +7 | 1/6 | 7/6 |
+| Phi-4-mini | 221 | 233 | +12 | 1/6 | 2 |
+| SmolLM3-3B, Phi-4-mini | 228 | 228 | 0 | 1/3 | 0 |
+| **Sum** | | | | | **335/6 = 55.83** |
+
+SmolLM3-3B:
+
+| It joins | Passes before | Passes after | It adds | Weight | Weighted |
+| --- | --- | --- | --- | --- | --- |
+| nobody | 0 | 191 | +191 | 1/3 | 191/3 |
+| Qwen3.5 2B | 158 | 198 | +40 | 1/6 | 20/3 |
+| Phi-4-mini | 221 | 228 | +7 | 1/6 | 7/6 |
+| Qwen3.5 2B, Phi-4-mini | 233 | 228 | −5 | 1/3 | −5/3 |
+| **Sum** | | | | | **419/6 = 69.83** |
+
+Phi-4-mini:
+
+| It joins | Passes before | Passes after | It adds | Weight | Weighted |
+| --- | --- | --- | --- | --- | --- |
+| nobody | 0 | 221 | +221 | 1/3 | 221/3 |
+| Qwen3.5 2B | 158 | 233 | +75 | 1/6 | 25/2 |
+| SmolLM3-3B | 191 | 228 | +37 | 1/6 | 37/6 |
+| Qwen3.5 2B, SmolLM3-3B | 198 | 228 | +30 | 1/3 | 10 |
+| **Sum** | | | | | **307/3 = 102.33** |
+
+**Most of each value is what the family passes alone.** A set of no family passes nothing, so the first step of each working gives a family a third of what it passes alone: 52.7, 63.7 and 73.7. What a family adds to the others is the rest: 3.2, 6.2 and 28.7.
+
+**The game of all four nodes**, with the gate as a player. A set without the gate takes the first answer, and the gate with no family passes nothing. It is given beside the first because the gate is one of the four nodes named.
+
+| Node | All four | Without it | Lost when it is left out | Interval | Shapley value | Exactly | Interval |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 228 | 228 | 0 | −7 to +7 | 50.92 | 611/12 | 42.08 to 59.83 |
+| SmolLM3-3B | 228 | 233 | −5 | −14 to +4 | 65.92 | 791/12 | 56.08 to 75.67 |
+| Phi-4-mini | 228 | 198 | +30 | +18 to +43 | 96.92 | 1163/12 | 86.17 to 108.00 |
+| The selecting gate | 228 | 196 | **+32** | +22 to +43 | **14.25** | 57/4 | 10.33 to 18.50 |
+
+The four values add up to 228. Each interval has draws of its own, so the one quantity "lost without Phi-4-mini" has 42 at its upper end in the first table and 43 here.
+
+- **The gate is worth 32 by one measure and 14.25 by the other.** Left out of the full structure it loses 32 tasks. Its Shapley value is 14.25, because in half of the orders' weight it joins nobody or one family, where it has no choice to make and adds nothing.
+- **A family's value is four to five and a half lower here than in the first game**, and the gate's 14.25 is what they give up. In this game a family that joins others without the gate can lower the count: the first answer taken from two is worse than Phi-4-mini's alone.
+
+The working for the gate. With four players, joining nobody or all three others has weight 1/4, and each other set 1/12.
+
+| It joins | Passes before | Passes after | It adds | Weight | Weighted |
+| --- | --- | --- | --- | --- | --- |
+| nobody | 0 | 0 | 0 | 1/4 | 0 |
+| Qwen3.5 2B | 158 | 158 | 0 | 1/12 | 0 |
+| SmolLM3-3B | 191 | 191 | 0 | 1/12 | 0 |
+| Phi-4-mini | 221 | 221 | 0 | 1/12 | 0 |
+| Qwen3.5 2B, SmolLM3-3B | 177 | 198 | +21 | 1/12 | 7/4 |
+| Qwen3.5 2B, Phi-4-mini | 203 | 233 | +30 | 1/12 | 5/2 |
+| SmolLM3-3B, Phi-4-mini | 204 | 228 | +24 | 1/12 | 2 |
+| All three | 196 | 228 | +32 | 1/4 | 8 |
+| **Sum** | | | | | **57/4 = 14.25** |
+
+The working for the three families in this game, each over the eight sets it can join:
+
+| It joins | Qwen3.5 2B adds | SmolLM3-3B adds | Phi-4-mini adds | Weight |
+| --- | --- | --- | --- | --- |
+| nobody | 0 → 158, +158 | 0 → 191, +191 | 0 → 221, +221 | 1/4 |
+| one other family, the first | 191 → 177, −14 | 158 → 177, +19 | 158 → 203, +45 | 1/12 |
+| one other family, the second | 221 → 203, −18 | 221 → 204, −17 | 191 → 204, +13 | 1/12 |
+| the gate | 0 → 158, +158 | 0 → 191, +191 | 0 → 221, +221 | 1/12 |
+| both other families | 204 → 196, −8 | 203 → 196, −7 | 177 → 196, +19 | 1/12 |
+| the first other family and the gate | 191 → 198, +7 | 158 → 198, +40 | 158 → 233, +75 | 1/12 |
+| the second other family and the gate | 221 → 233, +12 | 221 → 228, +7 | 191 → 228, +37 | 1/12 |
+| both other families and the gate | 228 → 228, 0 | 233 → 228, −5 | 198 → 228, +30 | 1/4 |
+| **Sum** | **611/12 = 50.92** | **791/12 = 65.92** | **1163/12 = 96.92** | |
+
+"The first" and "the second" other family are in the order Qwen3.5 2B, SmolLM3-3B, Phi-4-mini. `credit.json` holds each step by name.
+
+### Credit, part 3: fitted weights
+
+**One weight for a family, fitted by least squares to the passes of the six structures of one and two families with the gate.** A structure's passes are taken to be the sum of the weights of its families, with no constant.
+
+| Family | Weight | Exactly |
+| --- | --- | --- |
+| Qwen3.5 2B | 105.7 | 1057/10 |
+| SmolLM3-3B | 119.7 | 1197/10 |
+| Phi-4-mini | 152.2 | 761/5 |
+
+| Structure | Passed | The weights say | Left over |
+| --- | --- | --- | --- |
+| Qwen3.5 2B | 158 | 105.7 | +52.3 |
+| SmolLM3-3B | 191 | 119.7 | +71.3 |
+| Phi-4-mini | 221 | 152.2 | +68.8 |
+| Qwen3.5 2B, SmolLM3-3B | 198 | 225.4 | −27.4 |
+| Qwen3.5 2B, Phi-4-mini | 233 | 257.9 | −24.9 |
+| SmolLM3-3B, Phi-4-mini | 228 | 271.9 | −43.9 |
+
+- **The weights say all three pass 377.6. They pass 228.** The prediction is over by 149.6, and it is more than the 331 tasks there are.
+- **The fit is poor on the six it was fitted to as well.** It is under each single family by 52 to 71 and over each pair by 25 to 44. A sum of weights cannot hold that two families pass many of the same tasks: 117 tasks are passed by all three alone, and 260 by one or more.
+- **The weights rank the families as the Shapley values do, and not as what is lost does.** By weight: Phi-4-mini, SmolLM3-3B, Qwen3.5 2B. That is the Shapley order. What is lost puts Qwen3.5 2B above SmolLM3-3B.
+
+### Credit, part 4: success and blame
+
+**Read task by task from the structure of all three with the gate**, `gate-qsp`, and from the three structures of one family for who passes alone.
+
+| | Tasks |
+| --- | --- |
+| Passed | 228 |
+| Failed, where one family or more passes alone | 32 |
+| Failed, where no family passes alone | 71 |
+| No answer to take | 0 |
+
+| Node | Success | Blame | Answers taken | Taken, and failed where no family passes alone |
+| --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 58 | 9 | 89 | 22 |
+| SmolLM3-3B | 81 | 15 | 116 | 20 |
+| Phi-4-mini | 89 | 8 | 126 | 29 |
+| The selecting gate | 221 | 32 | | |
+
+- **For each passed task, whose answer was taken**: Qwen3.5 2B's in 58, SmolLM3-3B's in 81 and Phi-4-mini's in 89. `credit.json` names the family for each task.
+- **For each of the 32 failed tasks where a family had a passing answer**: the failing answer taken was Qwen3.5 2B's in nine, SmolLM3-3B's in 15 and Phi-4-mini's in eight. **In all 32 the gate had checked that answer and passed it.** In none had it passed nothing, and in none had it made no check. The 32 are listed below.
+- **In 20 tasks the answer taken was also another family's, letter for letter.** The family shown first has the success or the blame: five times Qwen3.5 2B, eight times SmolLM3-3B and seven times Phi-4-mini.
+- **A family's blame as a share of its answers taken**: Qwen3.5 2B 9 of 89, 10.1%. SmolLM3-3B 15 of 116, 12.9%. Phi-4-mini 8 of 126, 6.3%.
+
+**The gate, by what it did on each of the 331 tasks:**
+
+| What the gate did | The task passed | Failed, where a family passes alone | Failed, where none does |
+| --- | --- | --- | --- |
+| Checked the answer it took, and passed it | 221, its success | 32, its blame | 41 |
+| Passed none, and took the first | 2 | 0 | 30 |
+| Had one answer, and made no check | 5 | 0 | 0 |
+
+**The two rankings differ.**
+
+| | First | Second | Third | Fourth |
+| --- | --- | --- | --- | --- |
+| By success | The selecting gate, 221 | Phi-4-mini, 89 | SmolLM3-3B, 81 | Qwen3.5 2B, 58 |
+| By blame | The selecting gate, 32 | SmolLM3-3B, 15 | Qwen3.5 2B, 9 | Phi-4-mini, 8 |
+
+The gate is first in both, since it stands on every task. Among the families the order by success is Phi-4-mini, SmolLM3-3B, Qwen3.5 2B, and by blame it is SmolLM3-3B, Qwen3.5 2B, Phi-4-mini. Phi-4-mini has the most success and the least blame. SmolLM3-3B is second by success and has the most blame.
+
+**The 32 tasks that failed where a family passes alone.** In each the gate had checked the answer it took and passed it.
+
+| Task | Whose failing answer was taken | Who passes alone |
+| --- | --- | --- |
+| `humaneval-plus/012` | Phi-4-mini | Qwen3.5 2B, SmolLM3-3B |
+| `humaneval-plus/040` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/048` | SmolLM3-3B | Qwen3.5 2B |
+| `humaneval-plus/049` | Phi-4-mini | Qwen3.5 2B |
+| `humaneval-plus/055` | Phi-4-mini | Qwen3.5 2B |
+| `humaneval-plus/070` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/077` | Qwen3.5 2B | SmolLM3-3B |
+| `humaneval-plus/087` | Qwen3.5 2B | Phi-4-mini |
+| `humaneval-plus/100` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/102` | SmolLM3-3B | Qwen3.5 2B |
+| `humaneval-plus/103` | Qwen3.5 2B | Phi-4-mini |
+| `humaneval-plus/110` | SmolLM3-3B | Qwen3.5 2B, Phi-4-mini |
+| `humaneval-plus/124` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/138` | Phi-4-mini | Qwen3.5 2B, SmolLM3-3B |
+| `humaneval-plus/141` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/146` | SmolLM3-3B | Qwen3.5 2B, Phi-4-mini |
+| `humaneval-plus/147` | Qwen3.5 2B | SmolLM3-3B, Phi-4-mini |
+| `humaneval-plus/148` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/155` | SmolLM3-3B | Phi-4-mini |
+| `humaneval-plus/159` | Qwen3.5 2B | Phi-4-mini |
+| `mbpp-plus/0089` | SmolLM3-3B | Phi-4-mini |
+| `mbpp-plus/0127` | Qwen3.5 2B | SmolLM3-3B, Phi-4-mini |
+| `mbpp-plus/0145` | Phi-4-mini | SmolLM3-3B |
+| `mbpp-plus/0262` | Qwen3.5 2B | SmolLM3-3B, Phi-4-mini |
+| `mbpp-plus/0272` | Phi-4-mini | SmolLM3-3B |
+| `mbpp-plus/0301` | SmolLM3-3B | Phi-4-mini |
+| `mbpp-plus/0413` | Qwen3.5 2B | Phi-4-mini |
+| `mbpp-plus/0463` | SmolLM3-3B | Phi-4-mini |
+| `mbpp-plus/0563` | SmolLM3-3B | Phi-4-mini |
+| `mbpp-plus/0751` | Qwen3.5 2B | SmolLM3-3B, Phi-4-mini |
+| `mbpp-plus/0778` | Phi-4-mini | Qwen3.5 2B |
+| `mbpp-plus/0800` | Phi-4-mini | Qwen3.5 2B, SmolLM3-3B |
+
+Phi-4-mini passes alone on 21 of the 32, Qwen3.5 2B on ten and SmolLM3-3B on ten. On nine of them two families pass alone.
+
+### Credit: what the four parts say together
+
+| Measure | Qwen3.5 2B | SmolLM3-3B | Phi-4-mini | The selecting gate |
+| --- | --- | --- | --- | --- |
+| Passes alone | 158 | 191 | 221 | |
+| Lost when it is left out | 0 | −5 | +30 | +32 |
+| Shapley value, the three families | 55.83 | 69.83 | 102.33 | |
+| Shapley value, all four nodes | 50.92 | 65.92 | 96.92 | 14.25 |
+| Fitted weight | 105.7 | 119.7 | 152.2 | |
+| Success | 58 | 81 | 89 | 221 |
+| Blame | 9 | 15 | 8 | 32 |
+
+- **Phi-4-mini is first among the families by every measure**, and it is the one family that what is lost tells from nought.
+- **Qwen3.5 2B and SmolLM3-3B change places with the measure.** The Shapley value, the fitted weight and success put SmolLM3-3B second. What is lost puts it last, below nought, and blame gives it the most. Each of those is true of these answers: SmolLM3-3B passes more alone, and where it stands beside Phi-4-mini its wrong answers that pass the gate's check cost more than its right answers bring.
+- **The best structure of the seven is not the one with every family.** Qwen3.5 2B and Phi-4-mini with the gate pass 233. The five tasks between that and 228 are not told from nought.
+- **The gate's four numbers are four different things.** 32 is what the structure loses without it. 14.25 is its share when it is one player of four. 221 is how often the answer it passed was right, which would be high for a gate that passed everything. 32 is how often it passed a wrong answer while a right one was at hand.
+- **The fitted weights are no use as a forecast**, and their order of the families is the order of the solo counts.
+- **Success counts do not say what a node adds.** Qwen3.5 2B has 58 successes and the structure passes the same 228 without it.
+
+
+### Points settled for B again and for credit: none is decided
+
+Points 231 to 273 are accepted. These are new, each settled the narrowest way.
+
+*The two messages.*
+
+274. **The two messages were taken to stand together.** "No model calls" is read as governing the credit work. The word for point 269 came with it, and is one run of 961 calls of Needle 3. It was made. If "No model calls" was meant to take that word back, the run should not have been made. It changed nothing of the credit work, and its outputs can be dropped.
+275. **The closed coding experiments are taken up again for replay only.** No model writes a new answer, and nothing of the coding line is otherwise reopened.
+
+*B again.*
+
+276. **The second way is an arm of the same set, `rows-alphabet`.** The rule's label is still `mobile-actions/1`: the rule that compares a reply is unchanged, and what changed is what the engine is handed. The seven tools stand in the row's order, each tool's list of required properties is as the row has it, and the fact of the date is the same.
+277. **"Alphabet order" is the order of the bytes of the names.** The set's ten property names are lower-case letters and underscores, so the two orders are one.
+278. **B again is not B with `create_contact` put right and nothing else changed.** In 959 of the 961 rows one tool or more lists its properties in another order than the alphabet's: 2,227 of the 6,727 tools. Every one of them changed.
+279. **The raw replies of the new arm carry one line more**, each tool's parameters in the order given, so that a reader sees what the engine was handed. B's file of raw replies is as it was.
+280. **B again was run from a copy of the lab's program built at `efcaf5a`**, and its comparison with B was planned and committed before it: plan `b-compared`, with one named pair and seed 20261206.
+
+*Credit: what is replayed.*
+
+281. **"Run C's recorded stripped answers" is read as what plan `c-three-gate-stripped` hands in**: the three models' solo answers of 3 December, each put through rule `appended/1`. The three families are Qwen3.5 2B, SmolLM3-3B and Phi-4-mini, in that order of places.
+282. **A subset is made by leaving a family out of the structure of three**, and not by building a structure of two. The order of the answers stays that of the three. A structure of two would turn its solvers by another amount, and the order would change for a reason that is not the missing family. **This has an effect that was seen only after the runs**: with one family left out, the two that are left are not shown first equally often. The family that stands after the absent one is first on two tasks of three. So with two families the first answer leans to one of them, and the gate checks that one's answer first. See part 1.
+283. **A node whose store is left out says that it gave no answer, and counts nothing.** The tokens its family wrote are not counted in that structure.
+284. **With one family the selecting gate makes no check.** It checks only where it has two texts or more to choose between, as in run C. So the gate on one family and the first answer of one family are the same thing. Both were run for each family all the same.
+285. **"The first answer taken in its place" is a node of its own, in a structure of its own kind.** It is not the selecting gate with a setting.
+286. **Each of the fourteen structures was run through the runner and judged in a run of its own.** Nothing was read off the verdicts already recorded. The structure of all three with the gate was run again though run C has it, and is set against run C's record.
+287. **"No model calls" was kept as: no model server is asked anything.** The gate's checks and the judge run in containers, as in run C. Those run code that models wrote on 3 December.
+288. **One check at a time**, as in run C, with nothing else at work on the machine.
+
+*Credit: how it is worked out.*
+
+289. **"What is lost when it is left out" is the passes of all three with the gate, less the passes of the other two with the gate.**
+290. **The Shapley value is given in two games.** In the first the players are the three families, and the gate is in every structure. In the second the gate is a fourth player, and a set without it takes the first answer. Part 2 asks for a value "for each family", which the first game gives. The second gives the gate a share of its own.
+291. **A set of no family passes nothing**, with the gate or without it.
+292. **The interval is the comparison's**: 10,000 draws of the 331 tasks, the ends at 2.5% and 97.5%, seed 20261206, and draws of its own for each quantity.
+293. **The weights are fitted by least squares to the passes of the six structures with the gate, with no constant and no bound.** A structure's passes are taken to be the sum of its families' weights. Other fits were not made: with a constant, to shares in place of counts, on another scale, or to the structures with the first answer taken.
+294. **"Rank the families as part 2 does" is set against both ranks of part 2**: by what is lost, and by the Shapley value.
+295. **A pass is the success of the family whose answer was taken.** Where two families gave the same text, the gate records it as the answer of the one shown first, and that one has the success. The other is listed beside it.
+296. **"Some family had a passing answer" is read from the three structures of one family.** A task is blamed where the structure of all three fails it and one family or more passes it alone.
+297. **The gate's blame is a blamed task on which it had checked the answer it took and passed it.** Its success is a passed task on which it had. A task it took with no check, or took after passing none, is counted aside under what it did.
+298. **A task that fails where no family passes alone is blamed on nobody.**
+299. **The two rankings of part 4 are of all four nodes**, each the most first. Nodes with the same count stand together in a rank, and two ranks are the same only where every place is.
+
+*Credit: what else was settled while building.*
+
+300. **The node that takes the first answer sees the answers as the gate sees them**: in the gate's order, with two answers of one text counted as one. So "of how many" means the same in both kinds of structure.
+301. **A store that is left out is still named in the plan and still held to it.** The runner reads it and checks it as it does a store that is handed in, and hands in nothing of it.
+302. **Credit is a command of its own with a file of its own**, `grx-lab credit` and `credit.json`, under rule `credit/1`. It is not a part of the comparison.
+303. **The command takes two to six families.** Three were asked for. Six is where the sets to be run reach 126, and nothing past three was tried on real results.
+304. **What the first answer would pass under another order was counted by a script and not run.** It reads the single-family results, where every answer's verdict is on record. No such count was made for the gate, since the gate's check has not been made of every answer.
+
+### The tests for B again and for credit, and what breaking them found
+
+**416 tests pass, and three are left out as before, with clippy and `fmt` clean.**
+
+What is new, by where it stands:
+
+- **`tests/needle_plans.rs`.** B again was run as its plan says, by its own manifest: the one commit with nothing differing, every row finished, no call made twice, 793 passed. The comparison is of all 961 rows, marks its one pair as named before the run, and each arm's count is its run's.
+- **`src/selecting.rs` and `src/structures.rs`.** The node that takes the first answer takes it with no check and says so. A node says in its props that its store is left out, and says nothing where it is not. A structure of kind `first_answer` is the selecting gate's with another node in the gate's place.
+- **`tests/structures.rs`**, against real containers and no model. A family left out keeps its place and hands in nothing: the order of the answers is that of the three, the manifest, the results, the trail and the tallies mark it, and no token or call is counted for it. A first answer is taken unchecked. A plan that leaves out every store is refused.
+- **`tests/credit.rs`**: nine tests on a world made by hand, of three families and six tasks. The figures of the first seven were worked out twice, once in the test and once by a script apart from it. Each structure is counted. What is lost and the Shapley values come out with their working, in both games. The weights are fitted and set against the whole. Success and blame are read task by task. An answer judged two ways is listed. Results that are not what the plan says are refused, each for its reason. A task with no answer to take is counted aside. Each interval is drawn under a name of its own.
+- **`tests/credit_plans.rs`.** Each of the fourteen plans is run C's but for three things. The plan for credit names each of the fourteen once. Five more hold what the replays and the credit left, and stand where a test held that nothing had been run: the fourteen were made as their plans say and asked no model, all three made again is run C's task for task, one family alone is the same with either taker, the credit that was written is what the fourteen results give when it is worked out again, and the figures of this record are the file's.
+
+**What was broken, one thing at a time, and what that found.** Each file was put back after its break, and its digest at the end is the one it had at the start.
+
+| What | Broken | Failed a test at once | What the others found |
+| --- | --- | --- | --- |
+| The arm `rows-alphabet` | 18 | 18 | |
+| A store left out, and the node that takes the first answer | 20 | 17 | One check was made twice. Two breaks did not build |
+| `grx-lab credit` | 67 | 64 | Three of the first 66 failed nothing: three things had no test that could fail. The 67th was made after the new tests |
+| What the replays and the credit left, and the fifteen plans | 81 | 81 | |
+| **All** | **186** | **180** | |
+
+- **A check made twice.** The arm that builds a first-answer structure refused any number of solvers but three, and then called the part that builds the fan, which refuses the same. With the first check broken, nothing failed. The first check was taken out, and the break was made again on the second, where it failed the test.
+- **Two breaks that did not build**, which is no catch. Each took a word out of a list whose length is fixed. Each was made again with another word in its place, and failed the test.
+- **Two intervals that a wrong name could not move.** Each interval's draws are made from the plan's seed and a name of its own. With the name of "what the taker adds" or of "what is lost" changed, every test still passed. The test's world has six tasks that add nought or one, so 200 draws under another name gave the same two ends. A new test draws the tasks once under each of twelve seeds, where an interval is one draw's sum. Both breaks fail it, and so does a third that was added: both games drawn under one game's name.
+- **No test had a task that nobody answered.** The count of such tasks could be dropped and nothing failed. A test now makes one.
+
+### Limits of B again and of credit
+
+They are at the end of this file, under "Limits": the block "B again, and credit on recorded answers".
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.
@@ -3976,6 +4588,11 @@ They are at the end of this file, under "Limits": the block "A swarm of Needles:
 - **Three things of a wrong argument's kind that the first tests would not have told apart**: that text is compared whatever its case, that an argument the tool does not take is counted beside one that is wrong, and that of two calls of an accepted tool the nearer is the one read. Seen while the breaks were being written, before any was made. Each has its line in a test now.
 - **A guard in the judge that failed no test when broken.** The judge looks for a second call's end state only where the first answer did not pass. Changed to look wherever a tool serves the task, every test still passed: no task of the set has a second call that ends where its first answer does, so the two are one on all 300. It was the one break of 59 that failed nothing. A task made by hand, whose second end state is its first answer's own, now holds that the pass is then the first answer's.
 - **Two things built for the rulings of 6 December that had no test**: that a comparison which names no pair says nothing of named pairs, and that the command line turns away a task asked for by its name. Each has one now. The second asks no model: with the refusal broken, the task's name is taken for a tool, which the world has not.
+- **A test that expected a count where the lab writes nothing.** The first test of a first answer expected a task's line to say that no call was made, `calls: 0`. Where no check is made the line holds `null`. Run C's own five tasks with no check hold the same. The test was wrong and the lab was not, and the test now says so.
+- **The forecast of the replays was wrong before it was right.** A script worked out, from run C's record and the three solo judgings, what eleven of the fourteen structures would pass. Its first figures were wrong: a function made in a loop read the last task's turn for every task. Seen because it did not give run C's own 228. Put right, it gives 228, and the replays are set against it.
+- **A check made twice, two intervals that a wrong name could not move, and no test of a task that nobody answered.** Each was found by breaking. See "The tests for B again and for credit, and what breaking them found".
+- **Clippy was run before the commit this time**, and found three things: a loop that counted where it could walk, twice, and a test's helper that wraps what it gives. None changed what the code does.
+- **An effect of leaving a family out that was not foreseen.** A family that is left out keeps its place, so that the order of the answers is that of the three. Then the two that are left are not shown first equally often: the one that stands after the absent family is first on two tasks of three. Seen after the runs, when the counts of whose answer was taken first did not come out even: 209 to 121, 105 to 226 and 218 to 113. Nothing was run again for it. It is point 282, part 1 of the credit, and a limit.
 
 ## Downloads
 
@@ -4307,3 +4924,23 @@ What is built does not do these things, or does them only so far.
 - **F's thirty raw replies were three or four to a store.** No arm had thirty of its own read by hand.
 - **The four requests by hand decide nothing.**
 - **No router, no specialist, no fine-tuning, no compound request and no Qwen model is in any of this.** What the two named comparisons mean for a swarm is not decided.
+
+
+**B again, and credit on recorded answers**
+
+- **B again is one run under one other order.** It says what the alphabet's order does on these 961 rows with this engine. It does not say that the order is the cause in any row but by the comparison of the two runs, and it changed the order in 2,227 tools at once and not in `create_contact` alone.
+- **B again is still not Cactus's measure.** The form of the tools, the date given as a fact, one request for a row and the comparison to the letter are the lab's. Whether Cactus hands the properties over in the alphabet's order is not known.
+- **The interval and the exact test of B against B again take the 961 rows for 961 separate draws.** The rows come from templates, so the interval is too narrow by an amount that is not known.
+- **What scripts counted of B again is held by no test**, as for B: the tools, the names of a contact by the order of the row, the days, and what was withheld.
+- **Credit here is of one set of recorded answers.** Each model answered each task once, at temperature nought, on 3 December. The shares are of those answers, on these 331 tasks, under the stricter tests, with the tests a model appended taken out. Another run of the same models, other models, or other tasks could share the credit otherwise, and nothing here says by how much.
+- **Leaving a family out is exact for the answers, and not for their order.** A solver never sees another's answer, so the others' recorded answers are what they would have written without it. But the order is that of the three with the absent one passed over, so of the two that are left one is first on two tasks of three. A structure built of two solvers would turn them evenly, and was not run: the lab's selecting gate is of three.
+- **Leaving the gate out is one choice of several.** "Without it" is the first answer taken, in that order. With one family always first, the first answer of a pair would pass anything from 159 to 223 by a script's count. So what the gate adds, and the gate's Shapley value, are measured from a baseline that could have been set elsewhere. Against Phi-4-mini alone, all three with the gate add seven tasks.
+- **A Shapley value depends on what a set of no family is said to pass.** It is said to pass nothing. In the game of four nodes it depends too on taking the first answer where the gate is not.
+- **The intervals take the 331 tasks for 331 separate draws, from two sets taken as one.** They hold what another draw of tasks like these might give. They hold nothing of what another run of the models would give, since no answer was drawn again.
+- **Nothing is allowed for the number of intervals looked at**, and no interval was made on the difference between two families' values. The Shapley intervals of Qwen3.5 2B and SmolLM3-3B overlap.
+- **The fit is of three weights to six numbers, and is tried on one.** It has no constant and is in counts. That it misses the seventh by so much says a sum of weights is the wrong shape for these structures. It does not say which shape is right.
+- **Success and blame are read from one structure.** A success of the gate is a task it checked and passed, whether or not the first answer would have passed anyway. What the gate added over the first answer is in part 1, and is far smaller.
+- **Blame is given only where a family passes alone.** A task every family fails alone is blamed on nobody, though a better solver would pass it.
+- **Where two families gave the same text, the one shown first has the success or the blame.**
+- **The judge was run again on answers it had judged before, and gave each the verdict it had.** None of the 936 pairs of a task and an answer was judged two ways, and the gate's checks came out as in run C. That is one check at a time on a quiet machine. It is not a proof that a verdict near a limit of time will always come out the same.
+- **The tables of the section were printed by scripts kept outside the repository.** A test holds the passes of the fourteen structures, the shares, the weights and the counts of success and blame to the files. Nothing else in the section is held by a test.

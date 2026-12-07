@@ -69,3 +69,26 @@ A plan that adds nodes is run from its own directory, and finds the recorded sto
 `slice-2/prompts.json` is no experiment. It holds every role's prompt as proposed: the solver's, which is stage 2's, and those of the solver told to plan, the solver's second try, reviewer A, reviewer B and the selector. A test pins each by its version. The solver's and reviewer A's have been put to a real model. Reviewer B's first instruction is as Bukola ruled it on 3 December. The plans hold the same words, and a test holds them to this file.
 
 `slice-2/subset-100.json` is the fixed hundred: of the 331 tasks, those whose names have the smallest SHA-256.
+
+`needles` holds the swarm of Needles: Needle 3 of Cactus Compute, asked for calls of tools in a container with no network. An experiment of calls is a directory of the same kind as a run. Beside its results it leaves `replies.md`: thirty raw replies drawn by the plan's seed, which are read by hand before any count is reported.
+
+    cargo run -p graphreact-lab --bin grx-lab -- calls experiments/needles/<name>/plan.json experiments/needles/<name>/out
+
+| Plan | What it is | Run with the code at |
+| --- | --- | --- |
+| `level-1` | No experiment. The 300 tasks of level 1, set `level-1/2`, as `grx-lab level1` writes them, with the three requests kept aside for level 3 and the thirty tasks that were read by hand | |
+| `b-mobile-actions` | Run B. Needle 3 on the 961 evaluation rows of Mobile Actions, each tool's properties in the row's own order. The rows are not in the repository: see "Downloads" in `docs/lab/README.md` | 8ef55ce |
+| `f-needle3` | Run F. Needle 3 on the 300 tasks of level 1 under seven lists of tools, with the list of five made again | 8ef55ce |
+| `f-needle3-compared` | F's comparison, with no model called: the seven lists pair by pair. Two of the pairs were named before the run | 8ef55ce |
+| `b-mobile-actions-alphabet` | B again: the same 961 rows, with each tool's properties in the alphabet's order of their names. Arm `rows-alphabet` | efcaf5a |
+| `b-compared` | The comparison of B and B again, with no model called. Its one pair was named before B again was run | efcaf5a |
+
+`credit` holds the credit line of 6 December: how much of what run C's structure passes is owed to each of its four nodes. **No model is called by anything here.** Each of the fourteen plans is `slice-2/c-three-gate-stripped` word for word but for its name, the stores it leaves out, and for seven the kind of its structure. A test holds that.
+
+| Plan | What it is | Run with the code at |
+| --- | --- | --- |
+| `gate-q`, `gate-s`, `gate-p`, `gate-qs`, `gate-qp`, `gate-sp`, `gate-qsp` | The selecting gate on the recorded stripped answers of a set of the three families. The letters say which are handed in: `q` Qwen3.5 2B, `s` SmolLM3-3B, `p` Phi-4-mini. A family that is not named has its store marked `left_out`: it keeps its place and hands in nothing. `gate-qsp` is run C made again | 76fce68 |
+| `first-q`, `first-s`, `first-p`, `first-qs`, `first-qp`, `first-sp`, `first-qsp` | The same seven with the gate left out: a node takes the first answer in the gate's order and checks nothing | 76fce68 |
+| `shares` | No run. The plan of `grx-lab credit`, which reads the fourteen results and writes `out/credit.json`: the passes of each structure, what is lost when a node is left out, the Shapley values with their working, the fitted weights, and success and blame task by task | 76fce68 |
+
+    cargo run -p graphreact-lab --bin grx-lab -- credit experiments/credit/shares/plan.json experiments/credit/shares/out
