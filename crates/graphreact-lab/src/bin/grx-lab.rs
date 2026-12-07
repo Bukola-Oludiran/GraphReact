@@ -66,6 +66,36 @@
 //! before any count is reported. **This calls the model the plan
 //! names.**
 //!
+//! `grx-lab team <plan.json> <out-dir> [--stores <dir>]`: carry out a
+//! team of Needles on a set of the world's tasks, or carry on with a
+//! run that was begun.
+//!
+//! The plan is a JSON file: see `graphreact_lab::teamrun::TeamPlan`. It
+//! names who is asked, the tasks, and the stores whose recorded replies
+//! are taken in place of a call where the request is the same to the
+//! byte. The team has one store, kept as a run's stores are.
+//! `results.json`, `manifest.json`, `setup.json` and `replies.md` are
+//! written to the directory. **This calls the model the plan names**,
+//! for every request no record holds.
+//!
+//! `grx-lab team-foresee <plan.json> <out-dir>`: say what a run of the
+//! team would ask of the model, by the records its plan names. The
+//! set, the plan's two files of the model and the records are read.
+//! Nothing is made, nothing is sent and no model is called.
+//! `foreseen.json` is written to the directory: how many requests are
+//! on record, and each request that is on none.
+//!
+//! `grx-lab team-credit <plan.json> <out-dir>`: score a team's router
+//! and work out the credit and the blame of its nodes.
+//!
+//! The plan is a JSON file: see
+//! `graphreact_lab::teamcredit::TeamCreditPlan`. It names the results
+//! of one Needle with every tool, of each task with its own domain's
+//! tools, of the router asked alone, and, where they are made, of the
+//! specialists' table and of the team. They are only read: no store is
+//! opened and no model is called. `team-credit.json` is written to the
+//! directory, and the same results give the same file.
+//!
 //! `grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file
 //! <file>]`: one request made by hand to the model a plan of calls
 //! names, in a container as a run makes them, with the world's tools
@@ -80,12 +110,14 @@ use std::process::ExitCode;
 
 use graphreact_lab::calls::{CallsPlan, CallsRunner};
 use graphreact_lab::credit::{credit, CreditPlan};
+use graphreact_lab::teamcredit::{team_credit, TeamCreditPlan};
+use graphreact_lab::teamrun::{TeamPlan, TeamRunner, FORESEEN};
 use graphreact_lab::{
     compare, level1, tool_list, ComparePlan, Plan, RejudgePlan, Rejudger, Runner, ASK, FACTS,
 };
 use graphreact_persistence::{DurableEffectAdapter, EffectId};
 
-const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab credit <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]";
+const USAGE: &str = "usage: grx-lab run <plan.json> <out-dir> [--stores <dir>] [--recorded <dir>]\n       grx-lab rejudge <plan.json> <out-dir> [--stores <dir>]\n       grx-lab compare <plan.json> <out-dir>\n       grx-lab credit <plan.json> <out-dir>\n       grx-lab level1 <seed> <out-dir>\n       grx-lab calls <plan.json> <out-dir> [--stores <dir>]\n       grx-lab team <plan.json> <out-dir> [--stores <dir>]\n       grx-lab team-foresee <plan.json> <out-dir>\n       grx-lab team-credit <plan.json> <out-dir>\n       grx-lab needle-ask <plan.json> <words> [<tool> ... | --tools-file <file>]";
 
 /// Where an experiment's stores are kept when the host names no place:
 /// under the home directory, in a folder of the lab's own, by the
@@ -222,6 +254,89 @@ fn calls(plan_path: &str, out: &str, stores: Option<&str>) -> Result<(), String>
     Ok(())
 }
 
+fn team(plan_path: &str, out: &str, stores: Option<&str>) -> Result<(), String> {
+    let plan = TeamPlan::load(Path::new(plan_path)).map_err(|error| error.to_string())?;
+    let stores = match stores {
+        Some(dir) => PathBuf::from(dir),
+        None => default_stores(&plan.name)?,
+    };
+    println!("stores:   {}", stores.display());
+    let report = TeamRunner::new(plan, plan_dir(plan_path), out, stores)
+        .run()
+        .map_err(|error| error.to_string())?;
+    println!(
+        "foreseen: {} requests on record and {} to ask",
+        report.foreseen.requests_on_record,
+        report.foreseen.to_ask.len()
+    );
+    println!(
+        "sent {} tasks and judged {} runs; of {} requests the nodes made, {} were answered from a record and {} were asked of the model",
+        report.sent,
+        report.judged,
+        report.requests,
+        report.taken_from_a_record,
+        report.requests - report.taken_from_a_record
+    );
+    println!("results:  {}", report.results.display());
+    println!("manifest: {}", report.manifest.display());
+    println!("replies:  {}", report.replies.display());
+    Ok(())
+}
+
+fn team_foreseen(plan_path: &str, out: &str) -> Result<(), String> {
+    let plan = TeamPlan::load(Path::new(plan_path)).map_err(|error| error.to_string())?;
+    let most = plan.asks_at_most;
+    // No store is opened: the runner is given no place of its own.
+    let foreseen = TeamRunner::new(plan, plan_dir(plan_path), out, out)
+        .foresee()
+        .map_err(|error| error.to_string())?;
+    println!(
+        "of {} tasks: {} requests are on record, {} are on none and would be asked of the model, and the route of {} tasks is not known; no model was called",
+        foreseen.tasks,
+        foreseen.requests_on_record,
+        foreseen.to_ask.len(),
+        foreseen.tasks_whose_route_is_not_known
+    );
+    match most {
+        Some(most) => println!(
+            "the plan lets the model be asked {most} at the most: the run would be {}",
+            if foreseen.at_most() > most {
+                "refused"
+            } else {
+                "made"
+            }
+        ),
+        None => println!("the plan states no limit on what the model is asked"),
+    }
+    std::fs::create_dir_all(out).map_err(|error| format!("{out}: {error}"))?;
+    let path = Path::new(out).join(FORESEEN);
+    let said = serde_json::to_string_pretty(&foreseen).map_err(|error| error.to_string())?;
+    std::fs::write(&path, said + "\n").map_err(|error| format!("{}: {error}", path.display()))?;
+    println!("foreseen: {}", path.display());
+    Ok(())
+}
+
+fn team_credited(plan: &str, out: &str) -> Result<(), String> {
+    let plan = TeamCreditPlan::load(Path::new(plan)).map_err(|error| error.to_string())?;
+    let report = team_credit(&plan, Path::new(out)).map_err(|error| error.to_string())?;
+    println!(
+        "read {} tasks, {} the specialists' table and {} the team, and called no model",
+        report.tasks,
+        if report.with_the_table {
+            "with"
+        } else {
+            "without"
+        },
+        if report.with_the_team {
+            "with"
+        } else {
+            "without"
+        },
+    );
+    println!("credit: {}", report.credit.display());
+    Ok(())
+}
+
 /// One request made by hand, through the adapter a run would use.
 ///
 /// `first` is the words of the request, with the world's tools named
@@ -324,11 +439,20 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             }
         },
+        ("team", given) => match flags(given, &["--stores"]).as_deref() {
+            Some([stores]) => team(plan, out, *stores),
+            _ => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        },
         ("needle-ask", tools) => needle_ask(plan, out, tools),
         ("compare", []) => compared(plan, out),
         ("credit", []) => credited(plan, out),
+        ("team-credit", []) => team_credited(plan, out),
+        ("team-foresee", []) => team_foreseen(plan, out),
         ("level1", []) => level_one(plan, out),
-        ("compare" | "credit" | "level1", _) => {
+        ("compare" | "credit" | "team-credit" | "team-foresee" | "level1", _) => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
