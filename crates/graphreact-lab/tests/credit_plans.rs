@@ -7,13 +7,19 @@
 //! and judge each. For the gate: each subset with the first answer
 //! taken in its place."
 //!
+//! The fourteen were run on 6 December, and what they left is held to
+//! their plans here too: their manifests, their results, and the credit
+//! worked out from them.
+//!
 //! No model is called, no container is run and no store is opened. A
-//! plan here is read as the runner reads it, and no more is done with
-//! it.
+//! plan here is read as the runner reads it, and what a run left is
+//! read from its files. The credit is worked out again from those
+//! files, which reads them and no more.
 
 use std::path::{Path, PathBuf};
 
-use graphreact_lab::credit::CreditPlan;
+use graphreact_lab::credit::{credit, CreditPlan};
+use graphreact_lab::needle::digest_of;
 use graphreact_lab::{Experiment, Plan, StructureSpec, FIRST_ANSWER_KIND};
 use serde_json::{json, Value};
 
@@ -198,17 +204,428 @@ fn the_credit_plan_names_every_one_of_the_fourteen_once_by_its_families() {
     );
 }
 
-/// Nothing of the line has been run. This test fails on the first
-/// results, and is then to be replaced by one that holds what the runs
-/// left to their plans.
+/// The commit the fourteen replays were made from.
+const COMMIT_OF_THE_REPLAYS: &str = "76fce682a1143cf6359174ed9e325198615ab129";
+
+/// What each structure passed of the 331 tasks: with the selecting
+/// gate, and with the first answer taken.
+const PASSED: [(&str, u64, u64); 7] = [
+    ("q", 158, 158),
+    ("s", 191, 191),
+    ("p", 221, 221),
+    ("qs", 198, 177),
+    ("qp", 233, 203),
+    ("sp", 228, 204),
+    ("qsp", 228, 196),
+];
+
+fn json_of(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// A file a replay left in its `out`.
+fn left(name: &str, file: &str) -> Value {
+    json_of(
+        &experiments()
+            .join("credit")
+            .join(name)
+            .join("out")
+            .join(file),
+    )
+}
+
+fn tasks_of(results: &Value) -> &Vec<Value> {
+    let stores = results["stores"].as_array().unwrap();
+    assert_eq!(stores.len(), 1);
+    stores[0]["tasks"].as_array().unwrap()
+}
+
+/// Each of the fourteen replays, by its own manifest and results: made
+/// from the lab's code as committed, of its plan, with every task taken
+/// up and finished, the families its name has not left out of every
+/// task, and no model asked anything. What passed in each is what the
+/// record reports.
 #[test]
-fn nothing_of_the_credit_line_has_been_run() {
-    for entry in std::fs::read_dir(experiments().join("credit")).unwrap() {
-        let dir = entry.unwrap().path();
-        assert!(
-            !dir.join("out").exists(),
-            "`{}` has an `out`: hold what it left to its plan",
-            dir.display()
-        );
+fn the_fourteen_replays_were_made_as_their_plans_say_and_asked_no_model() {
+    let code = json!([{ "commit": COMMIT_OF_THE_REPLAYS, "differs_from_it": [] }]);
+    for (taker, kind) in TAKERS {
+        for (set, with_the_gate, with_the_first_answer) in PASSED {
+            let name = format!("{taker}-{set}");
+            let plan = plan(&name);
+            let manifest = left(&name, "manifest.json");
+            assert_eq!(manifest["experiment"], plan.name.as_str(), "{name}");
+            assert_eq!(manifest["code"], code, "{name}");
+            // No model's server was asked anything, not even what it is.
+            for model in manifest["models"].as_array().unwrap() {
+                assert_eq!(model["runtime"], Value::Null, "{name}");
+            }
+            let handed_in = &manifest["stores"][0]["answers_handed_in"];
+            assert_eq!(handed_in["tasks_taken_up"], 331, "{name}");
+            assert_eq!(handed_in["taken"], "without_appended_tests", "{name}");
+            assert_eq!(handed_in["rule"], "appended/1", "{name}");
+            let there: Vec<bool> = FAMILIES
+                .iter()
+                .map(|(letter, _)| set.contains(*letter))
+                .collect();
+            for (at, there) in there.iter().enumerate() {
+                let from = &handed_in["from"][at];
+                assert_eq!(from["node"], format!("solver-{}", at + 1), "{name}");
+                assert_eq!(from.get("left_out").is_none(), *there, "{name}");
+            }
+            let results = left(&name, "results.json");
+            let store = &results["stores"][0];
+            assert_eq!(store["structure"]["kind"], kind, "{name}");
+            assert_eq!(store["tasks_left_out"], json!({}), "{name}");
+            // The nodes in the solvers' places made no call.
+            for (node, said) in store["nodes"].as_object().unwrap() {
+                if node.starts_with("solver-") {
+                    assert_eq!(said["calls_made"].as_u64().unwrap_or(0), 0, "{name}");
+                }
+            }
+            let tasks = tasks_of(&results);
+            assert_eq!(tasks.len(), 331, "{name}");
+            let mut passed = 0;
+            for task in tasks {
+                assert_eq!(task["finished"], true, "{name}");
+                passed += u64::from(task["measures"]["passed"] == true);
+                // A family left out handed in nothing, and says so. One
+                // that was not says nothing of it.
+                for (at, there) in there.iter().enumerate() {
+                    let handed = &task["handed_in"]["by_node"][format!("solver-{}", at + 1)];
+                    if *there {
+                        assert!(handed.get("left_out").is_none(), "{name}");
+                    } else {
+                        assert_eq!(
+                            (
+                                &handed["outcome"],
+                                &handed["text_sha256"],
+                                &handed["left_out"]
+                            ),
+                            (&json!("no_answer"), &Value::Null, &json!(true)),
+                            "{name}"
+                        );
+                    }
+                }
+            }
+            let wanted = if taker == "gate" {
+                with_the_gate
+            } else {
+                with_the_first_answer
+            };
+            assert_eq!(passed, wanted, "{name}");
+        }
     }
+}
+
+/// The structure of all three families with the selecting gate, made
+/// again on 6 December, is run C's of 4 December task for task: the same
+/// answers in the same order, the same checks with the same verdicts,
+/// the same answer taken, and the same verdict of the judge.
+#[test]
+fn the_structure_of_all_three_made_again_is_run_cs_task_for_task() {
+    let c = json_of(&experiments().join("slice-2/c-three-gate-stripped/out/results.json"));
+    let again = left("gate-qsp", "results.json");
+    let (c, again) = (tasks_of(&c), tasks_of(&again));
+    assert_eq!((c.len(), again.len()), (331, 331));
+    for (one, other) in c.iter().zip(again) {
+        let task = &one["task"];
+        assert_eq!(task, &other["task"]);
+        for word in ["digest", "answer_sha256", "outcome"] {
+            assert_eq!(one[word], other[word], "{task}: {word}");
+        }
+        assert_eq!(one["measures"], other["measures"], "{task}");
+        let (first, second) = (
+            one["trail"].as_array().unwrap().last().unwrap(),
+            other["trail"].as_array().unwrap().last().unwrap(),
+        );
+        for word in [
+            "chosen",
+            "chosen_from",
+            "of",
+            "turn",
+            "shown",
+            "checked",
+            "passed_the_gate",
+        ] {
+            assert_eq!(first[word], second[word], "{task}: {word}");
+        }
+    }
+}
+
+/// With one family the selecting gate has one answer and makes no
+/// check, so it takes what the first-answer node takes: the two
+/// structures of each family alone are one, task for task.
+#[test]
+fn with_one_family_the_gate_and_the_first_answer_take_and_pass_the_same() {
+    for (letter, _) in FAMILIES {
+        let gate = left(&format!("gate-{letter}"), "results.json");
+        let first = left(&format!("first-{letter}"), "results.json");
+        for (one, other) in tasks_of(&gate).iter().zip(tasks_of(&first)) {
+            let task = &one["task"];
+            assert_eq!(task, &other["task"]);
+            assert_eq!(one["answer_sha256"], other["answer_sha256"], "{task}");
+            assert_eq!(one["measures"], other["measures"], "{task}");
+            let last = one["trail"].as_array().unwrap().last().unwrap();
+            assert_eq!(last["passed_the_gate"], Value::Null, "{task}");
+            assert!(last
+                .get("checked")
+                .is_none_or(|checked| checked == &json!([])));
+        }
+    }
+}
+
+/// What `grx-lab credit` wrote from the fourteen is what it writes from
+/// them now, and each file it read is the file that stands in the
+/// repository, by its digest.
+#[test]
+fn the_credit_that_was_written_is_what_the_fourteen_results_give() {
+    let plan = CreditPlan::load(&experiments().join("credit/shares/plan.json")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let report = credit(&plan, dir.path()).unwrap();
+    assert_eq!((report.structures, report.tasks), (14, 331));
+    let stands = json_of(&experiments().join("credit/shares/out/credit.json"));
+    // A file read is named by where it is on the machine that read it,
+    // which is no part of what was worked out.
+    let without_places = |mut said: Value| {
+        for which in ["with_the_taker", "with_the_first_answer"] {
+            for read in said["read"][which].as_array_mut().unwrap() {
+                read.as_object_mut().unwrap().remove("results");
+            }
+        }
+        said
+    };
+    assert_eq!(
+        without_places(json_of(&report.credit)),
+        without_places(stands.clone())
+    );
+    for (which, taker) in [
+        ("with_the_taker", "gate"),
+        ("with_the_first_answer", "first"),
+    ] {
+        let read = stands["read"][which].as_array().unwrap();
+        assert_eq!(read.len(), 7);
+        for (read, set) in read.iter().zip(SETS) {
+            let name = format!("{taker}-{set}");
+            let file = experiments()
+                .join("credit")
+                .join(&name)
+                .join("out/results.json");
+            assert_eq!(
+                read["sha256"],
+                digest_of(&std::fs::read(&file).unwrap()),
+                "{name}"
+            );
+            assert!(
+                read["results"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with(&format!("{name}/out/results.json")),
+                "{name}"
+            );
+            assert_eq!(read["experiment"], format!("credit-{name}"));
+        }
+    }
+}
+
+/// The figures the record reports, as `grx-lab credit` wrote them: the
+/// passes of the fourteen structures, what is lost when a node is left
+/// out and its Shapley value in both games, the fitted weights, the
+/// counts of success and blame, and the ranks.
+#[test]
+fn the_shares_the_weights_and_the_counts_of_success_and_blame_are_what_the_record_reports() {
+    let said = json_of(&experiments().join("credit/shares/out/credit.json"));
+    assert_eq!(
+        (
+            &said["rule"],
+            &said["tasks"],
+            &said["seed"],
+            &said["tasks_drawn_again"]
+        ),
+        (
+            &json!("credit/1"),
+            &json!(331),
+            &json!(20_261_206),
+            &json!(10_000)
+        )
+    );
+    let names = |set: &str| -> Vec<&str> {
+        FAMILIES
+            .iter()
+            .filter(|(letter, _)| set.contains(*letter))
+            .map(|(_, name)| *name)
+            .collect()
+    };
+
+    // 1. Replay without a node. The gate lost no task that the first
+    // answer passes, and no answer was judged two ways.
+    let structures = said["replay_without_a_node"]["structures"]
+        .as_array()
+        .unwrap();
+    assert_eq!(structures.len(), 7);
+    for (structure, (set, with_the_gate, with_the_first_answer)) in structures.iter().zip(PASSED) {
+        assert_eq!(structure["families"], json!(names(set)), "{set}");
+        assert_eq!(structure["with_the_taker"], with_the_gate, "{set}");
+        assert_eq!(
+            structure["with_the_first_answer"], with_the_first_answer,
+            "{set}"
+        );
+        let adds = &structure["the_taker_adds"];
+        assert_eq!(
+            adds["passes"],
+            with_the_gate - with_the_first_answer,
+            "{set}"
+        );
+        assert_eq!(adds["passed_only_with_it"], adds["passes"], "{set}");
+        assert_eq!(adds["passed_only_with_the_first_answer"], 0, "{set}");
+    }
+    assert_eq!(
+        said["replay_without_a_node"]["the_same_answer_judged_otherwise"],
+        json!([])
+    );
+
+    // 2. Shares: what is lost, with its interval, and the Shapley value.
+    let of_a_game = |game: &Value| -> Vec<(String, i64, Value, String)> {
+        game["by_node"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| {
+                (
+                    node["node"].as_str().unwrap().to_owned(),
+                    node["lost_when_left_out"]["lost"].as_i64().unwrap(),
+                    node["lost_when_left_out"]["interval"].clone(),
+                    node["shapley"]["exactly"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    let one = |node: &str, lost: i64, interval: Value, value: &str| {
+        (node.to_owned(), lost, interval, value.to_owned())
+    };
+    let families = &said["shares"]["of_the_families_with_the_taker_in_every_structure"];
+    assert_eq!(
+        of_a_game(families),
+        [
+            one("Qwen3.5 2B", 0, json!([-7.0, 7.0]), "335/6"),
+            one("SmolLM3-3B", -5, json!([-14.0, 4.0]), "419/6"),
+            one("Phi-4-mini", 30, json!([18.0, 42.0]), "307/3"),
+        ]
+    );
+    assert_eq!(families["the_values_add_up_to"], "228");
+    let every_node =
+        &said["shares"]["of_every_node_with_the_first_answer_taken_where_the_taker_is_not"];
+    assert_eq!(
+        of_a_game(every_node),
+        [
+            one("Qwen3.5 2B", 0, json!([-7.0, 7.0]), "611/12"),
+            one("SmolLM3-3B", -5, json!([-14.0, 4.0]), "791/12"),
+            one("Phi-4-mini", 30, json!([18.0, 43.0]), "1163/12"),
+            one("the selecting gate", 32, json!([22.0, 43.0]), "57/4"),
+        ]
+    );
+    assert_eq!(every_node["the_values_add_up_to"], "228");
+
+    // 3. Fitted weights, and what they say of all three.
+    let fitted = &said["fitted_weights"];
+    let weights: Vec<&str> = fitted["weights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|weight| weight["exactly"].as_str().unwrap())
+        .collect();
+    assert_eq!(weights, ["1057/10", "1197/10", "761/5"]);
+    assert_eq!(fitted["fitted_to"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        (
+            &fitted["all_together"]["predicted_exactly"],
+            &fitted["all_together"]["really_passed"],
+            &fitted["all_together"]["predicted_over_by"]
+        ),
+        (&json!("1888/5"), &json!(228), &json!(149.6))
+    );
+
+    // 4. Success and blame, from the structure of all three.
+    let blamed = &said["success_and_blame"];
+    assert_eq!(blamed["read_from"]["experiment"], "credit-gate-qsp");
+    assert_eq!(
+        (
+            &blamed["passed"],
+            &blamed["failed_where_a_family_passes_alone"],
+            &blamed["failed_where_no_family_passes_alone"],
+            &blamed["no_answer_to_take"]
+        ),
+        (&json!(228), &json!(32), &json!(71), &json!(0))
+    );
+    let counts: Vec<(&str, i64, i64)> = blamed["by_node"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| {
+            (
+                node["node"].as_str().unwrap(),
+                node["success"].as_i64().unwrap(),
+                node["blame"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        counts,
+        [
+            ("Qwen3.5 2B", 58, 9),
+            ("SmolLM3-3B", 81, 15),
+            ("Phi-4-mini", 89, 8),
+            ("the selecting gate", 221, 32),
+        ]
+    );
+    // On every task that failed where a family passes alone, the gate
+    // had checked the failing answer it took, and passed it.
+    let tasks = blamed["tasks"].as_array().unwrap();
+    assert_eq!(tasks.len(), 331);
+    for task in tasks {
+        if task["outcome"] == "failed_where_a_family_passes_alone" {
+            assert_eq!(task["the_taker"], "passed_the_answer_taken", "{task}");
+        }
+    }
+
+    // The ranks, each the most first.
+    let ranks = &said["ranks"];
+    let rank = |nodes: [&str; 3]| json!(nodes.map(|node| [node]));
+    assert_eq!(
+        ranks["families_by_what_is_lost_when_left_out"],
+        rank(["Phi-4-mini", "Qwen3.5 2B", "SmolLM3-3B"])
+    );
+    assert_eq!(
+        ranks["families_by_shapley_value"],
+        rank(["Phi-4-mini", "SmolLM3-3B", "Qwen3.5 2B"])
+    );
+    assert_eq!(
+        ranks["families_by_fitted_weight"],
+        rank(["Phi-4-mini", "SmolLM3-3B", "Qwen3.5 2B"])
+    );
+    assert_eq!(
+        ranks["nodes_by_success"],
+        json!([
+            ["the selecting gate"],
+            ["Phi-4-mini"],
+            ["SmolLM3-3B"],
+            ["Qwen3.5 2B"]
+        ])
+    );
+    assert_eq!(
+        ranks["nodes_by_blame"],
+        json!([
+            ["the selecting gate"],
+            ["SmolLM3-3B"],
+            ["Qwen3.5 2B"],
+            ["Phi-4-mini"]
+        ])
+    );
+    assert_eq!(
+        (
+            &ranks["fitted_weights_rank_the_families_as_what_is_lost_does"],
+            &ranks["fitted_weights_rank_the_families_as_shapley_values_do"],
+            &ranks["success_and_blame_rank_the_nodes_alike"]
+        ),
+        (&json!(false), &json!(true), &json!(false))
+    );
 }
