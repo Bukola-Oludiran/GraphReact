@@ -37,7 +37,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use graphreact_kernel::{Kernel, KernelConfig, SendError};
+use graphreact_kernel::{Kernel, KernelConfig, SendError, DEFAULT_QUEUE_LIMIT};
 use graphreact_persistence::{
     AdapterFuture, DurableEffectAdapter, EffectAdapterRegistry, EffectId, EffectOutcome,
     EffectReport, Measure, ReplayPolicy, ReportFuture, RunId, RunStatus, RuntimeRecordV1,
@@ -78,6 +78,11 @@ pub const TEAM_STORE: &str = "team";
 pub const TAKEN_FROM_A_RECORD: &str = "taken_from_a_record";
 /// The file that says what a run would ask of the model.
 pub const FORESEEN: &str = "foreseen.json";
+/// The most tasks a team may have open at once: the limit of a node's
+/// queue. An open task has one message on the team's way round, at the
+/// dispatcher or at the router. With no more open than a queue holds,
+/// no queue on the way round is full while a node waits to send to it.
+pub const MOST_OPEN: usize = DEFAULT_QUEUE_LIMIT as usize;
 
 fn one_place() -> usize {
     1
@@ -121,7 +126,9 @@ pub struct TeamPlan {
     /// counted as two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asks_at_most: Option<usize>,
-    /// The limit on calls in flight.
+    /// The limit on calls in flight, and on the tasks of the team that
+    /// are open at once: a task is sent only when fewer than so many of
+    /// those sent before it have not ended. No more than [`MOST_OPEN`].
     #[serde(default = "one_place")]
     pub in_flight: usize,
     /// If given, only the first so many tasks are used, in their order.
@@ -459,6 +466,126 @@ fn team_task(seed: u64, task: &WorldTask) -> Result<TeamTask, RunError> {
         router: router_list(&router_order(seed, &task.name)).expect("the seven are router tools"),
         specialists,
     })
+}
+
+/// Why a task was not sent to a team.
+#[derive(Debug)]
+enum Unsent {
+    /// The team did not make room within the runner's patience.
+    StillAtWork,
+    /// The kernel refused the message for another reason than room.
+    Refused(SendError),
+}
+
+/// Send a team each task it has not been sent, with no more than
+/// `in_flight` of its tasks open at once. Returns how many were sent.
+///
+/// **A team has a way round**: the dispatcher sends to the router, and
+/// the router answers the dispatcher. A node's queue has a limit, and a
+/// node that sends to a full one keeps its seat until there is room.
+/// So tasks sent in a burst fill the router's queue, the dispatcher
+/// waits for room there with its own queue full, and the router then
+/// waits for room at the dispatcher. Neither moves until the kernel
+/// gives one of the two sends up, which loses that message. The real
+/// team's first run stood still so, on 7 December, with 300 tasks sent
+/// as fast as the dispatcher took them, and lost one after ten minutes.
+/// A task is therefore sent only when fewer than `in_flight` of those
+/// sent before it are still open.
+///
+/// `already` is what the store holds of each task that was sent to it
+/// before: its run. Such a run counts as open until it has ended.
+fn send_each(
+    kernel: &Kernel,
+    messages: &[(String, Value)],
+    already: &BTreeMap<String, RunId>,
+    in_flight: usize,
+    began: Instant,
+    patience: Duration,
+) -> Result<usize, Unsent> {
+    let in_flight = in_flight.max(1);
+    let mut open: Vec<RunId> = already.values().cloned().collect();
+    let mut sent = 0;
+    for (name, message) in messages {
+        if already.contains_key(name) {
+            continue;
+        }
+        // Room among the open tasks first.
+        while !kernel.wait_until(Duration::from_secs(1), |model| {
+            open.retain(|run| !model.run_status(run).is_some_and(RunStatus::is_terminal));
+            open.len() < in_flight
+        }) {
+            if began.elapsed() >= patience {
+                return Err(Unsent::StillAtWork);
+            }
+        }
+        loop {
+            match kernel.send(DISPATCH_NODE, TASK, message.clone()) {
+                Ok(run) => {
+                    open.push(run);
+                    break;
+                }
+                Err(SendError::Full(_)) if began.elapsed() < patience => {
+                    kernel.wait_until(Duration::from_secs(1), |model| {
+                        model.no_room(DISPATCH_NODE).is_none()
+                    });
+                }
+                Err(SendError::Full(_)) => return Err(Unsent::StillAtWork),
+                Err(error) => return Err(Unsent::Refused(error)),
+            }
+        }
+        sent += 1;
+    }
+    Ok(sent)
+}
+
+/// Judge each task whose run has ended and has no score yet. Returns
+/// how many were judged.
+///
+/// **A store in which a task's run ended otherwise than well gives no
+/// scores.** The kernel gives up a send that has waited too long for
+/// room, and ends that run as failed. Such a task lost a message on the
+/// way. Its log holds no route, or no call, and that is also what a
+/// team leaves that answers nothing: judged, a request that no tool
+/// serves would pass.
+fn judge_each(
+    kernel: &Kernel,
+    root: &Path,
+    seed: u64,
+    tasks: &[&WorldTask],
+) -> Result<usize, RunError> {
+    let read = Read::of(root)?.ok_or_else(|| RunError::Unreadable {
+        path: root.to_owned(),
+        why: "the store is not there".to_owned(),
+    })?;
+    let runs = read.runs();
+    let ended_otherwise = tasks.iter().find_map(|task| {
+        let status = read.model.run_status(runs.get(&task.name)?)?;
+        (status.is_terminal() && status != RunStatus::Succeeded).then_some((&task.name, status))
+    });
+    if let Some((task, status)) = ended_otherwise {
+        return Err(RunError::Plan(format!(
+            "store `{TEAM_STORE}` holds `{task}` with a run that ended as {status:?}: a message of it was lost on the way, and what the team would have answered is not known; a store with such a task gives no results"
+        )));
+    }
+    let mut judged = 0;
+    for task in tasks {
+        let Some(run) = runs.get(&task.name) else {
+            continue;
+        };
+        if score_under(&kernel.scores(), run, WORLD_JUDGE_LABEL).is_some() {
+            continue;
+        }
+        let verdict = judge(seed, task, &Logged::of(&read.log, run));
+        kernel
+            .score(
+                ScoreSubject::Run(run.clone()),
+                WORLD_JUDGE_LABEL,
+                verdict.measures,
+            )
+            .map_err(JudgeError::from)?;
+        judged += 1;
+    }
+    Ok(judged)
 }
 
 /// One request a node of the team made, as the log holds it.
@@ -929,6 +1056,12 @@ impl TeamRunner {
         }
         // Whatever of the plan cannot be carried out is found before
         // anything is made or sent.
+        if self.plan.in_flight > MOST_OPEN {
+            return Err(RunError::Plan(format!(
+                "the plan lets {} tasks of the team be open at once, and a team is sent no more than {MOST_OPEN}: with more, the dispatcher and the router can each wait for room at the other; nothing was made",
+                self.plan.in_flight
+            )));
+        }
         let calls = self.calls();
         let (_, model, engine) = calls.adapter()?;
         let props = calls.props_with(FACTS, model.clone(), engine.clone());
@@ -1097,25 +1230,18 @@ impl TeamRunner {
             None => Kernel::create(&config, components, adapters, structure)?,
         };
         let already = Read::of(&root)?.map(|read| read.runs()).unwrap_or_default();
-        let mut sent = 0;
-        for (name, message) in &messages {
-            if already.contains_key(name) {
-                continue;
-            }
-            loop {
-                match kernel.send(DISPATCH_NODE, TASK, message.clone()) {
-                    Ok(_) => break,
-                    Err(SendError::Full(_)) if began.elapsed() < self.patience => {
-                        kernel.wait_until(Duration::from_secs(1), |model| {
-                            model.no_room(DISPATCH_NODE).is_none()
-                        });
-                    }
-                    Err(SendError::Full(_)) => return Err(still_at_work()),
-                    Err(error) => return Err(error.into()),
-                }
-            }
-            sent += 1;
-        }
+        let sent = send_each(
+            &kernel,
+            &messages,
+            &already,
+            self.plan.in_flight,
+            began,
+            self.patience,
+        )
+        .map_err(|error| match error {
+            Unsent::StillAtWork => still_at_work(),
+            Unsent::Refused(error) => error.into(),
+        })?;
 
         // Wait for every task's run to end.
         loop {
@@ -1135,30 +1261,7 @@ impl TeamRunner {
             }
         }
 
-        // Judge what has ended and has no score yet.
-        let read = Read::of(&root)?.ok_or_else(|| RunError::Unreadable {
-            path: root.clone(),
-            why: "the store is not there".to_owned(),
-        })?;
-        let runs = read.runs();
-        let mut judged = 0;
-        for task in tasks {
-            let Some(run) = runs.get(&task.name) else {
-                continue;
-            };
-            if score_under(&kernel.scores(), run, WORLD_JUDGE_LABEL).is_some() {
-                continue;
-            }
-            let verdict = judge(seed, task, &Logged::of(&read.log, run));
-            kernel
-                .score(
-                    ScoreSubject::Run(run.clone()),
-                    WORLD_JUDGE_LABEL,
-                    verdict.measures,
-                )
-                .map_err(JudgeError::from)?;
-            judged += 1;
-        }
+        let judged = judge_each(&kernel, &root, seed, tasks)?;
         kernel.shutdown();
         Ok((sent, judged))
     }
@@ -1424,6 +1527,358 @@ mod tests {
             },
             counters: None,
         }
+    }
+
+    /// An adapter in Needle's place. A request that brings the router's
+    /// tools is answered with the route to the home, after `router_takes`,
+    /// and any other with no call, after `specialist_takes`. It keeps
+    /// the words of each request: the router's when it comes, and a
+    /// specialist's when it is answered. So a task's words stand twice,
+    /// at the two ends of the time the team is at work on it.
+    #[derive(Debug, Default)]
+    struct RoutesHome {
+        router_takes: Duration,
+        specialist_takes: Duration,
+        asked: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl DurableEffectAdapter for RoutesHome {
+        fn replay_policy(&self) -> ReplayPolicy {
+            ReplayPolicy::Idempotent
+        }
+
+        fn execute<'a>(
+            &'a self,
+            _effect_id: &'a EffectId,
+            _operation: &'a str,
+            input: &'a Value,
+        ) -> ReportFuture<'a> {
+            let request = NeedleRequest::from_input(input).expect("a request to Needle");
+            let calls = if request.tools.contains("route_to_home") {
+                self.asked.lock().unwrap().push(request.words);
+                std::thread::sleep(self.router_takes);
+                json!([{"name": "route_to_home", "arguments": {}}])
+            } else {
+                std::thread::sleep(self.specialist_takes);
+                self.asked.lock().unwrap().push(request.words);
+                json!([])
+            };
+            Box::pin(async move { EffectReport::ok(json!({"reply": {"function_calls": calls}})) })
+        }
+    }
+
+    /// The most tasks the team was at work on at once, by the order of
+    /// the words the adapter kept: from a task's request at the router
+    /// to the answer its specialist was given.
+    fn most_open(asked: &[String]) -> usize {
+        let mut open: Vec<&String> = Vec::new();
+        let mut most = 0;
+        for words in asked {
+            match open.iter().position(|held| *held == words) {
+                Some(place) => {
+                    open.remove(place);
+                }
+                None => open.push(words),
+            }
+            most = most.max(open.len());
+        }
+        most
+    }
+
+    /// The queue a node of the small team has, in the tests below.
+    const SMALL_QUEUE: usize = 3;
+
+    /// A team as it is built, but for the queues of the two nodes on
+    /// its way round, which hold `SMALL_QUEUE` and not a hundred: so a
+    /// few tasks do to a small team what three hundred do to the real
+    /// one. With it, the first tasks of level 1 as they are sent.
+    fn small_team(
+        root: &Path,
+        asks: &Arc<RoutesHome>,
+        send_deadline: Duration,
+    ) -> (Kernel, Vec<WorldTask>, Vec<(String, Value)>) {
+        let props = NeedleProps {
+            model: ModelIdentity::named("stand-in").with_digest("sha256:00"),
+            engine: EngineIdentity {
+                version: "stand-in/1".to_owned(),
+                library: "sha256:01".to_owned(),
+                program: "sha256:02".to_owned(),
+            },
+            facts: FACTS.to_owned(),
+            max_tokens: 512,
+            depth: 20,
+            gate: AS_SHIPPED.to_owned(),
+            threads: 2,
+            call_limit_ms: 60_000,
+            attempts: 1,
+            retry_wait_ms: 10,
+        };
+        let (components, mut structure) = team_structure(&props);
+        for node in [DISPATCH_NODE, ROUTER_NODE] {
+            let node = structure.nodes.get_mut(node).unwrap();
+            // The real team's queues are the ones `MOST_OPEN` is read
+            // from.
+            assert_eq!(node.queue_limit, DEFAULT_QUEUE_LIMIT);
+            assert_eq!(node.capacity, 1);
+            node.queue_limit = u32::try_from(SMALL_QUEUE).unwrap();
+        }
+        let mut adapters = EffectAdapterRegistry::default();
+        adapters.register(NEEDLE, Arc::clone(asks) as Arc<dyn DurableEffectAdapter>);
+        let kernel = Kernel::create(
+            &KernelConfig::new(root).with_send_deadline(send_deadline),
+            components,
+            adapters,
+            structure,
+        )
+        .unwrap();
+        let seed = crate::level1::LEVEL1_SEED;
+        let tasks: Vec<WorldTask> = crate::level1::tasks(seed).into_iter().take(24).collect();
+        let messages = tasks
+            .iter()
+            .map(|task| {
+                let message = team_task(seed, task).unwrap();
+                (task.name.clone(), serde_json::to_value(message).unwrap())
+            })
+            .collect();
+        (kernel, tasks, messages)
+    }
+
+    /// Every task sent to a team ends well, with no more open at once
+    /// than may be: up to as many as a queue of the team holds.
+    #[test]
+    fn a_team_is_sent_a_task_only_when_fewer_than_in_flight_are_open() {
+        assert_eq!(MOST_OPEN, 100);
+        for in_flight in [1, 2, SMALL_QUEUE] {
+            let dir = tempfile::tempdir().unwrap();
+            // A specialist takes a while, so that a task sent too soon
+            // comes to the router while the one before it is open.
+            let asks = Arc::new(RoutesHome {
+                specialist_takes: Duration::from_millis(20),
+                ..RoutesHome::default()
+            });
+            // A send that waits for room is given up at once: so none
+            // waits.
+            let (kernel, tasks, messages) = small_team(dir.path(), &asks, Duration::ZERO);
+            let sent = send_each(
+                &kernel,
+                &messages,
+                &BTreeMap::new(),
+                in_flight,
+                Instant::now(),
+                Duration::from_secs(60),
+            )
+            .unwrap_or_else(|error| panic!("{in_flight} in flight: {error:?}"));
+            assert_eq!(sent, tasks.len(), "{in_flight} in flight");
+            let runs = Read::of(dir.path()).unwrap().unwrap().runs();
+            assert_eq!(runs.len(), tasks.len(), "{in_flight} in flight");
+            assert!(
+                kernel.wait_until(Duration::from_secs(60), |model| {
+                    runs.values()
+                        .all(|run| model.run_status(run) == Some(RunStatus::Succeeded))
+                }),
+                "{in_flight} in flight"
+            );
+            // Every task is judged, and none is refused.
+            let all: Vec<&WorldTask> = tasks.iter().collect();
+            let judged = judge_each(&kernel, dir.path(), crate::level1::LEVEL1_SEED, &all);
+            assert_eq!(judged.unwrap(), tasks.len(), "{in_flight} in flight");
+            kernel.shutdown();
+
+            // Every task was asked twice, at the router and at the home
+            // specialist, and no more were open at once than may be.
+            let asked = asks.asked.lock().unwrap();
+            assert_eq!(asked.len(), 2 * tasks.len(), "{in_flight} in flight");
+            let most = most_open(&asked);
+            assert!(
+                (1..=in_flight).contains(&most),
+                "{in_flight} in flight, and {most} were open at once"
+            );
+            if in_flight == 1 {
+                // One at a time is the order of the set: a task's two
+                // requests, then the next task's.
+                let words: Vec<&String> = asked.iter().step_by(2).collect();
+                let of_the_set: Vec<&String> = tasks.iter().map(|task| &task.words).collect();
+                assert_eq!(words, of_the_set);
+            }
+        }
+    }
+
+    /// A plan that names no task in flight is sent one task at a time.
+    #[test]
+    fn no_task_in_flight_is_taken_for_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let asks = Arc::new(RoutesHome::default());
+        let (kernel, _, messages) = small_team(dir.path(), &asks, Duration::ZERO);
+        let sent = send_each(
+            &kernel,
+            &messages[..3],
+            &BTreeMap::new(),
+            0,
+            Instant::now(),
+            Duration::from_secs(5),
+        );
+        assert!(matches!(sent, Ok(3)), "{sent:?}");
+        let runs = Read::of(dir.path()).unwrap().unwrap().runs();
+        assert!(kernel.wait_until(Duration::from_secs(60), |model| {
+            runs.values()
+                .all(|run| model.run_status(run) == Some(RunStatus::Succeeded))
+        }));
+        kernel.shutdown();
+        assert_eq!(most_open(&asks.asked.lock().unwrap()), 1);
+    }
+
+    /// A team that is still at work on a task when the runner's patience
+    /// is over is sent no more, and the runner is told so.
+    #[test]
+    fn a_team_that_does_not_end_a_task_in_time_is_sent_no_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let asks = Arc::new(RoutesHome {
+            specialist_takes: Duration::from_millis(1500),
+            ..RoutesHome::default()
+        });
+        let (kernel, _, messages) = small_team(dir.path(), &asks, Duration::ZERO);
+        let sent = send_each(
+            &kernel,
+            &messages[..2],
+            &BTreeMap::new(),
+            1,
+            Instant::now(),
+            Duration::from_millis(300),
+        );
+        assert!(matches!(sent, Err(Unsent::StillAtWork)), "{sent:?}");
+        // The first was sent, and the second was not.
+        assert_eq!(Read::of(dir.path()).unwrap().unwrap().runs().len(), 1);
+        kernel.shutdown();
+    }
+
+    /// A store that was sent tasks before is sent only the others, and
+    /// the tasks it was sent before are open until they end.
+    #[test]
+    fn the_tasks_a_store_was_sent_before_are_open_until_they_end() {
+        let dir = tempfile::tempdir().unwrap();
+        let asks = Arc::new(RoutesHome {
+            specialist_takes: Duration::from_millis(300),
+            ..RoutesHome::default()
+        });
+        let (kernel, tasks, messages) = small_team(dir.path(), &asks, Duration::ZERO);
+        let send = |messages: &[(String, Value)], already: &BTreeMap<String, RunId>, in_flight| {
+            send_each(
+                &kernel,
+                messages,
+                already,
+                in_flight,
+                Instant::now(),
+                Duration::from_secs(60),
+            )
+            .unwrap()
+        };
+        // Two are sent, and both are open when the sending is over.
+        assert_eq!(send(&messages[..2], &BTreeMap::new(), 2), 2);
+        let already = Read::of(dir.path()).unwrap().unwrap().runs();
+        assert_eq!(already.len(), 2);
+        // Four are asked for, one at a time: the two others are sent,
+        // and the first of them only when both before it have ended.
+        assert_eq!(send(&messages[..4], &already, 1), 2);
+        let runs = Read::of(dir.path()).unwrap().unwrap().runs();
+        assert_eq!(runs.len(), 4);
+        assert!(kernel.wait_until(Duration::from_secs(60), |model| {
+            runs.values()
+                .all(|run| model.run_status(run) == Some(RunStatus::Succeeded))
+        }));
+        kernel.shutdown();
+
+        let asked = asks.asked.lock().unwrap();
+        let places = |task: usize| -> Vec<usize> {
+            (0..asked.len())
+                .filter(|place| asked[*place] == tasks[task].words)
+                .collect()
+        };
+        // Each of the four was asked twice, and none a third time.
+        assert_eq!(asked.len(), 8);
+        for task in 0..4 {
+            assert_eq!(places(task).len(), 2, "task {task}");
+        }
+        // The third came to the router after both before it had their
+        // specialist's answer, and the fourth after the third had.
+        assert!(places(2)[0] > places(0)[1] && places(2)[0] > places(1)[1]);
+        assert!(places(3)[0] > places(2)[1]);
+    }
+
+    /// What the real team's first run did on 7 December, with a small
+    /// team: tasks sent as fast as the dispatcher takes them fill the
+    /// router's queue, the dispatcher and the router each wait for room
+    /// at the other, and the kernel parts them by giving a send up. The
+    /// task of that send has lost a message, and its store gives no
+    /// scores.
+    #[test]
+    fn more_tasks_open_than_a_queue_holds_stand_still_and_one_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let asks = Arc::new(RoutesHome {
+            router_takes: Duration::from_millis(40),
+            ..RoutesHome::default()
+        });
+        let (kernel, tasks, messages) = small_team(dir.path(), &asks, Duration::from_millis(400));
+        // As many open as there are tasks: nothing holds a task back.
+        let sent = send_each(
+            &kernel,
+            &messages,
+            &BTreeMap::new(),
+            messages.len(),
+            Instant::now(),
+            Duration::from_secs(3),
+        );
+        assert!(matches!(sent, Ok(_) | Err(Unsent::StillAtWork)), "{sent:?}");
+        let runs = Read::of(dir.path()).unwrap().unwrap().runs();
+        // The two seats and the two queues of the way round hold so
+        // many tasks. More were sent: the sending waited for room where
+        // the dispatcher had none, and went on when a send was given up.
+        assert!(runs.len() > 2 * (SMALL_QUEUE + 1), "{}", runs.len());
+        let failed = |model: &graphreact_kernel::Model| {
+            runs.values()
+                .any(|run| model.run_status(run) == Some(RunStatus::Failed))
+        };
+        assert!(kernel.wait_until(Duration::from_secs(30), failed));
+
+        // The kernel gave up a send on the team's way round, after it
+        // had waited its whole deadline for room.
+        let read = Read::of(dir.path()).unwrap().unwrap();
+        let given_up: Vec<(&str, &str, u64)> = read
+            .log
+            .iter()
+            .filter_map(|record| match record {
+                RuntimeRecordV1::SendGivenUp {
+                    from,
+                    to,
+                    waited_ms,
+                    ..
+                } => Some((from.as_str(), to.as_str(), *waited_ms)),
+                _ => None,
+            })
+            .collect();
+        assert!(!given_up.is_empty());
+        for (from, to, waited_ms) in given_up {
+            assert!(
+                matches!(
+                    (from, to),
+                    (DISPATCH_NODE, ROUTER_NODE) | (ROUTER_NODE, DISPATCH_NODE)
+                ),
+                "{from} to {to}"
+            );
+            assert!(waited_ms >= 400, "{waited_ms}");
+        }
+
+        // Such a store gives no scores.
+        let all: Vec<&WorldTask> = tasks.iter().collect();
+        let error = judge_each(&kernel, dir.path(), crate::level1::LEVEL1_SEED, &all).unwrap_err();
+        assert!(matches!(error, RunError::Plan(_)), "{error}");
+        assert!(
+            error.to_string().contains(
+                "with a run that ended as Failed: a message of it was lost on the way, and what the team would have answered is not known; a store with such a task gives no results"
+            ),
+            "{error}"
+        );
+        assert!(kernel.scores().is_empty());
+        drop(kernel);
     }
 
     /// What a store holds of a task: the router's reply, the route the

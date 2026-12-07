@@ -21,7 +21,8 @@ use graphreact_lab::team::{
     DISPATCH_NODE, ROUTER_ARM, ROUTER_NODE, ROUTER_READING, ROUTE_JUDGE_LABEL,
 };
 use graphreact_lab::teamrun::{
-    RecordedReplies, RecordedSpec, TeamPlan, TeamRunner, ToAsk, TAKEN_FROM_A_RECORD, TEAM_STORE,
+    RecordedReplies, RecordedSpec, TeamPlan, TeamRunner, ToAsk, MOST_OPEN, TAKEN_FROM_A_RECORD,
+    TEAM_STORE,
 };
 use graphreact_lab::{
     file_digest, judge_world, read_reply, EngineIdentity, ModelIdentity, NeedleProps, RunError,
@@ -1042,6 +1043,30 @@ fn records_that_hold_different_replies_to_one_request_are_refused() {
         );
     }
     assert_eq!(TAKEN_FROM_A_RECORD, "taken_from_a_record");
+}
+
+#[test]
+fn a_plan_that_lets_more_tasks_be_open_than_a_queue_holds_is_refused() {
+    let (mut made, _) = team_plan(&SIX);
+    // A plan that does not say has one in flight.
+    assert_eq!(made.plan.in_flight, 1);
+    assert_eq!(MOST_OPEN, 100);
+
+    made.plan.in_flight = MOST_OPEN + 1;
+    let error = made.runner().run().unwrap_err();
+    assert!(matches!(error, RunError::Plan(_)), "{error}");
+    assert_eq!(
+        error.to_string(),
+        "the plan cannot be carried out: the plan lets 101 tasks of the team be open at once, and a team is sent no more than 100: with more, the dispatcher and the router can each wait for room at the other; nothing was made"
+    );
+    // Nothing was made.
+    assert!(!made.out.exists() && !made.stores.exists());
+
+    // As many as a queue holds may be open.
+    made.plan.in_flight = MOST_OPEN;
+    made.plan.first_tasks = Some(2);
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (2, 2));
 }
 
 #[test]
