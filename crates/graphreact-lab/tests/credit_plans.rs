@@ -830,6 +830,28 @@ fn the_second_credit_that_was_written_is_what_the_records_give() {
     assert_eq!(found, Vec::<String>::new());
 }
 
+/// Every place a value says whether the records fix a number, in the
+/// order they stand in.
+fn said_to_be_fixed(said: &Value, found: &mut Vec<bool>) {
+    match said {
+        Value::Object(parts) => {
+            for (name, part) in parts {
+                if name == "fixed_by_the_records" {
+                    found.push(part == &json!(true));
+                } else {
+                    said_to_be_fixed(part, found);
+                }
+            }
+        }
+        Value::Array(listed) => {
+            for one in listed {
+                said_to_be_fixed(one, found);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A number's two ends, each as it is said exactly.
 fn two_ends(said: &Value) -> (&str, &str) {
     (
@@ -1072,6 +1094,12 @@ fn under_every_order_the_checks_the_means_and_the_gates_figures_are_what_the_rec
             "{set}"
         );
     }
+    // No share is fixed by the records. There are twenty: what is lost
+    // and the value of each player in both games, and each two of the
+    // families in both.
+    let mut fixed = Vec::new();
+    said_to_be_fixed(&every["shares"], &mut fixed);
+    assert_eq!(fixed, [false; 20]);
     // Each order by itself: the families' letters in their order, what
     // the first answer passes, and the two ends of what the gate does.
     let orders = |at: usize| -> Vec<(String, u64, u64, u64)> {
