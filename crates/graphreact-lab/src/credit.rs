@@ -2360,4 +2360,28 @@ mod tests {
         let all = |_: usize| true;
         assert_eq!(taken_by_the_gate(&[1, 2, 0], &all), Some(1));
     }
+
+    /// A task is replayed once for each way the checks no record fixes
+    /// can fall: once where the records fix them all. A check that a
+    /// record fixes is not tried the other way.
+    #[test]
+    fn a_task_is_replayed_once_for_each_way_its_open_checks_can_fall() {
+        let text = |of: &str| Some(of.to_owned());
+        let orders: Vec<Vec<Vec<usize>>> = (0..8).map(|set| orders_of(set, 3)).collect();
+        let ways = |texts: &[Option<String>], check: &[Option<bool>]| {
+            replayed(texts, &[true, false, true], check, &orders)
+                .taker
+                .len()
+        };
+        let apart = [text("x"), text("y"), text("z")];
+        assert_eq!(ways(&apart, &[Some(true), Some(false), Some(true)]), 1);
+        assert_eq!(ways(&apart, &[Some(true), None, Some(true)]), 2);
+        assert_eq!(ways(&apart, &[None, None, None]), 8);
+        // One text from two families has one check.
+        let shared = [text("x"), text("y"), text("x")];
+        assert_eq!(ways(&shared, &[None, Some(false), None]), 2);
+        // A family that gave nothing has no check to be open.
+        let two = [text("x"), None, text("z")];
+        assert_eq!(ways(&two, &[Some(true), None, None]), 2);
+    }
 }

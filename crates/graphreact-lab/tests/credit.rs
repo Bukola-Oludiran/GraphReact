@@ -415,7 +415,11 @@ fn each_structure_is_counted_and_what_the_taker_adds_is_its_passes_less_the_firs
     let plan = made(dir.path());
     let credit = worked_out(&plan, &dir.path().join("out"));
     assert_eq!(credit["credit"], "credit-test");
-    assert_eq!(credit["rule"], CREDIT_RULE);
+    // The rule by its name: the file says it, and it is the lab's.
+    assert_eq!(
+        (credit["rule"].as_str(), CREDIT_RULE),
+        (Some("credit/2"), "credit/2")
+    );
     assert_eq!(credit["tasks"], 6);
     assert_eq!(credit["families"], json!(FAMILIES));
     assert_eq!(credit["taker"], TAKER);
@@ -745,6 +749,22 @@ fn success_and_blame_are_read_task_by_task_from_the_structure_of_them_all() {
     world[0].text_of = [0, 0, 2];
     let plan = made_of(dir.path(), &world);
     let credit = worked_out(&plan, &dir.path().join("out"));
+    // The text A and B gave to task 1 is one text: 16 in all, where
+    // each family's own would be 17. The check of C's is still the one
+    // that no taker came to.
+    let checks = &credit["under_every_order"]["checks"];
+    assert_eq!(
+        (
+            &checks["texts"],
+            &checks["checked_in_the_structures"],
+            &checks["never_checked"],
+        ),
+        (
+            &json!(16),
+            &json!(15),
+            &json!([{ "task": "set/task-1", "the_answer_of": ["C"] }])
+        )
+    );
     let said = &credit["success_and_blame"];
     assert_eq!(said["read_from"]["experiment"], "made-gate-abc");
     assert_eq!(
@@ -1545,7 +1565,15 @@ fn under_every_order_each_end_has_its_interval_drawn_under_a_name_of_its_own() {
     // and a half of what A and C pass less what B and C do. At the
     // lowest, C's answer to task 1 passes the check.
     let a_less_b_lowest = [0.75, 0.75, -1.0, 0.0, 0.0, 0.0];
-    let mut drawn: Vec<[Value; 3]> = Vec::new();
+    // And to four more, each at its lowest: A's Shapley value and what
+    // is lost without A in the game of the families, and the taker's
+    // Shapley value and what is lost without it in the game of every
+    // node. They were worked out apart from the lab, task by task.
+    let value_of_a_lowest = [11.0 / 18.0, 0.75, 0.0, 0.0, 0.5, -1.0 / 6.0];
+    let without_a_lowest = [1.0 / 3.0, 0.5, 0.0, 0.0, 0.0, 0.0];
+    let value_of_the_taker_lowest = [0.0, 1.0 / 12.0, 0.25, 0.0, 0.0, -1.0 / 6.0];
+    let without_the_taker_lowest = [0.0, 1.0 / 6.0, 2.0 / 3.0, 0.0, 0.0, -1.0 / 3.0];
+    let mut drawn: Vec<[Value; 7]> = Vec::new();
     for seed in 1..=12 {
         plan.seed = seed;
         let credit = worked_out(&plan, &dir.path().join("out"));
@@ -1565,10 +1593,17 @@ fn under_every_order_each_end_has_its_interval_drawn_under_a_name_of_its_own() {
         let a_less_b =
             &families["between_two_families"][0]["shapley_of_one_less_that_of_the_other"];
         assert_eq!(ends(a_less_b).0, "1/2");
+        let every_node =
+            &every["shares"]["of_every_node_with_the_first_answer_taken_where_the_taker_is_not"];
+        let (of_a, of_the_taker) = (by_node(families, "A"), by_node(every_node, TAKER));
         let said = [
             adds["lowest"]["interval"].clone(),
             adds["highest"]["interval"].clone(),
             a_less_b["lowest"]["interval"].clone(),
+            of_a["shapley"]["lowest"]["interval"].clone(),
+            of_a["lost_when_left_out"]["lost"]["lowest"]["interval"].clone(),
+            of_the_taker["shapley"]["lowest"]["interval"].clone(),
+            of_the_taker["lost_when_left_out"]["lost"]["lowest"]["interval"].clone(),
         ];
         close(&said[0], of(&lowest, "every order: the taker adds to A, C"));
         close(
@@ -1582,9 +1617,37 @@ fn under_every_order_each_end_has_its_interval_drawn_under_a_name_of_its_own() {
                 "every order: the families: Shapley value of A less that of B",
             ),
         );
+        close(
+            &said[3],
+            of(
+                &value_of_a_lowest,
+                "every order: the families: Shapley value of A",
+            ),
+        );
+        close(
+            &said[4],
+            of(
+                &without_a_lowest,
+                "every order: the families: lost without A",
+            ),
+        );
+        close(
+            &said[5],
+            of(
+                &value_of_the_taker_lowest,
+                &format!("every order: every node: Shapley value of {TAKER}"),
+            ),
+        );
+        close(
+            &said[6],
+            of(
+                &without_the_taker_lowest,
+                &format!("every order: every node: lost without {TAKER}"),
+            ),
+        );
         drawn.push(said);
     }
-    for which in 0..3 {
+    for which in 0..7 {
         assert!(
             drawn.iter().any(|said| said[which] != drawn[0][which]),
             "every seed gave the same draw"
@@ -1730,6 +1793,67 @@ fn a_text_two_records_check_otherwise_is_listed_and_left_open() {
     );
     // Each structure still replays as it was run: it is replayed on
     // its own checks.
+    assert_eq!(every["replayed_as_it_was_run"]["tasks_over_them_all"], 84);
+}
+
+/// Two records that say otherwise of one text leave its check open,
+/// whichever two they are. Two other stores: one gate failed C's
+/// answer to task 1 and another passed it. And two structures: with B
+/// and C the taker is said to have failed C's answer to task 2, which
+/// the takers of the other structures passed.
+#[test]
+fn a_text_two_stores_or_two_structures_check_otherwise_is_left_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = made(dir.path());
+    plan.checks_also_from = vec![
+        gate_elsewhere(dir.path(), "gate-of-c", &[(1, "text-1-C", false)]),
+        gate_elsewhere(dir.path(), "another-gate-of-c", &[(1, "text-1-C", true)]),
+    ];
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let checks = &credit["under_every_order"]["checks"];
+    assert_eq!(
+        (
+            &checks["checked_two_ways"],
+            &checks["never_checked"],
+            &checks["checked_only_elsewhere"],
+            &checks["checked_in_the_structures"],
+        ),
+        (
+            &json!([{ "task": "set/task-1", "the_answer_of": ["C"] }]),
+            &json!([]),
+            &json!(0),
+            &json!(16)
+        )
+    );
+
+    // The structure of B and C, written from a world in which C's
+    // answer to task 2 fails the check. Its line is what the rule
+    // makes of that: neither passes, so the first is taken.
+    let dir = tempfile::tempdir().unwrap();
+    let plan = made(dir.path());
+    let mut other = world();
+    other[1].answers[2] = answer(false, false);
+    let of_b_and_c = [false, true, true];
+    write(
+        &file_of(dir.path(), of_b_and_c, true),
+        &results_of(&other, of_b_and_c, true),
+    );
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let every = &credit["under_every_order"];
+    assert_eq!(
+        (
+            &every["checks"]["checked_two_ways"],
+            &every["checks"]["never_checked"],
+            &every["checks"]["checked_in_the_structures"],
+        ),
+        (
+            &json!([{ "task": "set/task-2", "the_answer_of": ["C"] }]),
+            &json!([{ "task": "set/task-1", "the_answer_of": ["C"] }]),
+            &json!(15)
+        )
+    );
+    // Each structure is replayed on its own checks, so all of them
+    // still come out as they were recorded.
     assert_eq!(every["replayed_as_it_was_run"]["tasks_over_them_all"], 84);
 }
 
@@ -2156,5 +2280,91 @@ fn a_second_fit_takes_a_structure_to_fail_where_each_of_its_families_fails_by_it
             &ranks["the_second_fit_ranks_the_families_as_shapley_values_do"],
         ),
         (&json!(false), &json!(true))
+    );
+}
+
+/// Six tasks on which the two fits rank the families otherwise. Every
+/// check says what the judge says, so a set passes a task where one of
+/// its families does. A alone passes the first, B alone the next two,
+/// and A and C the last three.
+fn a_world_the_two_fits_rank_otherwise() -> [Task; 6] {
+    let right = answer(true, true);
+    let wrong = answer(false, false);
+    let task = |turn: usize, answers: [Option<Answer>; 3]| Task {
+        text_of: OWN,
+        order: [turn, (turn + 1) % 3, (turn + 2) % 3],
+        answers,
+    };
+    [
+        task(0, [right, wrong, wrong]),
+        task(1, [wrong, right, wrong]),
+        task(2, [wrong, right, wrong]),
+        task(0, [right, wrong, right]),
+        task(1, [right, wrong, right]),
+        task(2, [right, wrong, right]),
+    ]
+}
+
+/// Each fit has a rank of its own, and is set against the two ranks of
+/// the shares by itself. In this world the six structures pass 4, 2,
+/// 3, 6, 4 and 5 of six. The first fit goes by what a family's three
+/// structures pass: 14, 13 and 12, so A, B, C. It puts B over C since
+/// B with A makes six and C with A makes four. The second puts C over
+/// B: alone C passes three and B two. The Shapley values are 5/2, 2
+/// and 3/2, and what is lost is 1, 2 and nought.
+#[test]
+fn where_the_two_fits_rank_the_families_otherwise_each_has_a_rank_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = made_of(dir.path(), &a_world_the_two_fits_rank_otherwise());
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let passed: Vec<i64> = credit["second_fit"]["fitted_to"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["passed"].as_i64().unwrap())
+        .collect();
+    assert_eq!(passed, [4, 2, 3, 6, 4, 5]);
+    assert_eq!(
+        credit["fitted_weights"]["weights"],
+        json!([
+            { "family": "A", "weight": 3.1, "exactly": "31/10" },
+            { "family": "B", "weight": 2.6, "exactly": "13/5" },
+            { "family": "C", "weight": 2.1, "exactly": "21/10" },
+        ])
+    );
+    // The second fit's weights, to a hundredth: the best of a grid of
+    // hundredths is 0.68, 0.44 and 0.51.
+    let weights: Vec<f64> = credit["second_fit"]["weights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| one["weight"].as_f64().unwrap())
+        .collect();
+    for (weight, near) in weights.iter().zip([0.68, 0.44, 0.51]) {
+        assert!((weight - near).abs() < 0.01, "{weights:?}");
+    }
+    let ranks = &credit["ranks"];
+    assert_eq!(
+        (
+            &ranks["families_by_fitted_weight"],
+            &ranks["families_by_weight_of_the_second_fit"],
+            &ranks["families_by_shapley_value"],
+            &ranks["families_by_what_is_lost_when_left_out"],
+        ),
+        (
+            &json!([["A"], ["B"], ["C"]]),
+            &json!([["A"], ["C"], ["B"]]),
+            &json!([["A"], ["B"], ["C"]]),
+            &json!([["B"], ["A"], ["C"]]),
+        )
+    );
+    assert_eq!(
+        (
+            &ranks["fitted_weights_rank_the_families_as_shapley_values_do"],
+            &ranks["fitted_weights_rank_the_families_as_what_is_lost_does"],
+            &ranks["the_second_fit_ranks_the_families_as_shapley_values_do"],
+            &ranks["the_second_fit_ranks_the_families_as_what_is_lost_does"],
+        ),
+        (&json!(true), &json!(false), &json!(false), &json!(false))
     );
 }
