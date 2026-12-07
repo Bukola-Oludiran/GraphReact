@@ -5086,6 +5086,454 @@ The first nine rows are breaks of `src/credit.rs`: a line changed, the tests run
 
 They are at the end of this file, under "Limits": the block "Credit under every order, and the design of a team of Needles".
 
+## After the design: the rulings on points 305 to 346, the 29 checks, and a team of Needles built and run
+
+On 7 December 2026, after the report on credit under every order and on the design, Bukola sent one message:
+
+> Points 305 to 346: accepted, with these rulings.
+>
+> 306: you have my word to make the 29 missing gate checks. Then give the
+> figures as single numbers.
+>
+> Then, with no model asked: all three families with the gate, Phi-4-mini
+> first, against Phi-4-mini alone, task by task, with an interval. And the
+> same for the rule "the family that passes most alone goes first" on each
+> pair.
+>
+> 327: for the 36 requests that no tool of their domain serves, both the
+> domain and "none" count as a right route. Give the router's score both
+> ways, and the perfect router as 207 and as 229.
+>
+> 337: accepted. 339: the random router stands in the router's place. Show
+> the team against one Needle with all 60 as the headline beside it.
+>
+> 345: make up to ten requests by hand first, off every set's words, to see
+> how Needle 3 takes seven tools with no arguments.
+>
+> You have my word for runs 1 to 3 of the Needle team. Read thirty raw
+> replies of the router before any count. After run 1 and before run 3,
+> write down a prediction of the team's passes from two numbers alone: the
+> router's share right, and the specialists' share right with the right
+> list. Then report the real figure beside it.
+>
+> In the report: the blame table, each specialist's worth behind the
+> perfect, the real and the random router, and success and blame for each
+> of the seven model nodes.
+
+**What was asked of a model for this section, as far as it is written.** This part of the record is written on 7 December after run 1 and before run 2, so that the prediction stands in the repository before the runs it predicts. The 29 checks were made in containers, with no model asked. Ten requests were made to Needle 3 by hand. Run 1 asked Needle 3 300 times. Runs 2 and 3 are not made yet. This paragraph is written again when they are.
+
+### What each ruling of 7 December changed
+
+| Ruling | What it changed |
+| --- | --- |
+| Points 305 to 346 accepted | They are no longer waited on. The design of the team stands as it was written, but for the rulings below |
+| 306: the 29 checks, and the figures as single numbers | The checks were made in containers, with no model asked: plan `experiments/credit/checks-pqs`. `grx-lab credit` works by rule `credit/3` and reads them beside the three stores of 3 December. Plan `experiments/credit/shares-3` gives every figure under every order as one number. See "The 29 checks" below |
+| All three with the gate, Phi-4-mini first, against Phi-4-mini alone, task by task, with an interval | `credit/3` sets each order of two families or more against the family it shows first, alone. With all three there are two orders with Phi-4-mini first, and both are given. See "Each order against its first family alone" |
+| The same for the rule "the family that passes most alone goes first" on each pair | The same working. Each order says whether its first family is the one that passes most alone |
+| 327: both the domain and "none" count as a right route | A route has a label of its own, `right-route/1`, which says right by domain, right by service, and right where either is. The router's score is given all three ways. The perfect router is given as 207, by domain, and as 229, by service |
+| 337: accepted | The specialists' table asks 301 requests. 1,199 cells are taken as failed without asking. A test over the world holds the reasoning: no single call of another domain's tool passes such a task |
+| 339: the random router stands in the router's place | Both games of the credit are worked out so. The team against one Needle with all 60 is the headline beside them, and one Needle is no part of a game |
+| 345: up to ten requests by hand first | Ten were made, in containers, off every set's words. Each is written out below and none is counted |
+| The word for runs 1 to 3 | Run 1 is made: see "Run 1". Runs 2 and 3 follow this part of the record |
+| Thirty raw replies of the router read before any count | They were read first. What the reading rule would miss is said in "Run 1" |
+| A prediction after run 1 and before run 3, from two numbers alone | It was written into this record and committed before run 2 was started. See "The prediction" |
+| What the report is to hold | `grx-lab team-credit` writes each: the blame table, each specialist's worth behind three routers, and success and blame for the seven nodes that ask a model |
+
+### The 29 checks, and the figures under every order as single numbers
+
+**What was missing.** The credit under every order replays a selecting gate from records. For that it needs, for each answer, whether the gate's check passes it. 29 answers had no check on any record: 26 of Phi-4-mini's and three of Qwen3.5 2B's. So 65 numbers were given at two ends, the lowest and the highest they could be.
+
+**How the checks were made.** Plan `experiments/credit/checks-pqs` is the structure of all three families with the selecting gate, word for word, but for three things: its name, the order it names the families in, and its tasks. The tasks are the 29. The families are named Phi-4-mini, Qwen3.5 2B, SmolLM3-3B. Under that order each of the 29 tasks shows first the answer whose check was missing, so the gate checks it before any other. The run was made on 7 December from `532d41e`, with nothing differing, in containers. No model was asked: the answers are the recorded ones.
+
+| | |
+| --- | --- |
+| Tasks | 29 |
+| Checks the gate made | 31 |
+| Of the 29 answers, passed the gate's check | 27 |
+| Failed it | 2: Qwen3.5 2B's answer to `mbpp-plus/0172`, and Phi-4-mini's to `mbpp-plus/0629` |
+| Checks made after a failed one, each of an answer whose check was on record already | 2. Both came out as the record had them |
+| Answers taken that the judge passes | 22 of 29 |
+
+**What reads them.** `grx-lab credit` now works by rule `credit/3`. A store named for its checks may be that of a selecting gate. Before its checks are used, each of its tasks is replayed by the gate's rule in its own order, and one task that does not come out as recorded refuses the whole. A task whose digest is not the digest that task has in the fourteen structures is refused too: its check would be of another task. Plan `experiments/credit/shares-3` is the second plan word for word, its name too, with that one store more. It wrote `experiments/credit/shares-3/out/credit.json`. The first two files are as they were.
+
+**The checks the replay rests on, now.**
+
+| | Answers |
+| --- | --- |
+| Answers handed in by the three families, a task's text counted once | 936 |
+| Checked in the fourteen replays | 721 |
+| Of those, checked elsewhere too, and alike | 561 |
+| Checked only elsewhere | 215: 186 in a gate of 3 December, and the 29 of 7 December |
+| Checked two ways | 0 |
+| Never checked | 0 |
+
+So every answer has a check on record, no task is left open, and each of the 65 numbers is one number. A test holds that each lies between the two ends the second file gave. All figures below are passes of 331 tasks.
+
+**Each structure: as it was run, and the mean of its orders.**
+
+| Families | As it was run: first answer, gate | Mean of the orders: first answer | Mean of the orders: gate | What the gate adds to the mean | Its interval |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 158, 158 | 158 | 158 | 0 | |
+| SmolLM3-3B | 191, 191 | 191 | 191 | 0 | |
+| Phi-4-mini | 221, 221 | 221 | 221 | 0 | |
+| Qwen3.5 2B, SmolLM3-3B | 177, 198 | 175 | 199 | 24 | 18.0 to 30.5 |
+| Qwen3.5 2B, Phi-4-mini | 203, 233 | 192 | 226 | 34 | 27.0 to 41.0 |
+| SmolLM3-3B, Phi-4-mini | 204, 228 | 209 | 457/2 = 228.5 | 39/2 = 19.5 | 13.5 to 25.5 |
+| All three | 196, 228 | 577/3 = 192.33 | 453/2 = 226.5 | 205/6 = 34.17 | 27.33 to 41.33 |
+
+**Each order by itself.** The first family named is shown first. The last column is what the second file gave, where it gave two ends.
+
+| Order | First answer | Gate | Was |
+| --- | --- | --- | --- |
+| Qwen3.5 2B, then SmolLM3-3B | 159 | 195 | 194 to 196 |
+| SmolLM3-3B, then Qwen3.5 2B | 191 | 203 | |
+| Qwen3.5 2B, then Phi-4-mini | 161 | 216 | 215 to 217 |
+| Phi-4-mini, then Qwen3.5 2B | 223 | 236 | 232 to 238 |
+| SmolLM3-3B, then Phi-4-mini | 196 | 220 | |
+| Phi-4-mini, then SmolLM3-3B | 222 | 237 | 235 to 239 |
+| Qwen3.5 2B, SmolLM3-3B, Phi-4-mini | 160 | 213 | 212 to 214 |
+| Qwen3.5 2B, Phi-4-mini, SmolLM3-3B | 161 | 221 | 220 to 222 |
+| SmolLM3-3B, Qwen3.5 2B, Phi-4-mini | 192 | 221 | |
+| SmolLM3-3B, Phi-4-mini, Qwen3.5 2B | 196 | 223 | |
+| Phi-4-mini, Qwen3.5 2B, SmolLM3-3B | 223 | 241 | 237 to 243 |
+| Phi-4-mini, SmolLM3-3B, Qwen3.5 2B | 222 | 240 | 238 to 242 |
+
+**The gate's figures.**
+
+| Figure | As it was run | Its interval | On the mean of every order | Its interval |
+| --- | --- | --- | --- | --- |
+| All three with the gate | 228 | | 453/2 = 226.5 | |
+| All three with the first answer taken | 196 | | 577/3 = 192.33 | |
+| What the gate adds to all three. The same number is what is lost when the gate is left out | 32 | 22.0 to 43.0 | 205/6 = 34.17 | 27.5 to 41.33 |
+| The gate's Shapley value, in the game of four nodes | 57/4 = 14.25 | 10.33 to 18.5 | 15 | 12.25 to 17.92 |
+
+The third row has two intervals in the file, drawn under two names, as before: 27.33 to 41.33 as "what the taker adds", and 27.5 to 41.33 as "what is lost". They are of one number.
+
+**The families' shares, in the game of the three families**, with the gate in every structure. All together pass 228 as run, and 226.5 on the mean.
+
+| Family | As it was run: lost when left out, Shapley value | Every order: lost when left out | Its interval | Every order: Shapley value | Its interval |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 0, 55.83 | -2 | -7.17 to 3.5 | 325/6 = 54.17 | 45.56 to 62.83 |
+| SmolLM3-3B | -5, 69.83 | 1/2 = 0.5 | -5.83 to 7.0 | 863/12 = 71.92 | 62.94 to 81.0 |
+| Phi-4-mini | 30, 102.33 | 55/2 = 27.5 | 18.5 to 37.17 | 1205/12 = 100.42 | 90.22 to 110.78 |
+
+**And in the game of four nodes**, where a set without the gate takes the first answer.
+
+| Node | As it was run: lost when left out, Shapley value | Every order: lost when left out | Its interval | Every order: Shapley value | Its interval |
+| --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B | 0, 50.92 | -2 | -7.17 to 3.5 | 433/9 = 48.11 | 39.31 to 57.0 |
+| SmolLM3-3B | -5, 65.92 | 0.5 | -5.83 to 6.83 | 1229/18 = 68.28 | 59.28 to 77.31 |
+| Phi-4-mini | 30, 96.92 | 27.5 | 18.5 to 37.33 | 856/9 = 95.11 | 85.25 to 104.81 |
+| The selecting gate | 32, 14.25 | 205/6 = 34.17 | 27.5 to 41.33 | 15 | 12.25 to 17.92 |
+
+**The difference between two families' Shapley values.** The first family's value less the second's, in tasks.
+
+| One less the other | Game | As it was run | Its interval | On the mean of every order | Its interval |
+| --- | --- | --- | --- | --- | --- |
+| **Qwen3.5 2B less SmolLM3-3B** | The three families | **-14** | **-26.0 to -1.5** | -71/4 = -17.75 | -29.75 to -5.75 |
+| Qwen3.5 2B less SmolLM3-3B | Four nodes | -15 | -27.5 to -2.5 | -121/6 = -20.17 | -32.67 to -7.92 |
+| Qwen3.5 2B less Phi-4-mini | The three families | -93/2 = -46.5 | -62.0 to -31.0 | -185/4 = -46.25 | -61.0 to -31.5 |
+| Qwen3.5 2B less Phi-4-mini | Four nodes | -46 | -61.67 to -30.5 | -47 | -61.92 to -32.25 |
+| SmolLM3-3B less Phi-4-mini | The three families | -65/2 = -32.5 | -48.5 to -17.0 | -57/2 = -28.5 | -43.5 to -13.75 |
+| SmolLM3-3B less Phi-4-mini | Four nodes | -31 | -46.33 to -15.5 | -161/6 = -26.83 | -41.08 to -12.5 |
+
+**What the single numbers say.** Nothing that was said at two ends is turned over. Each point below was made before as a range, and is one number now.
+
+- **The gate's figures hold.** On the mean of every order the gate adds 34.17 tasks to the three, where it added 32 as run. Its Shapley value is 15, where it was 14.25.
+- **The pair of Qwen3.5 2B and Phi-4-mini is level with the three.** On the mean the pair passes 226 and all three pass 226.5. As run the pair stood five over the three, and that lead was the order's doing. SmolLM3-3B with Phi-4-mini passes 228.5, two over the three. No interval was made on the difference between two structures.
+- **The order moves the result as much as leaving out the strongest family does.** With all three and the gate, the six orders run from 213, with Qwen3.5 2B first and Phi-4-mini last, to 241, with Phi-4-mini first: 28 tasks apart. Leaving Phi-4-mini out loses 27.5.
+- **What is lost without Qwen3.5 2B or without SmolLM3-3B is not told from nought.** Leaving Qwen3.5 2B out gains 2 tasks, with an interval from a gain of 7.17 to a loss of 3.5. Leaving SmolLM3-3B out loses half a task, with an interval from a gain of 5.83 to a loss of 7.0.
+- **The Shapley values keep their order**: Phi-4-mini, then SmolLM3-3B, then Qwen3.5 2B, and the gate last of the four.
+- **Qwen3.5 2B's Shapley value is 17.75 tasks under SmolLM3-3B's on the mean of every order**, with an interval from 29.75 under to 5.75 under. It does not hold nought.
+
+### Each order against its first family alone
+
+This is the second thing the message asks for, and no model was asked for it. A structure with a gate shows the families' answers in an order. The family shown first is the one a user would have had alone. So the plain question of an order is: what does the structure pass that its first family does not pass by itself, and what does it lose?
+
+**How it is worked out.** For each order, the tasks the structure passes are set against the tasks its first family passes alone, task by task. That gives four counts: both pass, only the structure passes, only the family alone passes, and neither. The figure is the structure's passes less the family's. Its interval is from 10,000 draws of the 331 tasks, in each of which both are counted on the same tasks drawn.
+
+Alone, Qwen3.5 2B passes 158, SmolLM3-3B 191 and Phi-4-mini 221. So the rule "the family that passes most alone goes first" puts Phi-4-mini first with all three and in two of the pairs, and SmolLM3-3B first before Qwen3.5 2B.
+
+**What was asked for.**
+
+| Order | With the gate | Its first family alone | Only the structure passes | Only the family alone passes | The structure less the family | Its interval |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Phi-4-mini, Qwen3.5 2B, SmolLM3-3B** | **241** | 221 | 20 | 0 | **+20** | **12 to 29** |
+| **Phi-4-mini, SmolLM3-3B, Qwen3.5 2B** | **240** | 221 | 19 | 0 | **+19** | **11 to 28** |
+| SmolLM3-3B, then Qwen3.5 2B | 203 | 191 | 12 | 0 | +12 | 6 to 19 |
+| Phi-4-mini, then Qwen3.5 2B | 236 | 221 | 15 | 0 | +15 | 8 to 23 |
+| Phi-4-mini, then SmolLM3-3B | 237 | 221 | 16 | 0 | +16 | 9 to 24 |
+
+With all three there are two orders in which Phi-4-mini is first. The message names no order for the other two families, so both are given. In the second, every family stands before those that pass fewer alone.
+
+**The other seven orders**, in which the first family is not the one that passes most alone.
+
+| Order | With the gate | Its first family alone | Only the structure passes | Only the family alone passes | The structure less the family | Its interval |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5 2B, then SmolLM3-3B | 195 | 158 | 37 | 0 | +37 | 26 to 48 |
+| Qwen3.5 2B, then Phi-4-mini | 216 | 158 | 58 | 0 | +58 | 45 to 72 |
+| SmolLM3-3B, then Phi-4-mini | 220 | 191 | 29 | 0 | +29 | 19 to 39 |
+| Qwen3.5 2B, SmolLM3-3B, Phi-4-mini | 213 | 158 | 55 | 0 | +55 | 42 to 68 |
+| Qwen3.5 2B, Phi-4-mini, SmolLM3-3B | 221 | 158 | 63 | 0 | +63 | 49 to 77 |
+| SmolLM3-3B, Qwen3.5 2B, Phi-4-mini | 221 | 191 | 30 | 0 | +30 | 20 to 41 |
+| SmolLM3-3B, Phi-4-mini, Qwen3.5 2B | 223 | 191 | 32 | 0 | +32 | 22 to 43 |
+
+**What it says.**
+
+- **All three with the gate and Phi-4-mini first pass 20 or 19 tasks more than Phi-4-mini alone**, 241 or 240 against 221. Neither interval holds nought: the lower ends are 12 and 11 tasks.
+- **In no order does the structure lose a task that its first family passes alone.** The fifth column is nought in all twelve. So with these answers the gate behind a family only adds to that family.
+- **With the strongest family first, the gain is the smallest.** A pair gains 12 to 16 tasks over its stronger family when that family is first. It gains 29 to 58 over its weaker family when that one is first, and still passes fewer tasks in all: 195, 216 and 220, against 203, 236 and 237.
+- **The rule "the family that passes most alone goes first" gives the most passes in each pair.** With all three, both orders that the rule allows pass more than the other four: 241 and 240, against 213 to 223. The one of the two that passes more, 241, is not the one in which every family stands by its own count. One task is between them.
+- **This is the answer to a question the mean of every order did not put.** The mean says what a structure is worth when nobody chooses the order. A user who has the three models would choose it, and these rows say what that user gets: 240 or 241 of 331, where the best model alone gives 221 and the mean of every order gives 226.5.
+- **Twelve intervals are shown, and nothing is allowed for the number looked at.** Five were asked for.
+
+**What holds these by a test.** `tests/credit_plans.rs` has four tests for it, on the files as they are in the repository. One holds the run of the 29 checks to its plan and its manifest. One works the third file out again from the records and sets it against the file, and holds that each number the second file gave at two ends is one number between those ends. One holds each figure of this record to the file. And one replays each of the twelve orders by the gate's rule as the test itself writes it, with none of the lab's code for the rule, and finds the same tasks passed. So the figures of the orders rest on two workings that share no code.
+
+**Broken to confirm the tests fail**: 66 changes of the rule's code and 117 changes of the written files. Each was caught.
+
+### The team of Needles: what was built
+
+The team is the design of 6 December, with the rulings of 7 December read into it. This part says what stands in the code. The design's own words are in "A team of Needles for credit: the design" above, and they still hold where nothing here says otherwise.
+
+**The nodes, and what goes between them.** A team is nine nodes on the kernel.
+
+| Node | What it is | What it does with a task |
+| --- | --- | --- |
+| `dispatch` | New, and no model. Component `Dispatcher` | The host sends it the task: its name, its words, and every list a node may be given for it, each as the exact text of one JSON array. It sends the router its question. It reads the route of the router's reply by `router-reply/1`. It sends the task to the specialist of the domain named, or it ends the task with no call made |
+| `router` | The node that asks Needle, as run F has it | It is sent the words and the seven tools, and it replies |
+| `specialist-home`, `-phone`, `-calendar`, `-messages`, `-media`, `-clock` | Six nodes that ask Needle, each the same component as the router | One of them is sent the words and its domain's ten tools. It is told nothing of the router |
+| `answers` | New, and no model. Component `TeamAnswers` | It takes a specialist's outcome and the dispatcher's word of the route. It does nothing with them: they stand in the log for the host to read |
+
+The dispatcher chooses nothing. It is handed all seven lists by the host and passes on two of them. It sends to one named node by the kernel's `emit_to`. The edge from the router back to the dispatcher carries an answer or the word that the call failed for good, and nothing else. The dispatcher's version is made from its revision and from the names of the two rules it reads a reply by, `router-reply/1` and `needle-reply/1`.
+
+**The kernel lacked nothing.** No line of `graphreact-kernel` or of `graphreact-persistence` was changed. One thing the kernel's record cannot say is listed under "Limits": where a recorded reply is taken in place of a call, the kernel's log says the adapter was called, since it knows nothing of the taking. The lab says it by a counter of its own.
+
+**The seven tools.** They are the seven that were shown in the design, to the byte. A test holds them: as one JSON array in the domains' order they are 1,979 bytes, with SHA-256 `f885e231b56d8258a8a88745a222506ed03078f2d0d1cda7c5052d114081c0f4`. For each task they stand in an order of their own, drawn by the set's seed under the task's name.
+
+**Every drawn order is pinned.** For the 300 tasks there are 300 orders of the router's seven and 1,800 lists of a specialist's ten. A test holds all 2,100 lines by one digest, `sha256:1a3bcc6900454e21f6598234f0a575b8bb0a48ff05c1f214320090d167374b08`. That digest was read from the code's own output on 7 December, before any reply was asked for. It was not worked out by hand. What it holds is that the orders do not move afterwards.
+
+**How the router's reply is read: `router-reply/1`.** As the design has it. A reply has one of eleven routes.
+
+| Route | The reply holds |
+| --- | --- |
+| `home`, `phone`, `calendar`, `messages`, `media`, `clock` | One call, of `route_to_<domain>` |
+| `none` | One call, of `no_domain_serves_this` |
+| `no_route_nothing_made` | No call to carry out, and none withheld |
+| `no_route_withheld` | No call to carry out, and one or more that the engine withheld |
+| `more_than_one` | Two calls or more |
+| `not_read` | A call of any other name, or a reply that `needle-reply/1` cannot read |
+
+Only the first six send the task on. The name alone is read: arguments given to a route tool are counted and not used.
+
+**The right route: `right-route/1`.** A route is scored by two keys, and by Bukola's ruling on point 327 it is right where either key says so.
+
+| Key | The right route of a task |
+| --- | --- |
+| By domain | Its own domain where it has one. None where it has none |
+| By service | Its own domain where a tool serves it. None where no tool serves it |
+| Either | Right by domain, or right by service. The two part only on the 36 requests that no tool of their domain serves: for those, both the domain and `none` are right |
+
+A route tool is no tool of the world. So no call of the router is ever put to the world, and the world judge is not used on the router.
+
+**The specialists' table, and what a cell is.** A cell is a task at a domain: what that domain's specialist does with that task. There are 1,800.
+
+| Cells | How many | Where the reply comes from |
+| --- | --- | --- |
+| A task at the domain run F showed it its ten of | 300 | On record: run F's `domain-10` arm |
+| A request no tool serves, at each other domain | 300 | Asked in run 2 |
+| The one task that accepts a phone tool, `level-1/mute_conversation/indirect`, at the phone | 1 | Asked in run 2 |
+| A request a tool serves, at a domain that is not its own | 1,199 | Taken as failed without asking, by the ruling on point 337 |
+
+A test holds the reasoning behind the last row over the world itself. Each of the 1,199 cells is tried with every tool of the other domain's ten, called once with no argument and once with the arguments of the task's right call: 23,980 calls, and none leaves the world as the task expects. No call at all fails each of them too. The test does not try every argument a tool allows, and it does not try two calls. Where the real team asks one of the 1,199 all the same, because its router sent the task there, the judge's verdict of that reply is the cell.
+
+**A recorded reply is taken where the request is the same to the byte.** A team's plan names the stores whose replies may be taken. Before a call is made, the lab builds the request and looks for those bytes among them: the model and its digest, the engine and its two digests, the facts, the tools as text in their order, the words, and the five settings. It never goes by a task's name. Where a record holds the bytes, its reply is taken and no container is started. A counter of the lab's own, `taken_from_a_record`, says which was done.
+
+**What a run will ask is worked out first.** `grx-lab team-foresee` reads the records and says how many requests the team would ask of the model. A plan may state the most that may be asked, `asks_at_most`, and a run that would ask more is refused before it starts. Where no record holds the router's reply to a task, its route is not known, and the task is counted as two requests.
+
+**The commands.**
+
+| Command | What it does | Asks a model |
+| --- | --- | --- |
+| `grx-lab calls` with arm `router-7` | Run 1: the router alone. Each reply is scored as a route | Yes |
+| `grx-lab calls` with arms `at-<domain>` | Run 2: the cells of the table that are asked | Yes |
+| `grx-lab team-foresee` | Says what the team's run would ask, from the records | No |
+| `grx-lab team` | Run 3: the team carried out, with recorded replies taken | Only where no record holds the request |
+| `grx-lab team-credit` | The router's score, the prediction, the structures, the games, the blame table and the seven nodes, by rule `team-credit/1`. It reads results files alone | No |
+
+**The plans**, all under `experiments/needles`: `g-router`, `g-specialists`, `g-team`, `g-router-scored` and `g-credit`. Each of the three runs asks as run F asked: the same weights, engine and program, the fact of the date, 512 tokens at the most, depth 20, the gate as shipped, four threads, and one call in flight. The seed of the draws and of the thirty replies is 20261207.
+
+### Ten requests made by hand, for point 345
+
+**Nothing is counted from these.** They were made on 7 December at 09:48, before run 1, through `grx-lab needle-ask`, each in a container with no network. Each was sent the seven router tools in the domains' order, with 512 tokens at the most and the gate as shipped. The words are mine. A script, `~/graphreact-lab/read/team/off_sets.py`, looks for each line of words, in lower case and with its spaces made single, anywhere in the text of four files: the tasks of level 1, the three requests kept aside, the thirty tasks read by hand, and the rows of Mobile Actions. None of the ten is found in any.
+
+| | The words | What Needle 3 replied | Confidence |
+| --- | --- | --- | --- |
+| 1 | switch the hallway lamp off | No call, and none withheld | 0.5416 |
+| 2 | ring my sister | `route_to_phone` | 0.1506 |
+| 3 | what do I have on Friday | `route_to_calendar` | 0.3441 |
+| 4 | text Daniel that I am running late | No call. `route_to_messages` was withheld by the engine | 0.0482 |
+| 5 | skip this song | `no_domain_serves_this` | 0.4111 |
+| 6 | wake me at half past six tomorrow | `route_to_calendar` | 0.226 |
+| 7 | how deep is Lake Victoria | No call, and none withheld | 0.7244 |
+| 8 | make it brighter | `no_domain_serves_this` | 0.1405 |
+| 9 | turn the volume down | `no_domain_serves_this` | 0.2295 |
+| 10 | turn on dark mode on my phone | `no_domain_serves_this` | 0.5122 |
+
+What they showed of how Needle 3 takes seven tools with no arguments:
+
+- **Every reply was a JSON object that the rule reads.** A call of a route tool came with the arguments `{}` each time. No reply named two tools, and none named a tool that is not in the list.
+- **All three things the design feared were seen, or could be**: a reply with no call at all, a call the engine withheld, and `no_domain_serves_this` called for a request that a domain does serve.
+- **Needle 3 can decline in two ways, and it used both.** It called `no_domain_serves_this`, and it also made no call. The reading rule keeps the two apart, and the team makes no call either way.
+- **Ten requests say nothing of a share.** They were made to see the form of the replies before 300 were asked for, and for nothing else.
+
+### Run 1: the router alone
+
+Run 1 was made on 7 December 2026, from 11:52:25 to 12:32:57, on Bukola's word of that day. It is plan `experiments/needles/g-router`: Needle 3 asked once for each of the 300 tasks of level 1, shown the seven router tools in the task's own order and nothing else. It was run from commit `38f5801` with nothing differing from it, one call at a time, each call in a container of its own with no network. All 300 calls were made once and none was made again. The twelve tests of the judge passed before it was started.
+
+**The lab's tests were being built and run beside it**, to break each new check. So its calls were slow: the middle call took 6.5 seconds with its container, where a call of run F with ten tools took 1.75, and one call took 103 seconds, where the limit of a call is 120. No figure asked for is a time.
+
+#### The router's thirty raw replies, read by hand
+
+`experiments/needles/g-router/out/replies.md` holds them, drawn by seed 20261207 across the kinds of task. All thirty were read before any count of run 1 was looked at. Twelve of the thirty are requests no tool serves, six in a domain and six outside every domain, which is more than their share of the set, since the draw goes across the kinds.
+
+- **The reading rule read every one of the thirty as a hand does.** Each is a JSON object, and none was cut off. A call of a route tool came with the arguments `{}` each time. No reply held two calls, and none named a tool that is not among the seven.
+- **Ten are right and twenty are wrong**, with a route counted right where either key says so.
+- **Twelve named a domain, and seven of those are right.** Eight of the twelve are `route_to_media`. Four of the five wrong ones are media too: for "write a poem about rain", for "how do I tie a tie", for "renew my library books", and for "what's coming up next in my diary", where "next" was taken for the next track.
+- **Six called `no_domain_serves_this`, and three of those are right.** The three right ones are requests no tool serves. The three wrong ones are requests a tool serves: "do I have anything to prepare for on Thursday", "stop the pings from Dana's chat", and "I'd like to hear Farah's voice". For the first the line of reasoning says "is a calendar request -> no_domain_serves_this".
+- **Eleven made no call at all, and withheld none.** Each says that no tool exists: "No tool provides battery status", "No tool for deleting messages; only messaging tools available", "No volume control tool exists; route_to_media only plays songs, not volume". **The router took a route tool for a tool that is to do the thing itself, found that none does, and declined.** Six of the eleven are requests a tool serves. Five are requests no tool serves.
+- **One had its only call withheld by the engine**: `route_to_phone` for "level 1 is how loud I want incoming calls to ring", at a confidence of 0.0853. It was the right route.
+- **The line of reasoning is often at odds with the call.** For "write a poem about rain" it says "-> no_domain_serves_this", and the call is `route_to_media`. It names tools that are not in the list: `get_messages`, `send_message`, and "routing_to_media". The rule does not read that line, and nothing is counted from it.
+- **The confidence is highest where no call was written**: from 0.4651 to 0.8653 on the eleven, and from 0.125 to 0.5555 on the eighteen replies with a call.
+
+**What the reading rule would miss**, and the counts below are given with each of these in mind:
+
+1. **A reply with no call is scored as a wrong route even where no route is right.** Five of the thirty are requests no tool serves for which the router made no call. The rule reads them as `no_route_nothing_made`, which is not `none`, so each is a wrong route. The team makes no call on them, and no call is their right answer. **So the router's share right is lower than the share of the tasks that the router does not spoil.** Point 329 keeps "no route" apart from "none", and the two are given apart below.
+2. **A wrong route is not a failed task, and a right route is not a passed one.** The score is of the route alone. A request no tool serves that is sent to the media specialist passes if that specialist declines.
+3. **A route can be right for a wrong reason.** "make the noon alarm repeat every weekday" got `no_domain_serves_this` with the reason "No alarm tool available". The clock tools do hold alarms. What no tool does is repeat one.
+4. **`no_route_withheld` hides a route the model did write.** The engine's gate withheld it. It is counted as no route, and whether the withheld route was right is counted apart.
+5. **The line of reasoning is not read**, and it does not always say what the call does.
+6. **A confidence is of two things**, as in run F: of the call where one is made, and of making none where none is.
+7. **"Passed" on a line of the router means right by either key.** The line says each key apart too.
+
+#### The router's score
+
+The score is of the 300 replies alone. No specialist was asked for it, and the world judge was not used.
+
+**The routes given.**
+
+| | `home` | `phone` | `calendar` | `messages` | `media` | `clock` | `none` | No route, nothing made | No route, a call withheld | More than one | Not read |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Replies, of 300 | 27 | 16 | 9 | 14 | 43 | 13 | 70 | 86 | 22 | 0 | 0 |
+
+So 122 replies name a domain, 70 say that no domain serves the request, and 108 give no route at all.
+
+**Right, by each key.**
+
+| Key | Right, of 300 | Share | Interval | Direct, of 120 | Other words, of 60 | Indirect, of 60 | No tool serves, in a domain, of 36 | No tool serves, outside, of 24 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| By domain | 75 | 25.0% | 60 to 90 | 36 | 16 | 16 | 6 | 1 |
+| By service | 76 | 25.3% | 61 to 91 | 36 | 16 | 16 | 7 | 1 |
+| **Either right** | **82** | **27.3%** | **67 to 97** | 36 | 16 | 16 | 13 | 1 |
+
+**By the right route.** Under "either", a task with two right routes stands under its domain.
+
+| Key | `home` | `phone` | `calendar` | `messages` | `media` | `clock` | `none` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| By domain | 10 of 46 | 11 of 46 | 7 of 46 | 11 of 46 | 26 of 46 | 9 of 46 | 1 of 24 |
+| By service | 9 of 40 | 11 of 40 | 7 of 40 | 9 of 40 | 24 of 40 | 8 of 40 | 8 of 60 |
+| Either right | 11 of 46 | 13 of 46 | 7 of 46 | 12 of 46 | 28 of 46 | 10 of 46 | 1 of 24 |
+
+**The right route by domain, against the route given.**
+
+| Right route | `home` | `phone` | `calendar` | `messages` | `media` | `clock` | `none` | Nothing made | Withheld |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `home`, 46 | **10** | 1 | 2 | | 2 | 3 | 13 | 10 | 5 |
+| `phone`, 46 | 2 | **11** | | | 1 | | 17 | 13 | 2 |
+| `calendar`, 46 | 5 | | **7** | 3 | 4 | | 8 | 16 | 3 |
+| `messages`, 46 | | 1 | | **11** | 1 | | 10 | 16 | 7 |
+| `media`, 46 | 2 | 1 | | | **26** | | 13 | 4 | |
+| `clock`, 46 | 5 | 1 | | | 5 | **9** | 8 | 14 | 4 |
+| `none`, 24 | 3 | 1 | | | 4 | 1 | **1** | 13 | 1 |
+
+**The same replies, by whether a tool serves the request.** This is the split that matters for the team, and it is counted from the lines of `results.json` by a script. No test holds it.
+
+| | Routed to its own domain | Routed to another domain | `none` | No route | All |
+| --- | --- | --- | --- | --- | --- |
+| A tool serves the request | 68 | 36 | 62 | 74 | 240 |
+| No tool serves it | | 18 to a domain | 8 | 34 | 60 |
+
+**Three bars to set it against.**
+
+| Key | One route of seven by chance | Always the commonest right route | One Needle with all 60, read as a router | The router | The router less one Needle | Its interval |
+| --- | --- | --- | --- | --- | --- | --- |
+| By domain | 300/7 = 42.86 | 46 | 220 | 75 | -145 | -164 to -125 |
+| By service | 300/7 = 42.86 | 60 | 210 | 76 | -134 | -154 to -113 |
+| **Either right** | 48 | 60 | **230** | **82** | **-148** | **-168 to -128** |
+
+By either key the router and one Needle are both right on 68 tasks, only the router on 14, only one Needle on 162, and neither on 56.
+
+**By the place of the right tool in the list of seven**, with either right and the place of the domain's tool.
+
+| Place | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Right | 12 of 41 | 16 of 50 | 10 of 49 | 9 of 37 | 9 of 40 | 10 of 42 | 16 of 41 |
+
+**By the engine's confidence**, with either right.
+
+| Confidence | 0 to 0.1 | 0.1 to 0.3 | 0.3 to 0.5 | 0.5 to 0.7 | 0.7 to 0.9 | 0.9 to 1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Right | 0 | 39 | 24 | 17 | 2 | 0 |
+| Wrong | 23 | 60 | 47 | 57 | 31 | 0 |
+
+| Kind of reply | Replies | Lowest confidence | Middle | Highest |
+| --- | --- | --- | --- | --- |
+| A call made | 192 | 0.1088 | 0.3027 | 0.7755 |
+| No call, and none withheld | 86 | 0.0206 | 0.6523 | 0.8841 |
+| Every call withheld | 22 | 0.0071 | 0.0798 | 0.0958 |
+
+**What was withheld.** 22 replies had every call withheld, 24 calls in all. Six of the 24 would have been a right route: `route_to_home` twice, `route_to_messages` twice, `route_to_phone` once and `route_to_calendar` once. Eighteen would have been wrong, seven of them `no_domain_serves_this` for a request a domain serves.
+
+**What it says.**
+
+- **The router is right on 82 of 300 tasks, 27.3%, with a route counted right where either key says so.** By domain it is 75, and by service 76.
+- **One Needle shown all sixty tools, read as a router, is right on 230.** The router is 148 tasks under it, with an interval from 168 under to 128 under. So Needle 3 names the right domain far less often when it is asked for the domain than it lands in the right domain when it is asked for the call.
+- **The router does not route 178 times of 300.** 108 replies give no route, and 70 say that no domain serves the request. Of the 240 requests that a tool serves, the router sends 104 to a specialist and 68 to the right one. It declines 136 of them, by `none` or by no call.
+- **The thirty replies say why, and the 300 do not contradict it.** The router's line of reasoning speaks of a route tool as of a tool that should do the thing asked: "No tool provides battery status". A tool with no argument, described as "Hand the request to the phone tools", was not taken for a way to hand the request on. This is my reading of the reasoning lines, which the rule does not read, and no count holds it.
+- **Where the router does name a domain for a request that a tool serves, it is the right one 68 times of 104.** That is 65%. One Needle with all sixty calls a tool of some domain for 205 of those 240 requests, and a tool of the right domain for 188: 92% of the times it calls one.
+- **`media` is the domain most often named, 43 times**, and it is right 26 times by domain. Seventeen other requests were sent there, among them four of the 24 that lie outside every domain.
+- **The place of the right tool shows no steady slope**: 29%, 32%, 20%, 24%, 23%, 24% and 39% right, from the first place to the seventh.
+- **The confidence does not tell a right route from a wrong one.** It is highest on the replies with no call, of which all 86 are wrong routes. Over every reply a right route has the higher confidence than a wrong one in 43% of pairs, which is under a coin's 50%. Over the 192 replies with a call it is 55%.
+- **Of the 60 requests that no tool serves, the router gives a right route to 14**, and the team will make no call on 42: the eight it calls `none`, and the 34 with no route. The other 18 go to a specialist.
+
+### The prediction, written after run 1 and before run 2
+
+Bukola asked for a prediction of the team's passes "from two numbers alone: the router's share right, and the specialists' share right with the right list". It is written here, and committed, before run 2 is started and before any file of the table or of the team exists. Plan `experiments/needles/g-router-scored` made it. That plan reads run F and run 1 and names nothing else, so it cannot have read what it predicts.
+
+| | The number | Where it is from |
+| --- | --- | --- |
+| The router's share right | 82 of 300 = 0.2733 | Run 1, with a route counted right where either key says so, by the ruling on point 327 |
+| The specialists' share right with the right list | 207 of 300 = 0.69 | Run F: each task shown the ten tools of its own domain, and no call made for the 24 that lie outside every domain. It is the perfect router by domain |
+| **The prediction: the one times the other, times 300** | **56.58 of 300** | 82 × 207 / 300 = 2829/50 |
+
+**The prediction to be held to is 56.58 passes of 300.**
+
+Two other pairs of numbers were written by the same plan, and stand beside it. Which pair was meant is point 370.
+
+| The router is right | The right list is | The router's share | The specialists' share | The product |
+| --- | --- | --- | --- | --- |
+| By either key | By domain | 82 of 300 | 207 of 300 | **56.58** |
+| By domain | By domain | 75 of 300 | 207 of 300 | 51.75 |
+| By service | By service | 76 of 300 | 229 of 300 | 58.01 |
+
+Run F's `domain-10` arm passes 204 and not 207, since it sent the 24 requests outside every domain to a domain the seed drew. With 204 for 207 the first product is 55.76.
+
+**What I expect of it, also written before run 2.** This is not the prediction asked for. It is what the thirty replies and run 1's table lead me to expect, and I write it down so that it can be wrong.
+
+- **I expect the real figure to be well over 56.58.** The product is under 60, and 60 is what a team passes that never makes a call.
+- **The product leaves out the tasks that pass with a route counted wrong.** For 34 of the 60 requests that no tool serves the router gave no route. Each is a wrong route by the rule, and each passes, since no call is made. Some of the 18 that were sent to a specialist will pass too, where that specialist declines.
+- **The product takes the router's slips and the specialists' slips to fall on tasks apart from one another.** Nothing says they do.
+- **By a rough count, about 97.** The team makes no call on 42 requests that no tool serves, and those pass. It routes 68 requests right that a tool serves, and with the right list the specialists pass 169 of the 240 such requests in run F: 68 × 169 / 240 is 48. Of the 18 requests that no tool serves and that go to a specialist, about 7 pass if a specialist declines as often as it does with its own list, 14 times of 36. That is 42 and 48 and 7. The count uses more than two numbers, so it is not the prediction asked for. It is made from run 1's table and from shares of run F that this record already gives. No file of the team was read for it, since none exists yet, and the replies of run F were not looked up task by task.
+
 ## Found while building
 
 - **The order of records across runs.** Point 4 above. The first comparison took the two logs whole, and failed when two runs' records interleaved differently.

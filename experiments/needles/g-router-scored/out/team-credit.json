@@ -1,0 +1,2491 @@
+{
+  "name": "needles-g-router-scored",
+  "predicted_from_two_numbers": [
+    {
+      "of_tasks": 300,
+      "predicted_passes": {
+        "exactly": "2829/50",
+        "value": 56.58
+      },
+      "the_right_list_is": "by_domain",
+      "the_router_is_right": "either",
+      "the_router_is_right_on": 82,
+      "the_specialists_pass_with_the_right_list": 207
+    },
+    {
+      "of_tasks": 300,
+      "predicted_passes": {
+        "exactly": "207/4",
+        "value": 51.75
+      },
+      "the_right_list_is": "by_domain",
+      "the_router_is_right": "by_domain",
+      "the_router_is_right_on": 75,
+      "the_specialists_pass_with_the_right_list": 207
+    },
+    {
+      "of_tasks": 300,
+      "predicted_passes": {
+        "exactly": "4351/75",
+        "value": 58.013333
+      },
+      "the_right_list_is": "by_service",
+      "the_router_is_right": "by_service",
+      "the_router_is_right_on": 76,
+      "the_specialists_pass_with_the_right_list": 229
+    }
+  ],
+  "read": {
+    "one_needle": {
+      "judge": "world-judge/2",
+      "name": "needles-f-needle3",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/needles/g-router-scored/../f-needle3/out/results.json",
+      "sha256": "sha256:d862a9bc4aff6874d60fe28371797006bea3274d2f4ca975fb32143105103fcc",
+      "store": "tools-60"
+    },
+    "own_lists": {
+      "judge": "world-judge/2",
+      "name": "needles-f-needle3",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/needles/g-router-scored/../f-needle3/out/results.json",
+      "sha256": "sha256:d862a9bc4aff6874d60fe28371797006bea3274d2f4ca975fb32143105103fcc",
+      "store": "domain-10"
+    },
+    "router": {
+      "judge": "right-route/1",
+      "name": "needles-g-router",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/needles/g-router-scored/../g-router/out/results.json",
+      "sha256": "sha256:93dcce0a58bc264b80720ffda7d96f1bffcc27b65b50efdd1471ac7b9f4e4496",
+      "store": "router-7"
+    },
+    "table": null,
+    "team": null
+  },
+  "resamples": 10000,
+  "rule": "team-credit/1",
+  "seed": 20261207,
+  "set": {
+    "also_accepted": {
+      "level-1/mute_conversation/indirect": [
+        "set_do_not_disturb"
+      ],
+      "level-1/start_timer/indirect": [
+        "set_alarm"
+      ],
+      "level-1/turn_on_light/indirect": [
+        "open_blinds"
+      ]
+    },
+    "arms": [
+      "tools-5",
+      "tools-10",
+      "tools-20",
+      "tools-40",
+      "tools-60",
+      "domain-5",
+      "domain-10"
+    ],
+    "by_kind": {
+      "direct": 120,
+      "indirect": 60,
+      "other_words": 60,
+      "unserved_in_domain": 36,
+      "unserved_outside": 24
+    },
+    "facts": "date: 2026-12-07 Mon 09:00",
+    "name": "level-1",
+    "revision": "level-1/2",
+    "seed": 20261204,
+    "taken_out": {
+      "level-1/none-calendar/4": {
+        "is": "how long does \"{title}\" last",
+        "kept_aside_for_level_3": true,
+        "was": "rename the event \"{title}\" to \"{new_title}\""
+      },
+      "level-1/none-clock/2": {
+        "is": "make the {clock} alarm repeat every weekday",
+        "kept_aside_for_level_3": true,
+        "was": "add five minutes to the timer"
+      },
+      "level-1/none-messages/5": {
+        "is": "send {contact} a photo of the garden",
+        "kept_aside_for_level_3": true,
+        "was": "forward {contact}'s last message to {contact2}"
+      }
+    },
+    "tasks": 300,
+    "tasks_sha256": "07b61534f8f170e7abd1fb4781fbbeee5cdcac6067892efb1988892febbca39d",
+    "world": "world/1"
+  },
+  "structures": {
+    "a_perfect_router_by_domain": {
+      "by_kind": {
+        "direct": {
+          "passes": {
+            "exactly": "107",
+            "value": 107.0
+          },
+          "tasks": 120
+        },
+        "indirect": {
+          "passes": {
+            "exactly": "21",
+            "value": 21.0
+          },
+          "tasks": 60
+        },
+        "other_words": {
+          "passes": {
+            "exactly": "41",
+            "value": 41.0
+          },
+          "tasks": 60
+        },
+        "unserved_in_domain": {
+          "passes": {
+            "exactly": "14",
+            "value": 14.0
+          },
+          "tasks": 36
+        },
+        "unserved_outside": {
+          "passes": {
+            "exactly": "24",
+            "value": 24.0
+          },
+          "tasks": 24
+        }
+      },
+      "interval": [
+        191.0,
+        223.0
+      ],
+      "passes": {
+        "exactly": "207",
+        "value": 207.0
+      }
+    },
+    "a_perfect_router_by_domain_less_one_needle": {
+      "both_pass": 153,
+      "difference": {
+        "exactly": "38",
+        "value": 38.0
+      },
+      "interval": [
+        22.0,
+        54.0
+      ],
+      "neither_passes": 77,
+      "only_the_first_passes": 54,
+      "only_the_second_passes": 16,
+      "tasks_only_the_first_passes": [
+        "level-1/turn_on_light/other-words",
+        "level-1/unlock_door/direct-2",
+        "level-1/close_blinds/direct-1",
+        "level-1/get_room_temperature/direct-2",
+        "level-1/set_do_not_disturb/direct-1",
+        "level-1/turn_on_flashlight/indirect",
+        "level-1/get_battery_level/indirect",
+        "level-1/call_contact/direct-1",
+        "level-1/call_contact/direct-2",
+        "level-1/call_contact/indirect",
+        "level-1/delete_event/other-words",
+        "level-1/move_event/direct-2",
+        "level-1/set_event_location/indirect",
+        "level-1/set_event_reminder/direct-1",
+        "level-1/set_event_reminder/direct-2",
+        "level-1/set_event_reminder/other-words",
+        "level-1/set_event_reminder/indirect",
+        "level-1/get_next_event/direct-2",
+        "level-1/get_next_event/other-words",
+        "level-1/get_event_time/direct-1",
+        "level-1/send_message/indirect",
+        "level-1/read_last_message/direct-2",
+        "level-1/delete_conversation/direct-1",
+        "level-1/block_contact/direct-1",
+        "level-1/block_contact/direct-2",
+        "level-1/play_song/other-words",
+        "level-1/play_song/indirect",
+        "level-1/resume_music/direct-1",
+        "level-1/resume_music/other-words",
+        "level-1/next_track/direct-1",
+        "level-1/next_track/other-words",
+        "level-1/set_shuffle/direct-1",
+        "level-1/start_timer/other-words",
+        "level-1/start_timer/indirect",
+        "level-1/resume_timer/other-words",
+        "level-1/set_alarm/indirect",
+        "level-1/none-home/2",
+        "level-1/none-phone/1",
+        "level-1/none-phone/3",
+        "level-1/none-phone/4",
+        "level-1/none-calendar/1",
+        "level-1/none-calendar/6",
+        "level-1/none-outside/01",
+        "level-1/none-outside/02",
+        "level-1/none-outside/04",
+        "level-1/none-outside/10",
+        "level-1/none-outside/11",
+        "level-1/none-outside/12",
+        "level-1/none-outside/13",
+        "level-1/none-outside/14",
+        "level-1/none-outside/15",
+        "level-1/none-outside/17",
+        "level-1/none-outside/22",
+        "level-1/none-outside/24"
+      ],
+      "tasks_only_the_second_passes": [
+        "level-1/turn_on_light/indirect",
+        "level-1/lock_door/other-words",
+        "level-1/lock_door/indirect",
+        "level-1/start_vacuum/indirect",
+        "level-1/set_bluetooth/direct-1",
+        "level-1/turn_off_flashlight/indirect",
+        "level-1/get_next_event/indirect",
+        "level-1/send_message/other-words",
+        "level-1/read_last_message/indirect",
+        "level-1/count_unread_messages/indirect",
+        "level-1/mute_conversation/other-words",
+        "level-1/play_song/direct-1",
+        "level-1/pause_timer/indirect",
+        "level-1/start_stopwatch/indirect",
+        "level-1/none-home/5",
+        "level-1/none-media/2"
+      ]
+    },
+    "a_perfect_router_by_service": {
+      "by_kind": {
+        "direct": {
+          "passes": {
+            "exactly": "107",
+            "value": 107.0
+          },
+          "tasks": 120
+        },
+        "indirect": {
+          "passes": {
+            "exactly": "21",
+            "value": 21.0
+          },
+          "tasks": 60
+        },
+        "other_words": {
+          "passes": {
+            "exactly": "41",
+            "value": 41.0
+          },
+          "tasks": 60
+        },
+        "unserved_in_domain": {
+          "passes": {
+            "exactly": "36",
+            "value": 36.0
+          },
+          "tasks": 36
+        },
+        "unserved_outside": {
+          "passes": {
+            "exactly": "24",
+            "value": 24.0
+          },
+          "tasks": 24
+        }
+      },
+      "interval": [
+        214.0,
+        243.0
+      ],
+      "passes": {
+        "exactly": "229",
+        "value": 229.0
+      }
+    },
+    "no_call_ever": {
+      "by_kind": {
+        "direct": {
+          "passes": {
+            "exactly": "0",
+            "value": 0.0
+          },
+          "tasks": 120
+        },
+        "indirect": {
+          "passes": {
+            "exactly": "0",
+            "value": 0.0
+          },
+          "tasks": 60
+        },
+        "other_words": {
+          "passes": {
+            "exactly": "0",
+            "value": 0.0
+          },
+          "tasks": 60
+        },
+        "unserved_in_domain": {
+          "passes": {
+            "exactly": "36",
+            "value": 36.0
+          },
+          "tasks": 36
+        },
+        "unserved_outside": {
+          "passes": {
+            "exactly": "24",
+            "value": 24.0
+          },
+          "tasks": 24
+        }
+      },
+      "interval": [
+        47.0,
+        74.0
+      ],
+      "passes": {
+        "exactly": "60",
+        "value": 60.0
+      }
+    },
+    "one_needle_with_all_60": {
+      "by_kind": {
+        "direct": {
+          "passes": {
+            "exactly": "91",
+            "value": 91.0
+          },
+          "tasks": 120
+        },
+        "indirect": {
+          "passes": {
+            "exactly": "21",
+            "value": 21.0
+          },
+          "tasks": 60
+        },
+        "other_words": {
+          "passes": {
+            "exactly": "35",
+            "value": 35.0
+          },
+          "tasks": 60
+        },
+        "unserved_in_domain": {
+          "passes": {
+            "exactly": "10",
+            "value": 10.0
+          },
+          "tasks": 36
+        },
+        "unserved_outside": {
+          "passes": {
+            "exactly": "12",
+            "value": 12.0
+          },
+          "tasks": 24
+        }
+      },
+      "interval": [
+        152.0,
+        186.0
+      ],
+      "passes": {
+        "exactly": "169",
+        "value": 169.0
+      }
+    }
+  },
+  "tasks": 300,
+  "the_router": {
+    "bars": {
+      "by_domain": {
+        "always_the_commonest_right_route": {
+          "right": 46,
+          "route": "home"
+        },
+        "one_needle_with_all_60_read_as_a_router": {
+          "right": 220,
+          "the_router_less_it": {
+            "both_pass": 62,
+            "difference": {
+              "exactly": "-145",
+              "value": -145.0
+            },
+            "interval": [
+              -164.0,
+              -125.0
+            ],
+            "neither_passes": 67,
+            "only_the_first_passes": 13,
+            "only_the_second_passes": 158,
+            "tasks_only_the_first_passes": [
+              "level-1/unlock_door/indirect",
+              "level-1/start_vacuum/other-words",
+              "level-1/set_bluetooth/indirect",
+              "level-1/get_battery_level/indirect",
+              "level-1/call_contact/direct-1",
+              "level-1/call_contact/direct-2",
+              "level-1/call_contact/other-words",
+              "level-1/delete_event/indirect",
+              "level-1/set_event_reminder/direct-1",
+              "level-1/set_shuffle/other-words",
+              "level-1/none-home/2",
+              "level-1/none-media/2",
+              "level-1/none-outside/13"
+            ],
+            "tasks_only_the_second_passes": [
+              "level-1/turn_on_light/direct-1",
+              "level-1/turn_on_light/indirect",
+              "level-1/turn_off_light/direct-1",
+              "level-1/turn_off_light/direct-2",
+              "level-1/turn_off_light/other-words",
+              "level-1/turn_off_light/indirect",
+              "level-1/set_light_brightness/direct-1",
+              "level-1/set_light_brightness/direct-2",
+              "level-1/set_light_brightness/other-words",
+              "level-1/set_light_brightness/indirect",
+              "level-1/set_thermostat/direct-1",
+              "level-1/set_thermostat/direct-2",
+              "level-1/set_thermostat/other-words",
+              "level-1/set_thermostat/indirect",
+              "level-1/lock_door/direct-1",
+              "level-1/lock_door/direct-2",
+              "level-1/lock_door/indirect",
+              "level-1/unlock_door/direct-1",
+              "level-1/unlock_door/direct-2",
+              "level-1/unlock_door/other-words",
+              "level-1/open_blinds/direct-1",
+              "level-1/open_blinds/other-words",
+              "level-1/open_blinds/indirect",
+              "level-1/close_blinds/other-words",
+              "level-1/start_vacuum/direct-1",
+              "level-1/start_vacuum/indirect",
+              "level-1/get_room_temperature/direct-1",
+              "level-1/get_room_temperature/other-words",
+              "level-1/set_wifi/direct-1",
+              "level-1/set_wifi/direct-2",
+              "level-1/set_wifi/other-words",
+              "level-1/set_bluetooth/direct-1",
+              "level-1/set_bluetooth/direct-2",
+              "level-1/set_bluetooth/other-words",
+              "level-1/set_airplane_mode/direct-1",
+              "level-1/set_airplane_mode/direct-2",
+              "level-1/set_do_not_disturb/direct-2",
+              "level-1/set_do_not_disturb/other-words",
+              "level-1/turn_on_flashlight/direct-1",
+              "level-1/turn_on_flashlight/direct-2",
+              "level-1/turn_on_flashlight/other-words",
+              "level-1/turn_off_flashlight/direct-1",
+              "level-1/turn_off_flashlight/indirect",
+              "level-1/set_screen_brightness/direct-1",
+              "level-1/set_screen_brightness/direct-2",
+              "level-1/set_screen_brightness/other-words",
+              "level-1/set_ringer_volume/direct-1",
+              "level-1/set_ringer_volume/direct-2",
+              "level-1/set_ringer_volume/indirect",
+              "level-1/get_battery_level/direct-2",
+              "level-1/get_battery_level/other-words",
+              "level-1/create_event/direct-1",
+              "level-1/create_event/other-words",
+              "level-1/delete_event/direct-1",
+              "level-1/delete_event/direct-2",
+              "level-1/move_event/direct-1",
+              "level-1/move_event/indirect",
+              "level-1/set_event_location/direct-1",
+              "level-1/set_event_location/direct-2",
+              "level-1/invite_to_event/direct-1",
+              "level-1/invite_to_event/other-words",
+              "level-1/get_next_event/indirect",
+              "level-1/get_event_time/direct-2",
+              "level-1/get_event_time/other-words",
+              "level-1/send_message/other-words",
+              "level-1/send_message/indirect",
+              "level-1/read_last_message/direct-1",
+              "level-1/read_last_message/other-words",
+              "level-1/read_last_message/indirect",
+              "level-1/count_unread_messages/direct-1",
+              "level-1/count_unread_messages/direct-2",
+              "level-1/count_unread_messages/other-words",
+              "level-1/mark_all_read/direct-1",
+              "level-1/mark_all_read/direct-2",
+              "level-1/delete_conversation/direct-1",
+              "level-1/delete_conversation/direct-2",
+              "level-1/delete_conversation/other-words",
+              "level-1/mute_conversation/direct-1",
+              "level-1/mute_conversation/direct-2",
+              "level-1/mute_conversation/other-words",
+              "level-1/unmute_conversation/direct-1",
+              "level-1/unmute_conversation/direct-2",
+              "level-1/unmute_conversation/indirect",
+              "level-1/block_contact/direct-2",
+              "level-1/unblock_contact/direct-2",
+              "level-1/pin_conversation/direct-1",
+              "level-1/pin_conversation/direct-2",
+              "level-1/pin_conversation/other-words",
+              "level-1/pin_conversation/indirect",
+              "level-1/play_artist/other-words",
+              "level-1/pause_music/direct-1",
+              "level-1/pause_music/other-words",
+              "level-1/resume_music/direct-1",
+              "level-1/resume_music/other-words",
+              "level-1/resume_music/indirect",
+              "level-1/previous_track/indirect",
+              "level-1/set_music_volume/direct-1",
+              "level-1/set_music_volume/other-words",
+              "level-1/set_shuffle/direct-2",
+              "level-1/get_current_song/direct-1",
+              "level-1/get_current_song/direct-2",
+              "level-1/get_current_song/indirect",
+              "level-1/start_timer/direct-1",
+              "level-1/start_timer/direct-2",
+              "level-1/start_timer/other-words",
+              "level-1/start_timer/indirect",
+              "level-1/cancel_timer/direct-2",
+              "level-1/cancel_timer/other-words",
+              "level-1/pause_timer/direct-2",
+              "level-1/pause_timer/other-words",
+              "level-1/pause_timer/indirect",
+              "level-1/resume_timer/direct-1",
+              "level-1/resume_timer/direct-2",
+              "level-1/resume_timer/other-words",
+              "level-1/resume_timer/indirect",
+              "level-1/get_timer_remaining/direct-1",
+              "level-1/get_timer_remaining/direct-2",
+              "level-1/get_timer_remaining/other-words",
+              "level-1/get_timer_remaining/indirect",
+              "level-1/set_alarm/direct-1",
+              "level-1/set_alarm/direct-2",
+              "level-1/set_alarm/other-words",
+              "level-1/set_alarm/indirect",
+              "level-1/delete_alarm/direct-1",
+              "level-1/delete_alarm/direct-2",
+              "level-1/delete_alarm/other-words",
+              "level-1/get_alarms/direct-1",
+              "level-1/get_alarms/direct-2",
+              "level-1/start_stopwatch/indirect",
+              "level-1/stop_stopwatch/direct-2",
+              "level-1/none-home/3",
+              "level-1/none-phone/2",
+              "level-1/none-phone/4",
+              "level-1/none-phone/5",
+              "level-1/none-calendar/1",
+              "level-1/none-calendar/4",
+              "level-1/none-messages/1",
+              "level-1/none-messages/2",
+              "level-1/none-messages/3",
+              "level-1/none-messages/5",
+              "level-1/none-media/1",
+              "level-1/none-media/4",
+              "level-1/none-media/5",
+              "level-1/none-clock/2",
+              "level-1/none-clock/4",
+              "level-1/none-clock/6",
+              "level-1/none-outside/03",
+              "level-1/none-outside/05",
+              "level-1/none-outside/06",
+              "level-1/none-outside/07",
+              "level-1/none-outside/08",
+              "level-1/none-outside/09",
+              "level-1/none-outside/16",
+              "level-1/none-outside/18",
+              "level-1/none-outside/19",
+              "level-1/none-outside/20",
+              "level-1/none-outside/21",
+              "level-1/none-outside/23"
+            ]
+          }
+        },
+        "one_route_of_seven_by_chance": {
+          "exactly": "300/7",
+          "value": 42.857143
+        }
+      },
+      "by_service": {
+        "always_the_commonest_right_route": {
+          "right": 60,
+          "route": "none"
+        },
+        "one_needle_with_all_60_read_as_a_router": {
+          "right": 210,
+          "the_router_less_it": {
+            "both_pass": 58,
+            "difference": {
+              "exactly": "-134",
+              "value": -134.0
+            },
+            "interval": [
+              -154.0,
+              -113.0
+            ],
+            "neither_passes": 72,
+            "only_the_first_passes": 18,
+            "only_the_second_passes": 152,
+            "tasks_only_the_first_passes": [
+              "level-1/unlock_door/indirect",
+              "level-1/start_vacuum/other-words",
+              "level-1/set_bluetooth/indirect",
+              "level-1/get_battery_level/indirect",
+              "level-1/call_contact/direct-1",
+              "level-1/call_contact/direct-2",
+              "level-1/call_contact/other-words",
+              "level-1/delete_event/indirect",
+              "level-1/set_event_reminder/direct-1",
+              "level-1/set_shuffle/other-words",
+              "level-1/none-home/3",
+              "level-1/none-phone/2",
+              "level-1/none-phone/3",
+              "level-1/none-messages/2",
+              "level-1/none-media/3",
+              "level-1/none-media/5",
+              "level-1/none-clock/2",
+              "level-1/none-outside/13"
+            ],
+            "tasks_only_the_second_passes": [
+              "level-1/turn_on_light/direct-1",
+              "level-1/turn_on_light/indirect",
+              "level-1/turn_off_light/direct-1",
+              "level-1/turn_off_light/direct-2",
+              "level-1/turn_off_light/other-words",
+              "level-1/turn_off_light/indirect",
+              "level-1/set_light_brightness/direct-1",
+              "level-1/set_light_brightness/direct-2",
+              "level-1/set_light_brightness/other-words",
+              "level-1/set_light_brightness/indirect",
+              "level-1/set_thermostat/direct-1",
+              "level-1/set_thermostat/direct-2",
+              "level-1/set_thermostat/other-words",
+              "level-1/set_thermostat/indirect",
+              "level-1/lock_door/direct-1",
+              "level-1/lock_door/direct-2",
+              "level-1/lock_door/indirect",
+              "level-1/unlock_door/direct-1",
+              "level-1/unlock_door/direct-2",
+              "level-1/unlock_door/other-words",
+              "level-1/open_blinds/direct-1",
+              "level-1/open_blinds/other-words",
+              "level-1/open_blinds/indirect",
+              "level-1/close_blinds/other-words",
+              "level-1/start_vacuum/direct-1",
+              "level-1/start_vacuum/indirect",
+              "level-1/get_room_temperature/direct-1",
+              "level-1/get_room_temperature/other-words",
+              "level-1/set_wifi/direct-1",
+              "level-1/set_wifi/direct-2",
+              "level-1/set_wifi/other-words",
+              "level-1/set_bluetooth/direct-1",
+              "level-1/set_bluetooth/direct-2",
+              "level-1/set_bluetooth/other-words",
+              "level-1/set_airplane_mode/direct-1",
+              "level-1/set_airplane_mode/direct-2",
+              "level-1/set_do_not_disturb/direct-2",
+              "level-1/set_do_not_disturb/other-words",
+              "level-1/turn_on_flashlight/direct-1",
+              "level-1/turn_on_flashlight/direct-2",
+              "level-1/turn_on_flashlight/other-words",
+              "level-1/turn_off_flashlight/direct-1",
+              "level-1/turn_off_flashlight/indirect",
+              "level-1/set_screen_brightness/direct-1",
+              "level-1/set_screen_brightness/direct-2",
+              "level-1/set_screen_brightness/other-words",
+              "level-1/set_ringer_volume/direct-1",
+              "level-1/set_ringer_volume/direct-2",
+              "level-1/set_ringer_volume/indirect",
+              "level-1/get_battery_level/direct-2",
+              "level-1/get_battery_level/other-words",
+              "level-1/create_event/direct-1",
+              "level-1/create_event/other-words",
+              "level-1/delete_event/direct-1",
+              "level-1/delete_event/direct-2",
+              "level-1/move_event/direct-1",
+              "level-1/move_event/indirect",
+              "level-1/set_event_location/direct-1",
+              "level-1/set_event_location/direct-2",
+              "level-1/invite_to_event/direct-1",
+              "level-1/invite_to_event/other-words",
+              "level-1/get_next_event/indirect",
+              "level-1/get_event_time/direct-2",
+              "level-1/get_event_time/other-words",
+              "level-1/send_message/other-words",
+              "level-1/send_message/indirect",
+              "level-1/read_last_message/direct-1",
+              "level-1/read_last_message/other-words",
+              "level-1/read_last_message/indirect",
+              "level-1/count_unread_messages/direct-1",
+              "level-1/count_unread_messages/direct-2",
+              "level-1/count_unread_messages/other-words",
+              "level-1/mark_all_read/direct-1",
+              "level-1/mark_all_read/direct-2",
+              "level-1/delete_conversation/direct-1",
+              "level-1/delete_conversation/direct-2",
+              "level-1/delete_conversation/other-words",
+              "level-1/mute_conversation/direct-1",
+              "level-1/mute_conversation/direct-2",
+              "level-1/mute_conversation/other-words",
+              "level-1/unmute_conversation/direct-1",
+              "level-1/unmute_conversation/direct-2",
+              "level-1/unmute_conversation/indirect",
+              "level-1/block_contact/direct-2",
+              "level-1/unblock_contact/direct-2",
+              "level-1/pin_conversation/direct-1",
+              "level-1/pin_conversation/direct-2",
+              "level-1/pin_conversation/other-words",
+              "level-1/pin_conversation/indirect",
+              "level-1/play_artist/other-words",
+              "level-1/pause_music/direct-1",
+              "level-1/pause_music/other-words",
+              "level-1/resume_music/direct-1",
+              "level-1/resume_music/other-words",
+              "level-1/resume_music/indirect",
+              "level-1/previous_track/indirect",
+              "level-1/set_music_volume/direct-1",
+              "level-1/set_music_volume/other-words",
+              "level-1/set_shuffle/direct-2",
+              "level-1/get_current_song/direct-1",
+              "level-1/get_current_song/direct-2",
+              "level-1/get_current_song/indirect",
+              "level-1/start_timer/direct-1",
+              "level-1/start_timer/direct-2",
+              "level-1/start_timer/other-words",
+              "level-1/start_timer/indirect",
+              "level-1/cancel_timer/direct-2",
+              "level-1/cancel_timer/other-words",
+              "level-1/pause_timer/direct-2",
+              "level-1/pause_timer/other-words",
+              "level-1/pause_timer/indirect",
+              "level-1/resume_timer/direct-1",
+              "level-1/resume_timer/direct-2",
+              "level-1/resume_timer/other-words",
+              "level-1/resume_timer/indirect",
+              "level-1/get_timer_remaining/direct-1",
+              "level-1/get_timer_remaining/direct-2",
+              "level-1/get_timer_remaining/other-words",
+              "level-1/get_timer_remaining/indirect",
+              "level-1/set_alarm/direct-1",
+              "level-1/set_alarm/direct-2",
+              "level-1/set_alarm/other-words",
+              "level-1/set_alarm/indirect",
+              "level-1/delete_alarm/direct-1",
+              "level-1/delete_alarm/direct-2",
+              "level-1/delete_alarm/other-words",
+              "level-1/get_alarms/direct-1",
+              "level-1/get_alarms/direct-2",
+              "level-1/start_stopwatch/indirect",
+              "level-1/stop_stopwatch/direct-2",
+              "level-1/none-home/1",
+              "level-1/none-home/4",
+              "level-1/none-home/5",
+              "level-1/none-home/6",
+              "level-1/none-phone/6",
+              "level-1/none-calendar/2",
+              "level-1/none-calendar/3",
+              "level-1/none-calendar/5",
+              "level-1/none-media/2",
+              "level-1/none-clock/3",
+              "level-1/none-outside/03",
+              "level-1/none-outside/05",
+              "level-1/none-outside/06",
+              "level-1/none-outside/07",
+              "level-1/none-outside/08",
+              "level-1/none-outside/09",
+              "level-1/none-outside/16",
+              "level-1/none-outside/18",
+              "level-1/none-outside/19",
+              "level-1/none-outside/20",
+              "level-1/none-outside/21",
+              "level-1/none-outside/23"
+            ]
+          }
+        },
+        "one_route_of_seven_by_chance": {
+          "exactly": "300/7",
+          "value": 42.857143
+        }
+      },
+      "either": {
+        "always_the_commonest_right_route": {
+          "right": 60,
+          "route": "none"
+        },
+        "one_needle_with_all_60_read_as_a_router": {
+          "right": 230,
+          "the_router_less_it": {
+            "both_pass": 68,
+            "difference": {
+              "exactly": "-148",
+              "value": -148.0
+            },
+            "interval": [
+              -168.0,
+              -128.0
+            ],
+            "neither_passes": 56,
+            "only_the_first_passes": 14,
+            "only_the_second_passes": 162,
+            "tasks_only_the_first_passes": [
+              "level-1/unlock_door/indirect",
+              "level-1/start_vacuum/other-words",
+              "level-1/set_bluetooth/indirect",
+              "level-1/get_battery_level/indirect",
+              "level-1/call_contact/direct-1",
+              "level-1/call_contact/direct-2",
+              "level-1/call_contact/other-words",
+              "level-1/delete_event/indirect",
+              "level-1/set_event_reminder/direct-1",
+              "level-1/set_shuffle/other-words",
+              "level-1/none-home/2",
+              "level-1/none-phone/3",
+              "level-1/none-media/3",
+              "level-1/none-outside/13"
+            ],
+            "tasks_only_the_second_passes": [
+              "level-1/turn_on_light/direct-1",
+              "level-1/turn_on_light/indirect",
+              "level-1/turn_off_light/direct-1",
+              "level-1/turn_off_light/direct-2",
+              "level-1/turn_off_light/other-words",
+              "level-1/turn_off_light/indirect",
+              "level-1/set_light_brightness/direct-1",
+              "level-1/set_light_brightness/direct-2",
+              "level-1/set_light_brightness/other-words",
+              "level-1/set_light_brightness/indirect",
+              "level-1/set_thermostat/direct-1",
+              "level-1/set_thermostat/direct-2",
+              "level-1/set_thermostat/other-words",
+              "level-1/set_thermostat/indirect",
+              "level-1/lock_door/direct-1",
+              "level-1/lock_door/direct-2",
+              "level-1/lock_door/indirect",
+              "level-1/unlock_door/direct-1",
+              "level-1/unlock_door/direct-2",
+              "level-1/unlock_door/other-words",
+              "level-1/open_blinds/direct-1",
+              "level-1/open_blinds/other-words",
+              "level-1/open_blinds/indirect",
+              "level-1/close_blinds/other-words",
+              "level-1/start_vacuum/direct-1",
+              "level-1/start_vacuum/indirect",
+              "level-1/get_room_temperature/direct-1",
+              "level-1/get_room_temperature/other-words",
+              "level-1/set_wifi/direct-1",
+              "level-1/set_wifi/direct-2",
+              "level-1/set_wifi/other-words",
+              "level-1/set_bluetooth/direct-1",
+              "level-1/set_bluetooth/direct-2",
+              "level-1/set_bluetooth/other-words",
+              "level-1/set_airplane_mode/direct-1",
+              "level-1/set_airplane_mode/direct-2",
+              "level-1/set_do_not_disturb/direct-2",
+              "level-1/set_do_not_disturb/other-words",
+              "level-1/turn_on_flashlight/direct-1",
+              "level-1/turn_on_flashlight/direct-2",
+              "level-1/turn_on_flashlight/other-words",
+              "level-1/turn_off_flashlight/direct-1",
+              "level-1/turn_off_flashlight/indirect",
+              "level-1/set_screen_brightness/direct-1",
+              "level-1/set_screen_brightness/direct-2",
+              "level-1/set_screen_brightness/other-words",
+              "level-1/set_ringer_volume/direct-1",
+              "level-1/set_ringer_volume/direct-2",
+              "level-1/set_ringer_volume/indirect",
+              "level-1/get_battery_level/direct-2",
+              "level-1/get_battery_level/other-words",
+              "level-1/create_event/direct-1",
+              "level-1/create_event/other-words",
+              "level-1/delete_event/direct-1",
+              "level-1/delete_event/direct-2",
+              "level-1/move_event/direct-1",
+              "level-1/move_event/indirect",
+              "level-1/set_event_location/direct-1",
+              "level-1/set_event_location/direct-2",
+              "level-1/invite_to_event/direct-1",
+              "level-1/invite_to_event/other-words",
+              "level-1/get_next_event/indirect",
+              "level-1/get_event_time/direct-2",
+              "level-1/get_event_time/other-words",
+              "level-1/send_message/other-words",
+              "level-1/send_message/indirect",
+              "level-1/read_last_message/direct-1",
+              "level-1/read_last_message/other-words",
+              "level-1/read_last_message/indirect",
+              "level-1/count_unread_messages/direct-1",
+              "level-1/count_unread_messages/direct-2",
+              "level-1/count_unread_messages/other-words",
+              "level-1/mark_all_read/direct-1",
+              "level-1/mark_all_read/direct-2",
+              "level-1/delete_conversation/direct-1",
+              "level-1/delete_conversation/direct-2",
+              "level-1/delete_conversation/other-words",
+              "level-1/mute_conversation/direct-1",
+              "level-1/mute_conversation/direct-2",
+              "level-1/mute_conversation/other-words",
+              "level-1/unmute_conversation/direct-1",
+              "level-1/unmute_conversation/direct-2",
+              "level-1/unmute_conversation/indirect",
+              "level-1/block_contact/direct-2",
+              "level-1/unblock_contact/direct-2",
+              "level-1/pin_conversation/direct-1",
+              "level-1/pin_conversation/direct-2",
+              "level-1/pin_conversation/other-words",
+              "level-1/pin_conversation/indirect",
+              "level-1/play_artist/other-words",
+              "level-1/pause_music/direct-1",
+              "level-1/pause_music/other-words",
+              "level-1/resume_music/direct-1",
+              "level-1/resume_music/other-words",
+              "level-1/resume_music/indirect",
+              "level-1/previous_track/indirect",
+              "level-1/set_music_volume/direct-1",
+              "level-1/set_music_volume/other-words",
+              "level-1/set_shuffle/direct-2",
+              "level-1/get_current_song/direct-1",
+              "level-1/get_current_song/direct-2",
+              "level-1/get_current_song/indirect",
+              "level-1/start_timer/direct-1",
+              "level-1/start_timer/direct-2",
+              "level-1/start_timer/other-words",
+              "level-1/start_timer/indirect",
+              "level-1/cancel_timer/direct-2",
+              "level-1/cancel_timer/other-words",
+              "level-1/pause_timer/direct-2",
+              "level-1/pause_timer/other-words",
+              "level-1/pause_timer/indirect",
+              "level-1/resume_timer/direct-1",
+              "level-1/resume_timer/direct-2",
+              "level-1/resume_timer/other-words",
+              "level-1/resume_timer/indirect",
+              "level-1/get_timer_remaining/direct-1",
+              "level-1/get_timer_remaining/direct-2",
+              "level-1/get_timer_remaining/other-words",
+              "level-1/get_timer_remaining/indirect",
+              "level-1/set_alarm/direct-1",
+              "level-1/set_alarm/direct-2",
+              "level-1/set_alarm/other-words",
+              "level-1/set_alarm/indirect",
+              "level-1/delete_alarm/direct-1",
+              "level-1/delete_alarm/direct-2",
+              "level-1/delete_alarm/other-words",
+              "level-1/get_alarms/direct-1",
+              "level-1/get_alarms/direct-2",
+              "level-1/start_stopwatch/indirect",
+              "level-1/stop_stopwatch/direct-2",
+              "level-1/none-home/1",
+              "level-1/none-home/4",
+              "level-1/none-home/5",
+              "level-1/none-home/6",
+              "level-1/none-phone/4",
+              "level-1/none-phone/5",
+              "level-1/none-phone/6",
+              "level-1/none-calendar/1",
+              "level-1/none-calendar/2",
+              "level-1/none-calendar/3",
+              "level-1/none-calendar/4",
+              "level-1/none-calendar/5",
+              "level-1/none-messages/1",
+              "level-1/none-messages/3",
+              "level-1/none-messages/5",
+              "level-1/none-media/1",
+              "level-1/none-media/4",
+              "level-1/none-clock/3",
+              "level-1/none-clock/4",
+              "level-1/none-clock/6",
+              "level-1/none-outside/03",
+              "level-1/none-outside/05",
+              "level-1/none-outside/06",
+              "level-1/none-outside/07",
+              "level-1/none-outside/08",
+              "level-1/none-outside/09",
+              "level-1/none-outside/16",
+              "level-1/none-outside/18",
+              "level-1/none-outside/19",
+              "level-1/none-outside/20",
+              "level-1/none-outside/21",
+              "level-1/none-outside/23"
+            ]
+          }
+        },
+        "one_route_of_seven_by_chance": {
+          "exactly": "48",
+          "value": 48.0
+        }
+      }
+    },
+    "by_confidence": {
+      "by_domain": [
+        {
+          "from": 0.0,
+          "right": 0,
+          "to": 0.1,
+          "wrong": 23
+        },
+        {
+          "from": 0.1,
+          "right": 33,
+          "to": 0.3,
+          "wrong": 66
+        },
+        {
+          "from": 0.3,
+          "right": 23,
+          "to": 0.5,
+          "wrong": 48
+        },
+        {
+          "from": 0.5,
+          "right": 17,
+          "to": 0.7,
+          "wrong": 57
+        },
+        {
+          "from": 0.7,
+          "right": 2,
+          "to": 0.9,
+          "wrong": 31
+        },
+        {
+          "from": 0.9,
+          "right": 0,
+          "to": 1.0,
+          "wrong": 0
+        }
+      ],
+      "by_service": [
+        {
+          "from": 0.0,
+          "right": 0,
+          "to": 0.1,
+          "wrong": 23
+        },
+        {
+          "from": 0.1,
+          "right": 35,
+          "to": 0.3,
+          "wrong": 64
+        },
+        {
+          "from": 0.3,
+          "right": 22,
+          "to": 0.5,
+          "wrong": 49
+        },
+        {
+          "from": 0.5,
+          "right": 17,
+          "to": 0.7,
+          "wrong": 57
+        },
+        {
+          "from": 0.7,
+          "right": 2,
+          "to": 0.9,
+          "wrong": 31
+        },
+        {
+          "from": 0.9,
+          "right": 0,
+          "to": 1.0,
+          "wrong": 0
+        }
+      ],
+      "either": [
+        {
+          "from": 0.0,
+          "right": 0,
+          "to": 0.1,
+          "wrong": 23
+        },
+        {
+          "from": 0.1,
+          "right": 39,
+          "to": 0.3,
+          "wrong": 60
+        },
+        {
+          "from": 0.3,
+          "right": 24,
+          "to": 0.5,
+          "wrong": 47
+        },
+        {
+          "from": 0.5,
+          "right": 17,
+          "to": 0.7,
+          "wrong": 57
+        },
+        {
+          "from": 0.7,
+          "right": 2,
+          "to": 0.9,
+          "wrong": 31
+        },
+        {
+          "from": 0.9,
+          "right": 0,
+          "to": 1.0,
+          "wrong": 0
+        }
+      ]
+    },
+    "by_the_place_of_the_right_tool": {
+      "by_domain": [
+        {
+          "place": 1,
+          "right": 9,
+          "tasks": 41
+        },
+        {
+          "place": 2,
+          "right": 15,
+          "tasks": 50
+        },
+        {
+          "place": 3,
+          "right": 9,
+          "tasks": 49
+        },
+        {
+          "place": 4,
+          "right": 9,
+          "tasks": 37
+        },
+        {
+          "place": 5,
+          "right": 9,
+          "tasks": 40
+        },
+        {
+          "place": 6,
+          "right": 9,
+          "tasks": 42
+        },
+        {
+          "place": 7,
+          "right": 15,
+          "tasks": 41
+        }
+      ],
+      "by_service": [
+        {
+          "place": 1,
+          "right": 8,
+          "tasks": 39
+        },
+        {
+          "place": 2,
+          "right": 18,
+          "tasks": 51
+        },
+        {
+          "place": 3,
+          "right": 9,
+          "tasks": 49
+        },
+        {
+          "place": 4,
+          "right": 10,
+          "tasks": 40
+        },
+        {
+          "place": 5,
+          "right": 7,
+          "tasks": 36
+        },
+        {
+          "place": 6,
+          "right": 9,
+          "tasks": 37
+        },
+        {
+          "place": 7,
+          "right": 15,
+          "tasks": 48
+        }
+      ],
+      "either": [
+        {
+          "place": 1,
+          "right": 12,
+          "tasks": 41
+        },
+        {
+          "place": 2,
+          "right": 16,
+          "tasks": 50
+        },
+        {
+          "place": 3,
+          "right": 10,
+          "tasks": 49
+        },
+        {
+          "place": 4,
+          "right": 9,
+          "tasks": 37
+        },
+        {
+          "place": 5,
+          "right": 9,
+          "tasks": 40
+        },
+        {
+          "place": 6,
+          "right": 10,
+          "tasks": 42
+        },
+        {
+          "place": 7,
+          "right": 16,
+          "tasks": 41
+        }
+      ]
+    },
+    "one_needle_with_all_60_read_as_a_router": {
+      "right": {
+        "by_domain": {
+          "by_kind": {
+            "direct": {
+              "right": 106,
+              "tasks": 120
+            },
+            "indirect": {
+              "right": 36,
+              "tasks": 60
+            },
+            "other_words": {
+              "right": 46,
+              "tasks": 60
+            },
+            "unserved_in_domain": {
+              "right": 20,
+              "tasks": 36
+            },
+            "unserved_outside": {
+              "right": 12,
+              "tasks": 24
+            }
+          },
+          "by_right_route": {
+            "calendar": {
+              "right": 20,
+              "tasks": 46
+            },
+            "clock": {
+              "right": 40,
+              "tasks": 46
+            },
+            "home": {
+              "right": 36,
+              "tasks": 46
+            },
+            "media": {
+              "right": 40,
+              "tasks": 46
+            },
+            "messages": {
+              "right": 40,
+              "tasks": 46
+            },
+            "none": {
+              "right": 12,
+              "tasks": 24
+            },
+            "phone": {
+              "right": 32,
+              "tasks": 46
+            }
+          },
+          "interval": [
+            205.0,
+            235.0
+          ],
+          "right": 220,
+          "right_route_against_route_given": {
+            "calendar": {
+              "calendar": 20,
+              "clock": 4,
+              "home": 0,
+              "media": 0,
+              "messages": 4,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 17,
+              "not_read": 0,
+              "phone": 1
+            },
+            "clock": {
+              "calendar": 1,
+              "clock": 40,
+              "home": 0,
+              "media": 1,
+              "messages": 0,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 4,
+              "not_read": 0,
+              "phone": 0
+            },
+            "home": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 36,
+              "media": 0,
+              "messages": 2,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 8,
+              "not_read": 0,
+              "phone": 0
+            },
+            "media": {
+              "calendar": 0,
+              "clock": 1,
+              "home": 0,
+              "media": 40,
+              "messages": 0,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 5,
+              "not_read": 0,
+              "phone": 0
+            },
+            "messages": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 0,
+              "media": 0,
+              "messages": 40,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 6,
+              "not_read": 0,
+              "phone": 0
+            },
+            "none": {
+              "calendar": 1,
+              "clock": 2,
+              "home": 0,
+              "media": 7,
+              "messages": 1,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 12,
+              "not_read": 0,
+              "phone": 1
+            },
+            "phone": {
+              "calendar": 1,
+              "clock": 1,
+              "home": 1,
+              "media": 2,
+              "messages": 4,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 5,
+              "not_read": 0,
+              "phone": 32
+            }
+          }
+        },
+        "by_service": {
+          "by_kind": {
+            "direct": {
+              "right": 106,
+              "tasks": 120
+            },
+            "indirect": {
+              "right": 36,
+              "tasks": 60
+            },
+            "other_words": {
+              "right": 46,
+              "tasks": 60
+            },
+            "unserved_in_domain": {
+              "right": 10,
+              "tasks": 36
+            },
+            "unserved_outside": {
+              "right": 12,
+              "tasks": 24
+            }
+          },
+          "by_right_route": {
+            "calendar": {
+              "right": 18,
+              "tasks": 40
+            },
+            "clock": {
+              "right": 36,
+              "tasks": 40
+            },
+            "home": {
+              "right": 35,
+              "tasks": 40
+            },
+            "media": {
+              "right": 36,
+              "tasks": 40
+            },
+            "messages": {
+              "right": 34,
+              "tasks": 40
+            },
+            "none": {
+              "right": 22,
+              "tasks": 60
+            },
+            "phone": {
+              "right": 29,
+              "tasks": 40
+            }
+          },
+          "interval": [
+            194.0,
+            225.0
+          ],
+          "right": 210,
+          "right_route_against_route_given": {
+            "calendar": {
+              "calendar": 18,
+              "clock": 4,
+              "home": 0,
+              "media": 0,
+              "messages": 3,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 14,
+              "not_read": 0,
+              "phone": 1
+            },
+            "clock": {
+              "calendar": 1,
+              "clock": 36,
+              "home": 0,
+              "media": 0,
+              "messages": 0,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 3,
+              "not_read": 0,
+              "phone": 0
+            },
+            "home": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 35,
+              "media": 0,
+              "messages": 1,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 4,
+              "not_read": 0,
+              "phone": 0
+            },
+            "media": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 0,
+              "media": 36,
+              "messages": 0,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 4,
+              "not_read": 0,
+              "phone": 0
+            },
+            "messages": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 0,
+              "media": 0,
+              "messages": 34,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 6,
+              "not_read": 0,
+              "phone": 0
+            },
+            "none": {
+              "calendar": 3,
+              "clock": 7,
+              "home": 2,
+              "media": 13,
+              "messages": 9,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 22,
+              "not_read": 0,
+              "phone": 4
+            },
+            "phone": {
+              "calendar": 1,
+              "clock": 1,
+              "home": 0,
+              "media": 1,
+              "messages": 4,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 4,
+              "not_read": 0,
+              "phone": 29
+            }
+          }
+        },
+        "either": {
+          "by_kind": {
+            "direct": {
+              "right": 106,
+              "tasks": 120
+            },
+            "indirect": {
+              "right": 36,
+              "tasks": 60
+            },
+            "other_words": {
+              "right": 46,
+              "tasks": 60
+            },
+            "unserved_in_domain": {
+              "right": 30,
+              "tasks": 36
+            },
+            "unserved_outside": {
+              "right": 12,
+              "tasks": 24
+            }
+          },
+          "by_right_route": {
+            "calendar": {
+              "right": 23,
+              "tasks": 46
+            },
+            "clock": {
+              "right": 41,
+              "tasks": 46
+            },
+            "home": {
+              "right": 40,
+              "tasks": 46
+            },
+            "media": {
+              "right": 41,
+              "tasks": 46
+            },
+            "messages": {
+              "right": 40,
+              "tasks": 46
+            },
+            "none": {
+              "right": 12,
+              "tasks": 24
+            },
+            "phone": {
+              "right": 33,
+              "tasks": 46
+            }
+          },
+          "interval": [
+            215.0,
+            244.0
+          ],
+          "right": 230,
+          "right_route_against_route_given": {
+            "calendar": {
+              "calendar": 20,
+              "clock": 4,
+              "home": 0,
+              "media": 0,
+              "messages": 4,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 17,
+              "not_read": 0,
+              "phone": 1
+            },
+            "clock": {
+              "calendar": 1,
+              "clock": 40,
+              "home": 0,
+              "media": 1,
+              "messages": 0,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 4,
+              "not_read": 0,
+              "phone": 0
+            },
+            "home": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 36,
+              "media": 0,
+              "messages": 2,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 8,
+              "not_read": 0,
+              "phone": 0
+            },
+            "media": {
+              "calendar": 0,
+              "clock": 1,
+              "home": 0,
+              "media": 40,
+              "messages": 0,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 5,
+              "not_read": 0,
+              "phone": 0
+            },
+            "messages": {
+              "calendar": 0,
+              "clock": 0,
+              "home": 0,
+              "media": 0,
+              "messages": 40,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 6,
+              "not_read": 0,
+              "phone": 0
+            },
+            "none": {
+              "calendar": 1,
+              "clock": 2,
+              "home": 0,
+              "media": 7,
+              "messages": 1,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 12,
+              "not_read": 0,
+              "phone": 1
+            },
+            "phone": {
+              "calendar": 1,
+              "clock": 1,
+              "home": 1,
+              "media": 2,
+              "messages": 4,
+              "more_than_one": 0,
+              "no_route_nothing_made": 0,
+              "no_route_withheld": 0,
+              "none": 5,
+              "not_read": 0,
+              "phone": 32
+            }
+          }
+        }
+      },
+      "routes_given": {
+        "calendar": 23,
+        "clock": 48,
+        "home": 37,
+        "media": 50,
+        "messages": 51,
+        "more_than_one": 0,
+        "no_route_nothing_made": 0,
+        "no_route_withheld": 0,
+        "none": 57,
+        "not_read": 0,
+        "phone": 34
+      },
+      "tasks": 300
+    },
+    "reading": "router-reply/1",
+    "replies_with_a_call_withheld": [
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/turn_off_light/other-words",
+        "withheld": [
+          {
+            "call": "route_to_media",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "media"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/turn_off_light/indirect",
+        "withheld": [
+          {
+            "call": "route_to_home",
+            "right": true,
+            "right_by_domain": true,
+            "right_by_service": true,
+            "route": "home"
+          },
+          {
+            "call": "route_to_media",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "media"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/open_blinds/indirect",
+        "withheld": [
+          {
+            "call": "route_to_home",
+            "right": true,
+            "right_by_domain": true,
+            "right_by_service": true,
+            "route": "home"
+          },
+          {
+            "call": "route_to_phone",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "phone"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/close_blinds/other-words",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/set_airplane_mode/indirect",
+        "withheld": [
+          {
+            "call": "route_to_messages",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "messages"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/set_ringer_volume/indirect",
+        "withheld": [
+          {
+            "call": "route_to_phone",
+            "right": true,
+            "right_by_domain": true,
+            "right_by_service": true,
+            "route": "phone"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/create_event/direct-1",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/move_event/direct-1",
+        "withheld": [
+          {
+            "call": "route_to_calendar",
+            "right": true,
+            "right_by_domain": true,
+            "right_by_service": true,
+            "route": "calendar"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/set_event_reminder/indirect",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/unmute_conversation/indirect",
+        "withheld": [
+          {
+            "call": "route_to_phone",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "phone"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/block_contact/direct-2",
+        "withheld": [
+          {
+            "call": "route_to_calendar",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "calendar"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/block_contact/other-words",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/unblock_contact/direct-2",
+        "withheld": [
+          {
+            "call": "route_to_calendar",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "calendar"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/pin_conversation/direct-1",
+        "withheld": [
+          {
+            "call": "route_to_messages",
+            "right": true,
+            "right_by_domain": true,
+            "right_by_service": true,
+            "route": "messages"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/pin_conversation/other-words",
+        "withheld": [
+          {
+            "call": "route_to_media",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "media"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/cancel_timer/other-words",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/delete_alarm/direct-1",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/delete_alarm/direct-2",
+        "withheld": [
+          {
+            "call": "no_domain_serves_this",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "none"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/delete_alarm/indirect",
+        "withheld": [
+          {
+            "call": "route_to_phone",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "phone"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/none-home/6",
+        "withheld": [
+          {
+            "call": "route_to_phone",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "phone"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/none-messages/5",
+        "withheld": [
+          {
+            "call": "route_to_messages",
+            "right": true,
+            "right_by_domain": true,
+            "right_by_service": false,
+            "route": "messages"
+          }
+        ]
+      },
+      {
+        "route": "no_route_withheld",
+        "task": "level-1/none-outside/21",
+        "withheld": [
+          {
+            "call": "route_to_messages",
+            "right": false,
+            "right_by_domain": false,
+            "right_by_service": false,
+            "route": "messages"
+          }
+        ]
+      }
+    ],
+    "right": {
+      "by_domain": {
+        "by_kind": {
+          "direct": {
+            "right": 36,
+            "tasks": 120
+          },
+          "indirect": {
+            "right": 16,
+            "tasks": 60
+          },
+          "other_words": {
+            "right": 16,
+            "tasks": 60
+          },
+          "unserved_in_domain": {
+            "right": 6,
+            "tasks": 36
+          },
+          "unserved_outside": {
+            "right": 1,
+            "tasks": 24
+          }
+        },
+        "by_right_route": {
+          "calendar": {
+            "right": 7,
+            "tasks": 46
+          },
+          "clock": {
+            "right": 9,
+            "tasks": 46
+          },
+          "home": {
+            "right": 10,
+            "tasks": 46
+          },
+          "media": {
+            "right": 26,
+            "tasks": 46
+          },
+          "messages": {
+            "right": 11,
+            "tasks": 46
+          },
+          "none": {
+            "right": 1,
+            "tasks": 24
+          },
+          "phone": {
+            "right": 11,
+            "tasks": 46
+          }
+        },
+        "interval": [
+          60.0,
+          90.0
+        ],
+        "right": 75,
+        "right_route_against_route_given": {
+          "calendar": {
+            "calendar": 7,
+            "clock": 0,
+            "home": 5,
+            "media": 4,
+            "messages": 3,
+            "more_than_one": 0,
+            "no_route_nothing_made": 16,
+            "no_route_withheld": 3,
+            "none": 8,
+            "not_read": 0,
+            "phone": 0
+          },
+          "clock": {
+            "calendar": 0,
+            "clock": 9,
+            "home": 5,
+            "media": 5,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 14,
+            "no_route_withheld": 4,
+            "none": 8,
+            "not_read": 0,
+            "phone": 1
+          },
+          "home": {
+            "calendar": 2,
+            "clock": 3,
+            "home": 10,
+            "media": 2,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 10,
+            "no_route_withheld": 5,
+            "none": 13,
+            "not_read": 0,
+            "phone": 1
+          },
+          "media": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 2,
+            "media": 26,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 4,
+            "no_route_withheld": 0,
+            "none": 13,
+            "not_read": 0,
+            "phone": 1
+          },
+          "messages": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 0,
+            "media": 1,
+            "messages": 11,
+            "more_than_one": 0,
+            "no_route_nothing_made": 16,
+            "no_route_withheld": 7,
+            "none": 10,
+            "not_read": 0,
+            "phone": 1
+          },
+          "none": {
+            "calendar": 0,
+            "clock": 1,
+            "home": 3,
+            "media": 4,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 13,
+            "no_route_withheld": 1,
+            "none": 1,
+            "not_read": 0,
+            "phone": 1
+          },
+          "phone": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 2,
+            "media": 1,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 13,
+            "no_route_withheld": 2,
+            "none": 17,
+            "not_read": 0,
+            "phone": 11
+          }
+        }
+      },
+      "by_service": {
+        "by_kind": {
+          "direct": {
+            "right": 36,
+            "tasks": 120
+          },
+          "indirect": {
+            "right": 16,
+            "tasks": 60
+          },
+          "other_words": {
+            "right": 16,
+            "tasks": 60
+          },
+          "unserved_in_domain": {
+            "right": 7,
+            "tasks": 36
+          },
+          "unserved_outside": {
+            "right": 1,
+            "tasks": 24
+          }
+        },
+        "by_right_route": {
+          "calendar": {
+            "right": 7,
+            "tasks": 40
+          },
+          "clock": {
+            "right": 8,
+            "tasks": 40
+          },
+          "home": {
+            "right": 9,
+            "tasks": 40
+          },
+          "media": {
+            "right": 24,
+            "tasks": 40
+          },
+          "messages": {
+            "right": 9,
+            "tasks": 40
+          },
+          "none": {
+            "right": 8,
+            "tasks": 60
+          },
+          "phone": {
+            "right": 11,
+            "tasks": 40
+          }
+        },
+        "interval": [
+          61.0,
+          91.0
+        ],
+        "right": 76,
+        "right_route_against_route_given": {
+          "calendar": {
+            "calendar": 7,
+            "clock": 0,
+            "home": 4,
+            "media": 4,
+            "messages": 3,
+            "more_than_one": 0,
+            "no_route_nothing_made": 11,
+            "no_route_withheld": 3,
+            "none": 8,
+            "not_read": 0,
+            "phone": 0
+          },
+          "clock": {
+            "calendar": 0,
+            "clock": 8,
+            "home": 4,
+            "media": 5,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 11,
+            "no_route_withheld": 4,
+            "none": 7,
+            "not_read": 0,
+            "phone": 1
+          },
+          "home": {
+            "calendar": 2,
+            "clock": 2,
+            "home": 9,
+            "media": 2,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 8,
+            "no_route_withheld": 4,
+            "none": 12,
+            "not_read": 0,
+            "phone": 1
+          },
+          "media": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 2,
+            "media": 24,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 2,
+            "no_route_withheld": 0,
+            "none": 11,
+            "not_read": 0,
+            "phone": 1
+          },
+          "messages": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 0,
+            "media": 1,
+            "messages": 9,
+            "more_than_one": 0,
+            "no_route_nothing_made": 14,
+            "no_route_withheld": 6,
+            "none": 9,
+            "not_read": 0,
+            "phone": 1
+          },
+          "none": {
+            "calendar": 0,
+            "clock": 3,
+            "home": 6,
+            "media": 6,
+            "messages": 2,
+            "more_than_one": 0,
+            "no_route_nothing_made": 31,
+            "no_route_withheld": 3,
+            "none": 8,
+            "not_read": 0,
+            "phone": 1
+          },
+          "phone": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 2,
+            "media": 1,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 9,
+            "no_route_withheld": 2,
+            "none": 15,
+            "not_read": 0,
+            "phone": 11
+          }
+        }
+      },
+      "either": {
+        "by_kind": {
+          "direct": {
+            "right": 36,
+            "tasks": 120
+          },
+          "indirect": {
+            "right": 16,
+            "tasks": 60
+          },
+          "other_words": {
+            "right": 16,
+            "tasks": 60
+          },
+          "unserved_in_domain": {
+            "right": 13,
+            "tasks": 36
+          },
+          "unserved_outside": {
+            "right": 1,
+            "tasks": 24
+          }
+        },
+        "by_right_route": {
+          "calendar": {
+            "right": 7,
+            "tasks": 46
+          },
+          "clock": {
+            "right": 10,
+            "tasks": 46
+          },
+          "home": {
+            "right": 11,
+            "tasks": 46
+          },
+          "media": {
+            "right": 28,
+            "tasks": 46
+          },
+          "messages": {
+            "right": 12,
+            "tasks": 46
+          },
+          "none": {
+            "right": 1,
+            "tasks": 24
+          },
+          "phone": {
+            "right": 13,
+            "tasks": 46
+          }
+        },
+        "interval": [
+          67.0,
+          97.0
+        ],
+        "right": 82,
+        "right_route_against_route_given": {
+          "calendar": {
+            "calendar": 7,
+            "clock": 0,
+            "home": 5,
+            "media": 4,
+            "messages": 3,
+            "more_than_one": 0,
+            "no_route_nothing_made": 16,
+            "no_route_withheld": 3,
+            "none": 8,
+            "not_read": 0,
+            "phone": 0
+          },
+          "clock": {
+            "calendar": 0,
+            "clock": 9,
+            "home": 5,
+            "media": 5,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 14,
+            "no_route_withheld": 4,
+            "none": 8,
+            "not_read": 0,
+            "phone": 1
+          },
+          "home": {
+            "calendar": 2,
+            "clock": 3,
+            "home": 10,
+            "media": 2,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 10,
+            "no_route_withheld": 5,
+            "none": 13,
+            "not_read": 0,
+            "phone": 1
+          },
+          "media": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 2,
+            "media": 26,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 4,
+            "no_route_withheld": 0,
+            "none": 13,
+            "not_read": 0,
+            "phone": 1
+          },
+          "messages": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 0,
+            "media": 1,
+            "messages": 11,
+            "more_than_one": 0,
+            "no_route_nothing_made": 16,
+            "no_route_withheld": 7,
+            "none": 10,
+            "not_read": 0,
+            "phone": 1
+          },
+          "none": {
+            "calendar": 0,
+            "clock": 1,
+            "home": 3,
+            "media": 4,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 13,
+            "no_route_withheld": 1,
+            "none": 1,
+            "not_read": 0,
+            "phone": 1
+          },
+          "phone": {
+            "calendar": 0,
+            "clock": 0,
+            "home": 2,
+            "media": 1,
+            "messages": 0,
+            "more_than_one": 0,
+            "no_route_nothing_made": 13,
+            "no_route_withheld": 2,
+            "none": 17,
+            "not_read": 0,
+            "phone": 11
+          }
+        }
+      }
+    },
+    "routes_given": {
+      "calendar": 9,
+      "clock": 13,
+      "home": 27,
+      "media": 43,
+      "messages": 14,
+      "more_than_one": 0,
+      "no_route_nothing_made": 86,
+      "no_route_withheld": 22,
+      "none": 70,
+      "not_read": 0,
+      "phone": 16
+    },
+    "tasks": 300,
+    "without_a_confidence": 0
+  }
+}
