@@ -830,8 +830,10 @@ fn a_withheld_route_is_said_apart_and_a_cell_the_team_asked_is_its_verdict() {
     let made = world_with(&|name, value| match name {
         "router.json" => {
             let lines = &mut value["stores"][0]["tasks"];
-            // H: declined, with its own domain withheld.
-            lines[7]["withheld"] = json!([call("route_to_phone")]);
+            // H: declined, with its own domain withheld, and none
+            // withheld too. No tool of H's domain serves it, so the one
+            // is right by domain alone and the other by service alone.
+            lines[7]["withheld"] = json!([call("route_to_phone"), call("no_domain_serves_this")]);
             // K: sent to messages, with two more calls withheld.
             lines[10]["withheld"] = json!([call("route_to_home"), call("turn_on_light")]);
             // L: no call made, and the right one withheld.
@@ -863,7 +865,10 @@ fn a_withheld_route_is_said_apart_and_a_cell_the_team_asked_is_its_verdict() {
             {
                 "task": "level-1/none-phone/1",
                 "route": "none",
-                "withheld": [would("route_to_phone", "phone", (true, false, true))],
+                "withheld": [
+                    would("route_to_phone", "phone", (true, false, true)),
+                    would("no_domain_serves_this", "none", (false, true, true)),
+                ],
             },
             {
                 "task": "level-1/none-outside/21",
@@ -996,6 +1001,9 @@ fn one_needle_is_read_as_a_router_by_the_domains_of_its_calls() {
     assert_eq!(with(0, &["turn_on_light", "set_wifi"]), (8, 7, 9));
     // A call of a tool the world has not is not read.
     assert_eq!(with(0, &["fly_to_the_moon"]), (8, 7, 9));
+    // And it is not read as none: L is outside every domain, so none
+    // would be right for it, and a route that is not read is wrong.
+    assert_eq!(with(11, &["fly_to_the_moon"]), (9, 8, 10));
     // No call is read as none: wrong for a request that a tool serves,
     // and right for L, which is outside every domain and called a tool.
     assert_eq!(with(0, &[]), (8, 7, 9));

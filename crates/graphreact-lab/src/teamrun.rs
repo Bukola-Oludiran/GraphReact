@@ -1819,15 +1819,26 @@ mod tests {
         });
         let (kernel, tasks, messages) = small_team(dir.path(), &asks, Duration::from_millis(400));
         // As many open as there are tasks: nothing holds a task back.
+        let began = Instant::now();
+        let patience = Duration::from_secs(3);
         let sent = send_each(
             &kernel,
             &messages,
             &BTreeMap::new(),
             messages.len(),
-            Instant::now(),
-            Duration::from_secs(3),
+            began,
+            patience,
         );
-        assert!(matches!(sent, Ok(_) | Err(Unsent::StillAtWork)), "{sent:?}");
+        // Where the dispatcher has no room the sending waits. It says
+        // that the team is still at work only when its patience is
+        // spent, and never at the first queue that is full.
+        match sent {
+            Ok(all) => assert_eq!(all, messages.len()),
+            Err(Unsent::StillAtWork) => {
+                assert!(began.elapsed() >= patience, "{:?}", began.elapsed());
+            }
+            Err(other) => panic!("{other:?}"),
+        }
         let runs = Read::of(dir.path()).unwrap().unwrap().runs();
         // The two seats and the two queues of the way round hold so
         // many tasks. More were sent: the sending waited for room where
