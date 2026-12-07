@@ -2948,3 +2948,83 @@ fn an_order_less_its_first_family_alone_has_an_interval_under_a_name_of_its_own(
         "two orders were drawn under one name"
     );
 }
+
+/// Where the open check is of the first family's own answer, and that
+/// answer is right, the order passes the task only if the check passes
+/// it. So the tasks both pass, and the tasks only the family alone
+/// passes, are each given at two ends.
+///
+/// The world, with task 1 changed: A and B are wrong and pass the
+/// check, and C is right. A and B stand before C as the task was run,
+/// so no gate ever came to C's answer. Each family now passes two
+/// tasks alone, so every order has a family that passes most alone
+/// first, and none stands before one that passes more.
+#[test]
+fn where_the_first_familys_own_check_is_open_what_both_pass_is_given_at_two_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut changed = world();
+    changed[0].answers = [
+        answer(false, true),
+        answer(false, true),
+        answer(true, false),
+    ];
+    let plan = made_of(dir.path(), &changed);
+    let credit = worked_out(&plan, &dir.path().join("out"));
+    let every = &credit["under_every_order"];
+    assert_eq!(
+        every["tasks_the_records_do_not_fix"],
+        json!([{ "task": "set/task-1", "no_record_fixes_the_check_of": ["C"] }])
+    );
+    let structures = every["structures"].as_array().unwrap();
+    let open = |order: &[&str], only_the_structure: &[usize], neither: usize, less: [i64; 2]| {
+        json!({
+            "order": order,
+            "its_first_family_passes_most_alone": true,
+            "every_family_stands_before_those_that_pass_fewer_alone": true,
+            "against_its_first_family_alone": {
+                "family": "C",
+                // Tasks 1 and 6.
+                "the_family_alone_passes": 2,
+                "both_pass": { "lowest": 0, "highest": 1 },
+                "only_the_structure_passes": {
+                    "lowest": only_the_structure.len(), "highest": only_the_structure.len(),
+                },
+                "only_the_family_alone_passes": { "lowest": 1, "highest": 2 },
+                "neither_passes": { "lowest": neither, "highest": neither },
+                "tasks_only_the_structure_passes": tasks_named(only_the_structure),
+                "tasks_only_the_family_alone_passes": tasks_named(&[6]),
+                "tasks_the_records_do_not_fix": tasks_named(&[1]),
+                "the_structure_less_the_family_alone": {
+                    "lowest": { "value": less[0] },
+                    "highest": { "value": less[1] },
+                    "fixed_by_the_records": false,
+                },
+            },
+        })
+    };
+    // C before A: task 5 is A's alone, task 6 is lost to A's wrong
+    // answer that passes the check, and task 1 hangs on C's own check.
+    assert_eq!(
+        against_the_first(&structures[4]["orders"][1]),
+        open(&["C", "A"], &[5], 3, [-1, 0])
+    );
+    assert_eq!(
+        against_the_first(&structures[6]["orders"][4]),
+        open(&["C", "A", "B"], &[3, 5], 2, [0, 1])
+    );
+    // The families tie, so every order of two or more is marked both
+    // ways.
+    for made in &structures[3..] {
+        for order in made["orders"].as_array().unwrap() {
+            assert_eq!(
+                (
+                    &order["its_first_family_passes_most_alone"],
+                    &order["every_family_stands_before_those_that_pass_fewer_alone"],
+                ),
+                (&json!(true), &json!(true)),
+                "{}",
+                order["order"]
+            );
+        }
+    }
+}
