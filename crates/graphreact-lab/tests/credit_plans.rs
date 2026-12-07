@@ -119,11 +119,12 @@ fn each_of_the_fourteen_is_run_c_with_families_left_out_and_for_seven_the_first_
             seen.push(name);
         }
     }
-    // Fourteen, and no other plan of a run beside them.
+    // Fourteen, and no other plan of a run beside them: the two plans
+    // of the shares run nothing.
     let mut there: Vec<String> = std::fs::read_dir(experiments().join("credit"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != "shares" && !name.starts_with('.'))
+        .filter(|name| name != "shares" && name != "shares-2" && !name.starts_with('.'))
         .collect();
     there.sort();
     seen.sort();
@@ -349,6 +350,81 @@ fn the_structure_of_all_three_made_again_is_run_cs_task_for_task() {
         ] {
             assert_eq!(first[word], second[word], "{task}: {word}");
         }
+    }
+}
+
+/// The stores the second plan of the shares reads checks from too,
+/// one for each family in the families' order: where its results are,
+/// from `experiments`, and its store.
+const CHECKS_ALSO_FROM: [(&str, &str); 3] = [
+    (
+        "slice-2/b-gate-qwen/out/results.json",
+        "model-0-qwen3.5-2b-q4-K-M",
+    ),
+    (
+        "slice-2/b-gate/out/results.json",
+        "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+    ),
+    (
+        "slice-2/b-gate/out/results.json",
+        "model-1-phi4-mini-3.8b-q4-K-M",
+    ),
+];
+
+/// The second plan of the shares, for point 282: "from the recorded
+/// checks and verdicts". It is the first plan word for word, its name
+/// too, so that what was drawn for the first is drawn again. And it
+/// names three more stores to read checks from: for each family, the
+/// store of 3 December in which a gate was added to the very store its
+/// answers were recorded in. The first draft the gate checked there is
+/// the answer that was recorded.
+#[test]
+fn the_second_credit_plan_is_the_first_and_names_the_gate_added_to_each_familys_own_store() {
+    let first = written(&experiments().join("credit/shares/plan.json"));
+    let mut second = written(&experiments().join("credit/shares-2/plan.json"));
+    let also = second
+        .as_object_mut()
+        .unwrap()
+        .remove("checks_also_from")
+        .unwrap();
+    assert_eq!(second, first);
+    assert_eq!(
+        also,
+        json!(CHECKS_ALSO_FROM.map(
+            |(results, store)| json!({ "results": format!("../../{results}"), "store": store })
+        ))
+    );
+    let read = CreditPlan::load(&experiments().join("credit/shares-2/plan.json")).unwrap();
+    assert_eq!(read.checks_also_from.len(), 3);
+    // Where each family's answers were handed in from, as the
+    // structure of all three says.
+    let whole = left("gate-qsp", "results.json");
+    for (at, (named, (results, store))) in read
+        .checks_also_from
+        .iter()
+        .zip(CHECKS_ALSO_FROM)
+        .enumerate()
+    {
+        assert_eq!(
+            std::fs::canonicalize(&named.results).unwrap(),
+            std::fs::canonicalize(experiments().join(results)).unwrap()
+        );
+        let from = &whole["stores"][0]["answers_handed_in_from"][format!("solver-{}", at + 1)];
+        assert_eq!(from["store"], store, "{store}");
+        let elsewhere = json_of(&named.results);
+        assert_eq!(elsewhere["kind"]["kind"], "add_nodes", "{store}");
+        assert_eq!(elsewhere["kind"]["to"], from["experiment"], "{store}");
+        let made = elsewhere["stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|one| one["store"] == store)
+            .unwrap();
+        assert_eq!(made["made"], true, "{store}");
+        assert_eq!(made["structure"]["kind"], "solver_gate", "{store}");
+        // The solver's first call to each task was not made again: it
+        // is the one the answers were recorded from.
+        assert_eq!(made["nodes"]["solver"]["calls_reused"], 331, "{store}");
     }
 }
 
