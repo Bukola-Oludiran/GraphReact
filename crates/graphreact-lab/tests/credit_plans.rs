@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use graphreact_lab::credit::{credit, CreditPlan, CREDIT_RULE};
 use graphreact_lab::needle::digest_of;
-use graphreact_lab::{Experiment, Plan, StructureSpec, FIRST_ANSWER_KIND};
+use graphreact_lab::{turn_of, Experiment, Plan, StructureSpec, FIRST_ANSWER_KIND};
 use serde_json::{json, Value};
 
 fn experiments() -> PathBuf {
@@ -61,6 +61,10 @@ const FAMILIES: [(char, &str); 3] = [
 /// The seven sets of the families that are not empty, smallest first,
 /// each as the letters of its families.
 const SETS: [&str; 7] = ["q", "s", "p", "qs", "qp", "sp", "qsp"];
+
+/// What stands in `experiments/credit` beside the fourteen: the plans
+/// of the shares, and the plan of the checks made on 7 December.
+const OTHERS: [&str; 4] = ["shares", "shares-2", "shares-3", "checks-pqs"];
 
 /// The two takers: the word a plan's name begins with, and the kind of
 /// its structure.
@@ -119,12 +123,13 @@ fn each_of_the_fourteen_is_run_c_with_families_left_out_and_for_seven_the_first_
             seen.push(name);
         }
     }
-    // Fourteen, and no other plan of a run beside them: the two plans
-    // of the shares run nothing.
+    // Fourteen, and one other plan of a run beside them, which has a
+    // test of its own: the checks made on 7 December. The plans of the
+    // shares run nothing.
     let mut there: Vec<String> = std::fs::read_dir(experiments().join("credit"))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != "shares" && name != "shares-2" && !name.starts_with('.'))
+        .filter(|name| !OTHERS.contains(&name.as_str()) && !name.starts_with('.'))
         .collect();
     there.sort();
     seen.sort();
@@ -134,6 +139,67 @@ fn each_of_the_fourteen_is_run_c_with_families_left_out_and_for_seven_the_first_
     let mut all = written(&experiments().join("credit/gate-qsp/plan.json"));
     all["name"] = c["name"].clone();
     assert_eq!(all, c);
+}
+
+/// The plan that made the checks no record held, by Bukola's word of 7
+/// December: "you have my word to make the 29 missing gate checks."
+///
+/// It is the structure of all three with the selecting gate, word for
+/// word, but for three things: its name, the order it names the
+/// families in, and its tasks. The tasks are the 29 that the second
+/// credit lists as never checked. Under this order each of them shows
+/// first the answer whose check was missing, so the gate checks it
+/// before any other.
+#[test]
+fn the_plan_of_the_missing_checks_is_the_structure_of_all_three_named_in_another_order() {
+    let path = experiments().join("credit/checks-pqs/plan.json");
+    let stated = written(&path);
+    let all = written(&experiments().join("credit/gate-qsp/plan.json"));
+    assert_eq!(stated["name"], "credit-checks-pqs");
+    // Phi-4-mini, then Qwen3.5 2B, then SmolLM3-3B: the stores and the
+    // solvers both, each as the structure of all three states it.
+    let moved = |under: &Value| json!([under[2], under[0], under[1]]);
+    assert_eq!(stated["experiment"]["of"], moved(&all["experiment"]["of"]));
+    assert_eq!(
+        stated["structure"]["solvers"],
+        moved(&all["structure"]["solvers"])
+    );
+    let mut as_all = stated.clone();
+    as_all["name"] = all["name"].clone();
+    as_all["experiment"]["of"] = all["experiment"]["of"].clone();
+    as_all["structure"]["solvers"] = all["structure"]["solvers"].clone();
+    as_all.as_object_mut().unwrap().remove("only_tasks");
+    assert_eq!(as_all, all);
+    // No store is left out, and the kind is the selecting gate's.
+    let read = Plan::load(&path).unwrap();
+    let Experiment::RecordedAnswers { of, .. } = &read.experiment else {
+        panic!("it is of recorded answers");
+    };
+    assert!(of.iter().all(|of| !of.left_out));
+    assert!(matches!(
+        read.structure,
+        Some(StructureSpec::SelectingGate { .. })
+    ));
+    // Its tasks are the 29 of the second credit, and for each the
+    // family first under this order is the one whose check was missing.
+    let credit = json_of(&experiments().join("credit/shares-2/out/credit.json"));
+    let never = credit["under_every_order"]["checks"]["never_checked"]
+        .as_array()
+        .unwrap();
+    assert_eq!(never.len(), 29);
+    let tasks: Vec<&str> = never
+        .iter()
+        .map(|one| one["task"].as_str().unwrap())
+        .collect();
+    assert_eq!(json!(read.only_tasks), json!(tasks));
+    let named = ["Phi-4-mini", "Qwen3.5 2B", "SmolLM3-3B"];
+    let mut first = [0; 3];
+    for one in never {
+        let turn = turn_of(one["task"].as_str().unwrap(), 3);
+        assert_eq!(one["the_answer_of"], json!([named[turn]]), "{one}");
+        first[turn] += 1;
+    }
+    assert_eq!(first, [26, 3, 0]);
 }
 
 #[test]
