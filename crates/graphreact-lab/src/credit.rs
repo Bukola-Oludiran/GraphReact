@@ -257,18 +257,18 @@ impl Exact {
         }
     }
 
-    fn plus(self, other: Self) -> Self {
+    pub(crate) fn plus(self, other: Self) -> Self {
         Self::new(
             self.over * other.under + other.over * self.under,
             self.under * other.under,
         )
     }
 
-    fn less(self, other: Self) -> Self {
+    pub(crate) fn less(self, other: Self) -> Self {
         self.plus(Self::new(-other.over, other.under))
     }
 
-    fn times(self, other: Self) -> Self {
+    pub(crate) fn times(self, other: Self) -> Self {
         Self::new(self.over * other.over, self.under * other.under)
     }
 
@@ -619,14 +619,14 @@ struct Share {
 }
 
 /// How many players a set holds.
-fn members(set: usize) -> usize {
+pub(crate) fn members(set: usize) -> usize {
     (0..usize::BITS)
         .filter(|at| set & (1_usize << at) != 0)
         .count()
 }
 
 /// `n!`
-fn factorial(n: usize) -> i64 {
+pub(crate) fn factorial(n: usize) -> i64 {
     (1..=i64::try_from(n).expect("a small number")).product()
 }
 
@@ -1197,7 +1197,7 @@ fn ranked(names: &[&str], values: &[Exact]) -> Vec<Vec<String>> {
 }
 
 /// A number with a point, less the noise of its last places.
-fn rounded(number: f64) -> f64 {
+pub(crate) fn rounded(number: f64) -> f64 {
     (number * 1e6).round() / 1e6
 }
 
@@ -1388,7 +1388,7 @@ fn between_named(game: &str, one: &str, other: &str) -> String {
 }
 
 /// A number as it is written: its value, and exactly.
-fn written(number: Exact) -> Value {
+pub(crate) fn written(number: Exact) -> Value {
     json!({ "value": rounded(number.value()), "exactly": number.written() })
 }
 

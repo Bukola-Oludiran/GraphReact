@@ -67,6 +67,10 @@
 //! - [`team`]: a team of Needles: a router that names a domain or
 //!   none, a dispatcher that reads the route and chooses nothing, and
 //!   a specialist for each domain with that domain's ten tools.
+//! - [`teamcredit`]: the credit of a team from its results: the
+//!   router's score, the blame table, each specialist's worth behind
+//!   a perfect, the real and a random router, and success and blame
+//!   for each node that asks.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
@@ -100,6 +104,7 @@ pub mod structures;
 pub mod stub;
 pub mod task;
 pub mod team;
+pub mod teamcredit;
 pub mod world;
 pub mod worldjudge;
 
