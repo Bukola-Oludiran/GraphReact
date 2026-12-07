@@ -64,6 +64,9 @@
 //! - [`worldjudge`]: the world judge, which sets the world a model's
 //!   calls leave, and what they read, against what a task expects, and
 //!   does not match calls.
+//! - [`team`]: a team of Needles: a router that names a domain or
+//!   none, a dispatcher that reads the route and chooses nothing, and
+//!   a specialist for each domain with that domain's ten tools.
 //! - `stub`: a stub model server, for tests only, behind the `stub`
 //!   feature.
 
@@ -96,6 +99,7 @@ pub mod structures;
 #[cfg(feature = "stub")]
 pub mod stub;
 pub mod task;
+pub mod team;
 pub mod world;
 pub mod worldjudge;
 
