@@ -64,9 +64,9 @@ use crate::runner::{
 };
 use crate::solver::{ANSWER, NO_ANSWER, TASK};
 use crate::team::{
-    cell, dispatcher_version, domain_of_node, model_nodes, route_of_text, router_list,
-    router_order, scored, seed_of, specialist_list, specialist_node, team_structure, Route,
-    TeamTask, DISPATCH_NODE, ROUTED, ROUTER_NODE, ROUTER_READING, TEAM_ANSWERS_NODE,
+    asks_with_the_queue, cell, dispatcher_version, domain_of_node, model_nodes, route_of_text,
+    router_list, router_order, scored, seed_of, specialist_list, specialist_node, team_structure,
+    Route, TeamTask, DISPATCH_NODE, ROUTED, ROUTER_NODE, ROUTER_READING, TEAM_ANSWERS_NODE,
 };
 use crate::world::{tool_list, DOMAINS, FACTS, WORLD_REVISION};
 use crate::worldjudge::WORLD_JUDGE_LABEL;
@@ -1264,17 +1264,7 @@ impl TeamRunner {
                 // none is the plan of a store made with the kernel's
                 // own.
                 let queue = self.plan.model_queue.unwrap_or(DEFAULT_QUEUE_LIMIT);
-                let made_with = |node: &str| {
-                    read.model
-                        .structure()
-                        .nodes
-                        .get(node)
-                        .map(|node| node.queue_limit)
-                };
-                if model_nodes()
-                    .iter()
-                    .any(|node| made_with(node) != Some(queue))
-                {
+                if !asks_with_the_queue(read.model.structure(), queue) {
                     return Err(RunError::Plan(format!(
                         "store `{TEAM_STORE}` was made with another queue for its nodes that ask a model than this plan's; a store keeps the queues it was made with"
                     )));

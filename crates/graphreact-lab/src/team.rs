@@ -500,6 +500,20 @@ pub fn model_nodes() -> Vec<String> {
         .collect()
 }
 
+/// Whether every node of a team that asks a model has the queue
+/// `queue` in `structure`. A store keeps the queues it was made with:
+/// one in which any such node has another queue was made otherwise.
+#[must_use]
+pub(crate) fn asks_with_the_queue(structure: &Structure, queue: u32) -> bool {
+    model_nodes().iter().all(|node| {
+        structure
+            .nodes
+            .get(node.as_str())
+            .map(|node| node.queue_limit)
+            == Some(queue)
+    })
+}
+
 /// A task as the host sends it to the dispatcher: its name, its words,
 /// and every list a node of the team may be given for it, each as the
 /// exact text of one JSON array.
@@ -774,6 +788,24 @@ mod tests {
                 assert_eq!(node.capacity, 1, "{stated:?}: {id}");
             }
         }
+
+        // The nodes that ask have a queue only where every one of them
+        // has it: a store with one specialist's queue changed was not
+        // made with the queue of the other six.
+        let (_, mut structure) = team_structure(&props, Some(4));
+        assert!(asks_with_the_queue(&structure, 4));
+        assert!(!asks_with_the_queue(&structure, 5));
+        assert!(!asks_with_the_queue(&structure, kernels_own));
+        let clock = specialist_node("clock");
+        structure.nodes.get_mut(clock.as_str()).unwrap().queue_limit = 5;
+        assert!(!asks_with_the_queue(&structure, 4));
+        assert!(!asks_with_the_queue(&structure, 5));
+        // The two nodes that ask no model are not looked at.
+        let (_, mut structure) = team_structure(&props, Some(4));
+        structure.nodes.get_mut(DISPATCH_NODE).unwrap().queue_limit = 5;
+        assert!(asks_with_the_queue(&structure, 4));
+        structure.nodes.remove(ROUTER_NODE);
+        assert!(!asks_with_the_queue(&structure, 4));
     }
 
     #[test]
