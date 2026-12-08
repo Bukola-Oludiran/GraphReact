@@ -1749,6 +1749,66 @@ fn the_real_router_with_perfect_specialists_passes_what_was_worked_out_by_hand()
             "none-clock/2"
         ])
     );
+
+    // A perfect specialist makes no call for a request that no tool
+    // serves at a domain that is not the request's own either. In a
+    // world where the calendar specialist made a call for I, the real
+    // team fails I. That cell is one the table asked, and no task's
+    // own list: a perfect specialist passes it all the same.
+    let made = world_with(&|name, value| {
+        let fail = |line: &mut Value| {
+            line["measures"]["passed"] = json!(false);
+            line["failure"] = json!("call_made_when_none_should_be");
+        };
+        match name {
+            "table.json" => {
+                let at_calendar = value["stores"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|store| store["store"] == at_arm("calendar"))
+                    .unwrap();
+                let line = at_calendar["tasks"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|line| line["task"] == "level-1/none-clock/2")
+                    .unwrap();
+                fail(line);
+            }
+            "team.json" => fail(&mut value["tasks"][8]),
+            _ => {}
+        }
+    });
+    let credit = made.credit();
+    assert_eq!(
+        exactly(&credit["structures"]["the_real_team"]["passes"]),
+        "5"
+    );
+    let team = &credit["teams_that_were_not_run"]["the_real_router_with_perfect_specialists"];
+    assert_eq!(exactly(&team["passes"]["passes"]), "9");
+    let real = &team["less_the_real_team"];
+    assert_eq!(exactly(&real["difference"]), "4");
+    assert_eq!(four_of(real), [5, 4, 0, 3]);
+    assert_eq!(
+        real["tasks_only_the_first_passes"],
+        named(&[
+            "set_wifi/direct-1",
+            "none-home/5",
+            "none-clock/2",
+            "none-outside/21"
+        ])
+    );
+    assert_eq!(
+        team["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "a_perfect_specialist": {"tasks": 4, "pass": 4},
+            "asked_by_the_team": {"tasks": 1, "pass": 0},
+            "asked_in_the_table": {"tasks": 1, "pass": 1},
+            "no_specialist_asked": {"tasks": 5, "pass": 3},
+            "on_record_with_its_own_list": {"tasks": 1, "pass": 1},
+        })
+    );
 }
 
 /// The parts of a cost of a structure, each as it is written exactly:
