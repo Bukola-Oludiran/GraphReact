@@ -70,8 +70,8 @@ use crate::needle::{
 };
 use crate::outcome::Outcome;
 use crate::runner::{
-    code_version, io, outcome_of, read_json, synced_folder, write_whole, Read, RunError, MANIFEST,
-    RESULTS, SETUP,
+    code_version, io, outcome_of, read_json, synced_folder, write_whole, EndedOtherwise, Read,
+    RunError, MANIFEST, RESULTS, SETUP,
 };
 use crate::solver::{collector, collector_node, outcomes_edge, role_node, COLLECTOR, TASK};
 use crate::team::{
@@ -1437,6 +1437,16 @@ impl CallsRunner {
             why: "the store is not there".to_owned(),
         })?;
         let runs = read.runs();
+        // A store in which a task's run ended otherwise than well gives
+        // no scores: every run is looked at before any is judged.
+        for item in items {
+            let ended = runs
+                .get(&item.name)
+                .and_then(|run| EndedOtherwise::of(&read.model, run));
+            if let Some(ended) = ended {
+                return Err(ended.refused(&store.name, &item.name));
+            }
+        }
         let mut judged = 0;
         for item in items {
             let Some(run) = runs.get(&item.name) else {

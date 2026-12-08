@@ -957,6 +957,148 @@ fn a_second_message_for_a_task_does_not_take_the_tasks_place() {
     assert_ne!(tasks[0]["run"], json!(again.as_str()));
 }
 
+/// The run a task of a store was first sent in as.
+fn run_of(root: &Path, task: &str) -> graphreact_persistence::RunId {
+    StoreReader::open(root)
+        .unwrap()
+        .read_log()
+        .unwrap()
+        .records
+        .iter()
+        .find_map(|record| match record {
+            RuntimeRecordV1::RunStarted { message, .. } if message.payload["task"] == task => {
+                Some(message.run_id.clone())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no run of `{task}`"))
+}
+
+/// Bukola's ruling on point 391. A run that ended otherwise than well
+/// is no finished run: a store that holds one for a task gives no
+/// scores and no results.
+///
+/// The last of three tasks is cancelled by hand while the model hangs.
+/// The other two then end well. Nothing is judged, the two that ended
+/// well too. Then every run is given a score by hand, as the runner
+/// gave one before the ruling: the store has nothing left to do, and
+/// its results are refused all the same.
+#[test]
+fn a_store_with_a_run_that_ended_otherwise_than_well_gives_no_scores_and_no_results() {
+    use graphreact_kernel::{Components, Kernel, KernelConfig};
+    use graphreact_lab::stub::Fault;
+    use graphreact_lab::{
+        collector, solver, InFlight, ModelAdapter, Seeds, COLLECTOR, MODEL, SOLVER,
+    };
+    use graphreact_persistence::{EffectAdapterRegistry, Measure, ScoreSubject};
+
+    let dir = tempfile::tempdir().unwrap();
+    // No answer here is code, so no checker is run.
+    let stub = Stub::start(|_| StubAnswer::text("I have no code for you."));
+    let mut plan = plan(&stub, ALONE, &["stub-good"]);
+    plan.task_sets = vec![many_tasks(dir.path(), 3)];
+    let out = dir.path().join("out");
+
+    // The model hangs, and the runner gives up waiting. The three tasks
+    // are sent and none has ended.
+    stub.tell(Fault::Hang);
+    let waited = Runner::new(plan.clone(), &out)
+        .with_patience(Duration::from_secs(2))
+        .run()
+        .unwrap_err();
+    assert!(matches!(waited, RunError::StillAtWork { .. }), "{waited}");
+    let root = out.join(STORES).join("model-0-stub-good");
+    let by_hand = || {
+        let mut adapters = EffectAdapterRegistry::default();
+        adapters.register(
+            MODEL,
+            std::sync::Arc::new(
+                ModelAdapter::new(InFlight::new(1))
+                    .with_model(plan.models[0].identity(), &stub.base_url())
+                    .unwrap(),
+            ),
+        );
+        Kernel::recover(
+            &KernelConfig::new(&root),
+            Components::new()
+                .register(
+                    SOLVER,
+                    solver(
+                        plan.prompt.prompt().unwrap(),
+                        Seeds::with_offset(plan.offset),
+                    ),
+                )
+                .register(COLLECTOR, collector()),
+            adapters,
+        )
+        .unwrap()
+    };
+    let last = run_of(&root, "many/t002");
+    let kernel = by_hand();
+    kernel.cancel_run(&last).unwrap();
+    assert_eq!(kernel.run_status(&last), Some(RunStatus::Cancelled));
+    kernel.shutdown();
+
+    // The model answers again. The other two tasks end well, and the
+    // runner refuses the store before it judges anything.
+    stub.forget();
+    let refused = runner(plan.clone(), &out).run().unwrap_err();
+    assert!(matches!(refused, RunError::Plan(_)), "{refused}");
+    let said = refused.to_string();
+    for part in [
+        "store `model-0-stub-good` holds `many/t002`",
+        "ended as Cancelled",
+        "not as one that finished",
+        "gives no scores and no results",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
+    let standing_now = standing(&root);
+    for task in ["many/t000", "many/t001", "many/t002"] {
+        let (_, ended, scores) = &standing_now[task];
+        assert_eq!((*ended, *scores), (true, 0), "{task}");
+    }
+    let model = read_model(&root).unwrap();
+    for task in ["many/t000", "many/t001"] {
+        assert_eq!(
+            model.run_status(&run_of(&root, task)),
+            Some(RunStatus::Succeeded),
+            "{task}"
+        );
+    }
+    assert!(!out.join(RESULTS).exists());
+
+    // Each run is scored by hand, the cancelled one as an answer that
+    // could not be used. Every task has ended and has a score, so the
+    // runner has nothing to send or to judge, and goes on to the
+    // results: they are refused too.
+    let kernel = by_hand();
+    for task in ["many/t000", "many/t001", "many/t002"] {
+        kernel
+            .score(
+                ScoreSubject::Run(run_of(&root, task)),
+                JUDGE_LABEL,
+                [
+                    ("usable", Measure::YesNo(false)),
+                    ("passed", Measure::YesNo(false)),
+                ],
+            )
+            .unwrap();
+    }
+    kernel.shutdown();
+    let asked_before = stub.count();
+    let refused = runner(plan, &out).run().unwrap_err();
+    assert!(matches!(refused, RunError::Plan(_)), "{refused}");
+    assert!(
+        refused
+            .to_string()
+            .contains("holds `many/t002` with a run that ended as Cancelled"),
+        "{refused}"
+    );
+    assert_eq!(stub.count(), asked_before);
+    assert!(!out.join(RESULTS).exists());
+}
+
 #[test]
 fn a_plan_may_ask_for_the_first_so_many_tasks_of_each_set() {
     let dir = tempfile::tempdir().unwrap();

@@ -795,8 +795,9 @@ fn score_of<'a>(scores: &'a [Score], run: &RunId) -> Option<&'a Score> {
 /// on to another, as a solver's draft is passed to a reviewer, is not
 /// the run's.
 ///
-/// A run that ended with none, as one whose handler failed does, is a
-/// call that gave no answer.
+/// A run that ended well with none is a call that gave no answer. A
+/// run that ended otherwise than well is not to be read here: see
+/// [`EndedOtherwise`].
 pub(crate) fn outcome_of(read: &Read, run: &RunId) -> Outcome {
     final_outcome(read, run).map_or_else(
         || Outcome::NoAnswer {
@@ -812,6 +813,45 @@ pub(crate) fn outcome_of(read: &Read, run: &RunId) -> Outcome {
 
 /// The outcome a collector took last in a run, with where it is in the
 /// log.
+/// How a run ended, where it ended otherwise than well.
+///
+/// **A store in which a task's run ended otherwise than well gives no
+/// scores and no results**, by Bukola's ruling on point 391. A run
+/// ends as failed where a handler failed, or where the kernel gave up
+/// a send that had waited too long for room. It ends as cancelled or
+/// stopped where it was not let finish, as dropped where a branch left
+/// it behind, and as indeterminate where it is not known what a call
+/// of it did. Such a run holds no outcome, and that is also what a run
+/// leaves that ended well with no answer: read as one, a failed run
+/// would be counted as a task the model failed.
+///
+/// Such a store is not mended. It is kept, and the run is made again in
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EndedOtherwise(pub(crate) RunStatus);
+
+impl EndedOtherwise {
+    /// A status, if it is one of a run that ended otherwise than well.
+    /// Nothing for a run that succeeded, and nothing for one that has
+    /// not ended.
+    fn of_status(status: RunStatus) -> Option<Self> {
+        (status.is_terminal() && status != RunStatus::Succeeded).then_some(Self(status))
+    }
+
+    /// How `run` ended, if it ended otherwise than well.
+    pub(crate) fn of(model: &Model, run: &RunId) -> Option<Self> {
+        model.run_status(run).and_then(Self::of_status)
+    }
+
+    /// The refusal of a store that holds such a run for a task.
+    pub(crate) fn refused(self, store: &str, task: &str) -> RunError {
+        RunError::Plan(format!(
+            "store `{store}` holds `{task}` with a run that ended as {:?}, and not as one that finished: what it would have answered is not known; a store with such a task gives no scores and no results",
+            self.0
+        ))
+    }
+}
+
 fn final_outcome(read: &Read, run: &RunId) -> Option<crate::outcome::Recorded> {
     let collectors = read.collectors();
     outcomes_of(&read.log, run)
@@ -1993,6 +2033,16 @@ impl Runner {
             })?,
         };
         let runs = read.runs();
+        // A store in which a task's run ended otherwise than well gives
+        // no scores: every run is looked at before any is judged.
+        for asked in &tasks.asked {
+            let ended = runs
+                .get(&asked.sent)
+                .and_then(|run| EndedOtherwise::of(&read.model, run));
+            if let Some(ended) = ended {
+                return Err(ended.refused(&store.name, &asked.task.name));
+            }
+        }
         let mut judged = 0;
         for asked in &tasks.asked {
             let Some(run) = runs.get(&asked.sent) else {
@@ -2076,6 +2126,15 @@ impl Runner {
                     .iter()
                     .filter(|asked| asked.set.name == set.name)
                 {
+                    // A store that was scored before the ruling on
+                    // point 391 may hold a score for a run that ended
+                    // otherwise than well. It gives no results either.
+                    let ended = runs
+                        .get(&asked.sent)
+                        .and_then(|run| EndedOtherwise::of(&read.model, run));
+                    if let Some(ended) = ended {
+                        return Err(ended.refused(&store.name, &asked.task.name));
+                    }
                     let line = task_line(&read, runs.get(&asked.sent), asked, !store.bare);
                     sum.add(&line);
                     passes.add(&asked.task.name, &line);
@@ -3381,6 +3440,46 @@ pub(crate) fn code_version() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Bukola's ruling on point 391: a run that ended otherwise than
+    /// well is told from one that finished, and from one that has not
+    /// ended.
+    #[test]
+    fn a_run_ended_otherwise_than_well_where_it_ended_and_did_not_succeed() {
+        for ended in [
+            RunStatus::Failed,
+            RunStatus::Cancelled,
+            RunStatus::Indeterminate,
+            RunStatus::StoppedAtCap,
+            RunStatus::Dropped,
+        ] {
+            assert_eq!(
+                EndedOtherwise::of_status(ended),
+                Some(EndedOtherwise(ended)),
+                "{ended:?}"
+            );
+        }
+        // One that finished.
+        assert_eq!(EndedOtherwise::of_status(RunStatus::Succeeded), None);
+        // And one that has not ended: it may yet end well.
+        for open in [
+            RunStatus::Queued,
+            RunStatus::Running,
+            RunStatus::Waiting,
+            RunStatus::Cancelling,
+        ] {
+            assert_eq!(EndedOtherwise::of_status(open), None, "{open:?}");
+        }
+        let refused = EndedOtherwise(RunStatus::Failed)
+            .refused("a-store", "set/a-task")
+            .to_string();
+        assert!(
+            refused.ends_with(
+                "store `a-store` holds `set/a-task` with a run that ended as Failed, and not as one that finished: what it would have answered is not known; a store with such a task gives no scores and no results"
+            ),
+            "{refused}"
+        );
+    }
 
     fn plan(experiment: Experiment, models: &[&str]) -> Plan {
         Plan {

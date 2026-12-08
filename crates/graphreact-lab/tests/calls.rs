@@ -436,6 +436,107 @@ fn a_call_made_again_is_counted_and_its_times_are_left_out() {
 }
 
 /// A reply the stand-in is told to give: these calls, and no more.
+/// An adapter in Needle's place that answers no request.
+#[derive(Debug)]
+struct NeverAnswers;
+
+impl graphreact_persistence::DurableEffectAdapter for NeverAnswers {
+    fn replay_policy(&self) -> graphreact_persistence::ReplayPolicy {
+        graphreact_persistence::ReplayPolicy::Idempotent
+    }
+
+    fn execute<'a>(
+        &'a self,
+        _effect_id: &'a graphreact_persistence::EffectId,
+        _operation: &'a str,
+        _input: &'a Value,
+    ) -> graphreact_persistence::ReportFuture<'a> {
+        Box::pin(std::future::pending())
+    }
+}
+
+/// Bukola's ruling on point 391. A run that ended otherwise than well
+/// is no finished run: a store of calls that holds one for a task gives
+/// no scores and no results.
+///
+/// The second of two tasks has the stand-in do nothing for a while, and
+/// the runner gives up waiting. That task's run is cancelled by hand.
+/// The first task then ends well, and it is not judged: the store is
+/// refused before anything is.
+#[test]
+fn a_store_of_calls_with_a_run_that_ended_otherwise_than_well_gives_no_scores_and_no_results() {
+    use graphreact_kernel::{read_model, Components, Kernel, KernelConfig};
+    use graphreact_lab::{collector, needle_caller, COLLECTOR, NEEDLE, NEEDLE_CALLER};
+    use graphreact_persistence::{EffectAdapterRegistry, RunStatus, RuntimeRecordV1, StoreReader};
+
+    let (mut made, tasks) = world_plan(&["tools-5"], &[]);
+    made.plan.first_tasks = Some(2);
+    let mut changed = tasks.clone();
+    changed[1].words = "stand-in: sleep 15".to_owned();
+    write_tasks(&made.plan_dir.join("tasks"), &changed);
+    let waited = made
+        .runner()
+        .with_patience(std::time::Duration::from_secs(3))
+        .run()
+        .unwrap_err();
+    assert!(matches!(waited, RunError::StillAtWork { .. }), "{waited}");
+
+    // The run of each task, by the message that began it.
+    let root = made.stores.join("tools-5");
+    let run_of = |task: &WorldTask| {
+        StoreReader::open(&root)
+            .unwrap()
+            .read_log()
+            .unwrap()
+            .records
+            .iter()
+            .find_map(|record| match record {
+                RuntimeRecordV1::RunStarted { message, .. }
+                    if message.payload["task"] == task.name.as_str() =>
+                {
+                    Some(message.run_id.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no run of `{}`", task.name))
+    };
+    let (first, second) = (run_of(&tasks[0]), run_of(&tasks[1]));
+
+    // Somebody cancels the second task's run, by hand, on the store.
+    let mut adapters = EffectAdapterRegistry::default();
+    adapters.register(NEEDLE, std::sync::Arc::new(NeverAnswers));
+    let kernel = Kernel::recover(
+        &KernelConfig::new(&root),
+        Components::new()
+            .register(NEEDLE_CALLER, needle_caller())
+            .register(COLLECTOR, collector()),
+        adapters,
+    )
+    .unwrap();
+    kernel.cancel_run(&second).unwrap();
+    assert_eq!(kernel.run_status(&second), Some(RunStatus::Cancelled));
+    kernel.shutdown();
+
+    // The runner carries on. The first task ends well, if it had not,
+    // and the store is refused before anything is judged.
+    let refused = made.runner().run().unwrap_err();
+    assert!(matches!(refused, RunError::Plan(_)), "{refused}");
+    let said = refused.to_string();
+    for part in [
+        format!("store `tools-5` holds `{}`", tasks[1].name),
+        "ended as Cancelled".to_owned(),
+        "not as one that finished".to_owned(),
+        "gives no scores and no results".to_owned(),
+    ] {
+        assert!(said.contains(&part), "{part}: {said}");
+    }
+    let model = read_model(&root).unwrap();
+    assert_eq!(model.run_status(&first), Some(RunStatus::Succeeded));
+    assert_eq!(model.run_status(&second), Some(RunStatus::Cancelled));
+    assert_eq!(model.scores(), []);
+    assert!(!made.out.join("results.json").exists());
+}
+
 fn told(calls: &[Call]) -> String {
     let calls: Vec<Value> = calls
         .iter()
