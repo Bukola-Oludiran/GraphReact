@@ -181,6 +181,12 @@ fn the_team_takes_what_is_on_record_and_may_ask_240_requests_at_the_most() {
         (plan.in_flight, plan.first_tasks, plan.replies_seed),
         (1, None, SEED)
     );
+    // The plan of run 3 was written before the ruling on point 392 and
+    // is not changed: it states no queue for the nodes that ask a
+    // model, and its store was made with the kernel's own. A new store
+    // is not made under it.
+    assert_eq!(plan.model_queue, None);
+    assert_eq!(plan.most_open(), 100);
     // The most that may be asked: every cell of a request no tool
     // serves is on record, and a task a tool serves is on none at five
     // domains, or at four for the one the table asks at the phone.

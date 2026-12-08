@@ -78,10 +78,13 @@ pub const TEAM_STORE: &str = "team";
 pub const TAKEN_FROM_A_RECORD: &str = "taken_from_a_record";
 /// The file that says what a run would ask of the model.
 pub const FORESEEN: &str = "foreseen.json";
-/// The most tasks a team may have open at once: the limit of a node's
-/// queue. An open task has one message on the team's way round, at the
+/// The most tasks a team may have open at once, whatever its plan
+/// states: the limit of the dispatcher's queue, which is the kernel's
+/// own. An open task has one message on the team's way round, at the
 /// dispatcher or at the router. With no more open than a queue holds,
 /// no queue on the way round is full while a node waits to send to it.
+/// A plan that gives the router a smaller queue may have no more open
+/// than that holds: see [`TeamPlan::most_open`].
 pub const MOST_OPEN: usize = DEFAULT_QUEUE_LIMIT as usize;
 
 fn one_place() -> usize {
@@ -128,9 +131,18 @@ pub struct TeamPlan {
     pub asks_at_most: Option<usize>,
     /// The limit on calls in flight, and on the tasks of the team that
     /// are open at once: a task is sent only when fewer than so many of
-    /// those sent before it have not ended. No more than [`MOST_OPEN`].
+    /// those sent before it have not ended. No more than
+    /// [`TeamPlan::most_open`].
     #[serde(default = "one_place")]
     pub in_flight: usize,
+    /// The queue of each node of the team that asks a model: the
+    /// router and the six specialists. By Bukola's ruling on point 392
+    /// a plan states it, and no store of a team is made under a plan
+    /// that states none. A store made before that ruling has the
+    /// kernel's own queue, and is carried on with under its plan, which
+    /// states none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_queue: Option<u32>,
     /// If given, only the first so many tasks are used, in their order.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_tasks: Option<usize>,
@@ -139,6 +151,17 @@ pub struct TeamPlan {
 }
 
 impl TeamPlan {
+    /// The most tasks the plan's team may have open at once: what the
+    /// smaller of the two queues on its way round holds. The
+    /// dispatcher's is the kernel's own, and the router's is the one
+    /// the plan states.
+    #[must_use]
+    pub fn most_open(&self) -> usize {
+        self.model_queue.map_or(MOST_OPEN, |queue| {
+            MOST_OPEN.min(usize::try_from(queue).unwrap_or(MOST_OPEN))
+        })
+    }
+
     /// Read a plan from a file.
     pub fn load(path: &Path) -> Result<Self, RunError> {
         let bytes = std::fs::read(path).map_err(io(path))?;
@@ -1056,9 +1079,30 @@ impl TeamRunner {
         }
         // Whatever of the plan cannot be carried out is found before
         // anything is made or sent.
-        if self.plan.in_flight > MOST_OPEN {
+        match self.plan.model_queue {
+            Some(0) => {
+                return Err(RunError::Plan(
+                    "the plan gives each node of the team that asks a model a queue that holds nothing; nothing was made".to_owned(),
+                ));
+            }
+            // A store made before the ruling on point 392 is carried on
+            // with under its plan. No new one is made under such a plan.
+            None if Read::of(&self.stores.join(TEAM_STORE))?.is_none() => {
+                return Err(RunError::Plan(
+                    "the plan states no queue for the nodes of the team that ask a model, and a store of a team is made only under a plan that states one; nothing was made".to_owned(),
+                ));
+            }
+            _ => {}
+        }
+        let most_open = self.plan.most_open();
+        if self.plan.in_flight > most_open {
+            let why = if most_open < MOST_OPEN {
+                ", which is the queue the plan gives each node that asks a model"
+            } else {
+                ""
+            };
             return Err(RunError::Plan(format!(
-                "the plan lets {} tasks of the team be open at once, and a team is sent no more than {MOST_OPEN}: with more, the dispatcher and the router can each wait for room at the other; nothing was made",
+                "the plan lets {} tasks of the team be open at once, and a team is sent no more than {most_open}{why}: with more, the dispatcher and the router can each wait for room at the other; nothing was made",
                 self.plan.in_flight
             )));
         }
@@ -1177,7 +1221,7 @@ impl TeamRunner {
     ) -> Result<(usize, usize), RunError> {
         let root = self.stores.join(TEAM_STORE);
         let config = KernelConfig::new(&root);
-        let (components, structure) = team_structure(props);
+        let (components, structure) = team_structure(props, self.plan.model_queue);
         let (asks, ..) = self.calls().adapter()?;
         let mut adapters = EffectAdapterRegistry::default();
         adapters.register(NEEDLE, Arc::new(Recalling::new(asks, Arc::clone(recorded))));
@@ -1214,6 +1258,25 @@ impl TeamRunner {
                 {
                     return Err(RunError::Plan(format!(
                         "store `{TEAM_STORE}` was made under other settings than this plan's; a store keeps the settings it was made under"
+                    )));
+                }
+                // And the queues it was made with. A plan that states
+                // none is the plan of a store made with the kernel's
+                // own.
+                let queue = self.plan.model_queue.unwrap_or(DEFAULT_QUEUE_LIMIT);
+                let made_with = |node: &str| {
+                    read.model
+                        .structure()
+                        .nodes
+                        .get(node)
+                        .map(|node| node.queue_limit)
+                };
+                if model_nodes()
+                    .iter()
+                    .any(|node| made_with(node) != Some(queue))
+                {
+                    return Err(RunError::Plan(format!(
+                        "store `{TEAM_STORE}` was made with another queue for its nodes that ask a model than this plan's; a store keeps the queues it was made with"
                     )));
                 }
                 let sent = read.sent();
@@ -1613,7 +1676,7 @@ mod tests {
             attempts: 1,
             retry_wait_ms: 10,
         };
-        let (components, mut structure) = team_structure(&props);
+        let (components, mut structure) = team_structure(&props, None);
         for node in [DISPATCH_NODE, ROUTER_NODE] {
             let node = structure.nodes.get_mut(node).unwrap();
             // The real team's queues are the ones `MOST_OPEN` is read

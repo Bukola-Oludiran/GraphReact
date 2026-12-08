@@ -646,21 +646,30 @@ pub fn team_answers() -> Component {
 /// The structure of a team: the dispatcher, the router, the six
 /// specialists and the node that takes what came of each task. Every
 /// node that asks is told the same by its props.
+///
+/// Every node that asks has a queue of `model_queue`, where a plan
+/// states one: Bukola's ruling on point 392. With none stated it has
+/// the kernel's own, as a team's store made before that ruling has.
+/// The two nodes that ask no model keep the kernel's own.
 #[must_use]
-pub fn team_structure(props: &NeedleProps) -> (Components, Structure) {
+pub fn team_structure(props: &NeedleProps, model_queue: Option<u32>) -> (Components, Structure) {
     let components = Components::new()
         .register(NEEDLE_CALLER, needle_caller())
         .register(DISPATCHER, dispatcher())
         .register(TEAM_ANSWERS, team_answers());
     let asks = |id: &str| {
-        role_node(
+        let node = role_node(
             &components,
             id,
             NEEDLE_CALLER,
             &needle_caller_version(),
             props,
         )
-        .expect("the caller is registered")
+        .expect("the caller is registered");
+        match model_queue {
+            Some(limit) => node.with_queue_limit(limit),
+            None => node,
+        }
     };
     let mut structure = Structure::new()
         .with_node(
@@ -733,7 +742,7 @@ mod tests {
             attempts: 1,
             retry_wait_ms: 10,
         };
-        let (_, structure) = team_structure(&props);
+        let (_, structure) = team_structure(&props, None);
         assert_eq!(structure.validate(), Vec::new());
         // The dispatcher, the router, the six specialists, and the node
         // that takes what came of a task.
@@ -746,6 +755,25 @@ mod tests {
         }
         assert_eq!(structure.nodes[DISPATCH_NODE].component, DISPATCHER);
         assert_eq!(structure.nodes[TEAM_ANSWERS_NODE].component, TEAM_ANSWERS);
+
+        // The queue a plan states is the queue of the seven nodes that
+        // ask a model, and of no other. With none stated, every node
+        // has the kernel's own.
+        let kernels_own = graphreact_kernel::DEFAULT_QUEUE_LIMIT;
+        assert_eq!(model_nodes().len(), 7);
+        for (stated, of_a_model_node) in [(None, kernels_own), (Some(7), 7), (Some(1), 1)] {
+            let (_, structure) = team_structure(&props, stated);
+            assert_eq!(structure.validate(), Vec::new(), "{stated:?}");
+            for (id, node) in &structure.nodes {
+                let wanted = if model_nodes().contains(id) {
+                    of_a_model_node
+                } else {
+                    kernels_own
+                };
+                assert_eq!(node.queue_limit, wanted, "{stated:?}: {id}");
+                assert_eq!(node.capacity, 1, "{stated:?}: {id}");
+            }
+        }
     }
 
     #[test]

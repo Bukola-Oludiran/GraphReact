@@ -172,10 +172,14 @@ fn team_plan(wanted: &[(&str, &str)]) -> (Made, Vec<WorldTask>) {
     let dir = tempfile::tempdir().unwrap();
     let plan_dir = dir.path().join("plan");
     let tasks = tasks_with(&plan_dir.join("tasks"), wanted);
+    // The queue stated is the kernel's own, so the team is the one a
+    // plan made before the ruling on point 392: the tests of that
+    // ruling state others.
     let plan: TeamPlan = serde_json::from_value(json!({
         "name": "team-test",
         "caller": stand_in(dir.path()),
         "tasks": "tasks",
+        "model_queue": 100,
         "replies_seed": 11
     }))
     .unwrap();
@@ -986,7 +990,7 @@ fn store_that_says(root: &Path, reply: Value, words: &str) {
         attempts: 1,
         retry_wait_ms: 10,
     };
-    let (components, structure) = team_structure(&props);
+    let (components, structure) = team_structure(&props, None);
     let mut adapters = EffectAdapterRegistry::default();
     adapters.register(NEEDLE, Arc::new(Says(reply)));
     let kernel = Kernel::create(&KernelConfig::new(root), components, adapters, structure).unwrap();
@@ -1124,4 +1128,123 @@ fn a_store_keeps_the_settings_and_the_tasks_it_was_made_under() {
     let report = made.runner().run().unwrap();
     assert_eq!((report.sent, report.judged), (4, 4));
     assert_eq!(made.results()["sum"]["finished"], 6);
+}
+
+/// Bukola's ruling on point 392. A team's nodes that ask a model have
+/// the queue its plan states, and no store of a team is made under a
+/// plan that states none.
+#[test]
+fn a_teams_nodes_that_ask_a_model_have_the_queue_its_plan_states() {
+    let (mut made, _) = team_plan(&SIX);
+    made.plan.first_tasks = Some(2);
+    let refusal = |made: &Made| {
+        let error = made.runner().run().unwrap_err();
+        assert!(matches!(error, RunError::Plan(_)), "{error}");
+        error.to_string()
+    };
+
+    // A plan that states none makes nothing.
+    made.plan.model_queue = None;
+    assert_eq!(
+        refusal(&made),
+        "the plan cannot be carried out: the plan states no queue for the nodes of the team that ask a model, and a store of a team is made only under a plan that states one; nothing was made"
+    );
+    assert!(!made.out.exists() && !made.stores.exists());
+
+    // Nor does one whose queue holds nothing.
+    made.plan.model_queue = Some(0);
+    assert_eq!(
+        refusal(&made),
+        "the plan cannot be carried out: the plan gives each node of the team that asks a model a queue that holds nothing; nothing was made"
+    );
+    assert!(!made.out.exists() && !made.stores.exists());
+
+    // No more tasks may be open than the smaller queue on the team's
+    // way round holds: the dispatcher's, which is the kernel's own, or
+    // the one the plan states.
+    for (stated, most) in [
+        (None, 100),
+        (Some(4), 4),
+        (Some(100), 100),
+        (Some(250), 100),
+    ] {
+        made.plan.model_queue = stated;
+        assert_eq!(made.plan.most_open(), most, "{stated:?}");
+    }
+    made.plan.model_queue = Some(4);
+    made.plan.in_flight = 5;
+    assert_eq!(
+        refusal(&made),
+        "the plan cannot be carried out: the plan lets 5 tasks of the team be open at once, and a team is sent no more than 4, which is the queue the plan gives each node that asks a model: with more, the dispatcher and the router can each wait for room at the other; nothing was made"
+    );
+    assert!(!made.out.exists() && !made.stores.exists());
+
+    // As many as it holds may be open. The seven nodes that ask have
+    // the queue stated, and the two that do not have the kernel's own.
+    made.plan.in_flight = 4;
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let root = made.stores.join(TEAM_STORE);
+    let queues: Vec<(String, u32)> = graphreact_kernel::read_model(&root)
+        .unwrap()
+        .structure()
+        .nodes
+        .values()
+        .map(|node| (node.id.clone(), node.queue_limit))
+        .collect();
+    assert_eq!(queues.len(), 9);
+    for (node, queue) in &queues {
+        let asks = node == ROUTER_NODE
+            || DOMAINS
+                .iter()
+                .any(|domain| *node == specialist_node(domain));
+        assert_eq!(*queue, if asks { 4 } else { 100 }, "{node}");
+    }
+    assert_eq!(queues.iter().filter(|(_, queue)| *queue == 4).count(), 7);
+    // The manifest states the plan, and the queue with it.
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(&report.manifest).unwrap()).unwrap();
+    assert_eq!(manifest["plan"]["model_queue"], 4);
+
+    // A store keeps the queues it was made with: a plan that states
+    // another, or none, is refused.
+    made.plan.in_flight = 1;
+    for other in [Some(5), Some(100), None] {
+        made.plan.model_queue = other;
+        assert_eq!(
+            refusal(&made),
+            "the plan cannot be carried out: store `team` was made with another queue for its nodes that ask a model than this plan's; a store keeps the queues it was made with",
+            "{other:?}"
+        );
+    }
+    // Under the queue it was made with there is nothing left to do.
+    made.plan.model_queue = Some(4);
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (0, 0));
+    assert_eq!(made.results()["sum"]["finished"], 2);
+}
+
+/// A store made before the ruling on point 392 has the kernel's own
+/// queue, and its plan states none. It is carried on with under that
+/// plan: run 3's store gives its results again under run 3's plan.
+#[test]
+fn a_store_with_the_kernels_own_queue_is_carried_on_with_under_a_plan_that_states_none() {
+    let (mut made, _) = team_plan(&SIX);
+    made.plan.first_tasks = Some(2);
+    // The queue this plan states is the kernel's own, so the store is
+    // as one made before the ruling.
+    assert_eq!(made.plan.model_queue, Some(100));
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (2, 2));
+    let before = made.results();
+
+    made.plan.model_queue = None;
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (0, 0));
+    assert_eq!(made.results()["tasks"], before["tasks"]);
+    // And what it was not sent, it is sent.
+    made.plan.first_tasks = Some(3);
+    let report = made.runner().run().unwrap();
+    assert_eq!((report.sent, report.judged), (1, 1));
+    assert_eq!(made.results()["sum"]["finished"], 3);
 }
