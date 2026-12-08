@@ -367,8 +367,9 @@ struct Known<'a> {
     /// nothing read says anything of.
     cells: Vec<[Option<bool>; 6]>,
     cells_from: Vec<[&'static str; 6]>,
-    /// What the judge said of a cell that failed, where a record says
-    /// it, and what a cell's call cost, where a record holds that.
+    /// What the judge said of a cell that failed, where the cell is
+    /// read from a record of calls, and what a cell's call cost, where
+    /// a record holds that.
     cells_failure: Vec<[Option<String>; 6]>,
     cells_spent: Vec<[Option<Spent>; 6]>,
     /// What each call of one Needle with all sixty cost, and each call
@@ -1206,19 +1207,21 @@ impl<'a> Known<'a> {
     /// domain is asked, and what it does is the cell of the table.
     /// Every other route ends with no call made. The kind of a failure
     /// is the kind the cell's record gives; it is said only of a task
-    /// that was routed right, and such a task's cell is on record.
+    /// that was routed right, and such a task's cell is on record. No
+    /// call of such a team was asked of the model, so none has a cost
+    /// of its own: what a structure costs is read from the table.
     fn lines_with(&self, routes: &[Route]) -> Vec<TeamLine> {
         (0..self.count())
             .map(|task| {
                 let route = routes[task];
                 let asked = route.domain();
-                let at = asked.map(place_of);
                 TeamLine {
                     route,
                     asked,
                     passed: self.passes_at(task, route, ALL_SIX),
-                    failure: at.and_then(|domain| self.cells_failure[task][domain].clone()),
-                    spent: at.and_then(|domain| self.cells_spent[task][domain]),
+                    failure: asked
+                        .and_then(|domain| self.cells_failure[task][place_of(domain)].clone()),
+                    spent: None,
                 }
             })
             .collect()
@@ -1511,12 +1514,12 @@ pub fn team_credit(plan: &TeamCreditPlan, out: &Path) -> Result<TeamCreditReport
                     None => (None, NOT_KNOWN, None, None),
                 },
                 Cell::TakenAsFailed => match team.as_ref().map(|team| &team[task_at]) {
-                    Some(line) if line.asked == Some(*domain) => (
-                        Some(line.passed),
-                        ASKED_BY_THE_TEAM,
-                        line.failure.clone(),
-                        line.spent,
-                    ),
+                    // The kind of its failure is not kept: the cell is
+                    // no task's own list, and a failure's kind is said
+                    // only of a task at its own list.
+                    Some(line) if line.asked == Some(*domain) => {
+                        (Some(line.passed), ASKED_BY_THE_TEAM, None, line.spent)
+                    }
                     _ => (Some(false), TAKEN_AS_FAILED, None, None),
                 },
             };

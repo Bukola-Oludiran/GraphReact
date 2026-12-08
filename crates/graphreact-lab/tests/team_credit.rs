@@ -1881,69 +1881,178 @@ fn what_each_structure_costs_is_what_was_worked_out_by_hand() {
 /// beside the mean a task stands the mean with each such call taken at
 /// the mean of a specialist's call.
 ///
-/// One Needle calls a tool of media for A, the light. The specialist
-/// of media was never asked A: the cell is taken as failed, and no
-/// record holds a call of it.
+/// One Needle calls a tool of media for A, the light, and for B, the
+/// Wi-Fi. The specialist of media was never asked either: the two cells
+/// are taken as failed, and no record holds a call of them.
 #[test]
 fn a_call_with_no_cost_on_record_is_counted_and_is_in_no_sum() {
     let made = world_with(&|name, value| {
         if name == "f.json" {
-            value["stores"][0]["tasks"][0]["calls"] =
-                json!([{ "name": "play_song", "arguments": {} }]);
+            for at in [0, 1] {
+                value["stores"][0]["tasks"][at]["calls"] =
+                    json!([{ "name": "play_song", "arguments": {} }]);
+            }
         }
     });
     let credit = made.credit();
     let not_run =
         &credit["teams_that_were_not_run"]["a_team_whose_router_is_one_needle_with_all_60"];
+    // A is lost. B failed at the phone too.
     assert_eq!(exactly(&not_run["passes"]["passes"]), "6");
     assert_eq!(
         not_run["by_where_what_the_specialist_does_is_known_from"],
         json!({
-            "on_record_with_its_own_list": {"tasks": 7, "pass": 3},
+            "on_record_with_its_own_list": {"tasks": 6, "pass": 3},
             "no_specialist_asked": {"tasks": 4, "pass": 3},
-            "taken_as_failed_without_asking": {"tasks": 1, "pass": 0},
+            "taken_as_failed_without_asking": {"tasks": 2, "pass": 0},
         })
     );
-    // A is the router's alone now: its own list passes it.
+    // A is the router's alone now: its own list passes it. B is lost
+    // either way: its own list fails it.
+    let rows = &not_run["blame"]["either"]["rows"];
     assert_eq!(
-        not_run["blame"]["either"]["rows"]["routed_wrong_and_the_router_alone_lost_it"],
+        rows["routed_wrong_and_the_router_alone_lost_it"],
         json!({
             "tasks": 1,
             "which": named(&["turn_on_light/direct-1"]),
             "by_kind_of_wrong_route": {"another_domain": 1},
         })
     );
+    assert_eq!(
+        rows["routed_wrong_and_lost_either_way"]["which"],
+        named(&["set_wifi/direct-1", "mute_conversation/indirect"])
+    );
 
     let team = &credit["cost"]["a_team_whose_router_is_one_needle_with_all_60"];
-    // Twenty calls still, and one of them with no cost on record. The
-    // sums are those of the world as it stands less A's own list: 11,
-    // 30 and 100.
+    // Twenty calls still, and two of them with no cost on record. The
+    // sums are those of the world as it stands less the own lists of A
+    // and of B: 22 in the engine, 30 + 31 with the container, and 200
+    // tokens.
     assert_eq!(
         (&team["calls"], &team["calls_of_a_specialist"]),
         (&json!(20), &json!(8))
     );
-    assert_eq!(team["calls_with_no_cost_on_record"], 1);
-    assert_eq!(team["tasks_whose_every_call_has_a_cost_on_record"], 11);
+    assert_eq!(team["calls_with_no_cost_on_record"], 2);
+    assert_eq!(team["tasks_whose_every_call_has_a_cost_on_record"], 10);
     let said = |part: (u64, &str, &str)| (part.0, part.1.to_owned(), part.2.to_owned());
-    // The middle task is of the eleven whose calls all have a cost.
-    assert_eq!(cost_of(team, PARTS[0]), said((863, "863/12", "73")));
-    assert_eq!(cost_of(team, PARTS[1]), said((1512, "126", "134")));
-    assert_eq!(cost_of(team, PARTS[2]), said((7900, "1975/3", "700")));
-    // With that call at the mean of a specialist's: 553/44 in the
-    // engine, 449/11 with the container, and 4,805/44 tokens, each over
-    // the twelve tasks and added to the mean.
+    // The middle task is of the ten whose calls all have a cost.
+    assert_eq!(cost_of(team, PARTS[0]), said((852, "71", "147/2")));
+    assert_eq!(cost_of(team, PARTS[1]), said((1481, "1481/12", "135")));
+    assert_eq!(cost_of(team, PARTS[2]), said((7800, "650", "700")));
+    // With those two calls at the mean of a specialist's: 553/44 in
+    // the engine, 449/11 with the container, and 4,805/44 tokens, each
+    // twice, over the twelve tasks, and added to the mean.
     let with_the_rest = |part: &str| {
         exactly(&team[part]["a_task_with_the_rest_at_the_mean_of_a_specialists_call"]).to_owned()
     };
-    assert_eq!(with_the_rest(PARTS[0]), "38525/528");
-    assert_eq!(with_the_rest(PARTS[1]), "17081/132");
-    assert_eq!(with_the_rest(PARTS[2]), "352405/528");
+    assert_eq!(with_the_rest(PARTS[0]), "19297/264");
+    assert_eq!(with_the_rest(PARTS[1]), "17189/132");
+    assert_eq!(with_the_rest(PARTS[2]), "176405/264");
     // The real team asked no such call, and says no such mean.
     let real = &credit["cost"]["the_real_team"];
     assert_eq!(real["calls_with_no_cost_on_record"], 0);
     assert!(real[PARTS[0]]
         .get("a_task_with_the_rest_at_the_mean_of_a_specialists_call")
         .is_none());
+}
+
+/// Where no call of a kind has a cost on record, no mean of that kind
+/// is said, and where no task has a cost for every call, no middle is.
+#[test]
+fn where_no_call_has_a_cost_on_record_no_mean_and_no_middle_is_said() {
+    // No call of the router says how long it took with its container.
+    let made = world_with(&|name, value| {
+        if name == "router.json" {
+            for line in value["stores"][0]["tasks"].as_array_mut().unwrap() {
+                line.as_object_mut().unwrap().remove("wall_ms");
+            }
+        }
+    });
+    let credit = made.credit();
+    let cost = &credit["cost"];
+    assert_eq!(
+        cost["one_call_by_the_mean"]["of_the_router"],
+        json!({"calls_with_a_cost_on_record": 0})
+    );
+    let real = &cost["the_real_team"];
+    assert_eq!(real["calls"], 19);
+    assert_eq!(real["calls_with_no_cost_on_record"], 12);
+    assert_eq!(real["tasks_whose_every_call_has_a_cost_on_record"], 0);
+    // What is on record is the seven calls of a specialist: 88, 275
+    // and 743.
+    for (part, on_record, a_task, with_the_rest) in [
+        (PARTS[0], 88, "22/3", "2627/132"),
+        (PARTS[1], 275, "275/12", "8413/132"),
+        (PARTS[2], 743, "743/12", "5647/33"),
+    ] {
+        assert_eq!(real[part]["on_record"], on_record, "{part}");
+        assert_eq!(exactly(&real[part]["a_task"]), a_task, "{part}");
+        assert_eq!(real[part]["the_middle_task"], Value::Null, "{part}");
+        // The twelve calls of the router, each at the mean of a
+        // specialist's: that mean itself, added to the mean a task.
+        assert_eq!(
+            exactly(&real[part]["a_task_with_the_rest_at_the_mean_of_a_specialists_call"]),
+            with_the_rest,
+            "{part}"
+        );
+    }
+
+    // No call of a specialist says it: not with its own list, not in
+    // the table, and not the one the team asked.
+    let made = world_with(&|name, value| {
+        let strip = |lines: &mut Value| {
+            for line in lines.as_array_mut().unwrap() {
+                line.as_object_mut().unwrap().remove("wall_ms");
+            }
+        };
+        match name {
+            "f.json" => strip(&mut value["stores"][1]["tasks"]),
+            "table.json" => {
+                for store in value["stores"].as_array_mut().unwrap() {
+                    strip(&mut store["tasks"]);
+                }
+            }
+            "team.json" => {
+                value["tasks"][2]["specialist"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("wall_ms");
+            }
+            _ => {}
+        }
+    });
+    let credit = made.credit();
+    let cost = &credit["cost"];
+    assert_eq!(
+        cost["one_call_by_the_mean"]["of_a_specialist"],
+        json!({"calls_with_a_cost_on_record": 0})
+    );
+    // A team whose router is one Needle: its eight calls of a
+    // specialist have no cost, and there is no mean to take them at.
+    // The middle is of E, H, J and K, which go to no specialist.
+    let team = &cost["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(team["calls_with_no_cost_on_record"], 8);
+    assert_eq!(team["tasks_whose_every_call_has_a_cost_on_record"], 4);
+    let said = |part: (u64, &str, &str)| (part.0, part.1.to_owned(), part.2.to_owned());
+    assert_eq!(cost_of(team, PARTS[0]), said((786, "131/2", "68")));
+    assert_eq!(cost_of(team, PARTS[1]), said((1266, "211/2", "108")));
+    assert_eq!(cost_of(team, PARTS[2]), said((7200, "600", "600")));
+    for part in PARTS {
+        assert!(
+            team[part]
+                .get("a_task_with_the_rest_at_the_mean_of_a_specialists_call")
+                .is_none(),
+            "{part}"
+        );
+    }
+    // The real team: the middle is of D, F, H, J and L, five tasks, so
+    // it is the third of them.
+    let real = &cost["the_real_team"];
+    assert_eq!(real["calls_with_no_cost_on_record"], 7);
+    assert_eq!(real["tasks_whose_every_call_has_a_cost_on_record"], 5);
+    assert_eq!(cost_of(real, PARTS[0]), said((84, "7", "7")));
+    assert_eq!(cost_of(real, PARTS[1]), said((306, "51/2", "27")));
+    assert_eq!(cost_of(real, PARTS[2]), said((840, "70", "70")));
 }
 
 /// A line says what its call cost only where it says every part. With
