@@ -4,7 +4,7 @@
 //! No test here asks a model, starts a container or opens a store. The
 //! results files are written here as the lab writes them, and every
 //! figure they are held to was worked out by hand: see the table in
-//! [`ROWS`].
+//! [`ROWS`], and what each call cost in [`world_with`].
 
 use std::path::{Path, PathBuf};
 
@@ -188,6 +188,17 @@ fn line(task: &WorldTask, passed: bool) -> Value {
     })
 }
 
+/// A line with what its call cost: the engine's two parts, over the
+/// tools and over the answer; the time with the container; and the
+/// tokens of the fixed part of the prompt.
+fn at_a_cost(mut line: Value, [tools, answer, wall, prefix]: [u64; 4]) -> Value {
+    line["tools_ms"] = json!(tools);
+    line["answer_ms"] = json!(answer);
+    line["wall_ms"] = json!(wall);
+    line["prefix_tokens"] = json!(prefix);
+    line
+}
+
 fn write(path: &Path, value: &Value) {
     std::fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
 }
@@ -206,6 +217,16 @@ fn stores(name: &str, stores: Vec<(String, Vec<Value>)>) -> Value {
 /// The world of [`ROWS`], written as the lab writes results, with a
 /// plan that names all of it. `change` may alter a file's value before
 /// it is written: it is given the file's name.
+///
+/// What each call cost, for the task at place `i` from nought: one
+/// Needle's 50 and 10 + `i` in the engine, 100 + `i` with its
+/// container, and 600 tokens; the router's 5 and 2, 20 + `i`, and 70; a
+/// specialist's with its own list 8 and 3, 30 + `i`, and 100; a
+/// specialist's in the table, at the domain at place `p`, 9 and 4,
+/// 40 + `p`, and 110 + `p`; and the one call the team asked of the
+/// model itself, the timer at the phone, 12 and 6, 55, and 120. A
+/// specialist that fails with its own list fails by the wrong tool
+/// where a tool serves the request, and by a call where none does.
 fn world_with(change: &dyn Fn(&str, &mut Value)) -> Made {
     let dir = tempfile::tempdir().unwrap();
     let all = level1::tasks(LEVEL1_SEED);
@@ -233,8 +254,9 @@ fn world_with(change: &dyn Fn(&str, &mut Value)) -> Made {
     let one: Vec<Value> = tasks
         .iter()
         .zip(&ROWS)
-        .map(|(task, row)| {
-            let mut line = line(task, row.one_passed);
+        .zip(0..)
+        .map(|((task, row), at)| {
+            let mut line = at_a_cost(line(task, row.one_passed), [50, 10 + at, 100 + at, 600]);
             line["calls"] = row
                 .one_called
                 .iter()
@@ -246,13 +268,26 @@ fn world_with(change: &dyn Fn(&str, &mut Value)) -> Made {
     let own: Vec<Value> = tasks
         .iter()
         .zip(&ROWS)
-        .map(|(task, row)| line(task, row.cells[place(&task.shown_domain)]))
+        .zip(0..)
+        .map(|((task, row), at)| {
+            let passed = row.cells[place(&task.shown_domain)];
+            let mut line = at_a_cost(line(task, passed), [8, 3, 30 + at, 100]);
+            if !passed {
+                line["failure"] = json!(if task.is_served() {
+                    "wrong_tool"
+                } else {
+                    "call_made_when_none_should_be"
+                });
+            }
+            line
+        })
         .collect();
     let router: Vec<Value> = tasks
         .iter()
         .zip(&ROWS)
-        .map(|(task, row)| {
-            let mut line = line(task, false);
+        .zip(0..)
+        .map(|((task, row), at)| {
+            let mut line = at_a_cost(line(task, false), [5, 2, 20 + at, 70]);
             line["route"] = json!(row.route);
             line["confidence"] = json!(row.confidence);
             line["withheld"] = json!([]);
@@ -261,14 +296,20 @@ fn world_with(change: &dyn Fn(&str, &mut Value)) -> Made {
         .collect();
     let table: Vec<(String, Vec<Value>)> = DOMAINS
         .iter()
-        .map(|domain| {
+        .zip(0..)
+        .map(|(domain, at)| {
             (
                 at_arm(domain),
                 tasks
                     .iter()
                     .zip(&ROWS)
                     .filter(|(task, _)| cell(task, domain) == Cell::Asked)
-                    .map(|(task, row)| line(task, row.cells[place(domain)]))
+                    .map(|(task, row)| {
+                        at_a_cost(
+                            line(task, row.cells[place(domain)]),
+                            [9, 4, 40 + at, 110 + at],
+                        )
+                    })
                     .collect(),
             )
         })
@@ -279,10 +320,15 @@ fn world_with(change: &dyn Fn(&str, &mut Value)) -> Made {
         .map(|(task, row)| {
             let mut line = line(task, row.team_passed);
             line["dispatch"] = json!({ "route": row.route });
-            line["specialist"] = if DOMAINS.contains(&row.route) {
-                json!({ "domain": row.route })
-            } else {
+            // The team's runner says what a specialist's call cost only
+            // where the team asked it of the model, which it does for a
+            // cell that no record holds.
+            line["specialist"] = if !DOMAINS.contains(&row.route) {
                 Value::Null
+            } else if cell(task, row.route) == Cell::TakenAsFailed {
+                at_a_cost(json!({ "domain": row.route }), [12, 6, 55, 120])
+            } else {
+                json!({ "domain": row.route })
             };
             line["failure"] = json!(row.team_failure);
             line
@@ -351,7 +397,7 @@ fn named(names: &[&str]) -> Value {
 #[test]
 fn the_structures_of_the_hand_made_world_pass_what_was_worked_out_by_hand() {
     let credit = world().credit();
-    assert_eq!(credit["rule"], "team-credit/1");
+    assert_eq!(credit["rule"], "team-credit/2");
     assert_eq!(credit["tasks"], 12);
     let passes = |name: &str| exactly(&credit["structures"][name]["passes"]).to_owned();
     // No call passes the six requests that no tool serves.
@@ -1068,6 +1114,8 @@ fn the_score_of_the_router_needs_no_table_and_no_team() {
         "routing",
         "the_specialists_table",
         "the_team_against_one_needle_with_all_60",
+        "teams_that_were_not_run",
+        "cost",
     ] {
         assert!(credit.get(absent).is_none(), "{absent}");
     }
@@ -1085,6 +1133,10 @@ fn the_score_of_the_router_needs_no_table_and_no_team() {
         "41/7"
     );
     assert!(credit.get("games").is_none());
+    // The two teams that were not run are set against the real team,
+    // and are not said without it.
+    assert!(credit.get("teams_that_were_not_run").is_none());
+    assert!(credit.get("cost").is_none());
 
     // The team with no table is refused.
     let mut made = world();
@@ -1222,4 +1274,719 @@ fn the_same_records_give_the_same_file_and_a_plan_is_read_beside_itself() {
     assert_eq!((plan.team, plan.resamples), (None, 10_000));
     std::fs::write(&path, r#"{"name": "p", "seed": 3, "tools": 60}"#).unwrap();
     assert!(TeamCreditPlan::load(&path).is_err());
+}
+
+/// The rows of a blame table: the tasks of each, in the order passed
+/// right, passed wrong, the specialist's, the router's alone, and lost
+/// either way.
+fn rows_of(blame: &Value) -> Vec<Value> {
+    [
+        "routed_right_and_passed",
+        "routed_wrong_and_passed_all_the_same",
+        "routed_right_and_the_specialist_was_wrong_with_the_right_list",
+        "routed_wrong_and_the_router_alone_lost_it",
+        "routed_wrong_and_lost_either_way",
+    ]
+    .iter()
+    .map(|row| blame["rows"][row]["which"].clone())
+    .collect()
+}
+
+/// Success and blame for each node of a blame table, with the tasks a
+/// specialist was asked and those of them that passed.
+fn nodes_of(blame: &Value) -> Vec<(String, [u64; 5])> {
+    blame["by_node"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| {
+            let at = |part: &str| node[part].as_u64().unwrap_or(0);
+            (
+                node["node"].as_str().unwrap().to_owned(),
+                [
+                    at("success"),
+                    at("blamed_alone"),
+                    at("blamed_with_another"),
+                    at("tasks_it_was_asked"),
+                    at("of_them_passed"),
+                ],
+            )
+        })
+        .collect()
+}
+
+/// One structure less another: both pass, only the first, only the
+/// second, neither.
+fn four_of(less: &Value) -> [u64; 4] {
+    [
+        "both_pass",
+        "only_the_first_passes",
+        "only_the_second_passes",
+        "neither_passes",
+    ]
+    .map(|part| less[part].as_u64().unwrap())
+}
+
+/// A team whose router is one Needle with every tool: the route of a
+/// task is the domain of the tool one Needle called for it, and none
+/// where it called none.
+///
+/// One Needle's routes are home, phone, clock, media, none, phone,
+/// home, none, clock, none, none and messages. Behind them the table
+/// passes A, C, F and L; H, J and K pass with no call; and B, D, G and
+/// I fail with their own list, and E with no call.
+#[test]
+fn a_team_whose_router_is_one_needle_passes_what_was_worked_out_by_hand() {
+    let credit = world().credit();
+    let team = &credit["teams_that_were_not_run"]["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(
+        team["routes_given"],
+        json!({
+            "home": 2, "phone": 2, "calendar": 0, "messages": 1, "media": 1, "clock": 2,
+            "none": 4, "no_route_nothing_made": 0, "no_route_withheld": 0,
+            "more_than_one": 0, "not_read": 0,
+        })
+    );
+    assert_eq!(exactly(&team["passes"]["passes"]), "7");
+    let by_kind = &team["passes"]["by_kind"];
+    // A, C and F of the five direct; H of the three within a domain;
+    // and all three outside every domain.
+    assert_eq!(exactly(&by_kind["direct"]["passes"]), "3");
+    assert_eq!(exactly(&by_kind["indirect"]["passes"]), "0");
+    assert_eq!(exactly(&by_kind["unserved_in_domain"]["passes"]), "1");
+    assert_eq!(exactly(&by_kind["unserved_outside"]["passes"]), "3");
+
+    // Against one Needle with every tool, which passes A, C, D, F, H,
+    // J and K: L is the team's alone, and D is one Needle's alone.
+    let one = &team["less_one_needle_with_all_60"];
+    assert_eq!(exactly(&one["difference"]), "0");
+    assert_eq!(four_of(one), [6, 1, 1, 4]);
+    assert_eq!(
+        one["tasks_only_the_first_passes"],
+        named(&["none-outside/24"])
+    );
+    assert_eq!(
+        one["tasks_only_the_second_passes"],
+        named(&["play_song/direct-2"])
+    );
+    let interval = one["interval"].as_array().unwrap();
+    assert!(interval[0].as_f64().unwrap() <= 0.0 && interval[1].as_f64().unwrap() >= 0.0);
+
+    // Against the real team, which passes A, E, H, I, J and L.
+    let real = &team["less_the_real_team"];
+    assert_eq!(exactly(&real["difference"]), "1");
+    assert_eq!(four_of(real), [4, 3, 2, 3]);
+    assert_eq!(
+        real["tasks_only_the_first_passes"],
+        named(&[
+            "start_timer/direct-2",
+            "get_battery_level/direct-2",
+            "none-outside/21"
+        ])
+    );
+    assert_eq!(
+        real["tasks_only_the_second_passes"],
+        named(&["mute_conversation/indirect", "none-clock/2"])
+    );
+
+    // Every specialist it asks is asked a task of its own list, and
+    // four tasks go to none.
+    assert_eq!(
+        team["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "on_record_with_its_own_list": {"tasks": 8, "pass": 4},
+            "no_specialist_asked": {"tasks": 4, "pass": 3},
+        })
+    );
+
+    // The blame table. With either right, G and I were routed right,
+    // to their own domains, and failed there.
+    let either = &team["blame"]["either"];
+    assert_eq!(
+        rows_of(either),
+        [
+            named(&[
+                "turn_on_light/direct-1",
+                "start_timer/direct-2",
+                "get_battery_level/direct-2",
+                "none-phone/1",
+                "none-outside/18",
+                "none-outside/21"
+            ]),
+            named(&["none-outside/24"]),
+            named(&[
+                "set_wifi/direct-1",
+                "play_song/direct-2",
+                "none-home/5",
+                "none-clock/2"
+            ]),
+            named(&[]),
+            named(&["mute_conversation/indirect"]),
+        ]
+    );
+    // By domain: H, which one Needle declined, is a wrong route that
+    // passed.
+    assert_eq!(
+        rows_of(&team["blame"]["by_domain"]),
+        [
+            named(&[
+                "turn_on_light/direct-1",
+                "start_timer/direct-2",
+                "get_battery_level/direct-2",
+                "none-outside/18",
+                "none-outside/21"
+            ]),
+            named(&["none-phone/1", "none-outside/24"]),
+            named(&[
+                "set_wifi/direct-1",
+                "play_song/direct-2",
+                "none-home/5",
+                "none-clock/2"
+            ]),
+            named(&[]),
+            named(&["mute_conversation/indirect"]),
+        ]
+    );
+    // By service: G and I should have been declined, and are the
+    // router's alone.
+    assert_eq!(
+        rows_of(&team["blame"]["by_service"]),
+        [
+            named(&[
+                "turn_on_light/direct-1",
+                "start_timer/direct-2",
+                "get_battery_level/direct-2",
+                "none-phone/1",
+                "none-outside/18",
+                "none-outside/21"
+            ]),
+            named(&["none-outside/24"]),
+            named(&["set_wifi/direct-1", "play_song/direct-2"]),
+            named(&["none-home/5", "none-clock/2"]),
+            named(&["mute_conversation/indirect"]),
+        ]
+    );
+    assert_eq!(
+        (
+            &either["what_routing_lost"],
+            &either["what_a_wrong_route_gained"]
+        ),
+        (&json!(0), &json!(0))
+    );
+    assert_eq!(team["blame"]["by_service"]["what_routing_lost"], 2);
+    let rows = &either["rows"];
+    // The kind of each failure with the right list is the kind its own
+    // record gives.
+    assert_eq!(
+        rows["routed_right_and_the_specialist_was_wrong_with_the_right_list"],
+        json!({
+            "tasks": 4,
+            "which": named(&[
+                "set_wifi/direct-1",
+                "play_song/direct-2",
+                "none-home/5",
+                "none-clock/2"
+            ]),
+            "by_specialist_and_kind_of_failure": {
+                "specialist-clock": {"call_made_when_none_should_be": 1},
+                "specialist-home": {"call_made_when_none_should_be": 1},
+                "specialist-media": {"wrong_tool": 1},
+                "specialist-phone": {"wrong_tool": 1},
+            },
+            "of_them_another_right_route_would_have_passed": 2,
+        })
+    );
+    assert_eq!(
+        rows["routed_wrong_and_passed_all_the_same"]["how"],
+        json!({"a_specialist_of_another_domain_made_no_call": 1})
+    );
+    assert_eq!(
+        rows["routed_wrong_and_lost_either_way"]["by_specialist_of_the_right_list"],
+        json!({"specialist-messages": 1})
+    );
+    assert_eq!(
+        rows["routed_wrong_and_lost_either_way"]["by_kind_of_wrong_route"],
+        json!({"none_where_a_domain_was_right": 1})
+    );
+    let node = |name: &str, counts: [u64; 5]| (name.to_owned(), counts);
+    assert_eq!(
+        nodes_of(either),
+        [
+            node("router", [6, 0, 1, 0, 0]),
+            node("specialist-home", [1, 1, 0, 2, 1]),
+            node("specialist-phone", [1, 1, 0, 2, 1]),
+            node("specialist-calendar", [0, 0, 0, 0, 0]),
+            node("specialist-messages", [1, 0, 1, 1, 1]),
+            node("specialist-media", [0, 1, 0, 1, 0]),
+            node("specialist-clock", [1, 1, 0, 2, 1]),
+        ]
+    );
+}
+
+/// Calls of tools of two domains, and a call of a tool the world has
+/// not, are no route: no specialist is asked. C and F, which pass
+/// behind the routes one Needle gave, fail with no call.
+#[test]
+fn where_one_needle_gives_no_route_no_specialist_is_asked() {
+    let made = world_with(&|name, value| {
+        if name == "f.json" {
+            let calls = |names: &[&str]| -> Value {
+                names
+                    .iter()
+                    .map(|name| json!({ "name": name, "arguments": {} }))
+                    .collect()
+            };
+            let lines = &mut value["stores"][0]["tasks"];
+            lines[2]["calls"] = calls(&["start_timer", "play_song"]);
+            lines[5]["calls"] = calls(&["fly_to_the_moon"]);
+        }
+    });
+    let credit = made.credit();
+    let team = &credit["teams_that_were_not_run"]["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(exactly(&team["passes"]["passes"]), "5");
+    let given = &team["routes_given"];
+    assert_eq!(
+        (
+            &given["more_than_one"],
+            &given["not_read"],
+            &given["clock"],
+            &given["phone"]
+        ),
+        (&json!(1), &json!(1), &json!(1), &json!(1))
+    );
+    assert_eq!(
+        team["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "on_record_with_its_own_list": {"tasks": 6, "pass": 2},
+            "no_specialist_asked": {"tasks": 6, "pass": 3},
+        })
+    );
+    // Both are the router's alone: the right list passes each.
+    assert_eq!(
+        team["blame"]["either"]["rows"]["routed_wrong_and_the_router_alone_lost_it"],
+        json!({
+            "tasks": 2,
+            "which": named(&["start_timer/direct-2", "get_battery_level/direct-2"]),
+            "by_kind_of_wrong_route": {"more_than_one": 1, "not_read": 1},
+        })
+    );
+    // Eighteen calls: twelve of one Needle, and six of a specialist.
+    let cost = &credit["cost"]["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(
+        (&cost["calls"], &cost["calls_of_a_specialist"]),
+        (&json!(18), &json!(6))
+    );
+}
+
+/// The real router with a perfect specialist in every place.
+///
+/// A perfect specialist passes each task at the domain its list is of:
+/// B at phone, and G at home, where the real one failed. It makes no
+/// call for a request that no tool serves: K at messages, where the
+/// real one made a call. For a request that a tool of another domain
+/// serves it has no right tool: C at phone stays failed. And where no
+/// specialist is asked, nothing is changed: D and F stay failed.
+#[test]
+fn the_real_router_with_perfect_specialists_passes_what_was_worked_out_by_hand() {
+    let credit = world().credit();
+    let not_run = &credit["teams_that_were_not_run"];
+    let team = &not_run["the_real_router_with_perfect_specialists"];
+    assert_eq!(
+        team["routes_given"],
+        json!({
+            "home": 2, "phone": 3, "calendar": 1, "messages": 1, "media": 0, "clock": 0,
+            "none": 3, "no_route_nothing_made": 1, "no_route_withheld": 0,
+            "more_than_one": 1, "not_read": 0,
+        })
+    );
+    assert_eq!(exactly(&team["passes"]["passes"]), "9");
+    let by_kind = &team["passes"]["by_kind"];
+    assert_eq!(exactly(&by_kind["direct"]["passes"]), "2");
+    assert_eq!(exactly(&by_kind["indirect"]["passes"]), "1");
+    assert_eq!(exactly(&by_kind["unserved_in_domain"]["passes"]), "3");
+    assert_eq!(exactly(&by_kind["unserved_outside"]["passes"]), "3");
+
+    // Against one Needle with every tool.
+    let one = &team["less_one_needle_with_all_60"];
+    assert_eq!(exactly(&one["difference"]), "2");
+    assert_eq!(four_of(one), [4, 5, 3, 0]);
+    assert_eq!(
+        one["tasks_only_the_second_passes"],
+        named(&[
+            "start_timer/direct-2",
+            "play_song/direct-2",
+            "get_battery_level/direct-2"
+        ])
+    );
+    // Against the real team: it loses nothing the team passes, and
+    // gains B, G and K. That is the most any work on the specialists
+    // could give.
+    let real = &team["less_the_real_team"];
+    assert_eq!(exactly(&real["difference"]), "3");
+    assert_eq!(four_of(real), [6, 3, 0, 3]);
+    assert_eq!(
+        real["tasks_only_the_first_passes"],
+        named(&["set_wifi/direct-1", "none-home/5", "none-outside/21"])
+    );
+    assert_eq!(real["tasks_only_the_second_passes"], named(&[]));
+    // The three it gains are the three a perfect specialist stands in
+    // for. The timer at the phone is as the team's own call left it.
+    assert_eq!(
+        team["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "a_perfect_specialist": {"tasks": 3, "pass": 3},
+            "asked_by_the_team": {"tasks": 1, "pass": 0},
+            "asked_in_the_table": {"tasks": 2, "pass": 2},
+            "no_specialist_asked": {"tasks": 5, "pass": 3},
+            "on_record_with_its_own_list": {"tasks": 1, "pass": 1},
+        })
+    );
+
+    // The blame table: no failure is a specialist's, and with the
+    // right list every failure would have passed, D too.
+    for key in ["either", "by_domain", "by_service"] {
+        let rows = rows_of(&team["blame"][key]);
+        assert_eq!(rows[2], named(&[]), "{key}");
+        assert_eq!(rows[4], named(&[]), "{key}");
+        assert_eq!(
+            rows[3],
+            named(&[
+                "start_timer/direct-2",
+                "play_song/direct-2",
+                "get_battery_level/direct-2"
+            ]),
+            "{key}"
+        );
+        assert_eq!(team["blame"][key]["what_routing_lost"], 3, "{key}");
+    }
+    let either = &team["blame"]["either"];
+    assert_eq!(
+        rows_of(either)[..2],
+        [
+            named(&[
+                "turn_on_light/direct-1",
+                "set_wifi/direct-1",
+                "none-home/5",
+                "none-phone/1",
+                "none-outside/18"
+            ]),
+            named(&[
+                "mute_conversation/indirect",
+                "none-clock/2",
+                "none-outside/21",
+                "none-outside/24"
+            ]),
+        ]
+    );
+    // By service G, sent to home where it should have been declined,
+    // is a wrong route that passed.
+    assert_eq!(
+        rows_of(&team["blame"]["by_service"])[1],
+        named(&[
+            "mute_conversation/indirect",
+            "none-home/5",
+            "none-clock/2",
+            "none-outside/21",
+            "none-outside/24"
+        ])
+    );
+    assert_eq!(
+        either["rows"]["routed_wrong_and_passed_all_the_same"]["how"],
+        json!({
+            "a_specialist_of_another_domain_made_no_call": 2,
+            "a_tool_of_another_domain_is_accepted": 1,
+            "no_call_was_made_and_no_tool_serves_the_request": 1,
+        })
+    );
+    assert_eq!(either["what_a_wrong_route_gained"], 0);
+    let node = |name: &str, counts: [u64; 5]| (name.to_owned(), counts);
+    assert_eq!(
+        nodes_of(either),
+        [
+            node("router", [5, 3, 0, 0, 0]),
+            node("specialist-home", [2, 0, 0, 2, 2]),
+            node("specialist-phone", [2, 0, 0, 3, 2]),
+            node("specialist-calendar", [1, 0, 0, 1, 1]),
+            node("specialist-messages", [1, 0, 0, 1, 1]),
+            node("specialist-media", [0, 0, 0, 0, 0]),
+            node("specialist-clock", [0, 0, 0, 0, 0]),
+        ]
+    );
+
+    // The one less the other: C and F are the first's alone; B, E, G
+    // and I the second's; and D is neither's.
+    let less = &not_run["the_first_less_the_second"];
+    assert_eq!(exactly(&less["difference"]), "-2");
+    assert_eq!(four_of(less), [5, 2, 4, 1]);
+    assert_eq!(
+        less["tasks_only_the_first_passes"],
+        named(&["start_timer/direct-2", "get_battery_level/direct-2"])
+    );
+    assert_eq!(
+        less["tasks_only_the_second_passes"],
+        named(&[
+            "set_wifi/direct-1",
+            "mute_conversation/indirect",
+            "none-home/5",
+            "none-clock/2"
+        ])
+    );
+
+    // Not asked for: one Needle as the router with perfect specialists
+    // passes all but E, which it declined. That is four more than the
+    // same router has with the real specialists: B, D, G and I.
+    let both = &not_run["not_asked_for"]["one_needle_as_the_router_with_perfect_specialists"];
+    assert_eq!(exactly(&both["passes"]["passes"]), "11");
+    let more = &both["less_a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(exactly(&more["difference"]), "4");
+    assert_eq!(four_of(more), [7, 4, 0, 1]);
+    assert_eq!(
+        more["tasks_only_the_first_passes"],
+        named(&[
+            "set_wifi/direct-1",
+            "play_song/direct-2",
+            "none-home/5",
+            "none-clock/2"
+        ])
+    );
+}
+
+/// The parts of a cost of a structure, each as it is written exactly:
+/// the sum on record, the mean a task, and the middle task.
+fn cost_of(cost: &Value, part: &str) -> (u64, String, String) {
+    (
+        cost[part]["on_record"].as_u64().unwrap(),
+        exactly(&cost[part]["a_task"]).to_owned(),
+        exactly(&cost[part]["the_middle_task"]).to_owned(),
+    )
+}
+
+const PARTS: [&str; 3] = ["engine_ms", "ms_with_the_container", "prefix_tokens"];
+
+/// What each structure costs: its calls, and what the records say the
+/// calls cost. The figures are from the costs [`world_with`] states.
+#[test]
+fn what_each_structure_costs_is_what_was_worked_out_by_hand() {
+    let credit = world().credit();
+    let cost = &credit["cost"];
+    let said = |part: (u64, &str, &str)| (part.0, part.1.to_owned(), part.2.to_owned());
+
+    // One Needle: twelve calls. In the engine 60 + i each, which is
+    // 786; with the container 100 + i, which is 1,266.
+    let one = &cost["one_needle_with_all_60"];
+    assert_eq!(
+        (
+            &one["calls"],
+            &one["first_calls"],
+            &one["calls_of_a_specialist"]
+        ),
+        (&json!(12), &json!(12), &json!(0))
+    );
+    assert_eq!(exactly(&one["calls_a_task"]), "1");
+    assert_eq!(one["calls_with_no_cost_on_record"], 0);
+    assert_eq!(one["tasks_whose_every_call_has_a_cost_on_record"], 12);
+    assert_eq!(cost_of(one, PARTS[0]), said((786, "131/2", "131/2")));
+    assert_eq!(cost_of(one, PARTS[1]), said((1266, "211/2", "211/2")));
+    assert_eq!(cost_of(one, PARTS[2]), said((7200, "600", "600")));
+    assert!(one[PARTS[0]]
+        .get("a_task_with_the_rest_at_the_mean_of_a_specialists_call")
+        .is_none());
+
+    // The real team: twelve calls of the router and seven of a
+    // specialist, for A, B, C, E, G, I and K. The router's are 7 in
+    // the engine, which is 84, and 20 + i with the container, which is
+    // 306. The specialists': A, B, G and K with their own list, 11
+    // each and 30, 31, 36 and 40; E and I in the table at phone and at
+    // calendar, 13 each and 41 and 42; and C, which the team asked
+    // itself, 18 and 55.
+    let real = &cost["the_real_team"];
+    assert_eq!(
+        (
+            &real["calls"],
+            &real["first_calls"],
+            &real["calls_of_a_specialist"]
+        ),
+        (&json!(19), &json!(12), &json!(7))
+    );
+    assert_eq!(exactly(&real["calls_a_task"]), "19/12");
+    assert_eq!(real["calls_with_no_cost_on_record"], 0);
+    assert_eq!(cost_of(real, PARTS[0]), said((172, "43/3", "18")));
+    assert_eq!(cost_of(real, PARTS[1]), said((581, "581/12", "51")));
+    assert_eq!(cost_of(real, PARTS[2]), said((1583, "1583/12", "170")));
+
+    // A team whose router is one Needle: twelve calls of one Needle
+    // and eight of a specialist, each with its own list: A, B, C, D,
+    // F, G, I and L.
+    let team = &cost["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(
+        (
+            &team["calls"],
+            &team["first_calls"],
+            &team["calls_of_a_specialist"]
+        ),
+        (&json!(20), &json!(12), &json!(8))
+    );
+    assert_eq!(exactly(&team["calls_a_task"]), "5/3");
+    assert_eq!(team["calls_with_no_cost_on_record"], 0);
+    assert_eq!(cost_of(team, PARTS[0]), said((874, "437/6", "145/2")));
+    assert_eq!(cost_of(team, PARTS[1]), said((1542, "257/2", "133")));
+    assert_eq!(cost_of(team, PARTS[2]), said((8000, "2000/3", "700")));
+
+    // Perfect specialists are asked what the real ones were: the real
+    // team's calls, and no time.
+    let perfect = &cost["the_real_router_with_perfect_specialists"];
+    assert_eq!(perfect["calls"], 19);
+    assert_eq!(exactly(&perfect["calls_a_task"]), "19/12");
+    assert_eq!(perfect.as_object().unwrap().len(), 3);
+    assert!(perfect["the_time"]
+        .as_str()
+        .unwrap()
+        .contains("none was timed"));
+
+    // One call by the mean. Of a specialist there are 44 with a cost:
+    // twelve with their own list, 31 in the table and the team's one.
+    // In the engine 12 * 11 + 31 * 13 + 18 = 553. With the container
+    // 426 + 1,315 + 55 = 1,796. In tokens 1,200 + 3,485 + 120 = 4,805.
+    let mean = &cost["one_call_by_the_mean"];
+    assert_eq!(
+        mean["of_a_specialist"],
+        json!({
+            "calls_with_a_cost_on_record": 44,
+            "engine_ms": {"value": 12.568_182, "exactly": "553/44"},
+            "ms_with_the_container": {"value": 40.818_182, "exactly": "449/11"},
+            "prefix_tokens": {"value": 109.204_545, "exactly": "4805/44"},
+        })
+    );
+    assert_eq!(
+        mean["of_the_router"],
+        json!({
+            "calls_with_a_cost_on_record": 12,
+            "engine_ms": {"value": 7.0, "exactly": "7"},
+            "ms_with_the_container": {"value": 25.5, "exactly": "51/2"},
+            "prefix_tokens": {"value": 70.0, "exactly": "70"},
+        })
+    );
+    assert_eq!(
+        mean["of_one_needle_with_all_60"],
+        json!({
+            "calls_with_a_cost_on_record": 12,
+            "engine_ms": {"value": 65.5, "exactly": "131/2"},
+            "ms_with_the_container": {"value": 105.5, "exactly": "211/2"},
+            "prefix_tokens": {"value": 600.0, "exactly": "600"},
+        })
+    );
+}
+
+/// A call whose cost no record holds is counted and is in no sum, and
+/// beside the mean a task stands the mean with each such call taken at
+/// the mean of a specialist's call.
+///
+/// One Needle calls a tool of media for A, the light. The specialist
+/// of media was never asked A: the cell is taken as failed, and no
+/// record holds a call of it.
+#[test]
+fn a_call_with_no_cost_on_record_is_counted_and_is_in_no_sum() {
+    let made = world_with(&|name, value| {
+        if name == "f.json" {
+            value["stores"][0]["tasks"][0]["calls"] =
+                json!([{ "name": "play_song", "arguments": {} }]);
+        }
+    });
+    let credit = made.credit();
+    let not_run =
+        &credit["teams_that_were_not_run"]["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(exactly(&not_run["passes"]["passes"]), "6");
+    assert_eq!(
+        not_run["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "on_record_with_its_own_list": {"tasks": 7, "pass": 3},
+            "no_specialist_asked": {"tasks": 4, "pass": 3},
+            "taken_as_failed_without_asking": {"tasks": 1, "pass": 0},
+        })
+    );
+    // A is the router's alone now: its own list passes it.
+    assert_eq!(
+        not_run["blame"]["either"]["rows"]["routed_wrong_and_the_router_alone_lost_it"],
+        json!({
+            "tasks": 1,
+            "which": named(&["turn_on_light/direct-1"]),
+            "by_kind_of_wrong_route": {"another_domain": 1},
+        })
+    );
+
+    let team = &credit["cost"]["a_team_whose_router_is_one_needle_with_all_60"];
+    // Twenty calls still, and one of them with no cost on record. The
+    // sums are those of the world as it stands less A's own list: 11,
+    // 30 and 100.
+    assert_eq!(
+        (&team["calls"], &team["calls_of_a_specialist"]),
+        (&json!(20), &json!(8))
+    );
+    assert_eq!(team["calls_with_no_cost_on_record"], 1);
+    assert_eq!(team["tasks_whose_every_call_has_a_cost_on_record"], 11);
+    let said = |part: (u64, &str, &str)| (part.0, part.1.to_owned(), part.2.to_owned());
+    // The middle task is of the eleven whose calls all have a cost.
+    assert_eq!(cost_of(team, PARTS[0]), said((863, "863/12", "73")));
+    assert_eq!(cost_of(team, PARTS[1]), said((1512, "126", "134")));
+    assert_eq!(cost_of(team, PARTS[2]), said((7900, "1975/3", "700")));
+    // With that call at the mean of a specialist's: 553/44 in the
+    // engine, 449/11 with the container, and 4,805/44 tokens, each over
+    // the twelve tasks and added to the mean.
+    let with_the_rest = |part: &str| {
+        exactly(&team[part]["a_task_with_the_rest_at_the_mean_of_a_specialists_call"]).to_owned()
+    };
+    assert_eq!(with_the_rest(PARTS[0]), "38525/528");
+    assert_eq!(with_the_rest(PARTS[1]), "17081/132");
+    assert_eq!(with_the_rest(PARTS[2]), "352405/528");
+    // The real team asked no such call, and says no such mean.
+    let real = &credit["cost"]["the_real_team"];
+    assert_eq!(real["calls_with_no_cost_on_record"], 0);
+    assert!(real[PARTS[0]]
+        .get("a_task_with_the_rest_at_the_mean_of_a_specialists_call")
+        .is_none());
+}
+
+/// A line says what its call cost only where it says every part. With
+/// any one part gone from the router's line for A, that call has no
+/// cost on record: it is in no sum, and A is not among the tasks the
+/// middle is of.
+#[test]
+fn a_line_that_does_not_say_every_part_of_a_cost_says_none() {
+    for gone in ["tools_ms", "answer_ms", "wall_ms", "prefix_tokens"] {
+        let made = world_with(&|name, value| {
+            if name == "router.json" {
+                value["stores"][0]["tasks"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(gone);
+            }
+        });
+        let credit = made.credit();
+        let real = &credit["cost"]["the_real_team"];
+        assert_eq!(real["calls"], 19, "{gone}");
+        assert_eq!(real["calls_with_no_cost_on_record"], 1, "{gone}");
+        assert_eq!(
+            real["tasks_whose_every_call_has_a_cost_on_record"], 11,
+            "{gone}"
+        );
+        // Less the router's call for A: 7, 20 and 70.
+        let on_record = |part: &str| real[part]["on_record"].as_u64().unwrap();
+        assert_eq!(
+            PARTS.map(on_record),
+            [172 - 7, 581 - 20, 1583 - 70],
+            "{gone}"
+        );
+        assert_eq!(
+            credit["cost"]["one_call_by_the_mean"]["of_the_router"]["calls_with_a_cost_on_record"],
+            11,
+            "{gone}"
+        );
+        // The router's call taken at the mean of a specialist's.
+        assert_eq!(
+            exactly(&real[PARTS[0]]["a_task_with_the_rest_at_the_mean_of_a_specialists_call"]),
+            // (165 + 553/44) / 12
+            "7813/528",
+            "{gone}"
+        );
+    }
 }

@@ -26,6 +26,18 @@
 //!   specialist's worth behind the perfect, the real and the random
 //!   router; the blame table; and success and blame for each of the
 //!   seven nodes that ask a model.
+//! - **Two teams that were not run**, by Bukola's ruling of 7 December
+//!   after the team's report: one whose router is one Needle with all
+//!   sixty, and the real router with perfect specialists in every
+//!   place. Each is worked out from the table, set against one Needle
+//!   with all sixty and against the real team, task by task, and given
+//!   a blame table of its own.
+//! - **What a structure costs**: its calls, and what the records say
+//!   those calls cost. The time of a call is the engine's two parts,
+//!   with the time with its container beside it, by point 190.
+//!
+//! Rule `team-credit/2` says everything `team-credit/1` said, in the
+//! same words and to the same figures, and the last two beside it.
 //!
 //! **The specialists' table.** What the specialist of a domain does
 //! with a task is one cell. A task at the domain its `domain-10` list
@@ -51,7 +63,8 @@ use crate::calls::BANDS;
 use crate::compare::interval;
 use crate::credit::{factorial, members, rounded, written, Exact};
 use crate::level1::{WorldSet, WorldTask, KINDS};
-use crate::needle::file_digest;
+use crate::model::WALL_MS;
+use crate::needle::{file_digest, ANSWER_MS, PREFIX_TOKENS, TOOLS_MS};
 use crate::runner::{io, shown, write_whole, RunError};
 use crate::team::{
     at_arm, cell, model_nodes, router_order, seed_of, specialist_node, Cell, RightRoutes, Route,
@@ -62,7 +75,7 @@ use crate::world::{tool, DOMAINS};
 /// The file the credit of a team is written to.
 pub const TEAM_CREDIT: &str = "team-credit.json";
 /// The rule the credit of a team is worked out by.
-pub const TEAM_CREDIT_RULE: &str = "team-credit/1";
+pub const TEAM_CREDIT_RULE: &str = "team-credit/2";
 
 fn default_resamples() -> u32 {
     10_000
@@ -328,9 +341,13 @@ struct TeamLine {
     asked: Option<&'static str>,
     passed: bool,
     failure: Option<String>,
+    /// What the specialist's call cost, where the team asked it of the
+    /// model and did not take it from a record.
+    spent: Option<Spent>,
 }
 
 /// Everything read for a plan.
+#[derive(Clone)]
 struct Known<'a> {
     plan: &'a TeamCreditPlan,
     tasks: &'a [WorldTask],
@@ -350,6 +367,14 @@ struct Known<'a> {
     /// nothing read says anything of.
     cells: Vec<[Option<bool>; 6]>,
     cells_from: Vec<[&'static str; 6]>,
+    /// What the judge said of a cell that failed, where a record says
+    /// it, and what a cell's call cost, where a record holds that.
+    cells_failure: Vec<[Option<String>; 6]>,
+    cells_spent: Vec<[Option<Spent>; 6]>,
+    /// What each call of one Needle with all sixty cost, and each call
+    /// of the router.
+    one_spent: Vec<Option<Spent>>,
+    router_spent: Vec<Option<Spent>>,
     team: Option<Vec<TeamLine>>,
 }
 
@@ -358,6 +383,85 @@ const ASKED_IN_THE_TABLE: &str = "asked_in_the_table";
 const ASKED_BY_THE_TEAM: &str = "asked_by_the_team";
 const TAKEN_AS_FAILED: &str = "taken_as_failed_without_asking";
 const NOT_KNOWN: &str = "not_known";
+const NO_SPECIALIST_ASKED: &str = "no_specialist_asked";
+const A_PERFECT_SPECIALIST: &str = "a_perfect_specialist";
+
+/// What one call cost, as the line of the run that made it says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Spent {
+    /// The engine's two parts of the time: over the facts and the
+    /// tools, and over the answer. The time of a call, by point 190.
+    engine_ms: u64,
+    /// The time with the container.
+    wall_ms: u64,
+    /// The tokens of the fixed part of the prompt, facts and tools.
+    prefix_tokens: u64,
+}
+
+/// The parts of a cost, as they are written.
+const SPENT: [&str; 3] = ["engine_ms", "ms_with_the_container", "prefix_tokens"];
+
+impl Spent {
+    /// What a line says its call cost. Nothing where it does not say
+    /// every part.
+    fn of(line: &Value) -> Option<Self> {
+        let at = |key: &str| line[key].as_u64();
+        Some(Self {
+            engine_ms: at(TOOLS_MS)? + at(ANSWER_MS)?,
+            wall_ms: at(WALL_MS)?,
+            prefix_tokens: at(PREFIX_TOKENS)?,
+        })
+    }
+
+    fn parts(self) -> [u64; 3] {
+        [self.engine_ms, self.wall_ms, self.prefix_tokens]
+    }
+}
+
+fn whole(number: u64) -> i64 {
+    i64::try_from(number).expect("a sum of the records")
+}
+
+fn count(number: usize) -> i64 {
+    i64::try_from(number).expect("a count of the records")
+}
+
+/// The sums of the parts of some calls, and how many they are.
+fn summed<'a>(calls: impl Iterator<Item = &'a Spent>) -> ([u64; 3], usize) {
+    calls.fold(([0; 3], 0), |(mut sums, calls), spent| {
+        for (sum, part) in sums.iter_mut().zip(spent.parts()) {
+            *sum += part;
+        }
+        (sums, calls + 1)
+    })
+}
+
+/// What one call of some costs, by the mean, with how many they are.
+fn said_of_a_call<'a>(calls: impl Iterator<Item = &'a Spent>) -> Value {
+    let (sums, calls) = summed(calls);
+    let mut said = json!({ "calls_with_a_cost_on_record": calls });
+    if calls > 0 {
+        for (name, sum) in SPENT.iter().zip(sums) {
+            said[*name] = written(Exact::new(whole(sum), count(calls)));
+        }
+    }
+    said
+}
+
+/// The middle of some numbers: of two in the middle, the mean.
+fn middle(mut numbers: Vec<u64>) -> Option<Exact> {
+    numbers.sort_unstable();
+    let half = numbers.len() / 2;
+    match numbers.len() {
+        0 => None,
+        odd if odd % 2 == 1 => Some(Exact::whole(whole(numbers[half]))),
+        _ => Some(Exact::new(whole(numbers[half - 1] + numbers[half]), 2)),
+    }
+}
+
+fn failure_of(line: &Value) -> Option<String> {
+    line["failure"].as_str().map(str::to_owned)
+}
 
 fn place_of(domain: &str) -> usize {
     DOMAINS
@@ -1096,6 +1200,175 @@ impl Known<'_> {
     }
 }
 
+impl<'a> Known<'a> {
+    /// What a team that was not run does with each task, where its
+    /// router gives the routes `routes`. The specialist of a route's
+    /// domain is asked, and what it does is the cell of the table.
+    /// Every other route ends with no call made. The kind of a failure
+    /// is the kind the cell's record gives; it is said only of a task
+    /// that was routed right, and such a task's cell is on record.
+    fn lines_with(&self, routes: &[Route]) -> Vec<TeamLine> {
+        (0..self.count())
+            .map(|task| {
+                let route = routes[task];
+                let asked = route.domain();
+                let at = asked.map(place_of);
+                TeamLine {
+                    route,
+                    asked,
+                    passed: self.passes_at(task, route, ALL_SIX),
+                    failure: at.and_then(|domain| self.cells_failure[task][domain].clone()),
+                    spent: at.and_then(|domain| self.cells_spent[task][domain]),
+                }
+            })
+            .collect()
+    }
+
+    /// The same records with a perfect specialist in every place. A
+    /// perfect specialist does the right thing with its own ten. It
+    /// passes each task at the domain its list is of, and it makes no
+    /// call for a request that no tool serves, which passes. For a
+    /// request that a tool of another domain serves it has no tool
+    /// that is right, and the cell stays as the table has it: failed,
+    /// unless the real team asked it and the judge passed the reply.
+    fn with_perfect_specialists(&self) -> Known<'a> {
+        let mut perfect = self.clone();
+        for (task, cells) in perfect.cells.iter_mut().enumerate() {
+            for (at, domain) in DOMAINS.iter().enumerate() {
+                if cells[at] != Some(true) && cell(&self.tasks[task], domain) != Cell::TakenAsFailed
+                {
+                    cells[at] = Some(true);
+                    perfect.cells_from[task][at] = A_PERFECT_SPECIALIST;
+                }
+            }
+        }
+        perfect
+    }
+
+    /// A team that was not run, from the table: what it passes, set
+    /// against one Needle with all sixty and against the real team,
+    /// task by task; where what its specialists do is known from; and
+    /// its blame table by each key. The second part of what is
+    /// returned is what each task is worth, in sevenths.
+    fn said_of_a_team_not_run(
+        &self,
+        of: &str,
+        routes: &[Route],
+        real: &[i64],
+    ) -> (Value, Vec<i64>) {
+        let lines = self.lines_with(routes);
+        let passes: Vec<i64> = lines
+            .iter()
+            .map(|line| 7 * i64::from(line.passed))
+            .collect();
+        let mut from: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+        for (task, line) in lines.iter().enumerate() {
+            let known_from = line.asked.map_or(NO_SPECIALIST_ASKED, |domain| {
+                self.cells_from[task][place_of(domain)]
+            });
+            let counted = from.entry(known_from).or_default();
+            counted.0 += 1;
+            counted.1 += usize::from(line.passed);
+        }
+        let given: Map<String, Value> = ROUTES
+            .iter()
+            .map(|route| {
+                (
+                    (*route).to_owned(),
+                    json!(routes
+                        .iter()
+                        .filter(|given| given.as_str() == *route)
+                        .count()),
+                )
+            })
+            .collect();
+        let said = json!({
+            "routes_given": given,
+            "passes": self.said_of(of, &passes),
+            "less_one_needle_with_all_60": self.less(
+                &format!("{of} less one Needle with all 60"),
+                &passes,
+                &yes_no(&self.one),
+            ),
+            "less_the_real_team": self.less(&format!("{of} less the real team"), &passes, real),
+            "by_where_what_the_specialist_does_is_known_from": from
+                .iter()
+                .map(|(from, (tasks, pass))| {
+                    ((*from).to_owned(), json!({ "tasks": tasks, "pass": pass }))
+                })
+                .collect::<Map<String, Value>>(),
+            "blame": KEYS
+                .iter()
+                .map(|key| (key.as_str().to_owned(), self.said_of_blame(&lines, *key)))
+                .collect::<Map<String, Value>>(),
+        });
+        (said, passes)
+    }
+
+    /// The calls of the specialists that have a cost on record: one
+    /// for each such cell of the table.
+    fn specialists_calls(&self) -> impl Iterator<Item = &Spent> {
+        self.cells_spent.iter().flatten().flatten()
+    }
+
+    /// What a structure costs: its calls, and what the records say
+    /// those calls cost. Its first call for a task is one Needle's or
+    /// the router's. Where it has routes, the specialist of a route's
+    /// domain is asked, which is a second call.
+    fn said_of_cost(&self, first: &[Option<Spent>], routes: Option<&[Route]>) -> Value {
+        let tasks = self.count();
+        let mut seconds = 0_usize;
+        let mut without = 0_usize;
+        let mut sums = [0_u64; 3];
+        // The tasks whose every call has a cost on record.
+        let mut whole_tasks: Vec<[u64; 3]> = Vec::new();
+        for task in 0..tasks {
+            let mut calls = vec![first[task]];
+            if let Some(domain) = routes.and_then(|routes| routes[task].domain()) {
+                calls.push(self.cells_spent[task][place_of(domain)]);
+                seconds += 1;
+            }
+            without += calls.iter().filter(|call| call.is_none()).count();
+            let (of_task, on_record) = summed(calls.iter().flatten());
+            for (sum, part) in sums.iter_mut().zip(of_task) {
+                *sum += part;
+            }
+            if on_record == calls.len() {
+                whole_tasks.push(of_task);
+            }
+        }
+        let calls = tasks + seconds;
+        let (of_a_specialist, specialists) = summed(self.specialists_calls());
+        let mut said = json!({
+            "calls": calls,
+            "first_calls": tasks,
+            "calls_of_a_specialist": seconds,
+            "calls_a_task": written(Exact::new(count(calls), count(tasks))),
+            "calls_with_no_cost_on_record": without,
+            "tasks_whose_every_call_has_a_cost_on_record": whole_tasks.len(),
+        });
+        for (at, name) in SPENT.iter().enumerate() {
+            let mut part = json!({
+                "on_record": sums[at],
+                "a_task": written(Exact::new(whole(sums[at]), count(tasks))),
+                "the_middle_task": middle(whole_tasks.iter().map(|task| task[at]).collect())
+                    .map(written),
+            });
+            // The calls with no cost on record, each taken at the mean
+            // of the specialists' calls that have one.
+            if without > 0 && specialists > 0 {
+                part["a_task_with_the_rest_at_the_mean_of_a_specialists_call"] =
+                    written(Exact::new(whole(sums[at]), count(tasks)).plus(Exact::new(
+                        count(without) * whole(of_a_specialist[at]),
+                        count(specialists) * count(tasks),
+                    )));
+            }
+            said[*name] = part;
+        }
+        said
+    }
+}
+
 /// Read the lines of the real team: a results file as the team's
 /// runner writes one.
 fn read_team(results: &Results, tasks: &[WorldTask]) -> Result<Vec<TeamLine>, RunError> {
@@ -1142,7 +1415,8 @@ fn read_team(results: &Results, tasks: &[WorldTask]) -> Result<Vec<TeamLine>, Ru
                 route,
                 asked,
                 passed: passed(line),
-                failure: line["failure"].as_str().map(str::to_owned),
+                failure: failure_of(line),
+                spent: Spent::of(&line["specialist"]),
             })
         })
         .collect()
@@ -1214,6 +1488,8 @@ pub fn team_credit(plan: &TeamCreditPlan, out: &Path) -> Result<TeamCreditReport
         .transpose()?;
     let mut cells = vec![[None; 6]; tasks.len()];
     let mut cells_from = vec![[NOT_KNOWN; 6]; tasks.len()];
+    let mut cells_failure: Vec<[Option<String>; 6]> = vec![Default::default(); tasks.len()];
+    let mut cells_spent = vec![[None; 6]; tasks.len()];
     for (at, domain) in DOMAINS.iter().enumerate() {
         let asked = table_results
             .as_ref()
@@ -1224,21 +1500,30 @@ pub fn team_credit(plan: &TeamCreditPlan, out: &Path) -> Result<TeamCreditReport
             })
             .transpose()?;
         for (task_at, task) in tasks.iter().enumerate() {
-            let (passes, from) = match cell(task, domain) {
-                Cell::OwnList => (Some(passed(own_lines[task.name.as_str()])), OWN_LIST),
+            // The line of a record the cell is read from, where it is
+            // read from one.
+            let on_record =
+                |line: &Value, from| (Some(passed(line)), from, failure_of(line), Spent::of(line));
+            let (passes, from, failure, spent) = match cell(task, domain) {
+                Cell::OwnList => on_record(own_lines[task.name.as_str()], OWN_LIST),
                 Cell::Asked => match &asked {
-                    Some(lines) => (Some(passed(lines[task.name.as_str()])), ASKED_IN_THE_TABLE),
-                    None => (None, NOT_KNOWN),
+                    Some(lines) => on_record(lines[task.name.as_str()], ASKED_IN_THE_TABLE),
+                    None => (None, NOT_KNOWN, None, None),
                 },
                 Cell::TakenAsFailed => match team.as_ref().map(|team| &team[task_at]) {
-                    Some(line) if line.asked == Some(*domain) => {
-                        (Some(line.passed), ASKED_BY_THE_TEAM)
-                    }
-                    _ => (Some(false), TAKEN_AS_FAILED),
+                    Some(line) if line.asked == Some(*domain) => (
+                        Some(line.passed),
+                        ASKED_BY_THE_TEAM,
+                        line.failure.clone(),
+                        line.spent,
+                    ),
+                    _ => (Some(false), TAKEN_AS_FAILED, None, None),
                 },
             };
             cells[task_at][at] = passes;
             cells_from[task_at][at] = from;
+            cells_failure[task_at][at] = failure;
+            cells_spent[task_at][at] = spent;
         }
     }
 
@@ -1260,6 +1545,16 @@ pub fn team_credit(plan: &TeamCreditPlan, out: &Path) -> Result<TeamCreditReport
         withheld,
         cells,
         cells_from,
+        cells_failure,
+        cells_spent,
+        one_spent: tasks
+            .iter()
+            .map(|task| Spent::of(one_lines[task.name.as_str()]))
+            .collect(),
+        router_spent: tasks
+            .iter()
+            .map(|task| Spent::of(router_lines[task.name.as_str()]))
+            .collect(),
         team,
     };
 
@@ -1414,6 +1709,67 @@ pub fn team_credit(plan: &TeamCreditPlan, out: &Path) -> Result<TeamCreditReport
             .map(|key| (key.as_str().to_owned(), known.said_of_blame(team, *key)))
             .collect::<Map<String, Value>>()
             .into();
+
+        // The two teams that were not run, and a third beside them
+        // that was not asked for.
+        let perfect = known.with_perfect_specialists();
+        let (one_as_the_router, with_one) = known.said_of_a_team_not_run(
+            "a team whose router is one Needle with all 60",
+            &known.one_route,
+            &real,
+        );
+        let (perfect_specialists, with_perfect) = perfect.said_of_a_team_not_run(
+            "the real router with perfect specialists",
+            &known.routes,
+            &real,
+        );
+        let both = perfect.with_routes(&known.one_route, ALL_SIX);
+        said["teams_that_were_not_run"] = json!({
+            "one_needle_as_the_router": "the route of a task is the domain of the tools one Needle with all 60 called for it, and none where it made no call; calls of tools of two domains, or of a tool the world has not, are no route and no specialist is asked. Then the specialist of that domain does what the specialists' table says",
+            "a_perfect_specialist": "it passes each task at the domain its own list is of, and it makes no call for a request that no tool serves, which passes; for a request that a tool of another domain serves it has no right tool, and the cell stays as the table has it",
+            "a_team_whose_router_is_one_needle_with_all_60": one_as_the_router,
+            "the_real_router_with_perfect_specialists": perfect_specialists,
+            "the_first_less_the_second": known.less(
+                "a team whose router is one Needle with all 60 less the real router with perfect specialists",
+                &with_one,
+                &with_perfect,
+            ),
+            "not_asked_for": {
+                "one_needle_as_the_router_with_perfect_specialists": {
+                    "passes": known.said_of(
+                        "one Needle as the router with perfect specialists",
+                        &both,
+                    ),
+                    "less_a_team_whose_router_is_one_needle_with_all_60": known.less(
+                        "one Needle as the router with perfect specialists less the same router with the real specialists",
+                        &both,
+                        &with_one,
+                    ),
+                },
+            },
+        });
+
+        let of_the_real_team = known.said_of_cost(&known.router_spent, Some(&known.routes));
+        said["cost"] = json!({
+            "a_call": "one request to the model: one Needle's, the router's, or a specialist's. A reply that a team took from a record is counted as the call that first made it, at what that call cost",
+            "the_time_of_a_call": "engine_ms is the engine's two parts: over the facts and the tools, and over the answer. The time with the container is beside it. Each is as the run that made the call recorded it, and the runs were not made under one load",
+            "one_call_by_the_mean": {
+                "of_one_needle_with_all_60": said_of_a_call(known.one_spent.iter().flatten()),
+                "of_the_router": said_of_a_call(known.router_spent.iter().flatten()),
+                "of_a_specialist": said_of_a_call(known.specialists_calls()),
+            },
+            "one_needle_with_all_60": known.said_of_cost(&known.one_spent, None),
+            "a_team_whose_router_is_one_needle_with_all_60": known.said_of_cost(
+                &known.one_spent,
+                Some(&known.one_route),
+            ),
+            "the_real_router_with_perfect_specialists": {
+                "calls": of_the_real_team["calls"],
+                "calls_a_task": of_the_real_team["calls_a_task"],
+                "the_time": "a perfect specialist is no model and none was timed; the calls are the real team's",
+            },
+            "the_real_team": of_the_real_team,
+        });
     }
 
     std::fs::create_dir_all(out).map_err(io(out))?;

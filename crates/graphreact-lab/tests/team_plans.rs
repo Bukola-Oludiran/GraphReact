@@ -6,9 +6,13 @@
 //! file that was fetched is read. A plan here is read as its runner
 //! reads it, and no more is done with it.
 //!
-//! The three runs of 7 December and the two files of the credit are
+//! The three runs of 7 December and the three files of the credit are
 //! held too: each run to its plan by its own manifest, and each file of
 //! the credit to what the records give when it is worked out again.
+//! The first two files were written by rule `team-credit/1` and stand
+//! as they were written. The third is by `team-credit/2`: it says what
+//! the second says, and the two teams that were not run and the cost
+//! beside it.
 
 use std::path::{Path, PathBuf};
 
@@ -247,6 +251,14 @@ fn the_credit_reads_run_f_the_router_and_then_the_table_and_the_team() {
     assert!(parts.remove("table").is_some() && parts.remove("team").is_some());
     parts.insert("name".to_owned(), json!(scored.name));
     assert_eq!(as_scored, written("g-router-scored"));
+    // The plan of the two teams that were not run is the plan of the
+    // credit to the byte, its name too: the draws of an interval are
+    // made from the name, so what the two files both say they say to
+    // the same figure.
+    assert_eq!(
+        std::fs::read(needles().join("g-what-if/plan.json")).unwrap(),
+        std::fs::read(needles().join("g-credit/plan.json")).unwrap()
+    );
 }
 
 /// The commit each run was made from. Run 3 is the run that was made
@@ -488,12 +500,19 @@ fn without_places(mut said: Value) -> Value {
     said
 }
 
-/// The two files of the credit that stand in the repository are what
+/// What rule `team-credit/2` says that `team-credit/1` did not.
+const SAID_SINCE_RULE_1: [&str; 2] = ["teams_that_were_not_run", "cost"];
+
+/// The three files of the credit that stand in the repository are what
 /// the records give now, and the figures the record states are theirs.
 #[test]
-fn the_two_credits_that_were_written_are_what_the_records_give() {
-    let files = [("g-router-scored", false), ("g-credit", true)];
-    let stands = files.map(|(name, with_the_team)| {
+fn the_credits_that_were_written_are_what_the_records_give() {
+    let files = [
+        ("g-router-scored", false, "team-credit/1"),
+        ("g-credit", true, "team-credit/1"),
+        ("g-what-if", true, TEAM_CREDIT_RULE),
+    ];
+    let stands = files.map(|(name, with_the_team, rule)| {
         // A plan is read beside itself, so it is worked out again from
         // a copy beside the experiments, with only where it writes
         // changed.
@@ -507,12 +526,25 @@ fn the_two_credits_that_were_written_are_what_the_records_give() {
             "{name}"
         );
         let stands = json_of(&needles().join(name).join("out/team-credit.json"));
-        assert_eq!(stands["rule"], TEAM_CREDIT_RULE, "{name}");
-        assert_eq!(
-            without_places(json_of(&report.credit)),
-            without_places(stands.clone()),
-            "{name}"
-        );
+        assert_eq!(stands["rule"], rule, "{name}");
+        // A file by the first rule is held to what the rule of today
+        // gives less what it says since: everything the first rule
+        // said is said still, in the same words and to the same
+        // figures.
+        let mut now = without_places(json_of(&report.credit));
+        assert_eq!(now["rule"], TEAM_CREDIT_RULE, "{name}");
+        if rule != TEAM_CREDIT_RULE {
+            let parts = now.as_object_mut().unwrap();
+            parts.insert("rule".to_owned(), json!(rule));
+            for since in SAID_SINCE_RULE_1 {
+                assert_eq!(
+                    parts.remove(since).is_some(),
+                    with_the_team,
+                    "{name}: {since}"
+                );
+            }
+        }
+        assert_eq!(now, without_places(stands.clone()), "{name}");
         // Each file it read is the file that stands in the repository.
         for (part, read) in stands["read"].as_object().unwrap() {
             if read.is_null() {
@@ -532,7 +564,27 @@ fn the_two_credits_that_were_written_are_what_the_records_give() {
         }
         stands
     });
-    let [scored, credit] = stands;
+    let [scored, credit, what_if] = stands;
+
+    // The third file says everything the second says, and two things
+    // more. The places the records were read from are of each file's
+    // own folder.
+    let said_again = without_places(what_if.clone());
+    for (part, said) in without_places(credit.clone()).as_object().unwrap() {
+        if part != "rule" {
+            assert_eq!(&said_again[part], said, "{part}");
+        }
+    }
+    assert_eq!(
+        what_if.as_object().unwrap().len(),
+        credit.as_object().unwrap().len() + SAID_SINCE_RULE_1.len()
+    );
+    for since in SAID_SINCE_RULE_1 {
+        assert!(
+            what_if[since].is_object() && credit.get(since).is_none(),
+            "{since}"
+        );
+    }
 
     // The prediction was written from the router and run F alone, and
     // the second file says it again to the letter.
@@ -608,5 +660,182 @@ fn the_two_credits_that_were_written_are_what_the_records_give() {
     assert_eq!(
         credit["the_specialists_table"]["by_where_a_cell_is_known_from"]["asked_by_the_team"],
         json!({ "cells": 36, "pass": 0 })
+    );
+
+    // The two teams that were not run. Each figure the record states
+    // is the file's.
+    let four = |less: &Value| {
+        [
+            "both_pass",
+            "only_the_first_passes",
+            "only_the_second_passes",
+            "neither_passes",
+        ]
+        .map(|part| less[part].as_u64().unwrap())
+    };
+    let rows_of = |blame: &Value| {
+        [
+            "routed_right_and_passed",
+            "routed_wrong_and_passed_all_the_same",
+            "routed_right_and_the_specialist_was_wrong_with_the_right_list",
+            "routed_wrong_and_the_router_alone_lost_it",
+            "routed_wrong_and_lost_either_way",
+        ]
+        .map(|row| blame["rows"][row]["tasks"].as_u64().unwrap())
+    };
+    let by_kind = |passes: &Value| {
+        [
+            "direct",
+            "other_words",
+            "indirect",
+            "unserved_in_domain",
+            "unserved_outside",
+        ]
+        .map(|kind| passes["by_kind"][kind]["passes"]["exactly"].clone())
+    };
+    let not_run = &what_if["teams_that_were_not_run"];
+
+    // One Needle with all 60 as the router: 190.
+    let with_one = &not_run["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(with_one["passes"]["passes"]["exactly"], "190");
+    assert_eq!(with_one["passes"]["interval"], json!([174.0, 206.0]));
+    assert_eq!(by_kind(&with_one["passes"]), ["98", "37", "16", "16", "23"]);
+    assert_eq!(
+        with_one["routes_given"],
+        json!({
+            "home": 37, "phone": 34, "calendar": 23, "messages": 51, "media": 50, "clock": 48,
+            "none": 57, "no_route_nothing_made": 0, "no_route_withheld": 0,
+            "more_than_one": 0, "not_read": 0,
+        })
+    );
+    let less_one = &with_one["less_one_needle_with_all_60"];
+    assert_eq!(less_one["difference"]["exactly"], "21");
+    assert_eq!(less_one["interval"], json!([7.0, 35.0]));
+    assert_eq!(four(less_one), [155, 35, 14, 96]);
+    let less_real = &with_one["less_the_real_team"];
+    assert_eq!(less_real["difference"]["exactly"], "86");
+    assert_eq!(less_real["interval"], json!([66.0, 106.0]));
+    assert_eq!(four(less_real), [83, 107, 21, 89]);
+    assert_eq!(rows_of(&with_one["blame"]["either"]), [175, 15, 55, 21, 34]);
+    assert_eq!(
+        rows_of(&with_one["blame"]["by_domain"]),
+        [165, 25, 55, 20, 35]
+    );
+    assert_eq!(
+        rows_of(&with_one["blame"]["by_service"]),
+        [173, 17, 37, 39, 34]
+    );
+    // Seventeen of its 300 rest on a cell that nobody asked.
+    assert_eq!(
+        with_one["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "on_record_with_its_own_list": { "tasks": 211, "pass": 155 },
+            "asked_in_the_table": { "tasks": 15, "pass": 13 },
+            "taken_as_failed_without_asking": { "tasks": 17, "pass": 0 },
+            "no_specialist_asked": { "tasks": 57, "pass": 22 },
+        })
+    );
+    let router = &with_one["blame"]["either"]["by_node"][0];
+    assert_eq!(
+        (
+            &router["node"],
+            &router["success"],
+            &router["blamed_alone"],
+            &router["blamed_with_another"]
+        ),
+        (&json!("router"), &json!(175), &json!(21), &json!(34))
+    );
+
+    // The real router with perfect specialists: 128, which is 24 more
+    // than the real team and no task less.
+    let perfect = &not_run["the_real_router_with_perfect_specialists"];
+    assert_eq!(perfect["passes"]["passes"]["exactly"], "128");
+    assert_eq!(perfect["passes"]["interval"], json!([111.0, 145.0]));
+    assert_eq!(by_kind(&perfect["passes"]), ["36", "16", "16", "36", "24"]);
+    assert_eq!(
+        perfect["routes_given"],
+        credit["the_router"]["routes_given"]
+    );
+    let less_one = &perfect["less_one_needle_with_all_60"];
+    assert_eq!(less_one["difference"]["exactly"], "-41");
+    assert_eq!(less_one["interval"], json!([-66.0, -16.0]));
+    assert_eq!(four(less_one), [64, 64, 105, 67]);
+    let less_real = &perfect["less_the_real_team"];
+    assert_eq!(less_real["difference"]["exactly"], "24");
+    assert_eq!(less_real["interval"], json!([15.0, 34.0]));
+    assert_eq!(four(less_real), [104, 24, 0, 172]);
+    for key in ["either", "by_domain", "by_service"] {
+        let rows = rows_of(&perfect["blame"][key]);
+        assert_eq!((rows[2], rows[3], rows[4]), (0, 172, 0), "{key}");
+    }
+    assert_eq!(rows_of(&perfect["blame"]["either"]), [82, 46, 0, 172, 0]);
+    // The 24 are the 22 that the specialists alone lost, and two that
+    // a wrong route would have gained.
+    assert_eq!(
+        perfect["by_where_what_the_specialist_does_is_known_from"],
+        json!({
+            "a_perfect_specialist": { "tasks": 24, "pass": 24 },
+            "asked_by_the_team": { "tasks": 36, "pass": 0 },
+            "asked_in_the_table": { "tasks": 8, "pass": 8 },
+            "no_specialist_asked": { "tasks": 178, "pass": 42 },
+            "on_record_with_its_own_list": { "tasks": 54, "pass": 54 },
+        })
+    );
+
+    // The one less the other, and the one figure that was not asked
+    // for.
+    let less = &not_run["the_first_less_the_second"];
+    assert_eq!(less["difference"]["exactly"], "62");
+    assert_eq!(less["interval"], json!([39.0, 85.0]));
+    assert_eq!(four(less), [86, 104, 42, 68]);
+    let both = &not_run["not_asked_for"]["one_needle_as_the_router_with_perfect_specialists"];
+    assert_eq!(both["passes"]["passes"]["exactly"], "248");
+    let more = &both["less_a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(more["difference"]["exactly"], "58");
+    assert_eq!(more["interval"], json!([45.0, 72.0]));
+
+    // What each structure costs.
+    let cost = &what_if["cost"];
+    let calls = |structure: &str| {
+        (
+            cost[structure]["calls"].as_u64().unwrap(),
+            cost[structure]["calls_a_task"]["exactly"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        )
+    };
+    let on_record = |structure: &str| {
+        ["engine_ms", "ms_with_the_container", "prefix_tokens"]
+            .map(|part| cost[structure][part]["on_record"].as_u64().unwrap())
+    };
+    assert_eq!(calls("one_needle_with_all_60"), (300, "1".to_owned()));
+    assert_eq!(calls("the_real_team"), (422, "211/150".to_owned()));
+    assert_eq!(
+        calls("a_team_whose_router_is_one_needle_with_all_60"),
+        (543, "181/100".to_owned())
+    );
+    assert_eq!(
+        calls("the_real_router_with_perfect_specialists"),
+        calls("the_real_team")
+    );
+    assert_eq!(
+        on_record("one_needle_with_all_60"),
+        [2_023_313, 2_168_823, 778_500]
+    );
+    assert_eq!(on_record("the_real_team"), [2_327_844, 2_674_943, 194_271]);
+    assert_eq!(
+        on_record("a_team_whose_router_is_one_needle_with_all_60"),
+        [2_315_121, 2_559_552, 876_700]
+    );
+    let with_one = &cost["a_team_whose_router_is_one_needle_with_all_60"];
+    assert_eq!(
+        (
+            &with_one["calls_with_no_cost_on_record"],
+            &with_one["tasks_whose_every_call_has_a_cost_on_record"],
+            &cost["the_real_team"]["calls_with_no_cost_on_record"],
+            &cost["one_call_by_the_mean"]["of_a_specialist"]["calls_with_a_cost_on_record"],
+        ),
+        (&json!(17), &json!(283), &json!(0), &json!(637))
     );
 }
