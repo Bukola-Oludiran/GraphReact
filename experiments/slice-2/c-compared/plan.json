@@ -1,0 +1,59 @@
+{
+  "name": "slice-2-c-compared",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo",
+      "results": "../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: gate",
+      "results": "../b-gate/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Three families: selecting gate",
+      "results": "../c-three-gate/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Qwen3.5 2B drafts: Phi-4-mini as reviewer B",
+      "results": "../c-phi-reviews-qwen/out/results.json",
+      "stores": [
+        "model-0-qwen3.5-2b-q4-K-M"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B drafts: Phi-4-mini as reviewer B",
+      "results": "../c-phi-reviews-smol/out/results.json",
+      "stores": [
+        "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    },
+    {
+      "name": "Ceiling: passed by at least one of the three",
+      "results": "../solo-1/out/results.json",
+      "stores": [
+        "model-0-qwen3.5-2b-q4-K-M"
+      ],
+      "and": [
+        {
+          "results": "../solo-smol-phi/out/results.json",
+          "stores": [
+            "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+            "model-1-phi4-mini-3.8b-q4-K-M"
+          ]
+        }
+      ],
+      "passed_by_any": true
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "name": "needles-g-team",
+  "caller": {
+    "needle": {
+      "model": "needle3",
+      "weights": "~/graphreact-lab/needle/fetched/needle3-d6c7d6a/needle3.cact",
+      "weights_digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+      "engine_version": "4.2.2",
+      "library": "~/graphreact-lab/needle/fetched/cactus-runtime-4.2.2-7a7cdae/python/musl/libcactus.so",
+      "library_digest": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "max_tokens": 512,
+      "depth": 20,
+      "gate": "as_shipped",
+      "threads": 4,
+      "call_limit_ms": 120000,
+      "attempts": 2,
+      "retry_wait_ms": 1000
+    }
+  },
+  "tasks": "../level-1",
+  "recorded": [
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-router",
+      "store": "router-7"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-specialists",
+      "store": "at-home"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-specialists",
+      "store": "at-phone"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-specialists",
+      "store": "at-calendar"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-specialists",
+      "store": "at-messages"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-specialists",
+      "store": "at-media"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-g-specialists",
+      "store": "at-clock"
+    },
+    {
+      "stores": "~/graphreact-lab/stores/needles-f-needle3",
+      "store": "domain-10"
+    }
+  ],
+  "asks_at_most": 240,
+  "in_flight": 1,
+  "replies_seed": 20261207
+}

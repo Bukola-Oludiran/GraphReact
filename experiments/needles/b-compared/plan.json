@@ -1,0 +1,27 @@
+{
+  "name": "needles-b-compared",
+  "seed": 20261206,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Needle 3: each tool's properties in the row's own order",
+      "results": "../b-mobile-actions/out/results.json",
+      "stores": [
+        "rows"
+      ]
+    },
+    {
+      "name": "Needle 3: each tool's properties in the alphabet's order",
+      "results": "../b-mobile-actions-alphabet/out/results.json",
+      "stores": [
+        "rows-alphabet"
+      ]
+    }
+  ],
+  "named": [
+    [
+      "Needle 3: each tool's properties in the row's own order",
+      "Needle 3: each tool's properties in the alphabet's order"
+    ]
+  ]
+}

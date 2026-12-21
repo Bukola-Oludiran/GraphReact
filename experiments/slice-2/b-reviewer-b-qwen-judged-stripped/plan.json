@@ -1,0 +1,16 @@
+{
+  "name": "slice-2-b-reviewer-b-qwen-judged-stripped",
+  "of": "slice-2-b-reviewer-b-qwen",
+  "recorded_judge": "code-judge/3",
+  "sets": [
+    {
+      "recorded": "humaneval-plus",
+      "under": "../../../crates/graphreact-lab/tasks/humaneval-plus"
+    },
+    {
+      "recorded": "mbpp-plus",
+      "under": "../../../crates/graphreact-lab/tasks/mbpp-plus"
+    }
+  ],
+  "answers": "without_appended_tests"
+}

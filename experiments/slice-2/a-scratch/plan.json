@@ -1,0 +1,54 @@
+{
+  "name": "slice-2-a-scratch",
+  "experiment": {
+    "kind": "structure",
+    "offsets": 1,
+    "same_offset_again": false
+  },
+  "models": [
+    {
+      "name": "qwen3.5:2b-q4_K_M",
+      "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "runtime": "ollama"
+    }
+  ],
+  "task_sets": [
+    "../../../crates/graphreact-lab/tasks/humaneval-plus",
+    "../../../crates/graphreact-lab/tasks/mbpp-plus"
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block."
+  },
+  "settings": {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_tokens": 1024,
+    "stop": [],
+    "frequency_penalty": 0.0,
+    "presence_penalty": 0.0,
+    "reasoning_effort": "none",
+    "context_length": 4096
+  },
+  "attempts": 1,
+  "in_flight": 1,
+  "call_limit_ms": 300000,
+  "offset": 0,
+  "structure": {
+    "kind": "solver_reviewer",
+    "solver": {
+      "model": "qwen3.5:2b-q4_K_M"
+    },
+    "reviewer": {}
+  },
+  "prompts": {
+    "reviewer": {
+      "label": "review",
+      "system": "You are a careful reviewer of Python code.",
+      "user": "Here is a task, and a draft of an answer to it.\n\nThe task:\n\n{task}\n\nThe draft:\n\n```python\n{draft}```\n\nCheck the draft against the task: every example it gives, every case its words imply, and the name and the arguments it asks for.\n\nIf the draft is right as it stands, reply with the one word APPROVED and nothing else.\n\nIf it is not, reply with the word REVISED on a line of its own, and then exactly one fenced code block that holds the whole corrected answer, not only the part you changed.",
+      "verdict": "first_word"
+    }
+  }
+}

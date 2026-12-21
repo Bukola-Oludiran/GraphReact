@@ -1,0 +1,1 @@
+{"store":"model-0-qwen3.5-2b-q4-K-M","task":"humaneval-plus/119","under":"humaneval-plus/119","under_digest":"sha256:998926b28f83737a6c3f6113c8ab15e161dcd77550e02216184a939f5141526d","answer":"3fbd115716bed8821fef6cb82e3a9756515496c0fcddd415b8f6ec4706046f8f","passed":false,"reached_the_end":false,"timed_out":false,"out_of_memory":false,"exit_code":1,"said":"AssertionError"}

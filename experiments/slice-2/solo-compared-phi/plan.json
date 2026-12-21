@@ -1,0 +1,21 @@
+{
+  "name": "slice-2-solo-compared-phi",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo, as stage 2 recorded it",
+      "results": "../../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-4-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: solo from scratch",
+      "results": "../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    }
+  ]
+}

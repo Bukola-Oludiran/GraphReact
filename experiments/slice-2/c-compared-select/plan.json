@@ -1,0 +1,42 @@
+{
+  "name": "slice-2-c-compared-select",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo",
+      "results": "../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: gate",
+      "results": "../b-gate/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Three families: Qwen3.5 2B selects",
+      "results": "../c-three-select-qwen/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Three families: SmolLM3-3B selects",
+      "results": "../c-three-select-smol/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Three families: Phi-4-mini selects",
+      "results": "../c-three-select-phi/out/results.json",
+      "stores": [
+        "first"
+      ]
+    }
+  ]
+}

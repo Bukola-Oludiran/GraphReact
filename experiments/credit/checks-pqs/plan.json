@@ -1,0 +1,112 @@
+{
+  "name": "credit-checks-pqs",
+  "experiment": {
+    "kind": "recorded_answers",
+    "of": [
+      {
+        "experiment": "slice-2-solo-smol-phi",
+        "store": "model-1-phi4-mini-3.8b-q4-K-M"
+      },
+      {
+        "experiment": "slice-2-solo-1",
+        "store": "model-0-qwen3.5-2b-q4-K-M"
+      },
+      {
+        "experiment": "slice-2-solo-smol-phi",
+        "store": "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      }
+    ],
+    "answers": "without_appended_tests"
+  },
+  "models": [
+    {
+      "name": "qwen3.5:2b-q4_K_M",
+      "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "runtime": "ollama",
+      "runtime_version": "0.40.19"
+    },
+    {
+      "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M",
+      "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "runtime": "ollama",
+      "runtime_version": "0.40.19"
+    },
+    {
+      "name": "phi4-mini:3.8b-q4_K_M",
+      "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "runtime": "ollama",
+      "runtime_version": "0.40.19"
+    }
+  ],
+  "task_sets": [
+    "../../../crates/graphreact-lab/tasks/humaneval-plus",
+    "../../../crates/graphreact-lab/tasks/mbpp-plus"
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block."
+  },
+  "settings": {
+    "temperature": 0.0,
+    "top_p": 1.0,
+    "max_tokens": 1024,
+    "stop": [],
+    "frequency_penalty": 0.0,
+    "presence_penalty": 0.0,
+    "reasoning_effort": "none",
+    "context_length": 4096
+  },
+  "attempts": 1,
+  "in_flight": 1,
+  "call_limit_ms": 300000,
+  "offset": 0,
+  "only_tasks": [
+    "humaneval-plus/077",
+    "humaneval-plus/087",
+    "humaneval-plus/099",
+    "humaneval-plus/105",
+    "humaneval-plus/144",
+    "mbpp-plus/0065",
+    "mbpp-plus/0142",
+    "mbpp-plus/0167",
+    "mbpp-plus/0172",
+    "mbpp-plus/0227",
+    "mbpp-plus/0257",
+    "mbpp-plus/0262",
+    "mbpp-plus/0278",
+    "mbpp-plus/0389",
+    "mbpp-plus/0394",
+    "mbpp-plus/0409",
+    "mbpp-plus/0412",
+    "mbpp-plus/0474",
+    "mbpp-plus/0562",
+    "mbpp-plus/0591",
+    "mbpp-plus/0599",
+    "mbpp-plus/0614",
+    "mbpp-plus/0629",
+    "mbpp-plus/0744",
+    "mbpp-plus/0751",
+    "mbpp-plus/0771",
+    "mbpp-plus/0799",
+    "mbpp-plus/0805",
+    "mbpp-plus/0806"
+  ],
+  "structure": {
+    "kind": "selecting_gate",
+    "solvers": [
+      {
+        "model": "phi4-mini:3.8b-q4_K_M"
+      },
+      {
+        "model": "qwen3.5:2b-q4_K_M"
+      },
+      {
+        "model": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+      }
+    ]
+  }
+}

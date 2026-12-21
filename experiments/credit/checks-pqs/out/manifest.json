@@ -1,0 +1,426 @@
+{
+  "code": [
+    {
+      "commit": "532d41ea158fa0a9abe59b3edb46356aed99abd8",
+      "differs_from_it": []
+    }
+  ],
+  "experiment": "credit-checks-pqs",
+  "first_tasks_of_each_set": null,
+  "gate": {
+    "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+    "script_sha256": "69df8553675efa60571911714f43aab34f60c018c7ff6b1fa13d6366685bc0e3",
+    "version": "gate-5f5b0ffdd9a3"
+  },
+  "judge": {
+    "container_runtime": {
+      "runtime": "docker",
+      "version": "29.1.3"
+    },
+    "label": "code-judge/3"
+  },
+  "kind": {
+    "answers": "without_appended_tests",
+    "kind": "recorded_answers",
+    "of": [
+      {
+        "experiment": "slice-2-solo-smol-phi",
+        "store": "model-1-phi4-mini-3.8b-q4-K-M"
+      },
+      {
+        "experiment": "slice-2-solo-1",
+        "store": "model-0-qwen3.5-2b-q4-K-M"
+      },
+      {
+        "experiment": "slice-2-solo-smol-phi",
+        "store": "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      }
+    ]
+  },
+  "models": [
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+      "name": "qwen3.5:2b-q4_K_M",
+      "runtime": null
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+      "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M",
+      "runtime": null
+    },
+    {
+      "base_url": "http://127.0.0.1:11434/v1",
+      "context": {
+        "runtime_asked_after_each_call": true,
+        "stated": 4096
+      },
+      "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+      "name": "phi4-mini:3.8b-q4_K_M",
+      "runtime": null
+    }
+  ],
+  "models_that_think": {
+    "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M": null,
+    "phi4-mini:3.8b-q4_K_M": null,
+    "qwen3.5:2b-q4_K_M": null
+  },
+  "more_room": null,
+  "only_tasks": [
+    "humaneval-plus/077",
+    "humaneval-plus/087",
+    "humaneval-plus/099",
+    "humaneval-plus/105",
+    "humaneval-plus/144",
+    "mbpp-plus/0065",
+    "mbpp-plus/0142",
+    "mbpp-plus/0167",
+    "mbpp-plus/0172",
+    "mbpp-plus/0227",
+    "mbpp-plus/0257",
+    "mbpp-plus/0262",
+    "mbpp-plus/0278",
+    "mbpp-plus/0389",
+    "mbpp-plus/0394",
+    "mbpp-plus/0409",
+    "mbpp-plus/0412",
+    "mbpp-plus/0474",
+    "mbpp-plus/0562",
+    "mbpp-plus/0591",
+    "mbpp-plus/0599",
+    "mbpp-plus/0614",
+    "mbpp-plus/0629",
+    "mbpp-plus/0744",
+    "mbpp-plus/0751",
+    "mbpp-plus/0771",
+    "mbpp-plus/0799",
+    "mbpp-plus/0805",
+    "mbpp-plus/0806"
+  ],
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block.",
+    "version": "one-block-e7958dd40064"
+  },
+  "prompts": {
+    "plan_first": null,
+    "reviewer": null,
+    "second_try": null,
+    "selector": null,
+    "solver_that_carries": "one-block-ff84caf3f49c",
+    "solver_that_tries_again": null
+  },
+  "recorded_as": {},
+  "seeds": {
+    "first_offset": 0,
+    "rule": "1 + ((first 8 bytes of sha256(message id), big-endian, + offset) mod (2^31 - 1))"
+  },
+  "settings": {
+    "attempts": 1,
+    "call_limit_ms": 300000,
+    "declared_deadline_ms": 86400000,
+    "in_flight": 1,
+    "retry_wait_ms": 0,
+    "sampling": {
+      "context_length": 4096,
+      "frequency_penalty": 0.0,
+      "max_tokens": 1024,
+      "presence_penalty": 0.0,
+      "reasoning_effort": "none",
+      "stop": [],
+      "temperature": 0.0,
+      "top_p": 1.0
+    }
+  },
+  "stores": [
+    {
+      "answers_handed_in": {
+        "from": [
+          {
+            "experiment": "slice-2-solo-smol-phi",
+            "kept_at": "~/graphreact-lab/stores/slice-2-solo-smol-phi/model-1-phi4-mini-3.8b-q4-K-M",
+            "node": "solver-1",
+            "records": 2317,
+            "store": "model-1-phi4-mini-3.8b-q4-K-M"
+          },
+          {
+            "experiment": "slice-2-solo-1",
+            "kept_at": "~/graphreact-lab/stores/slice-2-solo-1/model-0-qwen3.5-2b-q4-K-M",
+            "node": "solver-2",
+            "records": 2317,
+            "store": "model-0-qwen3.5-2b-q4-K-M"
+          },
+          {
+            "experiment": "slice-2-solo-smol-phi",
+            "kept_at": "~/graphreact-lab/stores/slice-2-solo-smol-phi/model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M",
+            "node": "solver-3",
+            "records": 2317,
+            "store": "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+          }
+        ],
+        "rule": "appended/1",
+        "taken": "without_appended_tests",
+        "tasks_left_out": {},
+        "tasks_taken_up": 29
+      },
+      "branch_of": null,
+      "calls_reused_where_identical": null,
+      "label": null,
+      "model": {
+        "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+        "name": "phi4-mini:3.8b-q4_K_M"
+      },
+      "nodes": {
+        "answers": {
+          "component": "Collector",
+          "props": {},
+          "queue_limit": 100,
+          "version": "1"
+        },
+        "desk": {
+          "component": "Desk",
+          "props": {},
+          "queue_limit": 100,
+          "version": "1"
+        },
+        "selecting-gate": {
+          "component": "SelectingGate",
+          "props": {
+            "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+            "limits": {
+              "cpus": 1.0,
+              "memory_mb": 256,
+              "pids": 64,
+              "time_ms": 10000
+            },
+            "solvers": [
+              "solver-1",
+              "solver-2",
+              "solver-3"
+            ]
+          },
+          "queue_limit": 100,
+          "version": "selecting-gate-08d7c45c805d"
+        },
+        "solver-1": {
+          "component": "Recorded",
+          "props": {
+            "answers": "without_appended_tests",
+            "experiment": "slice-2-solo-smol-phi",
+            "model": {
+              "digest": "sha256:78fad5d182a7c33065e153a5f8ba210754207ba9d91973f57dffa7f487363753",
+              "name": "phi4-mini:3.8b-q4_K_M"
+            },
+            "store": "model-1-phi4-mini-3.8b-q4-K-M"
+          },
+          "queue_limit": 100,
+          "version": "1"
+        },
+        "solver-2": {
+          "component": "Recorded",
+          "props": {
+            "answers": "without_appended_tests",
+            "experiment": "slice-2-solo-1",
+            "model": {
+              "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+              "name": "qwen3.5:2b-q4_K_M"
+            },
+            "store": "model-0-qwen3.5-2b-q4-K-M"
+          },
+          "queue_limit": 100,
+          "version": "1"
+        },
+        "solver-3": {
+          "component": "Recorded",
+          "props": {
+            "answers": "without_appended_tests",
+            "experiment": "slice-2-solo-smol-phi",
+            "model": {
+              "digest": "sha256:54a07d981801c3c2fedc682199a5f1eb7eefe3bd91488378e5f857b4eac555cf",
+              "name": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+            },
+            "store": "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+          },
+          "queue_limit": 100,
+          "version": "1"
+        }
+      },
+      "offset": 0,
+      "path": "first",
+      "seeds": [],
+      "shape": {
+        "kind": "selecting_gate",
+        "solvers": [
+          {
+            "model": "phi4-mini:3.8b-q4_K_M"
+          },
+          {
+            "model": "qwen3.5:2b-q4_K_M"
+          },
+          {
+            "model": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+          }
+        ]
+      },
+      "store": "first",
+      "structure": "90659fc6e3440fba03e07ba2543e1c80b87e5db14ab0b15fef567661357220ee"
+    }
+  ],
+  "stores_kept_at": "~/graphreact-lab/stores/credit-checks-pqs",
+  "structure": {
+    "kind": "selecting_gate",
+    "solvers": [
+      {
+        "model": "phi4-mini:3.8b-q4_K_M"
+      },
+      {
+        "model": "qwen3.5:2b-q4_K_M"
+      },
+      {
+        "model": "hf.co/ggml-org/SmolLM3-3B-GGUF:Q4_K_M"
+      }
+    ]
+  },
+  "task_sets": [
+    {
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "image_digest": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "set": "humaneval-plus",
+      "tasks": [
+        {
+          "digest": "sha256:4af14707a6b558af1247fe45b6c3eec21dea0805ddc5f83cf129c4b9217293bc",
+          "task": "humaneval-plus/077"
+        },
+        {
+          "digest": "sha256:0b5e17697cb42d8a7153cafd9744ecc3b70a8b0dfd33b7c3da8deb727a574ba9",
+          "task": "humaneval-plus/087"
+        },
+        {
+          "digest": "sha256:e30574271172268068af9f2dbf6489c428a1c07f8889cb7a036c9491c8aff8d2",
+          "task": "humaneval-plus/099"
+        },
+        {
+          "digest": "sha256:4d9ad158ab093ae6c789f9b9e23cb3011d374cb26cba5fa6ff23a499f88fad9b",
+          "task": "humaneval-plus/105"
+        },
+        {
+          "digest": "sha256:7239271c5abd02af885400a536c8c6d4e06cdb5e8195a8440d133fcfbd2ab42d",
+          "task": "humaneval-plus/144"
+        }
+      ]
+    },
+    {
+      "image": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "image_digest": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+      "set": "mbpp-plus",
+      "tasks": [
+        {
+          "digest": "sha256:1f9f8dc399491a49974582dbfa83431aa0435b015a7d3501f55ead55d9902d43",
+          "task": "mbpp-plus/0065"
+        },
+        {
+          "digest": "sha256:2c50e666412fd401a59cde6facf29a5cd03a82c98a20cdfe22a6e65dbb3507d0",
+          "task": "mbpp-plus/0142"
+        },
+        {
+          "digest": "sha256:9b39c69278246e31417b525e3e5f7fdbaa0c160252e480dfb4b4c07c12eff804",
+          "task": "mbpp-plus/0167"
+        },
+        {
+          "digest": "sha256:0c27f7c4403e7b22cfc339ac3ae074f6902eef0456e7b561c619df534c7939c6",
+          "task": "mbpp-plus/0172"
+        },
+        {
+          "digest": "sha256:56739de09bde24d1f6ceaf3c8c7a042b1ebaeed637d0a290d705f5dccd63e533",
+          "task": "mbpp-plus/0227"
+        },
+        {
+          "digest": "sha256:25e3b6122dc25b2e47e4db11fff2e81f8774fce47625c4128df4980da9ed4bb0",
+          "task": "mbpp-plus/0257"
+        },
+        {
+          "digest": "sha256:2fce204f956499d7dbe931e6c861f2a922e7e91c2793b96870c351f41cd83dea",
+          "task": "mbpp-plus/0262"
+        },
+        {
+          "digest": "sha256:1c91926cdbb4a1f52159230a4975958ae83f0ffc80c66eb15435558c5bedc64b",
+          "task": "mbpp-plus/0278"
+        },
+        {
+          "digest": "sha256:f862bc727fc4d7c7a406affdf2ced1e536e15cb4453258b86b0592364f59b7d1",
+          "task": "mbpp-plus/0389"
+        },
+        {
+          "digest": "sha256:a969936445b409ff4bb34e3c44fc3a2c0b890c1f41c4cfbd78149068d5703fc2",
+          "task": "mbpp-plus/0394"
+        },
+        {
+          "digest": "sha256:e5deaf3e6d2303d108cee0fead967bab46dd41a697c4c77e6aa0f4973ab9798c",
+          "task": "mbpp-plus/0409"
+        },
+        {
+          "digest": "sha256:dc9aa74fd31a3cbfb344beda56d46fe14492c2e3e50bdd3c079fed7a83ca4359",
+          "task": "mbpp-plus/0412"
+        },
+        {
+          "digest": "sha256:8e994a15716f979f43f6907ba5e740442493c01851bf5fd4322b4cebfaf24dcc",
+          "task": "mbpp-plus/0474"
+        },
+        {
+          "digest": "sha256:959290c8035f3552df397b5060b621c8482d3502550c175be62f0dcd730cedca",
+          "task": "mbpp-plus/0562"
+        },
+        {
+          "digest": "sha256:f6eca8d22f78b7628be19469339df2c026cf34d2e300c5ed936266d606ac50ed",
+          "task": "mbpp-plus/0591"
+        },
+        {
+          "digest": "sha256:230b6b663f190270c3bd48f550f7210b00f3a0a1a533c2b00ae8ec3640e61c82",
+          "task": "mbpp-plus/0599"
+        },
+        {
+          "digest": "sha256:02e5dda09fa0b2424e8519b07dd98d61da01e273c2d9aaf6ff72aa480319086a",
+          "task": "mbpp-plus/0614"
+        },
+        {
+          "digest": "sha256:a75829c9cf91a69849c6ea8941753e895f8197e4ecdebb0d08b8171e4a791e27",
+          "task": "mbpp-plus/0629"
+        },
+        {
+          "digest": "sha256:06f7186beb804296d6647a93c09a182356c3853edfe13808076983ab0a1abf9c",
+          "task": "mbpp-plus/0744"
+        },
+        {
+          "digest": "sha256:9acec3f4b2957db4aab00c056acb512d6d6008254ea557519573ccc180a64c2e",
+          "task": "mbpp-plus/0751"
+        },
+        {
+          "digest": "sha256:d77a5eebbee882544e3ed72e6c4da8dd5de786e9f597443f236aeb9fc58a995f",
+          "task": "mbpp-plus/0771"
+        },
+        {
+          "digest": "sha256:22784e1cb6a768c50caf9856c9dc2199253ff946ffafcef67cb377f5fa903195",
+          "task": "mbpp-plus/0799"
+        },
+        {
+          "digest": "sha256:2553183f634e1c510716cf56d8b58dce2857107ca7c61c8b29a9a5048e657eee",
+          "task": "mbpp-plus/0805"
+        },
+        {
+          "digest": "sha256:f9edb6d9b257bc13231a7c34b3ea412f221c197c4a5828449a634cd2c70ea01d",
+          "task": "mbpp-plus/0806"
+        }
+      ]
+    }
+  ]
+}

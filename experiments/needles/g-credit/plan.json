@@ -1,0 +1,20 @@
+{
+  "name": "needles-g-credit",
+  "tasks": "../level-1",
+  "one_needle": {
+    "results": "../f-needle3/out/results.json",
+    "store": "tools-60"
+  },
+  "own_lists": {
+    "results": "../f-needle3/out/results.json",
+    "store": "domain-10"
+  },
+  "router": {
+    "results": "../g-router/out/results.json",
+    "store": "router-7"
+  },
+  "table": "../g-specialists/out/results.json",
+  "team": "../g-team/out/results.json",
+  "resamples": 10000,
+  "seed": 20261207
+}

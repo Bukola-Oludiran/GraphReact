@@ -1,0 +1,38 @@
+{
+  "prompt": {
+    "label": "one-block",
+    "system": "You are a careful Python programmer.",
+    "user": "{task}\nReply with exactly one fenced code block that holds your whole answer. Write no other code block."
+  },
+  "prompts": {
+    "plan_first": {
+      "label": "plan-then-block",
+      "system": "You are a careful Python programmer.",
+      "user": "{task}\nFirst write a short plan in plain sentences: what the function must do, the cases to watch for, and how you will handle each. Write no code in the plan. Then reply with exactly one fenced code block that holds your whole answer. Write no other code block."
+    },
+    "second_try": {
+      "label": "try-again",
+      "system": "You are a careful Python programmer.",
+      "user": "{task}\n\nYou answered with this:\n\n```python\n{draft}```\n\nIt was checked against what the task itself shows, and this is what was found:\n\n{error}\n\nReply with exactly one fenced code block that holds your whole corrected answer. Write no other code block."
+    },
+    "reviewer": {
+      "label": "review",
+      "system": "You are a careful reviewer of Python code.",
+      "user": "Here is a task, and a draft of an answer to it.\n\nThe task:\n\n{task}\n\nThe draft:\n\n```python\n{draft}```\n\nCheck the draft against the task: every example it gives, every case its words imply, and the name and the arguments it asks for.\n\nIf the draft is right as it stands, reply with the one word APPROVED and nothing else.\n\nIf it is not, reply with the word REVISED on a line of its own, and then exactly one fenced code block that holds the whole corrected answer, not only the part you changed.",
+      "verdict": "first_word"
+    },
+    "selector": {
+      "label": "select",
+      "system": "You are a careful reviewer of Python code.",
+      "user": "Here is a task, and several answers to it.\n\nThe task:\n\n{task}\n\n{answers}Choose the answer most likely to be right for every input the task allows.\n\nFirst write a few sentences on how the answers differ and why you choose the one you do. Write no code in them.\n\nThen, on a line of its own, write the number of the answer you choose and nothing else.",
+      "each": "Answer {n}:\n\n```python\n{answer}```\n\n",
+      "choice": "loosely"
+    }
+  },
+  "reviewer_b": {
+    "label": "review-and-say",
+    "system": "You are a careful reviewer of Python code.",
+    "user": "Here is a task, and a draft of an answer to it.\n\nThe task:\n\n{task}\n\nThe draft:\n\n```python\n{draft}```\n\nCheck the draft against the task: every example it gives, every case its words imply, and the name and the arguments it asks for.\n\nFirst write a few sentences on what you checked. If you found something wrong, say what. If you found nothing wrong, say so. Write no code in them.\n\nThen, on a line of its own, write the one word APPROVED if the draft is right as it stands, or the one word REVISED if it is not.\n\nIf you wrote REVISED, follow it with exactly one fenced code block that holds the whole corrected answer, not only the part you changed. If you wrote APPROVED, write nothing after it.",
+    "verdict": "last_line"
+  }
+}

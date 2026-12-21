@@ -1,0 +1,673 @@
+{
+  "experiment": "stage-1-smoke",
+  "judge": "code-judge/1",
+  "kind": {
+    "kind": "repeats",
+    "repeats": 1,
+    "same_offset_again": true
+  },
+  "stores": [
+    {
+      "by_set": {
+        "humaneval": {
+          "completion_tokens": 10240,
+          "finished": 10,
+          "passed": 0,
+          "prompt_tokens": 1770,
+          "queued_ms": 0,
+          "success_rate": 0.0,
+          "tasks": 10,
+          "usable": 0,
+          "usable_rate": 0.0,
+          "wall_ms": 254434
+        }
+      },
+      "made": true,
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "store": "first",
+      "tasks": [
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 193,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e5b-7f02-abad-37f2d300ebda",
+          "seeds": [
+            886214199
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/000",
+          "wall_ms": 28592,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 185,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e60-7781-9420-9743025e1e65",
+          "seeds": [
+            1908056463
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/001",
+          "wall_ms": 23880,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 154,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e6a-7fa0-9e41-d5e15f8b5aed",
+          "seeds": [
+            320726679
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/002",
+          "wall_ms": 25426,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 188,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e74-7c41-a8ee-8f743661f614",
+          "seeds": [
+            427142212
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/003",
+          "wall_ms": 26339,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 187,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e79-78e1-9bf8-bf42acc9eef5",
+          "seeds": [
+            1529117697
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/004",
+          "wall_ms": 25831,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 163,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e7e-7440-9d45-24754ce071c6",
+          "seeds": [
+            470706177
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/005",
+          "wall_ms": 25075,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 183,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e83-7913-99fd-44550acd035b",
+          "seeds": [
+            394198767
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/006",
+          "wall_ms": 24453,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 163,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e88-7450-819c-52d2d55065e6",
+          "seeds": [
+            1014116425
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/007",
+          "wall_ms": 24052,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 185,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e8c-7200-a78a-69aabe7033fa",
+          "seeds": [
+            1424141102
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/008",
+          "wall_ms": 25223,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 169,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e92-7120-9c64-ca0bb70fa1eb",
+          "seeds": [
+            1173085490
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/009",
+          "wall_ms": 25563,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        }
+      ]
+    },
+    {
+      "against_the_first": {
+        "every_seed_differs": false,
+        "identical_but_for_time": true,
+        "records": {
+          "first": 60,
+          "here": 60
+        },
+        "tasks_that_differ": []
+      },
+      "branch_of": "first",
+      "by_set": {
+        "humaneval": {
+          "completion_tokens": 10240,
+          "finished": 10,
+          "passed": 0,
+          "prompt_tokens": 1770,
+          "queued_ms": 0,
+          "success_rate": 0.0,
+          "tasks": 10,
+          "usable": 0,
+          "usable_rate": 0.0,
+          "wall_ms": 248826
+        }
+      },
+      "calls_reused_where_identical": false,
+      "label": "same offset",
+      "made": true,
+      "model": {
+        "digest": "sha256:1e2d21a4f03ab9e4a9c1976a4b7e88f21de61d65f2c5485d8fde8942be73f1e7",
+        "name": "qwen3.5:2b-q4_K_M"
+      },
+      "offset": 0,
+      "store": "same-offset",
+      "tasks": [
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 193,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e5b-7f02-abad-37f2d300ebda",
+          "seeds": [
+            886214199
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/000",
+          "wall_ms": 26089,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 185,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e60-7781-9420-9743025e1e65",
+          "seeds": [
+            1908056463
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/001",
+          "wall_ms": 24966,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 154,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e6a-7fa0-9e41-d5e15f8b5aed",
+          "seeds": [
+            320726679
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/002",
+          "wall_ms": 24353,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 188,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e74-7c41-a8ee-8f743661f614",
+          "seeds": [
+            427142212
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/003",
+          "wall_ms": 24025,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 187,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e79-78e1-9bf8-bf42acc9eef5",
+          "seeds": [
+            1529117697
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/004",
+          "wall_ms": 24199,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 163,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e7e-7440-9d45-24754ce071c6",
+          "seeds": [
+            470706177
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/005",
+          "wall_ms": 25740,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 183,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e83-7913-99fd-44550acd035b",
+          "seeds": [
+            394198767
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/006",
+          "wall_ms": 25836,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 163,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e88-7450-819c-52d2d55065e6",
+          "seeds": [
+            1014116425
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/007",
+          "wall_ms": 25473,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 185,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e8c-7200-a78a-69aabe7033fa",
+          "seeds": [
+            1424141102
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/008",
+          "wall_ms": 24087,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        },
+        {
+          "calls": 1,
+          "calls_reused": 0,
+          "completion_tokens": 1024,
+          "completion_tokens_reused": 0,
+          "failed_attempts": 0,
+          "finished": true,
+          "measures": {
+            "out_of_memory": false,
+            "passed": false,
+            "timed_out": false,
+            "usable": false
+          },
+          "outcome": "unusable",
+          "prompt_tokens": 169,
+          "prompt_tokens_reused": 0,
+          "queued_ms": 0,
+          "queued_ms_reused": 0,
+          "run": "01a233f6-4e92-7120-9c64-ca0bb70fa1eb",
+          "seeds": [
+            1173085490
+          ],
+          "sent": true,
+          "set": "humaneval",
+          "status": "Succeeded",
+          "task": "humaneval/009",
+          "wall_ms": 24058,
+          "wall_ms_reused": 0,
+          "why": "cut_off"
+        }
+      ]
+    }
+  ]
+}

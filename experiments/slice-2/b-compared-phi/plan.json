@@ -1,0 +1,42 @@
+{
+  "name": "slice-2-b-compared-phi",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "Phi-4-mini: solo",
+      "results": "../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: plan-then-code",
+      "results": "../b-plan-phi/out/results.json",
+      "stores": [
+        "first"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: reviewer A",
+      "results": "../b-reviewer-a/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: reviewer B",
+      "results": "../b-reviewer-b/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    },
+    {
+      "name": "Phi-4-mini: gate",
+      "results": "../b-gate/out/results.json",
+      "stores": [
+        "model-1-phi4-mini-3.8b-q4-K-M"
+      ]
+    }
+  ]
+}

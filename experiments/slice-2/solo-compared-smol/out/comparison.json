@@ -1,0 +1,119 @@
+{
+  "arms": [
+    {
+      "name": "SmolLM3-3B: solo, as stage 2 recorded it",
+      "read_from": "a judging again",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/slice-2/solo-compared-smol/../../stage-2-under-plus/out/results.json",
+      "stores": [
+        "model-3-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ],
+      "tasks_finished_in_every_store": 331
+    },
+    {
+      "name": "SmolLM3-3B: solo from scratch",
+      "read_from": "a run",
+      "results": "~/Desktop/Jays-Lab/GraphReact/experiments/slice-2/solo-compared-smol/../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ],
+      "tasks_finished_in_every_store": 331
+    }
+  ],
+  "comparison": "slice-2-solo-compared-smol",
+  "pairs": [
+    {
+      "a": "SmolLM3-3B: solo, as stage 2 recorded it",
+      "a_passed_and_b_failed": 0,
+      "agreement": {
+        "differ_in": {
+          "answer": 2,
+          "draft": 2,
+          "tokens": 2
+        },
+        "tasks": [
+          {
+            "in": [
+              "draft",
+              "answer",
+              "tokens"
+            ],
+            "task": "humaneval-plus/153"
+          },
+          {
+            "in": [
+              "draft",
+              "answer",
+              "tokens"
+            ],
+            "task": "mbpp-plus/0100"
+          }
+        ],
+        "tasks_that_agree": 329,
+        "tasks_that_differ": 2
+      },
+      "answers": {
+        "different": 2,
+        "one_or_both_gave_none": 9,
+        "tasks_with_different_answers": [
+          "humaneval-plus/153",
+          "mbpp-plus/0100"
+        ],
+        "the_same": 320
+      },
+      "b": "SmolLM3-3B: solo from scratch",
+      "b_passed_and_a_failed": 0,
+      "difference": 0.0,
+      "exact_test_two_sided": 1.0,
+      "interval": [
+        0.0,
+        0.0
+      ],
+      "pass_rate": {
+        "a": 0.5770392749244713,
+        "b": 0.5770392749244713
+      },
+      "passed": {
+        "a": 191,
+        "b": 191
+      },
+      "passed_by_both": 191,
+      "passed_by_neither": 140,
+      "reviews": {
+        "a": null,
+        "b": null
+      },
+      "tasks_a_passed_and_b_failed": [],
+      "tasks_b_passed_and_a_failed": [],
+      "tasks_compared": 331,
+      "tasks_left_out": {
+        "finished_in_a_alone": 0,
+        "finished_in_b_alone": 0,
+        "judged_by_another_checker": 0
+      },
+      "tokens_written_for_a_task": {
+        "a": {
+          "all": 136.48036253776436,
+          "answer": 136.48036253776436,
+          "calls": 1.0,
+          "tasks_with_thinking_estimated": 0,
+          "thinking": 0.0,
+          "thinking_counted_exactly": true
+        },
+        "b": {
+          "all": 136.4592145015106,
+          "answer": 136.4592145015106,
+          "calls": 1.0,
+          "tasks_with_thinking_estimated": 0,
+          "thinking": 0.0,
+          "thinking_counted_exactly": true
+        }
+      }
+    }
+  ],
+  "pairs_compared": 1,
+  "tasks_drawn_again": {
+    "interval": "of the differences the draws gave, put in order, from the one 0.025 of the way along to the one 0.975 of the way along",
+    "seed": 20261202,
+    "times": 10000
+  }
+}

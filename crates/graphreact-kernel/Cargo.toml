@@ -1,0 +1,36 @@
+[package]
+name = "graphreact-kernel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Durable, actor-style kernel for GraphReact: mailboxes, activations, typed edges and a change door over one log"
+
+[dependencies]
+graphreact-grx-parser = { path = "../graphreact-grx-parser" }
+# Preserve the research API without changing the runtime log format.
+graphreact-persistence = { package = "graphreact-kernel-store", path = "../graphreact-kernel-store" }
+futures.workspace = true
+parking_lot.workspace = true
+postcard.workspace = true
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[features]
+# Adds a hidden call that shifts the kernel's reading of the machine's
+# clock, for tests of what a clock set forward or back does. Off unless
+# asked for. The kernel's own tests ask for it below.
+test-clock = []
+
+[dev-dependencies]
+graphreact-kernel = { path = ".", features = ["test-clock"] }
+tempfile = "3"
+
+[lints]
+workspace = true

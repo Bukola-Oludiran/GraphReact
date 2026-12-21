@@ -1778,6 +1778,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "graphreact-kernel"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "graphreact-grx-parser",
+ "graphreact-kernel",
+ "graphreact-kernel-store",
+ "parking_lot",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "graphreact-kernel-store"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "postcard",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "graphreact-lab"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "graphreact-kernel",
+ "graphreact-kernel-store",
+ "graphreact-lab",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "graphreact-linalg"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,7 @@
+Write a function to convert polar coordinates to rectangular coordinates.
+
+Your code will be checked by tests like this one:
+
+```python
+assert polar_rect(3,4)==((5.0, 0.9272952180016122), (-2+2.4492935982947064e-16j))
+```

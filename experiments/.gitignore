@@ -1,0 +1,7 @@
+# The stores of an experiment are its record. They are kept on the
+# machine that ran it, outside this repository and outside any folder
+# iCloud can sync: see README.md. What is worked out from them is kept
+# here: the plan, the results, the manifest and what was read of the
+# machine. This line is for a store that is put under an experiment's
+# directory all the same.
+*/out/stores/

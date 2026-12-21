@@ -1,0 +1,28 @@
+{
+  "caller": {
+    "engine": {
+      "library": "sha256:692d7ebd587ec4b01aa1d6e9b88c40f2e89b15e6ddb0df460309f18d6dd61d78",
+      "program": "sha256:4686341e4533bcb0d0fdae9faf8b197608639d144f740789206abd374666c774",
+      "version": "4.2.2"
+    },
+    "model": {
+      "digest": "sha256:c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38",
+      "name": "needle3"
+    },
+    "node": "needle-caller-982e57a23726"
+  },
+  "code": [
+    {
+      "commit": "2aad307c0686026c84c3b4a16e7cb3d424de3dfb",
+      "differs_from_it": []
+    }
+  ],
+  "image": {
+    "id": "sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89",
+    "named": "python@sha256:c5ba3deef00c7758561a0f03c26f44f10589263d40e732b8748e0d1f38f6dd89"
+  },
+  "runtime": {
+    "runtime": "docker",
+    "version": "29.1.3"
+  }
+}

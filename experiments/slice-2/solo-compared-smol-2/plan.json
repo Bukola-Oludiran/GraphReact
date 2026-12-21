@@ -1,0 +1,21 @@
+{
+  "name": "slice-2-solo-compared-smol-2",
+  "seed": 20261202,
+  "resamples": 10000,
+  "arms": [
+    {
+      "name": "SmolLM3-3B: solo from scratch",
+      "results": "../solo-smol-phi/out/results.json",
+      "stores": [
+        "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    },
+    {
+      "name": "SmolLM3-3B: solo from scratch, a second time",
+      "results": "../solo-smol-phi-2/out/results.json",
+      "stores": [
+        "model-0-hf.co-ggml-org-SmolLM3-3B-GGUF-Q4-K-M"
+      ]
+    }
+  ]
+}
