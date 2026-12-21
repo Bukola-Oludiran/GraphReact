@@ -1,0 +1,22 @@
+name: Needle replay
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+    paths:
+      - "docs/replay/**"
+      - "experiments/needles/**"
+      - ".github/workflows/needle-replay.yml"
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify the recorded tasks, calculated results and offline download
+        run: python3 docs/replay/build.py --check

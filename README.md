@@ -1,11 +1,57 @@
 # GraphReact
 
-**An actor runtime you program like React.** Declare a graph of nodes in a `.grx` file, write each node in Python, JavaScript, or Go using hooks, and GraphReact schedules, supervises, and observes them.
+GraphReact is a Rust runtime for message-driven applications and a lab for studying how AI agents work together. You can record a run, change who receives a message, and compare what happens next.
 
-GraphReact is a backend runtime, not a UI framework. It renders nothing. "React" describes the programming model: nodes hold state in hooks and react to messages.
+## What happens when seven agents take on one agent?
+
+**“The floors are covered in crumbs.”** One agent picked the vacuum. A team of seven sent the request to its phone specialist, which switched on airplane mode. Both decisions came from the same model in a simulated world.
+
+[![GraphReact replays the vacuum request, a window request and a blinds request, then compares the two systems across 300 tasks.](docs/replay/preview.webp)](docs/replay/GraphReact-Replay.zip?raw=true)
+
+**[Download the interactive replay](docs/replay/GraphReact-Replay.zip?raw=true)** · [How to verify the results](docs/replay/README.md) · [Run a graph](#quick-start) · [Explore the kernel](#change-a-running-graph)
+
+Unzip the file and open `GraphReact-Replay.html` in a browser. It runs offline. Choose **Next** to see the reverse problem. When asked to close a window, the solo agent closed the blinds. The team made no call, which was correct because no tool could close a window.
+
+### The trade-off
+
+We gave Needle 3 the same 300 requests in two configurations. The solo agent saw 60 tools. The team used a router and six specialists with ten tools each.
+
+| Recorded outcome | One agent | Router + six specialists |
+| --- | ---: | ---: |
+| A suitable tool existed | **147 / 240** | 51 / 240 |
+| No suitable tool existed | 22 / 60 | **53 / 60** |
+| All tasks | **169 / 300 (56.3%)** | 104 / 300 (34.7%) |
+| Mean input prefix tokens per task | 2,595 | **648** |
+
+The team used fewer input tokens and made fewer unwanted calls. It also missed many requests that a tool could handle. An unsupported request passed whenever the system made no call, even if the router failed to answer.
+
+**Could better specialists close the gap?** Keeping the recorded router and giving it ideal specialists produced **128 / 300** in a calculation. Using the solo agent’s tool choice to select the specialist produced **190 / 300**. Both figures are estimates from recorded replies. Neither configuration was run.
+
+The [paired results](experiments/needles/g-what-if/out/team-credit.json) cover this model, task set and routing policy. The team reused recorded replies where possible. See the [experiment guide](docs/replay/README.md) for costs, limitations and the exact commands to repeat the analysis.
+
+## Change a running graph
+
+The [research kernel](crates/graphreact-kernel/) records messages, state, effects and graph changes in a durable log. A node can request a new reviewer. The kernel checks authority and budget before changing the graph. A replay can follow the original run or branch from it to test another structure.
+
+Try these checks from the repository root with stable Rust and Cargo. They use local fixtures and require no model credentials.
+
+```sh
+cargo test --locked -p graphreact-kernel --test acceptance_slice2
+cargo test --locked -p graphreact-kernel --test acceptance_slice3
+cargo test --locked -p graphreact-lab --test team_plans
+```
+
+The [first suite](crates/graphreact-kernel/tests/acceptance_slice2.rs) checks who may add a reviewer and who pays for it. The [second](crates/graphreact-kernel/tests/acceptance_slice3.rs) checks replay, branching and scoring. The [third](crates/graphreact-lab/tests/team_plans.rs) recalculates the Needle comparison from the checked-in records.
+
+> [!IMPORTANT]
+> The research kernel runs Rust handlers. The `grx` runtime below runs hook-based nodes. Each has its own scheduler and storage format. Use separate data directories. See [how the branches fit together](docs/research-integration.md).
+
+## Build a message-driven application
+
+Declare a graph in a `.grx` file. Write its nodes in Python, JavaScript or Go. GraphReact schedules the nodes, supervises them and exposes their state to observers. The React influence is in the hooks. Nodes keep state between messages and react to events on the backend.
 
 > [!NOTE]
-> GraphReact is experimental, pre-alpha software at version 0.1.0. There are no published releases yet, so you build it from source. APIs and file formats may change.
+> GraphReact is experimental, pre-alpha software at version 0.1.0. Build it from source. APIs and file formats may change.
 
 ## What a graph looks like
 
@@ -185,6 +231,7 @@ While the daemon runs, inspect it with `grx ps`, or open the terminal UI with `g
 
 | Area | Crates | Purpose |
 |---|---|---|
+| Research | [Kernel](crates/graphreact-kernel/), [kernel store](crates/graphreact-kernel-store/), [lab](crates/graphreact-lab/) | Graph changes, recovery, replay, experiment runners and scoring |
 | Core | `graphreact-core`, `graphreact-grx-parser` | Scheduler, hooks, supervision, and the `.grx` parser |
 | Engines | `graphreact-engine-cpython`, `-jsc`, `-go`, `-null`, `-echo`, `-zig`, `graphreact-codegen-go` | Language runtimes behind a shared engine trait |
 | Distributed | `graphreact-dist`, `graphreact-persistence`, `graphreact-durable-runtime` | Clustering and durable execution |
@@ -193,6 +240,10 @@ While the daemon runs, inspect it with `grx ps`, or open the terminal UI with `g
 | Integrations | `graphreact-lsp`, `graphreact-napi`, `graphreact-wasm`, `tree-sitter-grx` | Editor support and language bindings |
 
 ## Documentation
+
+- [Research integration](docs/research-integration.md) explains the two runtime paths and their storage boundaries.
+- [Experiment catalogue](experiments/README.md) lists the recorded plans, results and tools.
+- [Kernel notes](docs/kernel/README.md) and [lab notebook](docs/lab/README.md) record design choices and limitations.
 
 - [Onboarding](docs/onboarding.md): reading paths for operators, backend developers, and contributors
 - [Architecture](docs/architecture.md): crate tiers, data flow, and invariants
